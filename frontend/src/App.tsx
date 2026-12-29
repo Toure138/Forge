@@ -83,7 +83,7 @@ function ExportReturn({ result, mail }: { result: 'connected' | 'failed'; mail: 
     if (result === 'connected') window.close()
   }, [result])
   return (
-    <main className="theme-light min-h-dvh bg-page p-6 text-ink">
+    <main className="min-h-dvh p-6">
       <p role="status" className="max-w-xl text-pretty">
         {result === 'connected'
           ? mail ? "La lecture de vos courriels est autorisée. Vous pouvez fermer cette fenêtre." : "L'autorisation est donnée : l'envoi reprend dans Forge. Vous pouvez fermer cette fenêtre."
@@ -185,7 +185,7 @@ function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> })
           }
           account={account}
         >
-          <div className="theme-light max-h-2/5 shrink-0 overflow-y-auto border-b border-line bg-page px-4 py-4 text-ink empty:hidden split:px-7">
+          <div className="max-h-2/5 shrink-0 overflow-y-auto border-b border-line px-4 py-4 empty:hidden split:px-7">
             <MyInvitations hideWhenEmpty onAccepted={() => refresh()} />
           </div>
           <OrganizationShell
@@ -204,7 +204,7 @@ function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> })
 /** Signed in without an active organization: no menu, only the user and « Déconnexion ». */
 function BareFrame({ account, children }: { account: ReactNode; children: ReactNode }) {
   return (
-    <div className="theme-light min-h-dvh bg-page text-ink">
+    <div className="min-h-dvh">
       <header className="theme-dark flex flex-wrap items-center justify-between gap-x-6 gap-y-2 bg-menu px-4 py-3 text-ink split:px-7">
         <Brand />
         {account}
@@ -279,8 +279,8 @@ type TabId =
   | 'models'
   | 'organization'
 
-/** The screens in the style of spec 009 (P7): their own header, and the theme of the computer. */
-const RESTYLED: ReadonlySet<TabId> = new Set(['chat', 'history', 'agents', 'spending', 'tool-servers'])
+/** The screens with their own header; the others have the name of the organization. */
+const OWN_HEADER: ReadonlySet<TabId> = new Set(['chat', 'history', 'agents', 'spending', 'tool-servers'])
 
 interface Tab {
   id: TabId
@@ -520,7 +520,7 @@ function OrganizationShell({
           {organization.name}
         </h1>
       )}
-      {!RESTYLED.has(current) && (
+      {!OWN_HEADER.has(current) && (
         <PageHeader>
           <h1
             tabIndex={-1}
@@ -540,7 +540,7 @@ function OrganizationShell({
             )}
           </div>
         ) : (
-          <div className="theme-light shrink-0 bg-page px-4 pt-4 text-ink split:px-7">
+          <div className="shrink-0 px-4 pt-4 split:px-7">
             <LeaveUploadsDialog onStay={stay} onLeave={leave} />
           </div>
         ))}
@@ -550,11 +550,10 @@ function OrganizationShell({
         aria-labelledby={tabId(current)}
         tabIndex={0}
         className={`min-h-0 flex-1 -outline-offset-2 ${
-          RESTYLED.has(current)
+          OWN_HEADER.has(current)
             ? ''
-            : // Written for a light background, these screens keep one in both themes (P7).
-              // `relative`: what they position (hidden labels) must scroll with them, not with the page.
-              'theme-light relative overflow-y-auto bg-page p-4 text-ink *:max-w-6xl split:p-7'
+            : // `relative`: what they position (hidden labels) must scroll with them, not with the page.
+              'relative overflow-y-auto p-4 *:max-w-6xl split:p-7'
         }`}
       >
         <LeaveGuardProvider value={guard.report}>

@@ -30,20 +30,20 @@ export function MyInvitations({ onAccepted, hideWhenEmpty = false }: Props) {
         Invitations en attente
       </h2>
       {state.status === 'loading' && (
-        <p className="text-sm text-slate-500">Chargement des invitations…</p>
+        <p className="text-sm text-muted">Chargement des invitations…</p>
       )}
       {state.status === 'error' && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(state.code)}
         </p>
       )}
       {actionError !== null && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(actionError)}
         </p>
       )}
       {state.status === 'ready' && state.invitations.length === 0 && (
-        <p className="text-sm text-slate-500">Aucune invitation en attente.</p>
+        <p className="text-sm text-muted">Aucune invitation en attente.</p>
       )}
       {hasItems && (
         <ul className="space-y-2">
@@ -78,13 +78,13 @@ function InvitationItem({
   return (
     <li
       aria-labelledby={nameId}
-      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3"
     >
       <div className="text-sm">
         <p id={nameId} className="font-medium">
           {name}
         </p>
-        <p className="text-slate-600">
+        <p className="text-muted">
           Rôle : {ROLE_LABELS[invitation.role]} · invité par {invitation.invited_by_name} · expire
           le {formatDate(invitation.expires_at)}
         </p>
@@ -95,7 +95,7 @@ function InvitationItem({
           disabled={busy}
           onClick={onAccept}
           aria-label={`Accepter l'invitation à ${name}`}
-          className="rounded-lg bg-action px-3 py-1.5 text-sm text-white disabled:opacity-50"
+          className="rounded-lg bg-ink px-3 py-1.5 text-sm text-page disabled:opacity-50"
         >
           Accepter
         </button>
@@ -104,7 +104,7 @@ function InvitationItem({
           disabled={busy}
           onClick={onDecline}
           aria-label={`Refuser l'invitation à ${name}`}
-          className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-50"
+          className="rounded-lg border border-edge px-3 py-1.5 text-sm disabled:opacity-50"
         >
           Refuser
         </button>

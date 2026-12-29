@@ -15,9 +15,6 @@
   --color-brand: #d92b26;
   --color-brand-hover: #bd231f;
   --color-on-brand: #ffffff;
-  /* The buttons of the screens written before this style (until spec 016), under white text. */
-  --color-action: #2b2b2e;
-  --color-action-hover: #45444b;
   --color-menu: #141415;
   --color-paper-ink: #1d1d1f;
   --color-mark: #f7d5d4;
@@ -32,8 +29,7 @@
 
 /*
  * Each of these colours holds its light and its dark value: the one used follows `color-scheme`,
- * so the setting of the computer (`:root`), or the nearest `theme-light` / `theme-dark` around the
- * element. They must stay `inline`: the build turns `light-dark()` into variables, and a shared
+ * so the setting of the computer (`:root`), or `theme-dark` around the element. They must stay `inline`: the build turns `light-dark()` into variables, and a shared
  * `--color-*` would be worked out once for the whole page. So: classes or `@apply`, never `var()`.
  */
 @theme inline {
@@ -48,6 +44,7 @@
   --color-control-hover: light-dark(#dfdfe3, #4a4950);
   --color-warn: light-dark(#8f4200, #ffb27a);
   --color-danger: light-dark(#b3201b, #ff9c95);
+  --color-ok: light-dark(#17652f, #95d8a4);
   --color-paper: light-dark(#ffffff, #f7f6f3);
 
   /* The colours of a code (spec 025). Its comments are `muted`. */
@@ -78,10 +75,7 @@
   }
 }
 
-/* The screens written for a light background keep one, whatever the theme (until spec 016). */
-@utility theme-light {
-  color-scheme: light;
-}
+/* The menu, and the header of who has no organization: dark in both themes. */
 @utility theme-dark {
   color-scheme: dark;
 }

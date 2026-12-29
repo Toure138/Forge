@@ -34,24 +34,24 @@ export function MembersPanel({ organization, currentUserId, onOwnRoleChanged }: 
   return (
     <div className="space-y-8">
       {actionError !== null && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(actionError)}
         </p>
       )}
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Membres</h2>
         {state.status === 'loading' && (
-          <p className="text-sm text-slate-500">Chargement des membres…</p>
+          <p className="text-sm text-muted">Chargement des membres…</p>
         )}
         {state.status === 'error' && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-danger">
             {messageFor(state.code)}
           </p>
         )}
         {state.status === 'ready' && (
           <div className="overflow-x-auto">
             <table aria-label="Membres" className="w-full text-sm">
-              <thead className="border-b border-slate-200 text-slate-500">
+              <thead className="border-b border-line text-muted">
                 <tr>
                   <th className={cell}>Nom</th>
                   <th className={cell}>Email</th>
@@ -87,11 +87,11 @@ export function MembersPanel({ organization, currentUserId, onOwnRoleChanged }: 
         )}
         {state.status === 'ready' &&
           (state.invitations.length === 0 ? (
-            <p className="text-sm text-slate-500">Aucune invitation en attente.</p>
+            <p className="text-sm text-muted">Aucune invitation en attente.</p>
           ) : (
             <div className="overflow-x-auto">
               <table aria-label="Invitations en attente" className="w-full text-sm">
-                <thead className="border-b border-slate-200 text-slate-500">
+                <thead className="border-b border-line text-muted">
                   <tr>
                     <th className={cell}>Email</th>
                     <th className={cell}>Rôle</th>
@@ -142,10 +142,10 @@ function MemberRow({
   const { name } = member
 
   return (
-    <tr className="border-b border-slate-100">
+    <tr className="border-b border-line">
       <td className={cell}>
         {name}
-        {isSelf && <span className="text-slate-500"> (vous)</span>}
+        {isSelf && <span className="text-muted"> (vous)</span>}
       </td>
       <td className={cell}>{member.email}</td>
       <td className={cell}>
@@ -158,7 +158,7 @@ function MemberRow({
               value={role}
               disabled={busy}
               onChange={(e) => isRole(e.target.value) && setRole(e.target.value)}
-              className="rounded border border-slate-300 bg-white px-2 py-1"
+              className="rounded border border-edge bg-field px-2 py-1"
             >
               {choices.map((r) => (
                 <option key={r} value={r}>
@@ -171,7 +171,7 @@ function MemberRow({
               disabled={busy || role === member.role}
               onClick={() => onChangeRole(role)}
               aria-label={`Changer le rôle de ${name}`}
-              className="rounded border border-slate-300 px-2 py-1 disabled:opacity-50"
+              className="rounded border border-edge px-2 py-1 disabled:opacity-50"
             >
               Changer le rôle
             </button>
@@ -189,14 +189,14 @@ function MemberRow({
                 disabled={busy}
                 onClick={onRemove}
                 aria-label={`Confirmer le retrait de ${name}`}
-                className="rounded bg-red-600 px-2 py-1 text-white disabled:opacity-50"
+                className="rounded bg-danger px-2 py-1 text-page disabled:opacity-50"
               >
                 Confirmer le retrait
               </button>
               <button
                 type="button"
                 onClick={() => setConfirming(false)}
-                className="rounded border border-slate-300 px-2 py-1"
+                className="rounded border border-edge px-2 py-1"
               >
                 Annuler
               </button>
@@ -207,7 +207,7 @@ function MemberRow({
               disabled={busy}
               onClick={() => setConfirming(true)}
               aria-label={`Retirer ${name}`}
-              className="rounded border border-red-300 px-2 py-1 text-red-700 disabled:opacity-50"
+              className="rounded border border-danger px-2 py-1 text-danger disabled:opacity-50"
             >
               Retirer
             </button>
@@ -229,7 +229,7 @@ function InvitationRow({
   onRevoke: () => void
 }) {
   return (
-    <tr className="border-b border-slate-100">
+    <tr className="border-b border-line">
       <td className={cell}>{invitation.email}</td>
       <td className={cell}>{ROLE_LABELS[invitation.role]}</td>
       <td className={cell}>{invitation.invited_by.name}</td>
@@ -241,7 +241,7 @@ function InvitationRow({
             disabled={busy}
             onClick={onRevoke}
             aria-label={`Révoquer l'invitation de ${invitation.email}`}
-            className="rounded border border-slate-300 px-2 py-1 disabled:opacity-50"
+            className="rounded border border-edge px-2 py-1 disabled:opacity-50"
           >
             Révoquer
           </button>

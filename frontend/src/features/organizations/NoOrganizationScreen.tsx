@@ -15,7 +15,7 @@ export function NoOrganizationScreen({
       <h1 tabIndex={-1} className="text-2xl font-bold outline-none">
         Vous n'êtes membre d'aucune organisation
       </h1>
-      <p className="text-slate-600">
+      <p className="text-muted">
         Acceptez une invitation qu'on vous a adressée, ou créez votre propre organisation.
       </p>
       <MyInvitations onAccepted={(org) => onChanged(org.id)} />

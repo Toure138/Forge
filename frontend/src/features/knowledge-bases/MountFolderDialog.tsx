@@ -24,7 +24,7 @@ interface Chosen {
   name: string | null
 }
 
-const button = 'rounded border border-slate-300 bg-white px-2 py-1 text-sm disabled:opacity-50'
+const button = 'rounded border border-edge bg-field px-2 py-1 text-sm disabled:opacity-50'
 
 /**
  * Mounting a Drive folder (FR-60): the folder is picked among those I can open, or given by its
@@ -103,13 +103,13 @@ function FolderPicker({
             type="button"
             aria-pressed={place.root === root}
             onClick={() => folders.openRoot(root)}
-            className={`${button} ${place.root === root ? 'border-action font-semibold text-ink' : ''}`}
+            className={`${button} ${place.root === root ? 'border-ink font-semibold text-ink' : ''}`}
           >
             {ROOT_LABELS[root]}
           </button>
         ))}
       </div>
-      <p ref={hereRef} tabIndex={-1} className="break-all text-slate-600 focus:outline-none">
+      <p ref={hereRef} tabIndex={-1} className="break-all text-muted focus:outline-none">
         {formatDrivePath([ROOT_LABELS[place.root], ...place.trail.map((folder) => folder.name)])}
       </p>
       {place.trail.length > 0 && (
@@ -117,7 +117,7 @@ function FolderPicker({
           Dossier parent
         </button>
       )}
-      {state.status === 'loading' && <p className="text-slate-500">Chargement des dossiers…</p>}
+      {state.status === 'loading' && <p className="text-muted">Chargement des dossiers…</p>}
       {state.status === 'error' && (
         <div className="space-y-2">
           <DriveErrorAlert error={state.error} />
@@ -127,7 +127,7 @@ function FolderPicker({
         </div>
       )}
       {state.status === 'ready' && state.folders.length === 0 && (
-        <p className="text-slate-500">Aucun dossier ici.</p>
+        <p className="text-muted">Aucun dossier ici.</p>
       )}
       {state.status === 'ready' && state.folders.length > 0 && (
         <ul aria-label="Dossiers" className="max-h-72 space-y-1 overflow-y-auto">
@@ -159,7 +159,7 @@ function FolderRow({
   onChoose: () => void
 }) {
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded bg-white px-2 py-1">
+    <li className="flex flex-wrap items-center gap-2 rounded bg-page px-2 py-1">
       <span className="min-w-0 flex-1 break-all">{folder.name}</span>
       <button
         type="button"
@@ -212,14 +212,14 @@ function PastedLink({ onChoose }: { onChoose: (id: DriveId) => void }) {
           onChange={(e) => setText(e.target.value)}
           aria-invalid={invalid}
           aria-describedby={invalid ? errorId : undefined}
-          className="w-full max-w-md rounded border border-slate-300 bg-white px-2 py-1"
+          className="w-full max-w-md rounded border border-edge bg-field px-2 py-1"
         />
         <button type="submit" className={button}>
           Utiliser ce dossier
         </button>
       </div>
       {invalid && (
-        <p id={errorId} role="alert" className="text-red-600">
+        <p id={errorId} role="alert" className="text-danger">
           Ce texte n'est ni le lien ni l'identifiant d'un dossier Drive.
         </p>
       )}
@@ -260,7 +260,7 @@ function MountConfirm({
       <p className="font-medium break-all">
         {`Dossier choisi : ${chosen.name ?? 'celui du lien collé'}`}
       </p>
-      <ul id={warningId} className="list-disc space-y-1 pl-5 text-amber-900">
+      <ul id={warningId} className="list-disc space-y-1 pl-5 text-warn">
         <li>Le nom du dossier sera visible par tous les membres de la base.</li>
         <li>
           Chaque fichier ne sera lisible que par les membres de la base qui peuvent aussi l'ouvrir
@@ -275,7 +275,7 @@ function MountConfirm({
           disabled={submitting}
           aria-describedby={warningId}
           onClick={() => void onConfirm()}
-          className="rounded bg-action px-3 py-1.5 text-white disabled:opacity-50"
+          className="rounded bg-ink px-3 py-1.5 text-page disabled:opacity-50"
         >
           Brancher ce dossier
         </button>

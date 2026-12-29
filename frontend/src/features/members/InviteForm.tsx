@@ -64,7 +64,7 @@ export function InviteForm({ orgId, permissions, onInvited }: Props) {
             autoComplete="off"
             onChange={(e) => setEmail(e.target.value)}
             aria-invalid={error !== null}
-            className="rounded-lg border border-slate-300 px-3 py-2"
+            className="rounded-lg border border-edge px-3 py-2"
           />
         </div>
         <div className="flex flex-col gap-1">
@@ -75,7 +75,7 @@ export function InviteForm({ orgId, permissions, onInvited }: Props) {
             id={roleId}
             value={role}
             onChange={(e) => isRole(e.target.value) && setRole(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-2"
+            className="rounded-lg border border-edge bg-field px-2 py-2"
           >
             {roles.map((r) => (
               <option key={r} value={r}>
@@ -87,18 +87,18 @@ export function InviteForm({ orgId, permissions, onInvited }: Props) {
         <button
           type="submit"
           aria-disabled={submitting} // `disabled` would lose the focus
-          className="rounded-lg bg-action px-4 py-2 text-white aria-disabled:opacity-50"
+          className="rounded-lg bg-ink px-4 py-2 text-page aria-disabled:opacity-50"
         >
           Inviter
         </button>
       </div>
       {error !== null && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}
       {invited !== null && (
-        <p role="status" className="text-sm text-green-700">
+        <p role="status" className="text-sm text-ok">
           Invitation créée pour {invited}. Prévenez cette personne vous-même : Forge n'envoie aucun
           email. Elle verra l'invitation en se connectant avec cette adresse.
         </p>

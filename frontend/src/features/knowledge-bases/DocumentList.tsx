@@ -20,7 +20,7 @@ interface Props {
 }
 
 const cell = 'px-3 py-2 text-left align-top'
-const button = 'rounded border border-slate-300 px-2 py-1 text-sm disabled:opacity-50'
+const button = 'rounded border border-edge px-2 py-1 text-sm disabled:opacity-50'
 
 /** Order of the counts: done first, then what is still coming, then the failures. */
 const COUNT_ORDER: readonly DocumentStatus[] = ['indexed', 'processing', 'pending', 'error']
@@ -43,15 +43,15 @@ export function DocumentList({ orgId, kbId, permissions, refreshToken = 0 }: Pro
     <section className="space-y-3">
       <h3 className="font-semibold">Documents</h3>
       {actionError !== null && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(actionError)}
         </p>
       )}
       {state.status === 'loading' && (
-        <p className="text-sm text-slate-500">Chargement des documents…</p>
+        <p className="text-sm text-muted">Chargement des documents…</p>
       )}
       {state.status === 'error' && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(state.code)}
         </p>
       )}
@@ -59,17 +59,17 @@ export function DocumentList({ orgId, kbId, permissions, refreshToken = 0 }: Pro
         <>
           <Counts page={state.page} />
           {state.refreshError !== null && (
-            <p role="alert" className="text-sm text-amber-700">
+            <p role="alert" className="text-sm text-warn">
               Les statuts ne peuvent pas être mis à jour pour le moment. Nouvel essai dans quelques
               secondes.
             </p>
           )}
           {state.page.items.length === 0 ? (
-            <p className="text-sm text-slate-500">Aucun document dans cette base.</p>
+            <p className="text-sm text-muted">Aucun document dans cette base.</p>
           ) : (
             <div className="overflow-x-auto">
               <table aria-label="Documents" className="w-full text-sm">
-                <thead className="border-b border-slate-200 text-slate-500">
+                <thead className="border-b border-line text-muted">
                   <tr>
                     <th className={cell}>Nom</th>
                     <th className={cell}>Type</th>
@@ -139,7 +139,7 @@ function Counts({ page }: { page: DocumentPage }) {
       role="status"
       aria-live="polite"
       aria-label="Statuts des documents"
-      className="text-sm text-slate-600"
+      className="text-sm text-muted"
     >
       {[total === 1 ? '1 document' : `${total} documents`, ...parts].join(' · ')}
     </p>
@@ -161,17 +161,17 @@ function DocumentRow({
   const { name } = document
 
   return (
-    <tr className="border-b border-slate-100">
+    <tr className="border-b border-line">
       {/* Untrusted (FR-19): plain React text, never a path nor markup. */}
       <td className={`${cell} break-all`}>{name}</td>
       <td className={cell}>{MEDIA_TYPE_LABELS[document.media_type]}</td>
       <td className={`${cell} whitespace-nowrap`}>{formatBytes(document.size_bytes)}</td>
       <td className={cell}>
-        <span className={document.status === 'error' ? 'font-medium text-red-700' : undefined}>
+        <span className={document.status === 'error' ? 'font-medium text-danger' : undefined}>
           {DOCUMENT_STATUS_LABELS[document.status]}
         </span>
         {document.status === 'error' && document.error_reason !== null && (
-          <span className="block text-slate-600">
+          <span className="block text-muted">
             {PROCESSING_ERROR_MESSAGES[document.error_reason]}
           </span>
         )}
@@ -186,7 +186,7 @@ function DocumentRow({
             <div
               role="alertdialog"
               aria-label={`Supprimer ${name}`}
-              className="space-y-2 rounded border border-red-200 bg-red-50 p-2"
+              className="space-y-2 rounded border border-danger bg-control p-2"
             >
               <p>{`Le document « ${name} », son original et ses passages seront supprimés définitivement.`}</p>
               <div className="flex gap-2">
@@ -197,7 +197,7 @@ function DocumentRow({
                     setConfirming(false)
                     onDelete()
                   }}
-                  className="rounded bg-red-600 px-2 py-1 text-white disabled:opacity-50"
+                  className="rounded bg-danger px-2 py-1 text-page disabled:opacity-50"
                 >
                   Confirmer la suppression
                 </button>
@@ -212,7 +212,7 @@ function DocumentRow({
               disabled={busy}
               onClick={() => setConfirming(true)}
               aria-label={`Supprimer ${name}`}
-              className="rounded border border-red-300 px-2 py-1 text-red-700 disabled:opacity-50"
+              className="rounded border border-danger px-2 py-1 text-danger disabled:opacity-50"
             >
               Supprimer
             </button>

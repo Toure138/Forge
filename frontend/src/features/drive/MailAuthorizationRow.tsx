@@ -34,7 +34,7 @@ export function MailAuthorizationRow({ onChanged }: { onChanged: () => void }) {
   }
 
   return (
-    <section aria-label="Lecture de vos courriels" className="space-y-2 border-t border-slate-200 pt-4">
+    <section aria-label="Lecture de vos courriels" className="space-y-2 border-t border-line pt-4">
       <h3 ref={heading} tabIndex={-1} className="font-semibold outline-none">Lecture de vos courriels</h3>
       {removed && <p role="status">L’autorisation de lecture des courriels est retirée.</p>}
       <MoreAbout about="la lecture de vos courriels">

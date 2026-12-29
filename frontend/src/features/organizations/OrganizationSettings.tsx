@@ -30,9 +30,9 @@ export function OrganizationSettings({ organization, onChanged }: Props) {
       <section className="space-y-2">
         <h2 className="text-lg font-semibold">Organisation</h2>
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
-          <dt className="text-slate-500">Nom</dt>
+          <dt className="text-muted">Nom</dt>
           <dd>{organization.name}</dd>
-          <dt className="text-slate-500">Votre rôle</dt>
+          <dt className="text-muted">Votre rôle</dt>
           <dd>{ROLE_LABELS[organization.role]}</dd>
         </dl>
       </section>
@@ -92,23 +92,23 @@ function RenameForm({
             maxLength={ORGANIZATION_NAME_MAX}
             onChange={(e) => setName(e.target.value)}
             aria-invalid={error !== null}
-            className="flex-1 rounded-lg border border-slate-300 px-3 py-2"
+            className="flex-1 rounded-lg border border-edge px-3 py-2"
           />
           <button
             type="submit"
             disabled={submitting}
-            className="rounded-lg bg-action px-4 py-2 text-white disabled:opacity-50"
+            className="rounded-lg bg-ink px-4 py-2 text-page disabled:opacity-50"
           >
             Renommer
           </button>
         </div>
         {error !== null && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-danger">
             {error}
           </p>
         )}
         {done && (
-          <p role="status" className="text-sm text-green-700">
+          <p role="status" className="text-sm text-ok">
             Organisation renommée.
           </p>
         )}
@@ -179,12 +179,12 @@ function ResultExportSetting({
         </p>
       </MoreAbout>
       {error !== null && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}
       {saved && (
-        <p role="status" className="text-sm text-green-700">
+        <p role="status" className="text-sm text-ok">
           {enabled
             ? "L'envoi vers Google est permis."
             : "L'envoi vers Google est coupé pour toute l'organisation."}
@@ -226,7 +226,7 @@ function LeaveSection({
         type="button"
         hidden={confirming}
         onClick={() => setConfirming(true)}
-        className="rounded-lg border border-red-300 px-4 py-2 text-red-700"
+        className="rounded-lg border border-danger px-4 py-2 text-danger"
       >
         Quitter l'organisation
       </button>
@@ -243,7 +243,7 @@ function LeaveSection({
         </ConfirmBox>
       )}
       {error !== null && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}
@@ -285,7 +285,7 @@ function MailAccessSetting({ organization, onSet }: { organization: ActiveOrgani
           </label>
         ))}
       </fieldset>
-      {error !== null && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {error !== null && <p role="alert" className="text-sm text-danger">{error}</p>}
     </section>
   )
 }

@@ -41,7 +41,7 @@ export function HistoryPanel({ orgId, onOpen, onChanged }: {
           <input ref={searchInput} id="history-search" value={query} onChange={(event) => setQuery(event.target.value)}
             maxLength={100} placeholder="Rechercher dans les titres"
             className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-page px-3" />
-          <button type="submit" className="min-h-11 rounded-lg bg-brand px-4 font-semibold text-white">Rechercher</button>
+          <button type="submit" className="min-h-11 rounded-lg bg-brand px-4 font-semibold text-on-brand">Rechercher</button>
         </form>
         {history.page && <p className="text-sm text-muted">Supprimées après {history.page.retention_days} jours sans message.</p>}
         {status && <p role="status">{status}</p>}

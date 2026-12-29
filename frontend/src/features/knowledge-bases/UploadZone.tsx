@@ -25,7 +25,7 @@ const STATUS_TEXT: Readonly<Record<Exclude<UploadStatus, 'refused'>, string>> = 
 }
 
 const picker =
-  'block text-sm text-slate-600 file:mr-3 file:rounded file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:text-slate-800 disabled:opacity-50'
+  'block text-sm text-muted file:mr-3 file:rounded file:border file:border-edge file:bg-field file:px-3 file:py-1.5 file:text-sm file:text-ink disabled:opacity-50'
 
 /**
  * Upload of files and folders (FR-14, FR-69, NFR Accessibilité): drag and drop of files AND
@@ -70,10 +70,10 @@ export function UploadZone({ orgId, kbId, onUploaded }: Props) {
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
         className={`space-y-3 rounded-lg border-2 border-dashed p-4 ${
-          over ? 'border-action bg-control' : 'border-slate-300'
+          over ? 'border-ink bg-control' : 'border-edge'
         }`}
       >
-        <p className="text-sm text-slate-600">
+        <p className="text-sm text-muted">
           Glissez-déposez des fichiers ou des dossiers.
         </p>
         <div className="flex flex-wrap gap-6">
@@ -123,7 +123,7 @@ export function UploadZone({ orgId, kbId, onUploaded }: Props) {
         </MoreAbout>
       </div>
       {state.status === 'refused' && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {state.message}
         </p>
       )}
@@ -148,7 +148,7 @@ function Results({ results, done }: { results: UploadResult[]; done: boolean }) 
         {results.map((result) => (
           <li
             key={result.key}
-            className={result.status === 'refused' ? 'text-red-700' : 'text-slate-700'}
+            className={result.status === 'refused' ? 'text-danger' : 'text-muted'}
           >
             {/* The path comes from the user's disk (untrusted): React text only. */}
             {result.status === 'refused'

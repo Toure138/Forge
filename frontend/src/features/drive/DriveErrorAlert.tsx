@@ -8,7 +8,7 @@ import { OpenMyDriveButton } from './OpenMyDriveButton'
 export function DriveErrorAlert({ error }: { error: unknown }) {
   return (
     <div className="space-y-1">
-      <p role="alert" className="text-sm text-red-600">
+      <p role="alert" className="text-sm text-danger">
         {errorMessage(error)}
       </p>
       {error instanceof ApiError && isConnectionProblem(error.code) && <OpenMyDriveButton />}

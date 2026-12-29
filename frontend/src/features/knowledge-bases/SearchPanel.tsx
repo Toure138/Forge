@@ -67,24 +67,24 @@ export function SearchPanel({ orgId, knowledgeBaseIds }: Props) {
             onChange={(e) => setQuery(e.target.value)}
             aria-invalid={error !== null}
             aria-describedby={error !== null ? errorId : undefined}
-            className="w-full max-w-xl rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="w-full max-w-xl rounded-lg border border-edge px-3 py-2 text-sm"
           />
-          <button type="submit" className="rounded-lg bg-action px-4 py-2 text-sm text-white">
+          <button type="submit" className="rounded-lg bg-ink px-4 py-2 text-sm text-page">
             Rechercher
           </button>
         </div>
         {error !== null && (
-          <p id={errorId} role="alert" className="text-sm text-red-600">
+          <p id={errorId} role="alert" className="text-sm text-danger">
             {error}
           </p>
         )}
       </form>
       {state.status === 'error' && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(state.code)}
         </p>
       )}
-      <p role="status" aria-live="polite" aria-label="Recherche" className="text-sm text-slate-600">
+      <p role="status" aria-live="polite" aria-label="Recherche" className="text-sm text-muted">
         {summary(state)}
       </p>
       {state.status === 'ready' && state.driveNotice !== null && (
@@ -120,14 +120,14 @@ function summary(state: SearchState): string {
 function Hit({ hit }: { hit: SearchHit }) {
   const address = formatPassageSource(hit)
   return (
-    <li className="space-y-1 rounded-lg border border-slate-200 p-3">
+    <li className="space-y-1 rounded-lg border border-line p-3">
       <p className="flex flex-wrap gap-2 text-sm">
         <span className="font-medium">{`Résultat ${hit.rank}`}</span>
         {/* Untrusted (FR-19, FR-59): React text only. */}
         <span className="break-all">{hit.document_name}</span>
       </p>
-      {address !== '' && <p className="text-xs break-words text-slate-500">{address}</p>}
-      <p className="text-xs text-slate-500">{`Proximité de sens : ${SCORE.format(hit.score)}`}</p>
+      {address !== '' && <p className="text-xs break-words text-muted">{address}</p>}
+      <p className="text-xs text-muted">{`Proximité de sens : ${SCORE.format(hit.score)}`}</p>
       <p className="whitespace-pre-wrap text-sm">{hit.text}</p>
     </li>
   )

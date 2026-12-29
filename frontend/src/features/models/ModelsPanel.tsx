@@ -69,10 +69,10 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
     <section className="space-y-4">
       <h2 className="text-lg font-semibold">Modèles</h2>
       {state.status === 'loading' && (
-        <p className="text-sm text-slate-500">Chargement des modèles…</p>
+        <p className="text-sm text-muted">Chargement des modèles…</p>
       )}
       {state.status === 'error' && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(state.code)}
         </p>
       )}
@@ -86,7 +86,7 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
         >
           <div className="overflow-x-auto">
             <table aria-label="Catalogue des modèles" className="w-full text-sm">
-              <thead className="border-b border-slate-200 text-slate-500">
+              <thead className="border-b border-line text-muted">
                 <tr>
                   <th className={cell}>Modèle</th>
                   <th className={cell}>Fournisseur</th>
@@ -130,24 +130,24 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
             />
           )}
           {problem !== null && (
-            <p role="alert" className="text-sm text-red-600">
+            <p role="alert" className="text-sm text-danger">
               {PROBLEMS[problem]}
             </p>
           )}
           {saveError !== null && (
-            <p role="alert" className="text-sm text-red-600">
+            <p role="alert" className="text-sm text-danger">
               {messageFor(saveError)}
             </p>
           )}
           {saved && (
-            <p role="status" className="text-sm text-green-700">
+            <p role="status" className="text-sm text-ok">
               Règles enregistrées.
             </p>
           )}
           <button
             type="submit"
             disabled={!dirty || saving}
-            className="rounded-lg bg-action px-4 py-2 text-white disabled:opacity-50"
+            className="rounded-lg bg-ink px-4 py-2 text-page disabled:opacity-50"
           >
             Enregistrer
           </button>
@@ -184,12 +184,12 @@ function ModelRow({
   const anomaly = model.allowed && !available
 
   return (
-    <tr className="border-b border-slate-100">
+    <tr className="border-b border-line">
       <td className={cell}>
         <div className="font-medium">{name}</div>
-        <div className="text-slate-500">{model.description}</div>
+        <div className="text-muted">{model.description}</div>
         {anomaly && (
-          <div className="mt-1 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">
+          <div className="mt-1 inline-block rounded bg-control px-1.5 py-0.5 text-xs text-warn">
             {model.is_default
               ? 'Autorisé mais indisponible, modèle par défaut'
               : 'Autorisé mais indisponible'}
@@ -272,9 +272,9 @@ function ConfidentialWarning({
       onKeyDown={(e) => {
         if (e.key === 'Escape') onCancel()
       }}
-      className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm"
+      className="space-y-2 rounded border border-warn bg-control p-3 text-sm"
     >
-      <p id={textId} className="font-medium text-amber-900">
+      <p id={textId} className="font-medium text-warn">
         {`Les passages des documents des bases confidentielles seront envoyés à ${recipient} à chaque question posée avec ${name}. Ils quitteront l'infrastructure de la plateforme.`}
       </p>
       <div className="flex gap-2">
@@ -282,14 +282,14 @@ function ConfidentialWarning({
           type="button"
           disabled={disabled}
           onClick={onConfirm}
-          className="rounded bg-amber-700 px-2 py-1 text-white disabled:opacity-50"
+          className="rounded bg-warn px-2 py-1 text-page disabled:opacity-50"
         >
           Permettre pour les bases confidentielles
         </button>
         <button
           type="button"
           onClick={onCancel}
-          className="rounded border border-slate-300 px-2 py-1"
+          className="rounded border border-edge px-2 py-1"
         >
           Annuler
         </button>

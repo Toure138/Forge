@@ -20,7 +20,7 @@ interface Props {
 }
 
 const cell = 'px-3 py-2 text-left align-top'
-const button = 'rounded border border-slate-300 px-2 py-1 text-sm disabled:opacity-50'
+const button = 'rounded border border-edge px-2 py-1 text-sm disabled:opacity-50'
 
 /**
  * The files of a mounted folder that I can open in Drive now (FR-61): name, path, status and « open
@@ -49,9 +49,9 @@ export function DriveFilesList({
           </p>
         )}
       </MoreAbout>
-      {state.status === 'loading' && <p className="text-slate-500">Chargement des fichiers…</p>}
+      {state.status === 'loading' && <p className="text-muted">Chargement des fichiers…</p>}
       {state.status === 'error' && (
-        <p role="alert" className="text-red-600">
+        <p role="alert" className="text-danger">
           {messageFor(state.code)}
         </p>
       )}
@@ -61,12 +61,12 @@ export function DriveFilesList({
       {state.status === 'ready' &&
         state.page.drive_notice === null &&
         state.page.files.length === 0 && (
-          <p className="text-slate-500">Aucun fichier à afficher ici.</p>
+          <p className="text-muted">Aucun fichier à afficher ici.</p>
         )}
       {state.status === 'ready' && state.page.files.length > 0 && (
         <div className="overflow-x-auto">
           <table aria-label={`Fichiers de ${folderName}`} className="w-full">
-            <thead className="border-b border-slate-200 text-slate-500">
+            <thead className="border-b border-line text-muted">
               <tr>
                 <th className={cell}>Nom</th>
                 <th className={cell}>Chemin</th>
@@ -78,7 +78,7 @@ export function DriveFilesList({
             </thead>
             <tbody>
               {state.page.files.map((file) => (
-                <tr key={file.item_id} className="border-b border-slate-100">
+                <tr key={file.item_id} className="border-b border-line">
                   <td className={`${cell} break-all`}>{file.name}</td>
                   <td className={`${cell} break-all`}>{formatDrivePath(file.path)}</td>
                   <td className={cell}>
@@ -128,7 +128,7 @@ export function DriveFilesList({
 function NoConnection({ notice }: { notice: DriveNotice }) {
   return (
     <div className="space-y-1">
-      <p role="status" className="text-amber-800">
+      <p role="status" className="text-warn">
         {messageFor(notice)}
       </p>
       {isConnectionProblem(notice) && <OpenMyDriveButton />}
@@ -145,10 +145,10 @@ function FileStatus({ file }: { file: DriveFile }) {
         : null
   return (
     <>
-      <span className={file.status === 'error' ? 'font-medium text-red-700' : undefined}>
+      <span className={file.status === 'error' ? 'font-medium text-danger' : undefined}>
         {FILE_STATUS_LABELS[file.status]}
       </span>
-      {reason !== null && <span className="block text-slate-600">{reason}</span>}
+      {reason !== null && <span className="block text-muted">{reason}</span>}
     </>
   )
 }

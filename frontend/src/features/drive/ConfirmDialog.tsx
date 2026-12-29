@@ -28,7 +28,7 @@ export function ConfirmDialog({ label, children, confirmLabel, busy, onConfirm, 
         e.stopPropagation()
         onCancel()
       }}
-      className="space-y-2 rounded border border-red-200 bg-red-50 p-3 text-sm"
+      className="space-y-2 rounded border border-danger bg-control p-3 text-sm"
     >
       <p id={textId} className="break-words">
         {children}
@@ -38,7 +38,7 @@ export function ConfirmDialog({ label, children, confirmLabel, busy, onConfirm, 
           type="button"
           disabled={busy}
           onClick={onConfirm}
-          className="rounded bg-red-600 px-2 py-1 text-white disabled:opacity-50"
+          className="rounded bg-danger px-2 py-1 text-page disabled:opacity-50"
         >
           {confirmLabel}
         </button>
@@ -46,7 +46,7 @@ export function ConfirmDialog({ label, children, confirmLabel, busy, onConfirm, 
           ref={cancel}
           type="button"
           onClick={onCancel}
-          className="rounded border border-slate-300 px-2 py-1"
+          className="rounded border border-edge px-2 py-1"
         >
           Annuler
         </button>

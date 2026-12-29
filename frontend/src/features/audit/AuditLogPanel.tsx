@@ -25,20 +25,20 @@ export function AuditLogPanel({ orgId }: { orgId: string }) {
     <section className="space-y-3">
       <h2 className="text-lg font-semibold">Journal d'audit</h2>
       {state.status === 'loading' && (
-        <p className="text-sm text-slate-500">Chargement du journal…</p>
+        <p className="text-sm text-muted">Chargement du journal…</p>
       )}
       {state.status === 'error' && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(state.code)}
         </p>
       )}
       {state.status === 'ready' && state.items.length === 0 && (
-        <p className="text-sm text-slate-500">Aucun événement dans le journal.</p>
+        <p className="text-sm text-muted">Aucun événement dans le journal.</p>
       )}
       {state.status === 'ready' && state.items.length > 0 && (
         <div className="overflow-x-auto">
           <table aria-label="Journal d'audit" className="w-full text-sm">
-            <thead className="border-b border-slate-200 text-slate-500">
+            <thead className="border-b border-line text-muted">
               <tr>
                 <th className={cell}>Date</th>
                 <th className={cell}>Auteur</th>
@@ -54,8 +54,8 @@ export function AuditLogPanel({ orgId }: { orgId: string }) {
                   key={event.id}
                   className={
                     isHighlighted(event)
-                      ? 'border-b border-slate-100 bg-amber-50'
-                      : 'border-b border-slate-100'
+                      ? 'border-b border-line bg-control'
+                      : 'border-b border-line'
                   }
                 >
                   <td className={`${cell} whitespace-nowrap`}>
@@ -65,10 +65,10 @@ export function AuditLogPanel({ orgId }: { orgId: string }) {
                   <td className={cell}>
                     {isHighlighted(event) ? (
                       <>
-                        <mark className="rounded bg-amber-200 px-1 font-semibold text-amber-950">
+                        <mark className="rounded border border-warn px-1 font-semibold text-warn">
                           {ACTION_LABELS[event.action]}
                         </mark>
-                        <div className="text-xs text-amber-900">{ADMIN_ACCESS_NOTE}</div>
+                        <div className="text-xs text-warn">{ADMIN_ACCESS_NOTE}</div>
                       </>
                     ) : (
                       ACTION_LABELS[event.action]
@@ -81,10 +81,10 @@ export function AuditLogPanel({ orgId }: { orgId: string }) {
                     <span
                       className={
                         event.outcome === 'denied'
-                          ? 'font-medium text-red-700'
+                          ? 'font-medium text-danger'
                           : event.outcome === 'error'
-                            ? 'font-medium text-amber-700'
-                            : 'text-green-700'
+                            ? 'font-medium text-warn'
+                            : 'text-ok'
                       }
                     >
                       {OUTCOME_LABELS[event.outcome]}
@@ -102,7 +102,7 @@ export function AuditLogPanel({ orgId }: { orgId: string }) {
         </div>
       )}
       {state.status === 'ready' && state.moreError !== null && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(state.moreError)}
         </p>
       )}
@@ -111,7 +111,7 @@ export function AuditLogPanel({ orgId }: { orgId: string }) {
           type="button"
           disabled={state.loadingMore}
           onClick={() => void loadOlder()}
-          className="rounded-lg border border-slate-300 px-4 py-2 text-sm disabled:opacity-50"
+          className="rounded-lg border border-edge px-4 py-2 text-sm disabled:opacity-50"
         >
           Plus ancien
         </button>

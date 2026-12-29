@@ -29,8 +29,8 @@ interface Props {
 }
 
 const cell = 'px-3 py-2 text-left align-middle'
-const button = 'rounded border border-slate-300 px-2 py-1 text-sm disabled:opacity-50'
-const select = 'rounded border border-slate-300 bg-white px-2 py-1 text-sm'
+const button = 'rounded border border-edge px-2 py-1 text-sm disabled:opacity-50'
+const select = 'rounded border border-edge bg-field px-2 py-1 text-sm'
 
 const LEVELS: readonly KnowledgeBaseLevel[] = ['standard', 'confidential']
 /** Order of a member's row: from the most rights to the least. */
@@ -99,20 +99,20 @@ export function MembersSection({
         </h3>
         <Outcome outcome={outcome?.scope === 'members' ? outcome : null} label="Membres" />
         {state.status === 'loading' && (
-          <p className="text-sm text-slate-500">Chargement des membres…</p>
+          <p className="text-sm text-muted">Chargement des membres…</p>
         )}
         {state.status === 'error' && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-danger">
             {messageFor(state.code)}
           </p>
         )}
         {state.status === 'ready' && state.members.length === 0 && (
-          <p className="text-sm text-slate-500">Aucun membre.</p>
+          <p className="text-sm text-muted">Aucun membre.</p>
         )}
         {state.status === 'ready' && state.members.length > 0 && (
           <div className="overflow-x-auto">
             <table aria-label="Membres de la base" className="w-full text-sm">
-              <thead className="border-b border-slate-200 text-slate-500">
+              <thead className="border-b border-line text-muted">
                 <tr>
                   <th className={cell}>Nom</th>
                   <th className={cell}>Email</th>
@@ -152,13 +152,13 @@ function Outcome({ outcome, label }: { outcome: ActionOutcome | null; label: str
   if (outcome === null) return null
   if (outcome.error !== null) {
     return (
-      <p role="alert" className="text-sm text-red-600">
+      <p role="alert" className="text-sm text-danger">
         {messageFor(outcome.error)}
       </p>
     )
   }
   return (
-    <p role="status" aria-label={label} className="text-sm text-green-700">
+    <p role="status" aria-label={label} className="text-sm text-ok">
       {outcome.notice}
     </p>
   )
@@ -228,7 +228,7 @@ function LevelSection({
         <div
           role="alertdialog"
           aria-label="Changer le niveau de la base"
-          className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm"
+          className="space-y-2 rounded border border-warn bg-control p-3 text-sm"
         >
           <p className="font-medium">{`${LEVEL_LABELS[level]} → ${LEVEL_LABELS[choice]}`}</p>
           <p>{LEVEL_EFFECTS[choice]}</p>
@@ -237,7 +237,7 @@ function LevelSection({
               type="button"
               disabled={busy}
               onClick={() => void onConfirm()}
-              className="rounded bg-action px-2 py-1 text-white disabled:opacity-50"
+              className="rounded bg-ink px-2 py-1 text-page disabled:opacity-50"
             >
               Confirmer le changement
             </button>
@@ -279,13 +279,13 @@ function MemberRow({
   const { name } = member
 
   return (
-    <tr className="border-b border-slate-100">
+    <tr className="border-b border-line">
       {/* Untrusted (FR-59): React text only. */}
       <td className={cell}>
         {name}
         {member.added_as_admin_at !== null && (
           // FR-12, AC-17: shown to every member while the membership lasts.
-          <span className="block text-xs text-amber-800">
+          <span className="block text-xs text-warn">
             {`s'est ajouté en tant qu'administrateur le ${formatDate(member.added_as_admin_at)}`}
           </span>
         )}
@@ -327,7 +327,7 @@ function MemberRow({
             <div
               role="alertdialog"
               aria-label={leaving === null ? `Retirer ${name} de la base` : `Quitter la base ${leaving}`}
-              className="space-y-2 rounded border border-red-200 bg-red-50 p-2"
+              className="space-y-2 rounded border border-danger bg-control p-2"
             >
               <p>
                 {leaving === null
@@ -342,7 +342,7 @@ function MemberRow({
                     setConfirming(false)
                     onRemove()
                   }}
-                  className="rounded bg-red-600 px-2 py-1 text-white disabled:opacity-50"
+                  className="rounded bg-danger px-2 py-1 text-page disabled:opacity-50"
                 >
                   {leaving === null ? 'Confirmer le retrait' : 'Quitter la base'}
                 </button>
@@ -357,7 +357,7 @@ function MemberRow({
               disabled={busy}
               onClick={() => setConfirming(true)}
               aria-label={`Retirer ${name} de la base`}
-              className="rounded border border-red-300 px-2 py-1 text-red-700 disabled:opacity-50"
+              className="rounded border border-danger px-2 py-1 text-danger disabled:opacity-50"
             >
               Retirer
             </button>
@@ -422,7 +422,7 @@ function AddMemberForm({
             onChange={(e) => setEmail(e.target.value)}
             aria-invalid={error !== null}
             aria-describedby={error !== null ? errorId : undefined}
-            className="rounded border border-slate-300 px-2 py-1 text-sm"
+            className="rounded border border-edge px-2 py-1 text-sm"
           />
         </div>
         <div className="flex flex-col gap-1">
@@ -454,7 +454,7 @@ function AddMemberForm({
         </p>
       </MoreAbout>
       {error !== null && (
-        <p id={errorId} role="alert" className="text-sm text-red-600">
+        <p id={errorId} role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}

@@ -32,22 +32,22 @@ export function LoginPage({ reason }: { reason: VisitorReason }) {
   useEffect(cleanLoginError, [])
 
   return (
-    <main className="theme-light flex min-h-screen items-center justify-center bg-slate-50 p-6">
-      <div className="w-full max-w-sm space-y-6 rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-        <h1 className="text-3xl font-bold text-slate-900">Forge</h1>
+    <main className="flex min-h-screen items-center justify-center bg-desk p-6">
+      <div className="w-full max-w-sm space-y-6 rounded-xl border border-line bg-page p-8 text-center shadow-sm">
+        <h1 className="text-3xl font-bold text-ink">Forge</h1>
         {reason === 'session_ended' && (
-          <p role="status" className="rounded bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          <p role="status" className="rounded bg-control px-3 py-2 text-sm text-warn">
             Votre session a pris fin, reconnectez-vous.
           </p>
         )}
         {loginError !== null && (
-          <p role="alert" className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">
+          <p role="alert" className="rounded bg-control px-3 py-2 text-sm text-danger">
             {loginError}
           </p>
         )}
         <a
           href={LOGIN_URL}
-          className="block rounded-lg bg-action px-4 py-2 font-medium text-white hover:bg-action-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
+          className="block rounded-lg bg-ink px-4 py-2 font-medium text-page hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         >
           Se connecter avec Google
         </a>

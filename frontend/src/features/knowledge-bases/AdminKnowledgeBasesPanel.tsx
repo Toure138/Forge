@@ -35,7 +35,7 @@ const isLevel = (value: string): value is KnowledgeBaseLevel =>
 const isKbRole = (value: string): value is KnowledgeBaseRole =>
   (SELF_ROLES as readonly string[]).includes(value)
 
-const button = 'rounded border border-slate-300 px-2 py-1 text-sm disabled:opacity-50'
+const button = 'rounded border border-edge px-2 py-1 text-sm disabled:opacity-50'
 
 /**
  * Administration of every base of the organization (FR-10, FR-11, FR-12, FR-68), for whoever has
@@ -59,25 +59,25 @@ export function AdminKnowledgeBasesPanel({ orgId, currentUser, onChanged }: Prop
         </p>
       </MoreAbout>
       {actionError !== null && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(actionError)}
         </p>
       )}
       {notice !== null && (
-        <p role="status" className="text-sm text-green-700">
+        <p role="status" className="text-sm text-ok">
           {notice}
         </p>
       )}
       {state.status === 'loading' && (
-        <p className="text-sm text-slate-500">Chargement de toutes les bases…</p>
+        <p className="text-sm text-muted">Chargement de toutes les bases…</p>
       )}
       {state.status === 'error' && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(state.code)}
         </p>
       )}
       {state.status === 'ready' && state.items.length === 0 && (
-        <p className="text-sm text-slate-500">Aucune base dans l'organisation pour l'instant.</p>
+        <p className="text-sm text-muted">Aucune base dans l'organisation pour l'instant.</p>
       )}
       {state.status === 'ready' && state.items.length > 0 && (
         <ul aria-labelledby={headingId} className="space-y-4">
@@ -144,25 +144,25 @@ function AdminBase({
   }
 
   return (
-    <li aria-labelledby={headingId} className="space-y-3 rounded-lg border border-slate-200 p-4">
+    <li aria-labelledby={headingId} className="space-y-3 rounded-lg border border-line p-4">
       <div className="flex flex-wrap items-baseline gap-2">
         {/* Untrusted (FR-59): React text only. */}
         <h3 id={headingId} className="font-semibold">
           {name}
         </h3>
-        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700">
+        <span className="rounded bg-control px-1.5 py-0.5 text-xs text-muted">
           {LEVEL_LABELS[item.level]}
         </span>
         {item.ownerless && (
-          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">
+          <span className="rounded bg-control px-1.5 py-0.5 text-xs font-medium text-warn">
             Sans propriétaire
           </span>
         )}
       </div>
-      <p className="text-sm text-slate-600">
+      <p className="text-sm text-muted">
         {`${documentCount(item.document_count)} · ${formatBytes(item.size_bytes)} · Créée le ${formatDate(item.created_at)}`}
       </p>
-      <p className="text-sm text-slate-600">{driveMounts(item.drive_mounts)}</p>
+      <p className="text-sm text-muted">{driveMounts(item.drive_mounts)}</p>
       <MemberList name={name} members={item.members} />
 
       <div className="flex flex-wrap items-end gap-6">
@@ -178,7 +178,7 @@ function AdminBase({
               value={level}
               disabled={busy}
               onChange={(e) => isLevel(e.target.value) && setLevel(e.target.value)}
-              className="rounded border border-slate-300 bg-white px-2 py-1 text-sm"
+              className="rounded border border-edge bg-field px-2 py-1 text-sm"
             >
               {LEVELS.map((value) => (
                 <option key={value} value={value}>
@@ -211,7 +211,7 @@ function AdminBase({
               maxLength={320}
               value={ownerEmail}
               onChange={(e) => setOwnerEmail(e.target.value)}
-              className="rounded border border-slate-300 px-2 py-1 text-sm"
+              className="rounded border border-edge px-2 py-1 text-sm"
             />
             <button type="submit" disabled={busy} className={button}>
               Désigner Propriétaire de base
@@ -237,7 +237,7 @@ function AdminBase({
           disabled={busy}
           onClick={() => setPending({ kind: 'delete' })}
           aria-label={`Supprimer la base ${name}`}
-          className="rounded border border-red-300 px-2 py-1 text-sm text-red-700 disabled:opacity-50"
+          className="rounded border border-danger px-2 py-1 text-sm text-danger disabled:opacity-50"
         >
           Supprimer la base
         </button>
@@ -259,7 +259,7 @@ function AdminBase({
         <div
           role="alertdialog"
           aria-label={`Supprimer la base ${name}`}
-          className="space-y-2 rounded border border-red-200 bg-red-50 p-3 text-sm"
+          className="space-y-2 rounded border border-danger bg-control p-3 text-sm"
         >
           <p>{deletionWarning(name, item.document_count)}</p>
           <div className="flex gap-2">
@@ -267,7 +267,7 @@ function AdminBase({
               type="button"
               disabled={busy}
               onClick={() => void admin.remove(item)}
-              className="rounded bg-red-600 px-2 py-1 text-white disabled:opacity-50"
+              className="rounded bg-danger px-2 py-1 text-page disabled:opacity-50"
             >
               Confirmer la suppression
             </button>
@@ -305,9 +305,9 @@ function SelfAdditionConfirm({
       role="alertdialog"
       aria-label={roleFixed ? `Me désigner Propriétaire de base de ${name}` : `M'ajouter à la base ${name}`}
       aria-describedby={warningId}
-      className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm"
+      className="space-y-2 rounded border border-warn bg-control p-3 text-sm"
     >
-      <p id={warningId} className="font-medium text-amber-900">
+      <p id={warningId} className="font-medium text-warn">
         {SELF_ADDITION_WARNING}
       </p>
       {!roleFixed && (
@@ -317,7 +317,7 @@ function SelfAdditionConfirm({
             id={roleId}
             value={role}
             onChange={(e) => isKbRole(e.target.value) && onRole(e.target.value)}
-            className="rounded border border-slate-300 bg-white px-2 py-1"
+            className="rounded border border-edge bg-field px-2 py-1"
           >
             {SELF_ROLES.map((value) => (
               <option key={value} value={value}>
@@ -332,7 +332,7 @@ function SelfAdditionConfirm({
           type="button"
           disabled={busy}
           onClick={onConfirm}
-          className="rounded bg-action px-2 py-1 text-white disabled:opacity-50"
+          className="rounded bg-ink px-2 py-1 text-page disabled:opacity-50"
         >
           Confirmer mon ajout
         </button>
@@ -345,7 +345,7 @@ function SelfAdditionConfirm({
 }
 
 function MemberList({ name, members }: { name: string; members: KnowledgeBaseMember[] }) {
-  if (members.length === 0) return <p className="text-sm text-slate-500">Aucun membre.</p>
+  if (members.length === 0) return <p className="text-sm text-muted">Aucun membre.</p>
   return (
     <ul aria-label={`Membres de ${name}`} className="space-y-0.5 text-sm">
       {members.map((member) => (

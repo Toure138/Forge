@@ -71,26 +71,26 @@ export function KnowledgeBasesPanel({ organization, currentUser }: Props) {
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Mes bases</h2>
         {goneCode !== null && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-danger">
             {messageFor(goneCode)}
           </p>
         )}
         {leftName !== null && (
           // Untrusted (FR-59): React text only.
-          <p role="status" aria-label="Base quittée" className="text-sm text-green-700">
+          <p role="status" aria-label="Base quittée" className="text-sm text-ok">
             {`Vous avez quitté la base « ${leftName} ».`}
           </p>
         )}
         {state.status === 'loading' && (
-          <p className="text-sm text-slate-500">Chargement des bases…</p>
+          <p className="text-sm text-muted">Chargement des bases…</p>
         )}
         {state.status === 'error' && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-danger">
             {messageFor(state.code)}
           </p>
         )}
         {state.status === 'ready' && state.bases.length === 0 && (
-          <p className="text-sm text-slate-500">Aucune base pour l'instant.</p>
+          <p className="text-sm text-muted">Aucune base pour l'instant.</p>
         )}
         {state.status === 'ready' && state.bases.length > 0 && (
           <MyBases bases={state.bases} focusId={returnTo} onOpen={setOpenId} />
@@ -127,7 +127,7 @@ function MyBases({
   return (
     <div className="overflow-x-auto">
       <table aria-label="Mes bases" className="w-full text-sm">
-        <thead className="border-b border-slate-200 text-slate-500">
+        <thead className="border-b border-line text-muted">
           <tr>
             <th className={cell}>Nom</th>
             <th className={cell}>Mon rôle</th>
@@ -137,7 +137,7 @@ function MyBases({
         </thead>
         <tbody>
           {bases.map((base) => (
-            <tr key={base.id} className="border-b border-slate-100">
+            <tr key={base.id} className="border-b border-line">
               <td className={cell}>
                 <button
                   type="button"
@@ -223,7 +223,7 @@ function CreateKnowledgeBaseForm({
             onChange={(e) => setName(e.target.value)}
             aria-invalid={error !== null}
             aria-describedby={error !== null ? errorId : undefined}
-            className="max-w-md rounded-lg border border-slate-300 px-3 py-2"
+            className="max-w-md rounded-lg border border-edge px-3 py-2"
           />
         </div>
         <fieldset className="space-y-1">
@@ -241,7 +241,7 @@ function CreateKnowledgeBaseForm({
               <span>
                 <span className="font-medium">{LEVEL_LABELS[value]}</span>
                 {/* On the screen for the level chosen; a screen reader has both. */}
-                <span className={level === value ? 'text-slate-500' : 'sr-only'}>
+                <span className={level === value ? 'text-muted' : 'sr-only'}>
                   {' '}
                   : {LEVEL_HINTS[value]}
                 </span>
@@ -252,17 +252,17 @@ function CreateKnowledgeBaseForm({
         <button
           type="submit"
           disabled={submitting}
-          className="rounded-lg bg-action px-4 py-2 text-white disabled:opacity-50"
+          className="rounded-lg bg-ink px-4 py-2 text-page disabled:opacity-50"
         >
           Créer la base
         </button>
         {error !== null && (
-          <p id={errorId} role="alert" className="text-sm text-red-600">
+          <p id={errorId} role="alert" className="text-sm text-danger">
             {error}
           </p>
         )}
         {created !== null && (
-          <p role="status" className="text-sm text-green-700">
+          <p role="status" className="text-sm text-ok">
             Base « {created} » créée.
           </p>
         )}

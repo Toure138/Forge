@@ -16,7 +16,7 @@ interface Props {
   onAction: () => void
 }
 
-const button = 'rounded border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-50'
+const button = 'rounded border border-edge px-3 py-1.5 text-sm disabled:opacity-50'
 
 /**
  * « Mon Drive » (FR-59): the status of my own connection, the address of its account, and the
@@ -68,21 +68,21 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
         </p>
       </MoreAbout>
       {message !== null && (
-        <p role="status" className="rounded bg-slate-100 px-3 py-2 text-sm">
+        <p role="status" className="rounded bg-control px-3 py-2 text-sm">
           {message}
         </p>
       )}
       {actionError !== null && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(actionError)}
         </p>
       )}
       {state.status === 'loading' && (
-        <p className="text-sm text-slate-500">Chargement de votre connexion Drive…</p>
+        <p className="text-sm text-muted">Chargement de votre connexion Drive…</p>
       )}
       {state.status === 'error' && (
         <div className="space-y-2">
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-danger">
             {messageFor(state.code)}
           </p>
           <button type="button" onClick={() => void drive.reload()} className={button}>
@@ -95,7 +95,7 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
           <Status connection={state.connection} />
           {offersConnection(state.connection) && (
             <div className="space-y-2">
-              <p id={hintId} className="text-sm text-slate-600">
+              <p id={hintId} className="text-sm text-muted">
                 Accès en lecture seule. Google affichera un avertissement : l'application est en
                 test. La connexion est à renouveler chaque semaine.
               </p>
@@ -104,7 +104,7 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
                 disabled={busy}
                 aria-describedby={hintId}
                 onClick={onConnect}
-                className="rounded-lg bg-action px-4 py-2 text-sm text-white disabled:opacity-50"
+                className="rounded-lg bg-ink px-4 py-2 text-sm text-page disabled:opacity-50"
               >
                 {state.connection.state === 'not_connected'
                   ? 'Connecter mon Drive'
@@ -119,7 +119,7 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
                 type="button"
                 disabled={busy}
                 onClick={() => setConfirming(true)}
-                className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-700 disabled:opacity-50"
+                className="rounded border border-danger px-3 py-1.5 text-sm text-danger disabled:opacity-50"
               >
                 Déconnecter mon Drive
               </button>
@@ -160,16 +160,16 @@ function Status({ connection }: { connection: DriveConnection }) {
         <p className="break-all">{`Compte Google : ${connection.email}`}</p>
       )}
       {connection.state === 'reconnect_required' && (
-        <p className="text-amber-700">
+        <p className="text-warn">
           Tant que la connexion n'est pas renouvelée, les documents venus de Drive ne sont pas pris
           en compte pour vous, et vos dossiers branchés sont suspendus.
         </p>
       )}
       {!connection.drive_available && (
-        <p className="text-amber-700">{messageFor('drive_unavailable')}</p>
+        <p className="text-warn">{messageFor('drive_unavailable')}</p>
       )}
       {connection.drive_available && !connection.can_connect && (
-        <p className="text-slate-600">
+        <p className="text-muted">
           Vous ne pouvez pas connecter de Drive : il faut pouvoir utiliser les bases de
           connaissances d'au moins une organisation.
         </p>

@@ -49,18 +49,18 @@ export function CreateOrganizationForm({
           onChange={(e) => setName(e.target.value)}
           aria-invalid={error !== null}
           aria-describedby={error !== null ? errorId : undefined}
-          className="min-w-0 grow basis-48 rounded-lg border border-slate-300 px-3 py-2"
+          className="min-w-0 grow basis-48 rounded-lg border border-edge px-3 py-2"
         />
         <button
           type="submit"
           disabled={submitting}
-          className="rounded-lg bg-action px-4 py-2 text-white disabled:opacity-50"
+          className="rounded-lg bg-ink px-4 py-2 text-page disabled:opacity-50"
         >
           Créer l'organisation
         </button>
       </div>
       {error !== null && (
-        <p id={errorId} role="alert" className="text-sm text-red-600">
+        <p id={errorId} role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}

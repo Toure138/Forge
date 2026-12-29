@@ -30,9 +30,9 @@ export function LeaveUploadsDialog({ onStay, onLeave }: Props) {
         e.stopPropagation()
         onStay()
       }}
-      className="space-y-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm"
+      className="space-y-2 rounded border border-warn bg-control p-3 text-sm"
     >
-      <p id={textId} className="font-medium text-amber-900">
+      <p id={textId} className="font-medium text-warn">
         {LEAVE_UPLOADS_WARNING}
       </p>
       <div className="flex gap-2">
@@ -40,14 +40,14 @@ export function LeaveUploadsDialog({ onStay, onLeave }: Props) {
           ref={stay}
           type="button"
           onClick={onStay}
-          className="rounded bg-action px-2 py-1 text-white"
+          className="rounded bg-ink px-2 py-1 text-page"
         >
           Rester
         </button>
         <button
           type="button"
           onClick={onLeave}
-          className="rounded border border-slate-300 px-2 py-1"
+          className="rounded border border-edge px-2 py-1"
         >
           Quitter quand même
         </button>

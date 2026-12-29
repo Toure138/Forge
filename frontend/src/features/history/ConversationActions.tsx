@@ -101,7 +101,7 @@ export function ConversationActions({ orgId, entry, count, onDone }: Props) {
           <button type="button" autoFocus onClick={() => close()} className="min-h-11 rounded-lg border border-line px-4">Annuler</button>
           <button type="submit" aria-disabled={busy}
             disabled={action === 'rename' && (title.trim().length === 0 || title.trim().length > 100)}
-            className="min-h-11 rounded-lg bg-brand px-4 text-white">
+            className="min-h-11 rounded-lg bg-brand px-4 text-on-brand">
             {busy ? 'En cours...' : action === 'rename' ? 'Enregistrer' : 'Supprimer'}
           </button>
         </div>

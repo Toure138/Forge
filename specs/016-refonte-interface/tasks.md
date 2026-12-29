@@ -18,10 +18,10 @@
 
 ## Phase 4 — Un seul style
 
-- [ ] **T008** `frontend` — `styles.test.ts` (rouge d'abord), variable `ok`. **AC-8.**
-- [ ] **T009** `frontend` — Bases de connaissances. **AC-8.**
-- [ ] **T010** `frontend` — Mon Drive, Membres, Journal, Modèles, Organisation. **AC-8.**
-- [ ] **T011** `frontend` — Connexion, sans organisation, coque ; `theme-light` et `action` retirés. **AC-8, AC-9.**
+- [x] **T008** `frontend` — `styles.test.ts` (rouge d'abord), variable `ok`. **AC-8.**
+- [x] **T009** `frontend` — Bases de connaissances. **AC-8.**
+- [x] **T010** `frontend` — Mon Drive, Membres, Journal, Modèles, Organisation. **AC-8.**
+- [x] **T011** `frontend` — Connexion, sans organisation, coque ; `theme-light` et `action` retirés. **AC-8, AC-9.**
 
 ## Phase 5 — Clôture
 

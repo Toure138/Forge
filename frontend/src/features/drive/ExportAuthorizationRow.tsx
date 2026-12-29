@@ -35,7 +35,7 @@ export function ExportAuthorizationRow() {
   }
 
   return (
-    <section aria-labelledby={headingId} className="space-y-2 border-t border-slate-200 pt-4">
+    <section aria-labelledby={headingId} className="space-y-2 border-t border-line pt-4">
       <h3 id={headingId} ref={heading} tabIndex={-1} className="font-semibold focus:outline-none">
         Envoi vers Google Docs et Sheets
       </h3>
@@ -48,25 +48,25 @@ export function ExportAuthorizationRow() {
         </p>
       </MoreAbout>
       {outcome?.failure != null && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(outcome.failure)}
         </p>
       )}
       {outcome?.removed === true && outcome.failure === null && (
-        <p role="status" className="rounded bg-slate-100 px-3 py-2 text-sm">
+        <p role="status" className="rounded bg-control px-3 py-2 text-sm">
           L'autorisation d'envoi est retirée.
         </p>
       )}
-      {state.status === 'loading' && <p className="text-sm text-slate-500">Chargement…</p>}
+      {state.status === 'loading' && <p className="text-sm text-muted">Chargement…</p>}
       {state.status === 'error' && (
         <div className="space-y-2">
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-danger">
             {messageFor(state.code)}
           </p>
           <button
             type="button"
             onClick={() => void reload()}
-            className="rounded border border-slate-300 px-3 py-1.5 text-sm"
+            className="rounded border border-edge px-3 py-1.5 text-sm"
           >
             Réessayer
           </button>
@@ -81,7 +81,7 @@ export function ExportAuthorizationRow() {
               <p className="break-all">{`Compte Google : ${state.connection.google_email}`}</p>
             )}
             {state.connection.status === 'reconnect_required' && (
-              <p className="text-amber-700">
+              <p className="text-warn">
                 Elle sera demandée à nouveau au prochain envoi.
               </p>
             )}
@@ -93,7 +93,7 @@ export function ExportAuthorizationRow() {
                 type="button"
                 disabled={busy}
                 onClick={() => setConfirming(true)}
-                className="rounded border border-red-300 px-3 py-1.5 text-sm text-red-700 disabled:opacity-50"
+                className="rounded border border-danger px-3 py-1.5 text-sm text-danger disabled:opacity-50"
               >
                 Retirer
               </button>

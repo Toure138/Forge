@@ -36,7 +36,7 @@ function isGone(error: unknown): error is ApiError {
   )
 }
 
-const button = 'rounded border border-slate-300 px-3 py-1.5 text-sm'
+const button = 'rounded border border-edge px-3 py-1.5 text-sm'
 
 /**
  * The screen of one base (FR-69). What it offers follows the base's `permissions` returned by the
@@ -110,12 +110,12 @@ export function KnowledgeBaseView({ orgId, kbId, currentUserId, onBack, onGone, 
   )
 
   if (state.status === 'loading') {
-    return <p className="text-sm text-slate-500">Chargement de la base…</p>
+    return <p className="text-sm text-muted">Chargement de la base…</p>
   }
   if (state.status === 'error') {
     return (
       <div className="space-y-3">
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-danger">
           {messageFor(state.code)}
         </p>
         {back}
@@ -133,7 +133,7 @@ export function KnowledgeBaseView({ orgId, kbId, currentUserId, onBack, onGone, 
             <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold focus:outline-none">
               {base.name}
             </h2>
-            <p className="text-sm text-slate-500">{`Mon rôle : ${KB_ROLE_LABELS[base.my_role]}`}</p>
+            <p className="text-sm text-muted">{`Mon rôle : ${KB_ROLE_LABELS[base.my_role]}`}</p>
           </div>
           {back}
         </div>

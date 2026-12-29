@@ -16,7 +16,7 @@ interface Props {
   permissions: KnowledgeBasePermission[]
 }
 
-const button = 'rounded border border-slate-300 px-2 py-1 text-sm disabled:opacity-50'
+const button = 'rounded border border-edge px-2 py-1 text-sm disabled:opacity-50'
 
 const NOTICES: Readonly<Record<DriveMountNotice, string>> = {
   sync_requested: 'Synchronisation demandée.',
@@ -53,12 +53,12 @@ export function DriveMountsSection({ orgId, kbId, permissions }: Props) {
       </h3>
       {actionError !== null && <DriveErrorAlert error={actionError} />}
       {notice !== null && (
-        <p role="status" className="text-sm text-green-700">
+        <p role="status" className="text-sm text-ok">
           {NOTICES[notice]}
         </p>
       )}
       {state.status === 'loading' && (
-        <p className="text-sm text-slate-500">Chargement des dossiers Drive…</p>
+        <p className="text-sm text-muted">Chargement des dossiers Drive…</p>
       )}
       {state.status === 'error' && <DriveErrorAlert error={state.error} />}
       {state.status === 'ready' && (
@@ -75,7 +75,7 @@ export function DriveMountsSection({ orgId, kbId, permissions }: Props) {
                 Brancher un dossier
               </button>
             ) : (
-              <p className="text-sm text-slate-600">{messageFor('drive_mount_limit')}</p>
+              <p className="text-sm text-muted">{messageFor('drive_mount_limit')}</p>
             ))}
           {canWrite && mounting && (
             <MountFolderDialog
@@ -89,13 +89,13 @@ export function DriveMountsSection({ orgId, kbId, permissions }: Props) {
             />
           )}
           {state.stale && (
-            <p role="alert" className="text-sm text-amber-700">
+            <p role="alert" className="text-sm text-warn">
               L'état des dossiers ne peut pas être mis à jour pour le moment. Nouvel essai dans
               quelques secondes.
             </p>
           )}
           {state.list.mounts.length === 0 ? (
-            <p className="text-sm text-slate-500">Aucun dossier branché.</p>
+            <p className="text-sm text-muted">Aucun dossier branché.</p>
           ) : (
             <ul aria-labelledby={headingId} className="space-y-3">
               {state.list.mounts.map((mount) => (
@@ -153,37 +153,37 @@ function Mount({
   return (
     <li
       aria-labelledby={headingId}
-      className="space-y-2 rounded-lg border border-slate-200 p-3 text-sm"
+      className="space-y-2 rounded-lg border border-line p-3 text-sm"
     >
       {/* Untrusted (FR-63): React text only. */}
       <h4 id={headingId} className="font-medium break-all">
         {name}
       </h4>
-      <p className="text-slate-600">{`Titulaire : ${mount.holder.name}`}</p>
-      <p aria-live="polite" className={suspended ? 'font-medium text-amber-800' : undefined}>
+      <p className="text-muted">{`Titulaire : ${mount.holder.name}`}</p>
+      <p aria-live="polite" className={suspended ? 'font-medium text-warn' : undefined}>
         {`Statut : ${MOUNT_STATUS_LABELS[mount.status]}`}
       </p>
       {suspended && mount.suspension_reason !== null && (
-        <p className="text-amber-800">{SUSPENSION_MESSAGES[mount.suspension_reason]}</p>
+        <p className="text-warn">{SUSPENSION_MESSAGES[mount.suspension_reason]}</p>
       )}
       {suspended && mount.purge_on !== null && (
-        <p className="text-amber-800">
+        <p className="text-warn">
           {`Sans reprise, ce branchement et ses documents seront supprimés le ${formatCalendarDate(mount.purge_on)}.`}
         </p>
       )}
       {mount.retry_at !== null && (
-        <p className="text-slate-600">
+        <p className="text-muted">
           {`Google Drive n'a pas répondu comme prévu. Nouvel essai prévu le ${formatDateTime(mount.retry_at)}.`}
         </p>
       )}
-      <p className="text-slate-600">
+      <p className="text-muted">
         {mount.last_success_at === null
           ? 'Jamais synchronisé'
           : `Dernière synchronisation réussie : ${formatDateTime(mount.last_success_at)}`}
       </p>
-      <p className="text-slate-600">{countsText(counts)}</p>
+      <p className="text-muted">{countsText(counts)}</p>
       {mount.limit_reached !== null && (
-        <p className="text-amber-800">{LIMIT_LABELS[mount.limit_reached]}</p>
+        <p className="text-warn">{LIMIT_LABELS[mount.limit_reached]}</p>
       )}
       <button
         type="button"
@@ -236,7 +236,7 @@ function Mount({
             disabled={busy}
             onClick={() => setConfirming(true)}
             aria-label={`Débrancher ${name}`}
-            className="rounded border border-red-300 px-2 py-1 text-sm text-red-700 disabled:opacity-50"
+            className="rounded border border-danger px-2 py-1 text-sm text-danger disabled:opacity-50"
           >
             Débrancher
           </button>
