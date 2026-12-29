@@ -35,7 +35,7 @@ src/
 │                                 useLeaveGuardScope() / LeaveGuardProvider (portée : `blocked` si un travail est en cours, et
 │                                 `reason` : `unsaved` ou `run`, une exécution de workflow que quitter arrêterait)
 ├── lib/workflows.ts              noms des blocs, blocs payants, titre d'une étape, heure limite d'une attente (spec 018)
-├── lib/missions.ts               noms des capacités et des états d'une tâche, fin d'une Mission passée (spec 033)
+├── lib/missions.ts               noms des capacités, des états, des causes et de l'état final, phrase d'une révision (specs 033, 034)
 ├── lib/sse.ts                    parseur SSE pour fetch POST (parseSSE pur + readSSE)
 ├── features/layout/              AppFrame (menu latéral, tiroir sur téléphone), useAppMenu, PageHeader (en-tête d'écran, avec
 │                                 le bouton du menu), FacedSelect (select natif sous une apparence libre), Icon, Brand

@@ -163,7 +163,7 @@ function Turn({ orgId, turn: { request, state }, model, actions }: {
         >
           <Missing findings={final.findings} expected={mission.expected_items} />
           <Revisions revisions={revisions} expected={mission.expected_items} />
-          <FoldedTasks tasks={allTasks(mission.tasks, revisions)} states={final.states} open={final.incomplete} />
+          <FoldedTasks tasks={allTasks(mission.tasks, revisions)} states={final.states} open={final.states.some((state) => state === 'failed' || state === 'skipped')} />
         </AnalysisResult>
       )
     }

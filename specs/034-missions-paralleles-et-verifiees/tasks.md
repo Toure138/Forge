@@ -1,6 +1,6 @@
 ---
 spec: "034"
-status: in-progress
+status: review
 created: 2026-12-29
 ---
 
@@ -48,5 +48,5 @@ created: 2026-12-29
 
 ## Phase 7 — Fin
 
-- [ ] **T021** Documentation : architecture, règles, tests, `.env.example`, ADR-0026.
-- [ ] **T022** Parcours à la main dans le navigateur, puis `review.md`.
+- [x] **T021** Documentation : architecture, règles, tests, `.env.example`, ADR-0026.
+- [x] **T022** Parcours à la main dans le navigateur, puis `review.md`.

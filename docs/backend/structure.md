@@ -50,7 +50,7 @@ app/
 │                          agent_drafts (spec 015 : brouillon, publication, versions, essai, copie),
 │                          spec 012 : analyses (plan, accord, refus, arrêt, bail, fin), document_access (DocumentAccess :
 │                          liste, recherche et lecture avec les droits de la personne),
-│                          spec 033 : missions (préparation, offre, accord, états, fin),
+│                          spec 033 : missions (préparation, offre, accord, états, révisions, fin),
 │                          spec 018 : workflows (configuration), workflow_runs (exécution, validation, fin),
 │                          person_runs (verrou de la personne, une exécution au travail, trois attentes),
 │                          spec 020 : workflow_access (verrou et droits relus), people (personnes que l'on peut désigner)
