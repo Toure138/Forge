@@ -488,8 +488,9 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
     | {(table, column, "UPDATE") for table, columns in EXPIRY_WRITES.items() for column in columns}
     | {
         ("conversations", col, "SELECT")
-        for col in ("id", "organization_id", "user_id", "last_message_at")
+        for col in ("id", "organization_id", "user_id", "last_message_at", "unasked_until")
     }
+    | {("documents", col, "SELECT") for col in ("organization_id", "conversation_id", "size_bytes")}
     | {("memberships", col, "SELECT") for col in ("organization_id", "user_id")},
     "forge_worker": {
         ("drive_connections", "status", "UPDATE"),
@@ -766,6 +767,9 @@ SELF_READER_FUNCTION = (
 )
 # The whitelist (each one justified in its spec's plan).
 SECURITY_DEFINER_WHITELIST = {
+    "app_organization_attachment_bytes": (
+        "forge_expiry", FROZEN_SEARCH_PATH, "s", False, True, False,
+    ),
     "app_expire_conversations": ("forge_expiry", FROZEN_SEARCH_PATH, "v", False, False, True),
     "app_delete_member_conversations": (
         "forge_expiry",
@@ -1280,6 +1284,7 @@ def test_expiry_role_reads_no_text(
         ("app_end_workflow_runs",),
         ("app_expire_conversations",),
         ("app_expire_workflow_run",),
+        ("app_organization_attachment_bytes",),
     ]
     policies = pg_owner.execute(
         "SELECT c.relname, cardinality(p.polroles) FROM pg_policy p"
@@ -1289,6 +1294,7 @@ def test_expiry_role_reads_no_text(
     assert policies == [
         ("conversations", 1),
         ("conversations", 1),
+        ("documents", 1),
         ("memberships", 1),
         ("person_spending", 1),
         ("spending_reservations", 1),

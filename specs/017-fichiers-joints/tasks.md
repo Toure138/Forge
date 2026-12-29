@@ -1,6 +1,6 @@
 # Tâches : spec 017 — Fichiers joints à une discussion, privés, supprimés avec elle, cités comme les autres documents
 
-**État** : aucune tâche faite. 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
+**État** : phase 1 terminée (4/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
 
 **Règles communes**
 
@@ -19,7 +19,7 @@
   - **Fichiers** — `migrations/versions/0022_conversation_attachments.py`, `app/db/tables.py`.
   - **Garde** — politique de `documents` rendue à l'organisation seule.
   - **FR-4, FR-8, FR-21, FR-24, FR-25. AC-5, AC-12, AC-15.**
-- [ ] **T002** `backend` — Les trois fonctions : réservation, expiration, plafond.
+- [x] **T002** `backend` — Les trois fonctions : réservation, expiration, plafond.
   - **Contenu** — `app_claim_ingestion_job` redéfinie (fichiers joints d'abord, plan P6) ; `app_expire_conversations(timestamptz, timestamptz, integer)` redéfinie (P9) et `SELECT (unasked_until)` pour `forge_expiry` ; `app_organization_attachment_bytes()` (`forge_expiry`, `EXECUTE` `forge_app`, politique et droits de colonne de `forge_expiry` sur `documents`) ; liste blanche des fonctions `SECURITY DEFINER`.
   - **Tests** — (S) `tests/db/test_attachment_functions.py` (réservation : fichier joint avant 500 documents, puis documents, puis contexte ; expiration : `unasked_until <= now` supprimé dans toutes les organisations, rendu un nombre, rien d'autre ; plafond : somme de l'organisation active seule, Globex exclu, sans contexte : 0 ; `forge_expiry` ne lit ni nom ni SHA-256) ; `test_db_roles.py` ; `test_migrations.py` (descente).
   - **Fichiers** — `migrations/versions/0022_conversation_attachments.py`.
@@ -152,6 +152,8 @@
 | AC-10 | T011, T015 | | |
 
 ## Journal
+
+- T002 : trois tests rouges vus avant implementation. Priorite des fichiers joints, expiration des conversations sans question et total organisationnel ; isolation entre organisations et auteurs, droits de forge_expiry bornes aux colonnes du quota, signature du worker et descente de migration verifiees. Garde des deux filtres (fonction et RLS) sur forge_test : total inter-organisations detecte, fonction et politique restaurees, test vert (SHA-256 ccc8073e4d6dbc051e275451bf3ce87738fe8fbab9f1159c635ae7976c5a5e54). Tests cibles, permissions, Ruff et mypy verts. Le groupe db inclut deja les tests de fonctions de conversation et de fichiers joints ; suppression de l'entree redondante dans SECURITY.
 
 - T001 : migration et tables de fichiers joints, RLS personnel, cascade et retour 0021 verifies sur forge_test. Test rouge avant migration ; garde RLS documents affaiblie dans forge_test, fuite detectee, politique restauree et test vert (SHA-256 migration 3627407463a0ea0696a230a2e9c30cf1037f7ae415ebb66a123265dadf7c2f26). Suites de securite vertes apres correction de l'inventaire des six routes d'historique ; comparaison SQLAlchemy, Ruff et mypy verts.
 
