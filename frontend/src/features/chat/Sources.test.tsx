@@ -7,7 +7,7 @@ import { type CitationView, type CitedSource, type PassageAddress, setCsrfToken 
 import { CITATION_STATUS_MESSAGES } from '../../lib/errors'
 import { MESSAGE, SOURCE, THREAD } from '../../test/analysis'
 import { CHARTED, CHARTED_BLOCKS, expectChart } from '../../test/answer'
-import { type Handler, callsTo, json, mockFetch } from '../../test/fetch'
+import { apiError, type Handler, callsTo, json, mockFetch } from '../../test/fetch'
 import { HOSTILE_NAME } from '../../test/fixtures'
 import { PHONE, setScreenWidth } from '../../test/screenWidth'
 import { Answer } from '../answer/Answer'
@@ -59,7 +59,15 @@ const closedView = (status: Exclude<CitationView['status'], 'available'>) =>
   json({ status, citation: null })
 
 /** An answer: the numbers of its text, then its sources. */
-function AnswerWith({ sources, id = MESSAGE }: { sources: CitedSource[]; id?: string }) {
+function AnswerWith({
+  sources,
+  id = MESSAGE,
+  canDownload = true,
+}: {
+  sources: CitedSource[]
+  id?: string
+  canDownload?: boolean
+}) {
   const viewer = useCitationViewer('org-acme', THREAD, id, sources)
   return (
     <div>
@@ -71,7 +79,7 @@ function AnswerWith({ sources, id = MESSAGE }: { sources: CitedSource[]; id?: st
           marque {n}
         </button>
       ))}
-      <Sources orgId="org-acme" sources={sources} viewer={viewer} canDownload />
+      <Sources orgId="org-acme" sources={sources} viewer={viewer} canDownload={canDownload} />
     </div>
   )
 }
@@ -363,4 +371,24 @@ describe('le volet et le téléphone', () => {
     const css = readFileSync('src/index.css', 'utf-8')
     expect(css).toContain(`--breakpoint-split: ${WIDE_FROM};`)
   })
+})
+
+it('un fichier joint : « Fichier joint », et son original dans sa conversation (spec 017)', async () => {
+  const file = { attachment: true, knowledge_base_id: null, knowledge_base_name: null, drive_path: null }
+  const cited = source(1, { ...file, document_id: 'file-1', document_name: 'Offre.pdf' })
+  const original = `GET /api/conversations/${THREAD}/attachments/file-1/original`
+  const spy = mockFetch({
+    [`GET /api/conversations/${THREAD}/messages/${MESSAGE}/citations/1`]: available(cited),
+    [original]: apiError(404, 'attachment_not_found'),
+  })
+  // Without `knowledge_bases:use` too: it is the person's own file.
+  render(<AnswerWith sources={[cited]} canDownload={false} />)
+  await press(/^Sources/)
+  expect(documents()[0][0]).toMatch(/Offre\.pdf.*Fichier joint/)
+  await userEvent.click(line(1))
+  expect(await screen.findByText(`${TEXT} 1.`)).toBeInTheDocument()
+  expect(passage(1)).toHaveTextContent('Fichier joint')
+  await press("Télécharger l'original")
+  expect(await screen.findByRole('alert')).toHaveTextContent('Ce fichier joint est introuvable.')
+  expect(callsTo(spy, original)).toHaveLength(1)
 })

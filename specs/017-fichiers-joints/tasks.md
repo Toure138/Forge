@@ -1,6 +1,6 @@
 # Tâches : spec 017 — Fichiers joints à une discussion, privés, supprimés avec elle, cités comme les autres documents
 
-**État** : phase 5 terminée (17/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
+**État** : phase 6 terminée (21/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
 
 **Règles communes**
 
@@ -109,19 +109,19 @@
 
 ## Phase 6 — Interface
 
-- [ ] **T018** `frontend` — Les fichiers d'une conversation.
+- [x] **T018** `frontend` — Les fichiers d'une conversation.
   - **Tests** — `useAttachments.test.tsx` (liste, relue toutes les 3 s tant qu'un fichier est en attente ou en cours, puis plus ; dépôt un par un ; suppression) ; `Attachments.test.tsx` (nom en texte, taille, niveau, états « En attente », « En cours », « Prêt », « Erreur : … » ; volume et limite ; « Supprimer » avec la confirmation de FR-20, « Annuler » par défaut ; annonces d'état, de refus et de fin de suppression ; refus traduits avec `purpose: 'attachment'`, pour qu'un doublon nomme le fichier de la discussion et jamais une base).
   - **Fichiers** — `features/chat/useAttachments.ts`, `Attachments.tsx`, `ConversationLayout.tsx`.
   - **FR-12, FR-20, FR-30. AC-7, AC-12, AC-19.**
-- [ ] **T019** `frontend` [P] — Choisir les fichiers et leur niveau.
+- [x] **T019** `frontend` [P] — Choisir les fichiers et leur niveau.
   - **Tests** — `AttachmentLevel.test.tsx` (« Standard » ou « Confidentiel », aucun choisi, envoi impossible sans choix, phrase de FR-9) ; `Attachments.test.tsx` « choisir, glisser-déposer, deux fichiers, refus avec son message, volume personnel plein » ; clavier seul.
   - **Fichiers** — `features/chat/AttachmentLevel.tsx`, `Attachments.tsx`.
   - **FR-6, FR-7, FR-9, FR-30. AC-4, AC-6, AC-19.**
-- [ ] **T020** `frontend` — Nouvelle conversation et message.
+- [x] **T020** `frontend` — Nouvelle conversation et message.
   - **Tests** — `ChatPanel.test.tsx` « `rag` sans base avec un fichier ; modèles du confidentiel ; premier dépôt donne la conversation ; refus confidentiel : « Nouvelle conversation » » ; `ConfiguredConversation.test.tsx` « joindre à Juridique » ; `useChat.test.tsx` « fichiers pas prêts : message avec le nombre » ; Invité : pas de bouton.
   - **Fichiers** — `features/chat/ChatPanel.tsx`, `ConfiguredConversation.tsx`, `KnowledgeBasePicker.tsx`, `useChat.ts`, `useUsableModels.ts`.
   - **FR-1, FR-3, FR-13, FR-19, FR-26. AC-1, AC-2, AC-6, AC-8, AC-16.**
-- [ ] **T021** `frontend` [P] — Les sources d'un fichier joint.
+- [x] **T021** `frontend` [P] — Les sources d'un fichier joint.
   - **Tests** — `Sources.test.tsx`, `groupSources.test.ts` « Fichier joint à la place de la base, groupé par fichier » ; `Passage.test.tsx` « Télécharger l'original vers le fichier joint ; document supprimé sans texte » ; `ConversationResume.test.tsx` « conversation rouverte : fichiers listés, dépôt fermé si close ».
   - **Fichiers** — `features/chat/Sources.tsx`, `Passage.tsx`, `groupSources.ts`, `ConversationResume.tsx`.
   - **FR-17, FR-18, FR-21. AC-9, AC-12, AC-19.**
@@ -152,6 +152,8 @@
 | AC-10 | T011, T015 | | |
 
 ## Journal
+
+- T018 à T021 : le panneau est au-dessus du champ de message (`ConversationFrame`), la zone de dépôt est toute la discussion. `useChat.begin` donne la conversation créée par le premier fichier ; `useAttachments` ne lit la liste que si la conversation peut avoir des fichiers (premier dépôt, ou conversation rouverte). Tant qu'un fichier choisi n'est ni joint ni retiré, « Envoyer » est fermé : la question partirait sans lui. L'original d'un fichier joint s'offre aussi sans `knowledge_bases:use` (Invité, AC-16). `ConversationResume` du plan est `HistoryConversation` (014) : ses tests y sont.
 
 - T014 à T017 : quatre fichiers de tests de sécurité, tous dans `SECURITY` avec `test_attachment_citations.py` et `test_rag_attachments.py`. Journal technique `forge.attachments` ajouté (plan P10) : ajout, refus avec son code, suppression. **Gardes vues rouges** : `document_ids` sans le tri des fichiers joints (deux tests de `test_attachment_logs.py`) ; clé `fk_chunks_attachments` retirée (`test_attachment_deletion.py`, passages restés) ; restaurées, empreintes vérifiées.
 

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -28,6 +28,7 @@ import {
   expectClosedSources,
   expectFormed,
 } from '../../test/answer'
+import { ADD_RAG, added, attachment, listed, pdf } from '../../test/attachments'
 import { type Handler, apiError, calls, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
@@ -1558,4 +1559,107 @@ it('assistant: selects an external server, reloads models and announces unavaila
   expect(await screen.findByText(/Les outils externes sont indisponibles pour cette conversation/)).toBeVisible()
   expect(screen.queryByLabelText('Serveur externe')).not.toBeInTheDocument()
   expect(callsTo(spy, STREAM)[0].body).toMatchObject({tool_server_id: server.id, model_id: QWEN_MODEL.id})
+})
+
+describe('ChatPanel — fichiers joints (spec 017)', () => {
+  const CAROLE: Permission[] = [...ALICE, 'attachments:add']
+  const MODEL = ref(QWEN_MODEL)
+  const LIST_FILES = `GET /api/conversations/${THREAD}/attachments`
+
+  async function openWithFile(routes: Record<string, Handler | Handler[]>, level = 'Standard') {
+    const spy = ragBackend(routes)
+    render(<ChatPanel orgId={ORG} permissions={CAROLE} />)
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'rag')
+    await screen.findByRole('group', { name: 'Bases de la conversation' })
+    await userEvent.upload(screen.getByLabelText('Joindre un fichier'), pdf())
+    await userEvent.click(screen.getByRole('radio', { name: level }))
+    return spy
+  }
+
+  it('sans base : le fichier crée la conversation, puis la question y va (FR-3, AC-2)', async () => {
+    const spy = await openWithFile({
+      [ADD_RAG]: json({ ...added(), conversation: { id: THREAD, model: MODEL } }, 201),
+      [LIST_FILES]: json(listed(attachment())),
+      [RAG_STREAM]: ANSWERED,
+    })
+    expect(screen.getByText('Sans base, seuls vos fichiers joints seront lus.')).toBeInTheDocument()
+    // A question sent now would go without the file.
+    await userEvent.type(screen.getByLabelText('Message'), 'Quel préavis ?')
+    expect(sendButton()).toBeDisabled()
+    const join = screen.getByRole('button', { name: 'Joindre ce fichier' })
+    await vi.waitFor(() => expect(join).toHaveAttribute('aria-disabled', 'false'))
+    await userEvent.click(join)
+
+    expect(await screen.findByRole('list', { name: 'Fichiers joints' })).toHaveTextContent('Prêt')
+    expect(screen.getByText('Aucune base : seuls vos fichiers joints sont lus.')).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Bases de la conversation' })).toBeNull()
+    await userEvent.click(sendButton())
+    await vi.waitFor(() => expect(callsTo(spy, RAG_STREAM)).toHaveLength(1))
+    expect(callsTo(spy, RAG_STREAM)[0].body).toEqual({ message: 'Quel préavis ?', thread_id: THREAD })
+    const [created] = callsTo(spy, ADD_RAG)
+    expect(created.query.getAll('knowledge_base_ids')).toEqual([])
+    expect(created.query.get('model_id')).toBe(OPUS_MODEL.id)
+  })
+
+  it('les modèles suivent le niveau du fichier (FR-19, AC-6)', async () => {
+    const spy = await openWithFile(
+      {
+        [RAG_MODELS]: (call) =>
+          json(call.query.get('confidential_attachment') === 'true' ? CONFIDENTIAL : STANDARD)(call),
+      },
+      'Confidentiel',
+    )
+    expect(await screen.findByText(QWEN_MODEL.display_name)).toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Modèle' })).toBeNull()
+    expect(callsTo(spy, RAG_MODELS).map((c) => c.query.get('confidential_attachment'))).toEqual([
+      'false',
+      'true',
+    ])
+  })
+
+  it('refus confidentiel : « Nouvelle conversation » repart avec le fichier', async () => {
+    await openWithFile({
+      [ADD_RAG]: json({ ...added(), conversation: { id: THREAD, model: MODEL } }, 201),
+      [LIST_FILES]: json(listed(attachment())),
+      [`POST /api/conversations/${THREAD}/attachments`]: apiError(
+        409,
+        'conversation_model_not_confidential',
+      ),
+    })
+    const join = screen.getByRole('button', { name: 'Joindre ce fichier' })
+    await vi.waitFor(() => expect(join).toHaveAttribute('aria-disabled', 'false'))
+    await userEvent.click(join)
+    await screen.findByRole('list', { name: 'Fichiers joints' })
+    await userEvent.upload(screen.getByLabelText('Joindre un fichier'), pdf('Secret.pdf'))
+    await userEvent.click(screen.getByRole('radio', { name: 'Confidentiel' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Joindre ce fichier' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Nouvelle conversation' }))
+
+    expect(await screen.findByRole('group', { name: 'Bases de la conversation' })).toBeVisible()
+    expect(screen.queryByRole('list', { name: 'Fichiers joints' })).toBeNull()
+    expect(screen.getByRole('list', { name: 'Fichiers à joindre' })).toHaveTextContent('Secret.pdf')
+  })
+
+  it('déposer dans la conversation ; jamais avec l’assistant (FR-1, FR-30)', async () => {
+    ragBackend({})
+    render(<ChatPanel orgId={ORG} permissions={CAROLE} />)
+    const field = await screen.findByLabelText('Message')
+    const dataTransfer = { files: [pdf('Déposé.pdf')], types: ['Files'] }
+    expect(screen.queryByLabelText('Joindre un fichier')).toBeNull()
+    fireEvent.drop(field, { dataTransfer })
+    expect(screen.queryByText('Déposé.pdf')).toBeNull()
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Agent' }), 'rag')
+    await screen.findByRole('group', { name: 'Bases de la conversation' })
+    fireEvent.drop(screen.getByLabelText('Message'), { dataTransfer })
+    expect(screen.getByRole('list', { name: 'Fichiers à joindre' })).toHaveTextContent('Déposé.pdf')
+  })
+
+  it('sans attachments:add : pas de bouton (AC-1)', async () => {
+    ragBackend({})
+    render(<ChatPanel orgId={ORG} permissions={ALICE} />)
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'rag')
+    await screen.findByRole('group', { name: 'Bases de la conversation' })
+    expect(screen.queryByLabelText('Joindre un fichier')).toBeNull()
+  })
 })

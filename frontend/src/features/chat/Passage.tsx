@@ -4,7 +4,8 @@ import { CITATION_STATUS_MESSAGES, messageFor } from '../../lib/errors'
 import { ROUND_BUTTON } from '../agents/styles'
 import { OpenInDrive } from '../drive/OpenInDrive'
 import { Icon } from '../layout/Icon'
-import { type OpenedCitation, useOriginalDownload } from './useCitationViewer'
+import { placeOf } from './groupSources'
+import { type OpenedCitation, type OriginalPlace, useOriginalDownload } from './useCitationViewer'
 
 interface Props {
   orgId: string
@@ -13,6 +14,8 @@ interface Props {
   titleRef: RefObject<HTMLParagraphElement | null>
   /** Offers the original document: `knowledge_bases:use`, without which it is refused. */
   canDownload: boolean
+  /** The conversation of an attached file: its original is always the person's own (spec 017). */
+  conversationId?: string
   /** Alone in its panel: back to the list, and close it all. Under its line, neither. */
   onBack?: () => void
   onClose?: () => void
@@ -24,13 +27,27 @@ interface Props {
  * that Forge has no copy of (spec 026, FR-9). Refused or gone: its message, and nothing of the
  * document. All of it is untrusted (FR-59, AC-75): React text only.
  */
-export function Passage({ orgId, opened, titleRef, canDownload, onBack, onClose }: Props) {
+export function Passage({
+  orgId,
+  opened,
+  titleRef,
+  canDownload,
+  conversationId,
+  onBack,
+  onClose,
+}: Props) {
   const titleId = useId()
   const { state, download } = useOriginalDownload(orgId)
   const citation =
     opened.status === 'ready' && opened.view.status === 'available' ? opened.view.citation : null
   const place = citation === null ? '' : formatPassageSource(citation)
-  const original = canDownload ? citation : null
+  const from = citation === null ? null : placeOf(citation)
+  const original = canDownload || citation?.attachment === true ? citation : null
+  const kbId = original?.knowledge_base_id ?? null
+  let copy: OriginalPlace | null = null
+  if (original?.attachment === true) {
+    if (conversationId !== undefined) copy = { conversationId }
+  } else if (kbId !== null && original?.drive_path === null) copy = { knowledgeBaseId: kbId }
 
   return (
     <section aria-labelledby={titleId} className="flex min-h-0 flex-1 flex-col bg-desk">
@@ -59,21 +76,17 @@ export function Passage({ orgId, opened, titleRef, canDownload, onBack, onClose 
             <div className="leading-snug wrap-anywhere">
               <p className="font-semibold">{citation.document_name}</p>
               {place !== '' && <p className="text-sm text-muted">{place}</p>}
-              {citation.knowledge_base_name !== null && (
-                <p className="text-sm text-muted">{`Base : ${citation.knowledge_base_name}`}</p>
-              )}
+              {from !== null && <p className="text-sm text-muted">{from}</p>}
             </div>
           )}
         </div>
-        {original !== null && original.knowledge_base_id !== null && original.drive_path === null && (
+        {original !== null && copy !== null && (
           <button
             type="button"
             aria-label="Télécharger l'original"
             title="Télécharger l'original"
             disabled={state.status === 'downloading'}
-            onClick={() =>
-              void (original.knowledge_base_id !== null && download(original.knowledge_base_id, original.document_id, original.document_name))
-            }
+            onClick={() => void download(copy, original.document_id, original.document_name)}
             className={`${ROUND_BUTTON} disabled:cursor-default disabled:opacity-50`}
           >
             <Icon name="download" />
@@ -90,11 +103,11 @@ export function Passage({ orgId, opened, titleRef, canDownload, onBack, onClose 
           </button>
         )}
       </div>
-        {original !== null && original.knowledge_base_id !== null && original.drive_path !== null && (
+      {original !== null && kbId !== null && original.drive_path !== null && (
         <div className="shrink-0 border-b border-line px-4 py-3 text-[0.9375rem] split:px-6">
           <OpenInDrive
             orgId={orgId}
-            kbId={original.knowledge_base_id}
+            kbId={kbId}
             documentId={original.document_id}
             name={original.document_name}
           />

@@ -67,12 +67,13 @@ function listModels(
   target: string,
   bases: string[] | undefined,
   toolServerId?: string,
+  confidentialFile?: boolean,
 ): Promise<UsableModels> {
   switch (kind) {
     case 'builtin':
-      return listUsableModels(orgId, target, bases, toolServerId)
+      return listUsableModels(orgId, target, bases, toolServerId, confidentialFile)
     case 'configured':
-      return listConfiguredAgentModels(orgId, target)
+      return listConfiguredAgentModels(orgId, target, confidentialFile)
     case 'workflow':
       return listWorkflowModels(orgId, target)
   }
@@ -92,12 +93,16 @@ interface Answer {
  * `knowledgeBaseIds` (spec 004): the bases chosen for a new conversation with the RAG agent; the
  * list is asked again whenever they change (their levels decide which models are permitted,
  * FR-54), and not at all while none is chosen. Omit it for an agent without knowledge bases.
+ *
+ * `confidentialFile` (spec 017, FR-19): given when a file starts the conversation, true when it is
+ * confidential; no base is then needed.
  */
 export function useUsableModels(
   orgId: string,
   target: ModelTarget,
   knowledgeBaseIds?: readonly string[],
   toolServerId?: string,
+  confidentialFile?: boolean,
 ) {
   const [answer, setAnswer] = useState<Answer | null>(null)
   const [choice, setChoice] = useState<string | null>(null)
@@ -107,18 +112,28 @@ export function useUsableModels(
   // The same for the target, by its two parts.
   const { kind } = target
   const id = target.kind === 'builtin' ? target.name : target.id
-  const key = JSON.stringify([orgId, kind, id, basesKey, toolServerId, version])
+  const key = JSON.stringify([
+    orgId,
+    kind,
+    id,
+    basesKey,
+    toolServerId,
+    confidentialFile,
+    version,
+  ])
+  const needsBases = basesKey === '' && confidentialFile === undefined
 
   // Derived during render: no base chosen yet, or the answer to the current request, else loading.
   let state: UsableModelsState
-  if (basesKey === '') state = { status: 'needs_bases' }
+  if (needsBases) state = { status: 'needs_bases' }
   else if (answer !== null && answer.key === key) state = answer.state
   else state = { status: 'loading' }
 
   useEffect(() => {
-    if (basesKey === '') return
+    if (needsBases) return
     let mounted = true
-    listModels(orgId, kind, id, basesKey?.split(SEPARATOR), toolServerId)
+    const bases = basesKey === '' ? [] : basesKey?.split(SEPARATOR)
+    listModels(orgId, kind, id, bases, toolServerId, confidentialFile)
       .then((usable) => {
         if (!mounted) return
         setAnswer({
@@ -140,7 +155,7 @@ export function useUsableModels(
     return () => {
       mounted = false
     }
-  }, [orgId, kind, id, basesKey, toolServerId, key])
+  }, [orgId, kind, id, basesKey, needsBases, toolServerId, confidentialFile, key])
 
   const reload = useCallback(() => {
     setChoice(null)

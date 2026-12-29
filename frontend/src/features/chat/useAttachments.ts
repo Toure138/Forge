@@ -1,0 +1,257 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ApiError,
+  type Attachment,
+  type AttachmentLevel,
+  type AttachmentList,
+  type AttachmentTarget,
+  type ModelRef,
+  deleteAttachment,
+  listAttachments,
+  uploadAttachment,
+} from '../../lib/api'
+import { errorMessage, messageFor } from '../../lib/errors'
+import { formatBytes } from '../../lib/format'
+import { isAcceptedFileName } from '../../lib/knowledgeBases'
+import { attachmentState } from './attachmentWords'
+
+/** FR-12: the states are read again this often while a file waits or is being read. */
+export const REFRESH_INTERVAL_MS = 3_000
+
+/** The model of the conversation may not read a confidential file (FR-19): start another one. */
+export const NOT_CONFIDENTIAL = 'conversation_model_not_confidential'
+
+/** A file chosen on this computer: nothing has left it before `send`. */
+export interface ChosenFile {
+  key: number
+  file: File
+  /** FR-9: never chosen in the person's place. */
+  level: AttachmentLevel | null
+  status: 'waiting' | 'sending' | 'refused'
+  /** Why it was refused: its code, and its words (never the server's text). */
+  refusal: { code: string; message: string } | null
+}
+
+interface Known {
+  conversationId: string
+  /** Null until it was read once. */
+  list: AttachmentList | null
+  /** The last reading failed: the states shown may be old. */
+  error: string | null
+}
+
+const codeOf = (error: unknown) => (error instanceof ApiError ? error.code : 'unknown')
+const inProgress = ({ status }: Attachment) => status === 'pending' || status === 'processing'
+
+function refusalOf(error: unknown): ChosenFile['refusal'] {
+  const message = errorMessage(error, { purpose: 'attachment' })
+  const volume = error instanceof ApiError ? error.attachmentVolume : null
+  if (volume === null) return { code: codeOf(error), message }
+  const used = `${formatBytes(volume.used_bytes)} utilisés sur ${formatBytes(volume.limit_bytes)}`
+  return { code: codeOf(error), message: `${message} ${used}.` }
+}
+
+/** The files whose state changed between two readings, in words. */
+function changesOf(before: readonly Attachment[], after: readonly Attachment[]): string {
+  return after
+    .filter((file) => before.some((old) => old.id === file.id && old.status !== file.status))
+    .map((file) => `${file.name} : ${attachmentState(file)}`)
+    .join('. ')
+}
+
+/**
+ * The files of one conversation (spec 017): those chosen here, sent one by one with their level,
+ * and those already attached, whose state is read again every 3 s while one is not read yet.
+ *
+ * `conversationId`: null for a new conversation; its first file creates it, told by `onStarted`.
+ * `isPast`: a conversation opened from the history, which may already have files. For one that
+ * started on this page, nothing is asked before a file is attached.
+ */
+export function useAttachments(
+  orgId: string,
+  conversationId: string | null,
+  onStarted: (conversation: { id: string; model: ModelRef }) => void,
+  isPast = false,
+) {
+  const [chosen, setChosen] = useState<ChosenFile[]>([])
+  const [known, setKnown] = useState<Known | null>(null)
+  /** The conversation whose files are to be read, and how many times they were asked again. */
+  const [asked, setAsked] = useState({ id: isPast ? conversationId : null, version: 0 })
+  const [announcement, setAnnouncement] = useState('')
+  const [isSending, setIsSending] = useState(false)
+  const [deleting, setDeleting] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const lastKey = useRef(0)
+  const running = useRef<AbortController | null>(null)
+  /** What the last reading said, to tell what has changed since. */
+  const seen = useRef<readonly Attachment[]>([])
+
+  useEffect(() => () => running.current?.abort(), [])
+
+  const readId = conversationId !== null && asked.id === conversationId ? conversationId : null
+  useEffect(() => {
+    if (readId === null) return
+    let active = true
+    listAttachments(orgId, readId)
+      .then((list) => {
+        if (!active) return
+        const changes = changesOf(seen.current, list.attachments)
+        seen.current = list.attachments
+        if (changes !== '') setAnnouncement(changes)
+        setKnown({ conversationId: readId, list, error: null })
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+        // A new object: the next try comes 3 s later.
+        setKnown((prev) => ({
+          conversationId: readId,
+          list: prev?.conversationId === readId ? prev.list : null,
+          error: codeOf(error),
+        }))
+      })
+    return () => {
+      active = false
+    }
+  }, [orgId, readId, asked.version])
+
+  const current = known !== null && known.conversationId === conversationId ? known : null
+
+  // One timer at a time, armed again by each reading, none once every file is read.
+  useEffect(() => {
+    if (current === null || current.error === 'conversation_not_found') return
+    if (current.list?.attachments.some(inProgress) !== true) return
+    const timer = setTimeout(
+      () => setAsked((now) => ({ ...now, version: now.version + 1 })),
+      REFRESH_INTERVAL_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [current])
+
+  const update = useCallback(
+    (key: number, change: Partial<ChosenFile>) =>
+      setChosen((files) => files.map((f) => (f.key === key ? { ...f, ...change } : f))),
+    [],
+  )
+
+  const choose = useCallback((files: readonly File[]) => {
+    setChosen((before) => [
+      ...before,
+      ...files.map((file): ChosenFile => {
+        lastKey.current += 1
+        const isAccepted = isAcceptedFileName(file.name)
+        const code = 'unsupported_format'
+        return {
+          key: lastKey.current,
+          file,
+          level: null,
+          status: isAccepted ? 'waiting' : 'refused',
+          refusal: isAccepted ? null : { code, message: messageFor(code) },
+        }
+      }),
+    ])
+  }, [])
+
+  const setLevel = useCallback(
+    (key: number, level: AttachmentLevel) => update(key, { level }),
+    [update],
+  )
+
+  const drop = useCallback(
+    (key: number) => setChosen((files) => files.filter((f) => f.key !== key)),
+    [],
+  )
+
+  /**
+   * Sends the files that wait, one by one; a refused one does not stop the others. `start`: where
+   * the first file of a new conversation goes.
+   */
+  const send = async (start: AttachmentTarget | null) => {
+    if (running.current !== null) return
+    const abort = new AbortController()
+    running.current = abort
+    setIsSending(true)
+    let conversation = conversationId
+    for (const { key, file, level, status } of chosen) {
+      if (status !== 'waiting' || level === null) continue
+      const target: AttachmentTarget | null =
+        conversation === null ? start : { kind: 'conversation', conversationId: conversation }
+      if (target === null) break
+      update(key, { status: 'sending' })
+      try {
+        const added = await uploadAttachment(orgId, target, file, level, abort.signal)
+        if (abort.signal.aborted) return
+        const { id } = added.conversation
+        if (conversation === null) onStarted(added.conversation)
+        conversation = id
+        drop(key)
+        setAnnouncement(`${file.name} : fichier joint`)
+        setAsked((now) => ({ id, version: now.version + 1 }))
+      } catch (error) {
+        if (abort.signal.aborted) return
+        update(key, { status: 'refused', refusal: refusalOf(error) })
+      }
+    }
+    running.current = null
+    setIsSending(false)
+  }
+
+  /** FR-20: the caller asked for a confirmation. */
+  const remove = async ({ id, name }: Attachment) => {
+    if (conversationId === null || deleting !== null) return
+    setDeleting(id)
+    setDeleteError(null)
+    try {
+      await deleteAttachment(orgId, conversationId, id)
+      setAnnouncement(`${name} : fichier supprimé`)
+      setKnown((prev) =>
+        prev === null || prev.list === null
+          ? prev
+          : {
+              ...prev,
+              list: { ...prev.list, attachments: prev.list.attachments.filter((f) => f.id !== id) },
+            },
+      )
+    } catch (error) {
+      setDeleteError(errorMessage(error, { purpose: 'attachment' }))
+    }
+    setDeleting(null)
+    // The room given back, or what someone else's page has already changed.
+    setAsked((now) => ({ ...now, version: now.version + 1 }))
+  }
+
+  /** Another conversation: what was chosen for this one goes away. */
+  const reset = () => {
+    running.current?.abort()
+    running.current = null
+    seen.current = []
+    setIsSending(false)
+    setChosen([])
+    setKnown(null)
+    setAsked({ id: null, version: 0 })
+    setAnnouncement('')
+    setDeleteError(null)
+  }
+
+  const waiting = chosen.filter((f) => f.status !== 'refused')
+  return {
+    chosen,
+    list: current?.list ?? null,
+    error: current?.error ?? null,
+    announcement,
+    isSending,
+    deleting,
+    deleteError,
+    /** Files chosen and not sent yet: a question sent now would go without them. */
+    hasWaiting: waiting.length > 0,
+    /** For the models of a new conversation: undefined without any file (FR-19). */
+    confidential: waiting.length === 0 ? undefined : waiting.some((f) => f.level === 'confidential'),
+    choose,
+    setLevel,
+    drop,
+    send,
+    remove,
+    reset,
+  }
+}
+
+export type AttachmentsOf = ReturnType<typeof useAttachments>

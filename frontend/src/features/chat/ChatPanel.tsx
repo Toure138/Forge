@@ -10,6 +10,7 @@ import { messageFor } from '../../lib/errors'
 import { FacedSelect } from '../layout/FacedSelect'
 import { Icon } from '../layout/Icon'
 import { AnalystConversation } from './AnalystConversation'
+import { Attachments } from './Attachments'
 import { BasesAndModel } from './BasesAndModel'
 import { ChatFrame, NoSharedAgent, Notice } from './ChatFrame'
 import { ConfiguredConversation } from './ConfiguredConversation'
@@ -20,6 +21,7 @@ import { useToolServerChoices } from './useToolServerChoices'
 import { ModelPicker } from './ModelPicker'
 import { CanManageSpendingContext } from './refusal'
 import { useAgents } from './useAgents'
+import { useAttachments } from './useAttachments'
 import { useBasesAndModel } from './useBasesAndModel'
 import { RAG_AGENT, useChat } from './useChat'
 import { canStartConversation, useUsableModels } from './useUsableModels'
@@ -46,6 +48,7 @@ export function ChatPanel(props: Props) {
   if (props.initialConversationId) return <HistoryConversation
     orgId={props.orgId} conversationId={props.initialConversationId}
     canDownload={permissions.includes('knowledge_bases:use')}
+    canAttach={permissions.includes('attachments:add')}
     onNew={props.onNewConversation ?? (() => {})} />
   if (!permissions.includes('agents:use') && !permissions.includes('configured_agents:use')) {
     return (
@@ -73,6 +76,7 @@ function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
   const canUseBuiltin = permissions.includes('agents:use')
   const canUseConfigured = permissions.includes('configured_agents:use')
   const canUseBases = permissions.includes('knowledge_bases:use')
+  const canAttach = permissions.includes('attachments:add')
   const { state, reload } = useAgents(orgId, {
     configured: canUseConfigured,
     builtin: canUseBuiltin,
@@ -164,12 +168,18 @@ function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
           orgId={orgId}
           agent={current.agent}
           canDownload={canUseBases}
+          canAttach={canAttach}
           onReload={reload}
         />
       ) : current.key === ANALYST_AGENT ? (
         <AnalystConversation key={current.key} orgId={orgId} />
       ) : current.key === RAG_AGENT ? (
-        <RagConversation key={current.key} orgId={orgId} agent={current.key} />
+        <RagConversation
+          key={current.key}
+          orgId={orgId}
+          agent={current.key}
+          canAttach={canAttach}
+        />
       ) : (
         <Conversation key={current.key} orgId={orgId} agent={current.key} />
       )}
@@ -253,11 +263,21 @@ function Conversation({ orgId, agent }: { orgId: string; agent: string }) {
 /**
  * A conversation with the RAG agent (spec 004, FR-46, FR-70): its bases are chosen among mine
  * before the first message, then the model among those usable for these bases; both stay fixed
- * for the whole conversation. « Nouveau » asks for both again.
+ * for the whole conversation. « Nouveau » asks for both again. A file may start it too (spec 017,
+ * FR-3), with or without a base.
  */
-function RagConversation({ orgId, agent }: { orgId: string; agent: string }) {
+function RagConversation({
+  orgId,
+  agent,
+  canAttach,
+}: {
+  orgId: string
+  agent: string
+  canAttach: boolean
+}) {
   const chat = useChat(orgId, { kind: 'builtin', name: agent })
-  const choice = useBasesAndModel(orgId, agent)
+  const files = useAttachments(orgId, chat.conversationId, chat.begin)
+  const choice = useBasesAndModel(orgId, agent, files.confidential)
 
   if (chat.forbidden) return <NoSharedAgent />
 
@@ -265,6 +285,7 @@ function RagConversation({ orgId, agent }: { orgId: string; agent: string }) {
 
   const onNew = () => {
     chat.reset()
+    files.reset()
     choice.reset()
   }
 
@@ -273,9 +294,36 @@ function RagConversation({ orgId, agent }: { orgId: string; agent: string }) {
       orgId={orgId}
       chat={chat}
       title={`Envoyez un message à l'agent « ${builtinAgentLabel(agent)} ».`}
-      setup={<BasesAndModel choice={choice} disabled={chat.isStreaming} />}
-      scope={started && <p className="break-all">Bases : {choice.names.join(', ')}</p>}
-      canSend={started || choice.canStart}
+      setup={<BasesAndModel choice={choice} disabled={chat.isStreaming || files.isSending} />}
+      scope={
+        started && (
+          <p className="break-all">
+            {choice.names.length === 0
+              ? 'Aucune base : seuls vos fichiers joints sont lus.'
+              : `Bases : ${choice.names.join(', ')}`}
+          </p>
+        )
+      }
+      canSend={!files.hasWaiting && (started || choice.canStart)}
+      attachments={
+        <Attachments
+          files={files}
+          canAdd={canAttach}
+          hasStarted={started}
+          start={
+            choice.canStartWithFile
+              ? {
+                  kind: 'rag',
+                  knowledgeBaseIds: choice.chosen,
+                  modelId: choice.usable.selected ?? undefined,
+                }
+              : null
+          }
+          isBusy={!started && chat.isStreaming}
+          onNew={onNew}
+        />
+      }
+      onDropFiles={canAttach ? files.choose : undefined}
       canDownload // this agent is offered only with `knowledge_bases:use`
       offersTable
       onSend={(text, { asTable }) => chat.send(text, { ...(started ? {} : choice.start), asTable })}

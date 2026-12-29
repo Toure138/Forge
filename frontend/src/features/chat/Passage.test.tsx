@@ -199,3 +199,28 @@ describe('texte brut (AC-9)', () => {
     expect(spy).not.toHaveBeenCalled()
   })
 })
+
+describe('un fichier joint (spec 017, FR-18, FR-20)', () => {
+  const FILE = { attachment: true, knowledge_base_id: null, knowledge_base_name: null }
+
+  it('« Fichier joint » et son original, même sans le droit sur les bases', async () => {
+    const original = `GET /api/conversations/conv-1/attachments/${CITATION.document_id}/original`
+    const spy = mockFetch({ [original]: apiError(404, 'attachment_not_found') })
+    show(ready(FILE), { canDownload: false, conversationId: 'conv-1' })
+    expect(region()).toHaveTextContent('Fichier joint')
+    expect(region()).not.toHaveTextContent('Base :')
+    expect(driveButton()).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: "Télécharger l'original" }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(messageFor('attachment_not_found'))
+    expect(callsTo(spy, original)).toHaveLength(1)
+  })
+
+  it('supprimé : « document supprimé », sans texte ni original', () => {
+    show(
+      { n: 3, status: 'ready', view: { status: 'document_deleted', citation: null } },
+      { conversationId: 'conv-1' },
+    )
+    expect(region()).toHaveTextContent(CITATION_STATUS_MESSAGES.document_deleted)
+    expect(downloadButton()).toBeNull()
+  })
+})

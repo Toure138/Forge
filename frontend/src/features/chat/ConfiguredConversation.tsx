@@ -5,9 +5,11 @@ import {
   agentConversationTitle,
 } from '../../lib/agents'
 import { agentPartialAccessMessage } from '../../lib/errors'
+import { Attachments } from './Attachments'
 import { NoSharedAgent, Notice } from './ChatFrame'
 import { ConversationLayout } from './ConversationLayout'
 import { ModelPicker } from './ModelPicker'
+import { useAttachments } from './useAttachments'
 import { useChat } from './useChat'
 import { canStartConversation, useUsableModels } from './useUsableModels'
 
@@ -22,6 +24,8 @@ interface Props {
   agent: ConfiguredAgentSummary
   /** The original of a cited document may be downloaded (`knowledge_bases:use`). */
   canDownload: boolean
+  /** A file may be attached (`attachments:add`, spec 017). */
+  canAttach: boolean
   /** Asks for the agents again: my access may have changed since. */
   onReload: () => void
 }
@@ -39,10 +43,11 @@ export function ConfiguredConversation(props: Props) {
   return <OpenConversation {...props} />
 }
 
-function OpenConversation({ orgId, agent, canDownload, onReload }: Props) {
+function OpenConversation({ orgId, agent, canDownload, canAttach, onReload }: Props) {
   const target = { kind: 'configured', id: agent.id } as const
   const chat = useChat(orgId, target)
-  const usable = useUsableModels(orgId, target)
+  const files = useAttachments(orgId, chat.conversationId, chat.begin)
+  const usable = useUsableModels(orgId, target, undefined, undefined, files.confidential)
 
   if (chat.forbidden) return <NoSharedAgent />
 
@@ -59,6 +64,14 @@ function OpenConversation({ orgId, agent, canDownload, onReload }: Props) {
     total: agent.total_knowledge_bases,
   }
 
+  const hasModel = canStartConversation(usable.state, usable.selected)
+  const onNew = () => {
+    chat.reset()
+    files.reset()
+    usable.reload()
+    onReload()
+  }
+
   return (
     <ConversationLayout
       orgId={orgId}
@@ -71,7 +84,7 @@ function OpenConversation({ orgId, agent, canDownload, onReload }: Props) {
           selected={usable.selected}
           onSelect={usable.select}
           mustChoose={usable.mustChoose}
-          disabled={chat.isStreaming}
+          disabled={chat.isStreaming || files.isSending}
         />
       }
       // Then each answer says it, with the numbers of the server at that instant.
@@ -83,17 +96,28 @@ function OpenConversation({ orgId, agent, canDownload, onReload }: Props) {
           : null
       }
       describePartialAccess={agentPartialAccessMessage}
-      canSend={!gone && (started || canStartConversation(usable.state, usable.selected))}
+      canSend={!gone && !files.hasWaiting && (started || hasModel)}
+      attachments={
+        <Attachments
+          files={files}
+          canAdd={canAttach && !gone}
+          hasStarted={started}
+          start={
+            hasModel
+              ? { kind: 'configured', agentId: agent.id, modelId: usable.selected ?? undefined }
+              : null
+          }
+          isBusy={!started && chat.isStreaming}
+          onNew={onNew}
+        />
+      }
+      onDropFiles={canAttach && !gone ? files.choose : undefined}
       canDownload={canDownload}
       offersTable
       onSend={(text, { asTable }) =>
         chat.send(text, { modelId: started ? undefined : (usable.selected ?? undefined), asTable })
       }
-      onNew={() => {
-        chat.reset()
-        usable.reload()
-        onReload()
-      }}
+      onNew={onNew}
     />
   )
 }

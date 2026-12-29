@@ -11,6 +11,7 @@ import {
   ApiError,
   type CitationView,
   type CitedSource,
+  downloadAttachment,
   downloadOriginal,
   openCitation,
   openWorkflowSource,
@@ -53,6 +54,8 @@ export interface CitationViewer {
   lineRef: RefObject<HTMLButtonElement | null>
   /** The documents refused at the last opening of one of their sources (FR-7). */
   refused: ReadonlySet<string>
+  /** The conversation of the answer, where its attached files are (spec 017). */
+  conversationId?: string
 }
 
 /**
@@ -91,7 +94,7 @@ export function useCitationViewer(
     (n: number) => openCitation(orgId, conversationId, messageId, n),
     [orgId, conversationId, messageId],
   )
-  return useSourceViewer(messageId, read, sources)
+  return { ...useSourceViewer(messageId, read, sources), conversationId }
 }
 
 /** The sources of the text of a run (spec 018): the one that waits, or its result. */
@@ -251,7 +254,10 @@ export function saveBlob(blob: Blob, name: string): void {
 
 export type DownloadState = { status: 'idle' } | { status: 'downloading' } | { status: 'error'; code: string }
 
-/** The download of an original (`kb:read`, checked by the server), saved as a file. */
+/** Where an original is: in a base (`kb:read`), or attached to a conversation of mine (spec 017). */
+export type OriginalPlace = { knowledgeBaseId: string } | { conversationId: string }
+
+/** The download of an original (its right is checked by the server), saved as a file. */
 export function useOriginalDownload(orgId: string) {
   const [state, setState] = useState<DownloadState>({ status: 'idle' })
   const mounted = useRef(true)
@@ -264,10 +270,13 @@ export function useOriginalDownload(orgId: string) {
   }, [])
 
   const download = useCallback(
-    async (kbId: string, documentId: string, name: string) => {
+    async (place: OriginalPlace, documentId: string, name: string) => {
       setState({ status: 'downloading' })
       try {
-        const blob = await downloadOriginal(orgId, kbId, documentId)
+        const blob =
+          'conversationId' in place
+            ? await downloadAttachment(orgId, place.conversationId, documentId)
+            : await downloadOriginal(orgId, place.knowledgeBaseId, documentId)
         saveBlob(blob, name)
         if (mounted.current) setState({ status: 'idle' })
       } catch (error) {

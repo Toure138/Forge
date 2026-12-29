@@ -17,6 +17,7 @@ export function BasesAndModel({ choice, disabled }: Props) {
         selected={chosen}
         onChange={choose}
         disabled={disabled}
+        optional={choice.hasFile}
       />
       <ModelPicker
         state={usable.state}

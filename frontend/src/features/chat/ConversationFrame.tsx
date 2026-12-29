@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type DragEvent, type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 import type { ModelRef } from '../../lib/api'
 import { modelRefLabel } from '../../lib/models'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
@@ -25,6 +25,10 @@ export interface FrameProps {
    */
   onSend: (text: string, options: { asTable: boolean }) => Promise<boolean>
   onNew: () => void
+  /** The files of the conversation (spec 017), above the message field. */
+  attachments?: ReactNode
+  /** Files dropped anywhere on the conversation; none: it takes none. */
+  onDropFiles?: (files: File[]) => void
 }
 
 interface Props extends FrameProps {
@@ -53,6 +57,8 @@ export function ConversationFrame({
   offersTable = false,
   onSend,
   onNew,
+  attachments,
+  onDropFiles,
   isEmpty,
   isBusy,
   onStop,
@@ -68,6 +74,7 @@ export function ConversationFrame({
   const [refusals, setRefusals] = useState(0)
   const end = useRef<HTMLDivElement>(null)
   const stopHasFocus = useRef(false)
+  const [isOver, setIsOver] = useState(false)
 
   // What had the focus may have gone with the refused exchange.
   useEffect(() => {
@@ -100,8 +107,26 @@ export function ConversationFrame({
     void submit(text)
   }
 
+  const onDragOver = (e: DragEvent) => {
+    if (onDropFiles === undefined || !e.dataTransfer.types.includes('Files')) return
+    e.preventDefault()
+    setIsOver(true)
+  }
+
+  const onDrop = (e: DragEvent) => {
+    setIsOver(false)
+    if (onDropFiles === undefined || e.dataTransfer.files.length === 0) return
+    e.preventDefault()
+    onDropFiles(Array.from(e.dataTransfer.files))
+  }
+
   return (
-    <div className="mr-(--source) flex min-h-0 flex-1 flex-col">
+    <div
+      onDragOver={onDragOver}
+      onDragLeave={() => setIsOver(false)}
+      onDrop={onDrop}
+      className={`mr-(--source) flex min-h-0 flex-1 flex-col ${isOver ? 'outline-2 -outline-offset-2 outline-ink outline-dashed' : ''}`}
+    >
       <button
         type="button"
         onClick={() => {
@@ -156,6 +181,7 @@ export function ConversationFrame({
         )}
         {/* The same room as above, where no bar ever comes: the field stays under the text. */}
         <div className="overflow-hidden [scrollbar-gutter:stable]">
+          {attachments && <div className="mx-auto w-full max-w-180 px-4 split:px-7">{attachments}</div>}
           <form onSubmit={onSubmit} className="mx-auto w-full max-w-180 px-4 pb-5 split:px-7">
             <div className="@container rounded-lg border border-edge bg-field has-[input:focus-visible]:outline-2 has-[input:focus-visible]:-outline-offset-1 has-[input:focus-visible]:outline-ink">
               <input

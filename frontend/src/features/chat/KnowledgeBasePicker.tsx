@@ -13,6 +13,8 @@ interface Props {
   selected: readonly string[]
   onChange: (ids: string[]) => void
   disabled?: boolean
+  /** An attached file is enough to start the conversation (spec 017, FR-3). */
+  optional?: boolean
   /**
    * The bases of a conversation (default), or those plugged into an agent (spec 009) or a workflow
    * (spec 018).
@@ -89,6 +91,7 @@ export function KnowledgeBasePicker({
   selected,
   onChange,
   disabled = false,
+  optional = false,
   purpose = 'conversation',
   unreadable = [],
 }: Props) {
@@ -160,7 +163,9 @@ export function KnowledgeBasePicker({
       </ul>
       <p id={hintId} className={`mt-2 text-sm ${full ? 'text-warn' : 'text-muted'}`}>
         {selected.length === 0
-          ? 'Choisissez au moins une base.'
+          ? optional
+            ? 'Sans base, seuls vos fichiers joints seront lus.'
+            : 'Choisissez au moins une base.'
           : full
             ? wording.full
             : wording.chosen}

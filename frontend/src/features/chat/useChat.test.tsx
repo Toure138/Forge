@@ -4,6 +4,7 @@ import { setCsrfToken } from '../../lib/api'
 import { CITATION, MESSAGE, PLAN, THREAD, controlledStream, ev } from '../../test/analysis'
 import { type Handler, apiError, callsTo, mockFetch, sse } from '../../test/fetch'
 import { MY_LIMIT_REACHED } from '../../test/fixtures'
+import { filesNotReadyMessage } from './attachmentWords'
 import { type AgentTarget, useChat } from './useChat'
 
 const ORG = 'org-acme'
@@ -423,4 +424,27 @@ it('reports a conversation deleted in another tab during a resumed send', async 
   await act(() => result.current.send('Encore'))
   expect(result.current.error?.code).toBe('conversation_not_found')
   expect(result.current.model).toEqual(PLAN.model)
+})
+
+describe('fichiers joints (spec 017)', () => {
+  it.each([
+    [1, "1 fichier joint n'est pas encore prêt : il n'a pas été lu pour cette question."],
+    [2, "2 fichiers joints ne sont pas encore prêts : ils n'ont pas été lus pour cette question."],
+  ])('fichiers pas prêts (%i) : leur nombre, avec la réponse (FR-13, AC-8)', async (count, words) => {
+    const notice = ev('notice', { code: 'attachments_not_ready', count })
+    const { result, last } = chat(RAG, sse(metadata() + notice + FINAL + DONE))
+    await act(async () => void (await result.current.send('Quelle remise ?')))
+    expect(last()).toMatchObject({ filesNotReady: count, answer: { status: 'verified' } })
+    expect(filesNotReadyMessage(count)).toBe(words)
+  })
+
+  it('un premier fichier commence la conversation : la question y va, sans modèle ni base', async () => {
+    const { result, bodies } = chat(RAG, sse(metadata() + FINAL + DONE))
+    act(() => result.current.begin({ id: THREAD, model: PLAN.model }))
+    expect(result.current).toMatchObject({ conversationId: THREAD, model: PLAN.model })
+    await act(async () => void (await result.current.send('Bonjour', { knowledgeBaseIds: ['kb'] })))
+    expect(bodies()).toEqual([{ message: 'Bonjour', thread_id: THREAD }])
+    act(() => result.current.reset())
+    expect(result.current.conversationId).toBeNull()
+  })
 })

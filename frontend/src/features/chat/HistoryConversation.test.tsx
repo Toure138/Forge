@@ -1,12 +1,15 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { readConversation, readOlderExchanges, streamConfiguredAgent, type ConversationView } from '../../lib/api'
+import { listAttachments, readConversation, readOlderExchanges, streamConfiguredAgent, type ConversationView } from '../../lib/api'
 import { PLAN } from '../../test/analysis'
+import { attachment, listed } from '../../test/attachments'
 import { HistoryConversation } from './HistoryConversation'
 
-vi.mock('../../lib/api', () => ({
+vi.mock('../../lib/api', async (original) => ({
+  ...(await original<typeof import('../../lib/api')>()),
   readConversation: vi.fn(), readOlderExchanges: vi.fn(), streamConfiguredAgent: vi.fn(),
+  listAttachments: vi.fn(),
 }))
 const view: ConversationView = {
   id: 'conv', title: 'Une discussion', agent: { kind: 'assistant', name: null },
@@ -19,6 +22,8 @@ beforeEach(() => {
   vi.mocked(readConversation).mockReset()
   vi.mocked(readOlderExchanges).mockReset()
   vi.mocked(streamConfiguredAgent).mockReset()
+  vi.mocked(listAttachments).mockReset()
+  vi.mocked(listAttachments).mockResolvedValue(listed(attachment()))
   vi.mocked(readConversation).mockResolvedValue(view)
   vi.mocked(readOlderExchanges).mockResolvedValue({
     exchanges: [{ position: 1, question: 'Premi\u00e8re question', answer: { status: 'none' } }],
@@ -77,4 +82,27 @@ it('does not send when a configured agent has no available id', async () => {
   render(<HistoryConversation orgId="org" conversationId="conv" canDownload={false} onNew={vi.fn()} />)
   expect(await screen.findByText(/cet agent n'est plus accessible/)).toBeInTheDocument()
   expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+})
+
+// Spec 017 (FR-12, FR-21, FR-26).
+it.each([
+  ['poursuivie', { possible: true, reason: null }, true, true],
+  ['poursuivie par un Invité', { possible: true, reason: null }, false, false],
+  ['close', { possible: false, reason: 'model_unavailable' }, true, false],
+] as const)('rouverte, %s : ses fichiers, et de quoi en joindre ou non', async (_, continuation, canAttach, offered) => {
+  vi.mocked(readConversation).mockResolvedValueOnce({
+    ...view, agent: { kind: 'rag', name: null }, continuation,
+  })
+  render(<HistoryConversation orgId="org" conversationId="conv" canDownload canAttach={canAttach} onNew={vi.fn()} />)
+  expect(await screen.findByRole('list', { name: 'Fichiers joints' })).toHaveTextContent('Offre.pdf')
+  expect(screen.getByRole('button', { name: 'Supprimer Offre.pdf' })).toBeInTheDocument()
+  expect(screen.queryAllByLabelText('Joindre un fichier')).toHaveLength(offered ? 1 : 0)
+  expect(listAttachments).toHaveBeenCalledExactlyOnceWith('org', 'conv')
+})
+
+it("rien à lire ni à joindre avec l'assistant", async () => {
+  render(<HistoryConversation orgId="org" conversationId="conv" canDownload canAttach onNew={vi.fn()} />)
+  await screen.findByText('Seconde question')
+  expect(screen.queryByLabelText('Joindre un fichier')).toBeNull()
+  expect(listAttachments).not.toHaveBeenCalled()
 })

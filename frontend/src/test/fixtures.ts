@@ -64,9 +64,11 @@ export const GUEST_PERMISSIONS: Permission[] = [
 // Spec 009: `configured_agents:create` from Member up, `:administer` from Admin.
 // Spec 013: `spending:read_own` for everyone, `spending:manage` from Admin.
 // Spec 018 (FR-1): `workflows:use` from Member up. Spec 020: `workflows:administer` from Admin.
+// Spec 017 (FR-2): `attachments:add` from Member up.
 // Spec 022: `results:export` from Member up, `results:manage_export` from Admin.
 export const MEMBER_PERMISSIONS: Permission[] = [
   'agents:use',
+  'attachments:add',
   'configured_agents:create',
   'drive:connect',
   'knowledge_bases:use',

@@ -75,6 +75,8 @@ export type ChatMessage =
       partialAccess: PartialAccess | null
       /** Spec 006 (FR-43): the Drive documents are left out for me, whatever the question. */
       driveNotice: DriveNotice | null
+      /** Spec 017 (FR-13): how many attached files were not read yet for this question. */
+      filesNotReady?: number
       answer: RagAnswer
     }
 
@@ -132,6 +134,7 @@ function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | 
     }
     case 'notice':
       if (ev.code === 'drive_excluded') return { ...m, driveNotice: ev.reason }
+      if (ev.code === 'attachments_not_ready') return { ...m, filesNotReady: ev.count }
       return ev.code === 'partial_access'
         ? { ...m, partialAccess: { readable: ev.readable, total: ev.total } }
         : m
@@ -252,6 +255,8 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
   /** The conversation's model (FR-21); null until the server started the conversation. */
   const [model, setModel] = useState<ModelRef | null>(initial?.model ?? null)
   const threadId = useRef<string | undefined>(initial?.id)
+  /** The same, for the screen: null until the server created the conversation. */
+  const [conversationId, setConversationId] = useState<string | null>(initial?.id ?? null)
   const lastId = useRef(0)
   const externalNoticeShown = useRef(false)
   /** The answer on its way. `answerId`: the one it will be stored with, once the server told it. */
@@ -348,6 +353,7 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
           }
           if (ev.type === 'metadata') {
             threadId.current = ev.thread_id
+            setConversationId(ev.thread_id)
             run.answerId = ev.answer_id ?? run.answerId
             setModel(ev.model)
           } else if (ev.type === 'confirmation') {
@@ -421,11 +427,20 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
     })
   }, [update, setPending])
 
+  /** The conversation that a first attached file created (spec 017, FR-3): no message yet. */
+  const begin = useCallback((created: { id: string; model: ModelRef }) => {
+    threadId.current = created.id
+    setConversationId(created.id)
+    setModel(created.model)
+    setError(null)
+  }, [])
+
   const reset = () => {
     running.current?.abort.abort()
     running.current = null
     setPending(null)
     threadId.current = undefined
+    setConversationId(null)
     stoppedIds.current = []
     externalNoticeShown.current = false
     setIsStreaming(false)
@@ -434,5 +449,18 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
     setModel(null)
   }
 
-  return { messages, isStreaming, error, forbidden, model, send, stop, reset, confirmation, decide }
+  return {
+    messages,
+    isStreaming,
+    error,
+    forbidden,
+    model,
+    conversationId,
+    begin,
+    send,
+    stop,
+    reset,
+    confirmation,
+    decide,
+  }
 }

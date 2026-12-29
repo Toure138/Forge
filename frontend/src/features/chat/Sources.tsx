@@ -5,7 +5,7 @@ import { formatAddress } from '../../lib/knowledgeBases'
 import { BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import { Passage } from './Passage'
-import { type SourceDocument, groupSources } from './groupSources'
+import { type SourceDocument, groupSources, placeOf } from './groupSources'
 import type { CitationViewer } from './useCitationViewer'
 import { useIsWide } from './useIsWide'
 
@@ -80,6 +80,7 @@ export function Sources({ orgId, sources, viewer, canDownload }: Props) {
               opened={opened}
               titleRef={titleRef}
               canDownload={canDownload}
+              conversationId={viewer.conversationId}
               onBack={viewer.backToList}
               onClose={viewer.close}
             />
@@ -153,6 +154,7 @@ function SourceList({
                         opened={opened}
                         titleRef={viewer.titleRef}
                         canDownload={canDownload}
+                        conversationId={viewer.conversationId}
                       />
                     ),
                   }
@@ -178,7 +180,9 @@ function DocumentSources({
   passageOf: { n: number; passage: ReactNode } | null
 }) {
   const nameId = useId()
-  const [{ document_name: name, drive_path, knowledge_base_name: base }] = sources
+  const [source] = sources
+  const { document_name: name, drive_path } = source
+  const place = placeOf(source)
   const path = drive_path === null ? '' : formatDrivePath(drive_path)
 
   return (
@@ -194,13 +198,13 @@ function DocumentSources({
               {name}
             </p>
             {path !== '' && <p className="text-sm text-muted">{path}</p>}
-            {base !== null && <p className="text-sm text-muted">{`Base : ${base}`}</p>}
+            {place !== null && <p className="text-sm text-muted">{place}</p>}
           </>
         )}
       </div>
       <ul aria-labelledby={nameId} className="mt-1">
         {sources.map(({ n, address }) => {
-          const place = isRefused ? '' : formatAddress(address)
+          const where = isRefused ? '' : formatAddress(address)
           const isShown = passageOf?.n === n
           return (
             <li key={n}>
@@ -221,10 +225,10 @@ function DocumentSources({
                     <span className="sr-only">Source</span> {n}
                   </span>
                 </span>
-                {place !== '' && (
+                {where !== '' && (
                   <>
                     {' '}
-                    <span className="min-w-0 wrap-anywhere text-muted">{place}</span>
+                    <span className="min-w-0 wrap-anywhere text-muted">{where}</span>
                   </>
                 )}
               </button>

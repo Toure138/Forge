@@ -9,7 +9,7 @@ import {
   setCsrfToken,
 } from '../../lib/api'
 import { ANSWER_CUT, messageFor } from '../../lib/errors'
-import { FIVE_SOURCES } from '../../test/analysis'
+import { FIVE_SOURCES, THREAD as THREAD_OF_FILES } from '../../test/analysis'
 import {
   CHARTED,
   CHARTED_BLOCKS,
@@ -20,6 +20,7 @@ import {
   expectClosedSources,
   expectFormed,
 } from '../../test/answer'
+import { added, attachment, listed, pdf } from '../../test/attachments'
 import { type Handler, apiError, calls, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
@@ -427,5 +428,31 @@ describe('discussion avec un agent configuré', () => {
     await userEvent.click(sendButton())
     expect(await screen.findByText(ANSWER_CUT)).toHaveAttribute('role', 'status')
     expect(screen.getByText(/Trois mois/)).toBeInTheDocument()
+  })
+})
+
+describe('fichiers joints (spec 017, FR-3)', () => {
+  it('joindre à Juridique : la conversation est créée avec son modèle, sans choisir de base', async () => {
+    const path = `POST /api/configured-agents/${AGENT_JURIDIQUE.id}/attachments`
+    const spy = backend([agent()], {
+      [path]: json(added(), 201),
+      [`GET /api/conversations/${THREAD_OF_FILES}/attachments`]: json(listed(attachment())),
+    })
+    await openAgent()
+    await userEvent.upload(await screen.findByLabelText('Joindre un fichier'), pdf())
+    await userEvent.click(screen.getByRole('radio', { name: 'Standard' }))
+    const join = screen.getByRole('button', { name: 'Joindre ce fichier' })
+    await vi.waitFor(() => expect(join).toHaveAttribute('aria-disabled', 'false'))
+    await userEvent.click(join)
+    expect(await screen.findByRole('list', { name: 'Fichiers joints' })).toHaveTextContent('Prêt')
+    expect(callsTo(spy, path)[0].query.get('model_id')).toBe(OPUS_MODEL.id)
+    expect(callsTo(spy, MODELS).map((c) => c.query.get('confidential_attachment'))).toContain('false')
+  })
+
+  it('un Invité pose des questions sans pouvoir joindre (FR-26)', async () => {
+    backend([agent()])
+    render(<ChatPanel orgId={ORG} permissions={GUEST_PERMISSIONS} />)
+    await screen.findByLabelText('Message')
+    expect(screen.queryByLabelText('Joindre un fichier')).toBeNull()
   })
 })

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { CitedSource } from '../../lib/api'
-import { groupSources } from './groupSources'
+import { groupSources, placeOf } from './groupSources'
 
 function source(n: number, documentId: string, documentName: string): CitedSource {
   return {
@@ -32,4 +32,19 @@ it('cinq sources, trois documents, deux de même nom', () => {
   ])
   expect(groups[0].sources[0]).toBe(sources[0])
   expect(groupSources([])).toEqual([])
+})
+
+it('un fichier joint : ses sources ensemble, « Fichier joint » à la place de la base (spec 017)', () => {
+  const file = { knowledge_base_id: null, knowledge_base_name: null, attachment: true }
+  const sources = [
+    { ...source(1, 'f', 'Offre.pdf'), ...file },
+    source(2, 'a', 'Annexe.pdf'),
+    { ...source(3, 'f', 'Offre.pdf'), ...file },
+  ]
+  const groups = groupSources(sources)
+  expect(groups.map(({ documentId, sources: [first] }) => [documentId, placeOf(first)])).toEqual([
+    ['f', 'Fichier joint'],
+    ['a', 'Base : Contrats'],
+  ])
+  expect(placeOf({ ...source(4, 'g', 'x'), knowledge_base_name: null })).toBeNull()
 })

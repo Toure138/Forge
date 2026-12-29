@@ -1,5 +1,12 @@
 import type { CitedSource } from '../../lib/api'
 
+/** Where a document comes from, in words; null when it is not known (spec 026, FR-5; spec 017). */
+export function placeOf(source: CitedSource): string | null {
+  if (source.attachment === true) return 'Fichier joint'
+  const { knowledge_base_name: base } = source
+  return base === null ? null : `Base : ${base}`
+}
+
 /** The sources of one document, in their order; what is said of the document is in each of them. */
 export interface SourceDocument {
   documentId: string

@@ -15,6 +15,7 @@ import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
 import { ConfirmationCard } from './ConfirmationCard'
 import { ExternalCall } from './ExternalCall'
 import { AnswerSteps } from './AnswerSteps'
+import { filesNotReadyMessage } from './attachmentWords'
 import { ConversationFrame, type FrameProps, RequestTitle } from './ConversationFrame'
 import { Sources } from './Sources'
 import { useRefusalMessage } from './refusal'
@@ -153,6 +154,7 @@ const Message = memo(function Message({
         message.answer.status === 'failed' &&
         message.steps.length === 0 &&
         message.partialAccess === null &&
+        message.filesNotReady === undefined &&
         message.driveNotice === null
       ) {
         return null
@@ -165,6 +167,11 @@ const Message = memo(function Message({
           {message.partialAccess !== null && (
             <p role="status" className="text-sm text-warn">
               {describePartialAccess(message.partialAccess)}
+            </p>
+          )}
+          {message.filesNotReady !== undefined && (
+            <p role="status" className="text-sm text-warn">
+              {filesNotReadyMessage(message.filesNotReady)}
             </p>
           )}
           {message.driveNotice !== null && <DriveNoticeBanner notice={message.driveNotice} />}
