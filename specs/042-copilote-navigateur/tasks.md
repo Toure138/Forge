@@ -146,7 +146,7 @@
 
 - [x] **T026** `docs` — `architecture.md` (flux, tables, feuille de route), `commandes.md` (construire et charger l'extension), `conventions.md` (règles du copilote), les deux `CLAUDE.md`, note dans le plan de la 030 sur `copilot_forbidden_sites`.
 - [x] **T027** — Parcours complet dans un vrai Chrome, modèle factice et page fictive, base jetable : relier, demander, lire une source, copier, couper. 320 pixels et clavier seul. Résultats au Journal. **AC-1, AC-16.**
-- [ ] **T028** — `check.ps1` complet et vert, une seule fois, avant la fusion dans `main` ; puis `/spec-verify 042`.
+- [ ] **T028** — `check.ps1` complet et vert, une seule fois, avant la fusion dans `main`, avec les specs de la même série. `/spec-verify 042` : fait, `review.md`.
 
 ## Après la 042, à l'initiative de l'utilisateur
 
