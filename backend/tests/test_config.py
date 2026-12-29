@@ -57,6 +57,13 @@ PLATFORM_LIMITS: dict[str, int] = {
     "read_timeout_seconds": 3_600,
     "organization_storage_quota_bytes": 10_737_418_240,  # 10 GiB
 }
+ATTACHMENT_LIMITS: dict[str, int] = {
+    "attachment_max_file_bytes": 20_971_520,
+    "attachment_max_per_conversation": 10,
+    "attachment_personal_quota_bytes": 1_073_741_824,
+    "attachment_read_max_pages": 200,
+    "attachment_read_timeout_seconds": 600,
+}
 STORAGE_DIRS = {
     "originals_dir": "originals",
     "staging_dir": "staging",
@@ -314,6 +321,29 @@ def test_platform_limits_defaults() -> None:
     """AC-25 (FR-17, FR-18): the platform limits, to the byte."""
     settings = Settings(_env_file=None)
     assert {field: getattr(settings, field) for field in PLATFORM_LIMITS} == PLATFORM_LIMITS
+
+
+def test_attachment_limits() -> None:
+    """Spec 017 P2: lower limits for private conversation attachments."""
+    settings = Settings(_env_file=None)
+    for field, expected in ATTACHMENT_LIMITS.items():
+        assert getattr(settings, field) == expected
+        assert env_example_values(field.upper()) == [str(expected)]
+        for value in (0, -1):
+            with pytest.raises(ValidationError, match=field):
+                Settings(_env_file=None, **{field: value})
+    bases = {
+        "attachment_max_file_bytes": "upload_max_file_bytes",
+        "attachment_personal_quota_bytes": "organization_storage_quota_bytes",
+        "attachment_read_max_pages": "read_max_pages",
+        "attachment_read_timeout_seconds": "read_timeout_seconds",
+    }
+    for field, base in bases.items():
+        with pytest.raises(ValidationError, match=field) as refused:
+            Settings(_env_file=None, **{field: PLATFORM_LIMITS[base] + 1})
+        assert str(PLATFORM_LIMITS[base] + 1) not in refused.value.errors()[0]["msg"]
+        with pytest.raises(ValidationError, match=field):
+            Settings(_env_file=None, **{base: ATTACHMENT_LIMITS[field] - 1})
 
 
 def test_platform_limit_override_from_env(monkeypatch: pytest.MonkeyPatch) -> None:

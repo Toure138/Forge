@@ -52,6 +52,7 @@ ORG_PERMISSIONS = {
     "mail:manage",
     "tool_servers:manage",
     "conversations:manage_own",
+    "attachments:add",  # spec 017: Owner, Admin and Member, never Guest
 }
 USER_PERMISSIONS = {
     "session:read",
@@ -108,6 +109,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "workflows:use",
         "results:export",
         "mail:connect",
+        "attachments:add",
     },
     "admin": {
         "organization:read",
@@ -134,6 +136,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "mail:connect",
         "mail:manage",
         "tool_servers:manage",
+        "attachments:add",
     },
     "owner": ORG_PERMISSIONS,
 }

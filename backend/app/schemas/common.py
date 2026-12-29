@@ -40,4 +40,5 @@ Permission = Literal[
     "mail:manage",  # spec 023 (FR-22)
     "tool_servers:manage",  # spec 024 (FR-1)
     "conversations:manage_own",  # spec 014
+    "attachments:add",  # spec 017
 ]

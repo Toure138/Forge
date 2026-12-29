@@ -101,6 +101,12 @@ class Settings(BaseSettings):
     read_timeout_seconds: int = Field(default=3_600, gt=0)
     # Storage quota of an organization (FR-18): the sum of its originals.
     organization_storage_quota_bytes: int = Field(default=10_737_418_240, gt=0)  # 10 GiB
+    # Private files attached to a conversation (spec 017): lower than the base-document limits.
+    attachment_max_file_bytes: int = Field(default=20_971_520, gt=0)  # 20 MiB
+    attachment_max_per_conversation: int = Field(default=10, gt=0)
+    attachment_personal_quota_bytes: int = Field(default=1_073_741_824, gt=0)  # 1 GiB
+    attachment_read_max_pages: int = Field(default=200, gt=0)
+    attachment_read_timeout_seconds: int = Field(default=600, gt=0)
     # Ingestion worker.
     ingestion_max_attempts: int = Field(default=3, gt=0)
     ingestion_lease_seconds: int = Field(default=120, gt=0)
@@ -266,6 +272,19 @@ class Settings(BaseSettings):
                 "(the embedding service receives the texts of every organization)."
             )
         return value
+
+    @model_validator(mode="after")
+    def _attachment_limits_within_platform(self) -> Self:
+        limits = (
+            ("attachment_max_file_bytes", "upload_max_file_bytes"),
+            ("attachment_personal_quota_bytes", "organization_storage_quota_bytes"),
+            ("attachment_read_max_pages", "read_max_pages"),
+            ("attachment_read_timeout_seconds", "read_timeout_seconds"),
+        )
+        for attachment, platform in limits:
+            if getattr(self, attachment) > getattr(self, platform):
+                raise ValueError(f"{attachment} must not exceed {platform}")
+        return self
 
     @model_validator(mode="after")
     def _secure_cookies_in_prod(self) -> Self:

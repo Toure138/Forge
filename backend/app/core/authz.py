@@ -114,6 +114,7 @@ OrganizationPermission = Literal[
     "mail:manage",
     "tool_servers:manage",
     "conversations:manage_own",
+    "attachments:add",  # spec 017: upload to one's own RAG or configured-agent conversation
 ]
 
 # Granted by a base role, inside one knowledge base only (obtained through a base membership).
@@ -170,6 +171,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "organization:read",
             "organization:leave",
             "conversations:manage_own",
+            "attachments:add",
             "organization:rename",
             "agents:use",
             "members:read",
@@ -201,6 +203,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "organization:read",
             "organization:leave",
             "conversations:manage_own",
+            "attachments:add",
             "agents:use",
             "members:read",
             "members:manage",
@@ -229,6 +232,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "organization:read",
             "organization:leave",
             "conversations:manage_own",
+            "attachments:add",
             "agents:use",
             "knowledge_bases:use",
             "drive:connect",
