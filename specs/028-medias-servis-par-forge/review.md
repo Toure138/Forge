@@ -38,7 +38,7 @@ Vrai serveur, vraie base (jetable), vrai lecteur Docling ; modèles et calcul de
 
 ## Pas vu au navigateur
 
-- La page de travers du PDF scanné et un nom très long : l'orientation est couverte par `test_previews_maker.py`, le nom par les règles de césure existantes.
+- La page de travers du PDF scanné et un nom très long. Une photo prise de côté est remise droite (`test_trapped_images`) ; une page numérisée de travers reste de travers, comme dans l'original.
 - Le rattrapage : prouvé par ses tests, pas joué sur une base de démonstration.
 - Un vrai lecteur d'écran : seuls les rôles et les noms accessibles sont vérifiés.
 
