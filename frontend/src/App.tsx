@@ -37,6 +37,7 @@ import { MyInvitations } from './features/organizations/MyInvitations'
 import { NoOrganizationScreen } from './features/organizations/NoOrganizationScreen'
 import { OrganizationSettings } from './features/organizations/OrganizationSettings'
 import { OrganizationSwitcher } from './features/organizations/OrganizationSwitcher'
+import { SuspendedOrganization } from './features/organizations/SuspendedOrganization'
 import { useOrganizations } from './features/organizations/useOrganizations'
 import { SpendingPanel } from './features/spending/SpendingPanel'
 import { StopRunBox } from './features/workflows/StopRunBox'
@@ -140,6 +141,7 @@ function Failure({ message, onRetry }: { message: string; onRetry: () => void })
 function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> }) {
   const { state, switchTo, refresh } = useOrganizations()
   const { result: driveResult, clear: clearDriveResult } = useDriveResult()
+  const [announcement, setAnnouncement] = useState('')
   const account = <Account user={user} logout={logout} />
   // An organization left or joined takes away what had the focus: it goes to the title shown now.
   const before = useRef(state)
@@ -171,14 +173,17 @@ function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> })
         </BareFrame>
       )
     case 'ready':
+    case 'suspended': {
+      const activeId = state.status === 'ready' ? state.active.id : state.organization.id
       return (
         <AppFrame
           switcher={
             <OrganizationSwitcher
               organizations={state.organizations}
-              activeId={state.active.id}
+              activeId={activeId}
               onSwitch={(id) => {
                 clearDriveResult()
+                setAnnouncement('')
                 switchTo(id)
               }}
               disabled={state.switching}
@@ -186,19 +191,40 @@ function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> })
           }
           account={account}
         >
+          <p aria-live="polite" className="sr-only">
+            {announcement}
+          </p>
           <div className="max-h-2/5 shrink-0 overflow-y-auto border-b border-line px-4 py-4 empty:hidden split:px-7">
             <MyInvitations hideWhenEmpty onAccepted={() => refresh()} />
           </div>
-          <OrganizationShell
-            key={state.active.id}
-            organization={state.active}
-            currentUser={user}
-            onChanged={() => refresh()}
-            driveResult={driveResult}
-            onDriveResultSeen={clearDriveResult}
-          />
+          {state.status === 'ready' ? (
+            <OrganizationShell
+              key={activeId}
+              organization={state.active}
+              currentUser={user}
+              onChanged={() => refresh()}
+              driveResult={driveResult}
+              onDriveResultSeen={clearDriveResult}
+            />
+          ) : (
+            <SuspendedOrganization
+              key={activeId}
+              organization={state.organization}
+              onCancelled={() => {
+                setAnnouncement('La suppression est annulée.')
+                refresh()
+              }}
+              onChanged={() => refresh()}
+            >
+              {/* Nobody to turn to: a Drive connection can still be disconnected (006, FR-9). */}
+              {state.organizations.every((o) => o.deletion !== null) && (
+                <RemainingDrive result={driveResult} onAction={clearDriveResult} />
+              )}
+            </SuspendedOrganization>
+          )}
         </AppFrame>
       )
+    }
   }
 }
 

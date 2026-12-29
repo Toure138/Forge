@@ -36,7 +36,7 @@ import type {
   WorkflowRule,
 } from './api'
 import type { Owned } from './agents'
-import { formatRenewal } from './format'
+import { formatDate, formatRenewal } from './format'
 import { formatRemaining, formatSpending } from './models'
 
 export const GENERIC_ERROR = 'Une erreur est survenue. Réessayez dans un instant.'
@@ -52,6 +52,10 @@ const MESSAGES: Readonly<Record<string, string>> = {
   permission_denied: "Vous n'avez pas la permission d'effectuer cette action.",
   organization_required: 'Choisissez une organisation.',
   organization_not_found: "Cette organisation est introuvable, ou vous n'en êtes plus membre.",
+  // Spec 030; with the date when the server gives it (`deletedOn`).
+  organization_suspended: 'Cette organisation est en cours de suppression.',
+  organization_name_mismatch: "Le nom saisi n'est pas celui de l'organisation.",
+  deletion_not_scheduled: "La suppression de cette organisation n'est plus prévue.",
   not_found: "Cet élément est introuvable. Il a peut-être déjà été modifié ou supprimé.",
   conversation_deleted: 'Cette conversation a été supprimée.',
   attachment_level_required: 'Choisissez le niveau de confidentialit\u00e9 du fichier.',
@@ -643,6 +647,11 @@ function brokenRule(error: object): MessageContext['workflow'] {
   return typeof workflow.rule === 'string' ? { rule: workflow.rule as WorkflowRule } : undefined
 }
 
+/** Spec 030 (FR-4): the same words on the screen of the organization and on any refusal. */
+export function deletedOn(dueAt: string): string {
+  return `Cette organisation sera supprimée le ${formatDate(dueAt)}.`
+}
+
 /**
  * French message for a caught value: its string `code` if any, never its text. The name of the
  * existing document, the reason, the delay and the broken rule are taken from the error itself.
@@ -650,6 +659,10 @@ function brokenRule(error: object): MessageContext['workflow'] {
 export function errorMessage(error: unknown, context: MessageContext = {}): string {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const { code } = error
+    if (code === 'organization_suspended' && 'deletionDueAt' in error) {
+      const { deletionDueAt } = error
+      if (typeof deletionDueAt === 'string') return deletedOn(deletionDueAt)
+    }
     if (typeof code === 'string') {
       const existingDocument = context.existingDocument ?? existingDocumentName(error)
       const own = { ...driveContext(error), workflow: brokenRule(error) }

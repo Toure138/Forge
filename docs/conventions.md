@@ -88,3 +88,10 @@ pour calculer un titre ou relire la mémoire.
 - **Lecture** : une seule fois, au geste, jamais en arrière-plan, même quand Chrome garde l'accès à l'onglet.
 - **Droits de l'extension** : `activeTab`, `scripting`, `sidePanel`, `storage` et le site de Forge. Toute permission de plus demande un ADR.
 - **Sites interdits** : `copilot_sites.py` et `siteLevels.ts` donnent le même résultat ; le serveur décide.
+
+## Suppression d'une organisation (030, ADR-0025)
+
+- Toute route d'organisation est refusée pendant la suspension, sans rien écrire : `authz` le fait avant la permission. Une route qui doit rester ouverte entre dans la liste fermée de `authz`, avec sa raison.
+- Tout travail long (réponse, analyse, workflow, tâche du worker) appelle `organizations.require_open` là où il vérifie déjà qu'il est vivant, donc avant chaque appel à un modèle, à Google ou à un serveur externe. Il laisse passer `OrganizationSuspended` : jamais de `except` large autour.
+- Rien n'est notifié par courriel, et aucun journal n'écrit le nom de l'organisation.
+- Interface : un 409 `organization_suspended`, ou une fin de flux avec ce code, recharge la liste des organisations (`setOnOrganizationSuspended`). Aucun écran ne le gère lui-même.

@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { OrganizationSwitcher } from './OrganizationSwitcher'
 
 const ORGANIZATIONS = [
-  { id: 'org-acme', name: 'Acme', role: 'admin' as const },
-  { id: 'org-globex', name: 'Globex', role: 'guest' as const },
+  { id: 'org-acme', name: 'Acme', role: 'admin' as const, deletion: null },
+  { id: 'org-globex', name: 'Globex', role: 'guest' as const, deletion: null },
 ]
 
 describe('OrganizationSwitcher', () => {
@@ -25,6 +25,22 @@ describe('OrganizationSwitcher', () => {
     await userEvent.selectOptions(select, 'Globex (Invité)')
 
     expect(onSwitch).toHaveBeenCalledWith('org-globex')
+  })
+
+  it('says when a suspended organization is erased (spec 030)', () => {
+    const deletion = { due_at: '2027-01-12T10:00:00Z', can_cancel: false }
+    const suspended = { id: 'org-initech', name: 'Initech', role: 'member' as const, deletion }
+    render(
+      <OrganizationSwitcher
+        organizations={[...ORGANIZATIONS, suspended]}
+        activeId="org-initech"
+        onSwitch={vi.fn()}
+      />,
+    )
+
+    const name = 'Initech (Membre, suppression le 12 janvier 2027)'
+    expect(screen.getByRole('option', { name })).toBeInTheDocument()
+    expect(screen.getByText('Membre, suppression le 12 janvier 2027')).toBeInTheDocument()
   })
 
   it('is disabled while switching', () => {

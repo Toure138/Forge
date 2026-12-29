@@ -1,7 +1,6 @@
 import { type FormEvent, useId, useRef, useState } from 'react'
 import {
   type ActiveOrganization,
-  leaveOrganization,
   renameOrganization,
   setResultExport,
   setMailAccess,
@@ -9,21 +8,23 @@ import {
 } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { ROLE_LABELS } from '../../lib/roles'
-import { ConfirmBox } from '../agents/ConfirmBox'
 import { CopilotSettings } from '../copilot/CopilotSettings'
 import { MoreAbout } from '../layout/MoreAbout'
 import { ORGANIZATION_NAME_MAX } from './CreateOrganizationForm'
+import { DeleteOrganization } from './DeleteOrganization'
+import { LeaveOrganization } from './LeaveOrganization'
 
 interface Props {
   organization: ActiveOrganization
-  /** Called after a rename or a departure: the parent reloads the organizations. */
+  /** Called after a rename, a departure or a deletion asked: the parent reloads the organizations. */
   onChanged: () => void
 }
 
-/** The active organization: rename (`organization:rename`) and leave (`organization:leave`). */
+/** The active organization: what it is, its settings, then leaving or deleting it. */
 export function OrganizationSettings({ organization, onChanged }: Props) {
   const canRename = organization.permissions.includes('organization:rename')
   const canLeave = organization.permissions.includes('organization:leave')
+  const canDelete = organization.permissions.includes('organization:delete')
   const canManageExport = organization.permissions.includes('results:manage_export')
 
   return (
@@ -43,7 +44,16 @@ export function OrganizationSettings({ organization, onChanged }: Props) {
       {organization.permissions.includes('copilot:manage') && (
         <CopilotSettings organization={organization} onSet={onChanged} />
       )}
-      {canLeave && <LeaveSection organization={organization} onLeft={onChanged} />}
+      {canLeave && (
+        <section className="space-y-2">
+          <h3 className="font-semibold">Quitter l'organisation</h3>
+          <LeaveOrganization organization={organization} onLeft={onChanged}>
+            Vous n'aurez plus accès à cette organisation tant qu'on ne vous aura pas invité à
+            nouveau.
+          </LeaveOrganization>
+        </section>
+      )}
+      {canDelete && <DeleteOrganization organization={organization} onScheduled={onChanged} />}
     </div>
   )
 }
@@ -197,64 +207,6 @@ function ResultExportSetting({
     </section>
   )
 }
-
-function LeaveSection({
-  organization,
-  onLeft,
-}: {
-  organization: ActiveOrganization
-  onLeft: () => void
-}) {
-  const [confirming, setConfirming] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [submitting, setSubmitting] = useState(false)
-
-  const onConfirm = async () => {
-    setError(null)
-    setSubmitting(true)
-    try {
-      await leaveOrganization(organization.id)
-      onLeft()
-    } catch (err) {
-      setError(errorMessage(err))
-      setConfirming(false)
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <section className="space-y-2">
-      <h3 className="font-semibold">Quitter l'organisation</h3>
-      <button
-        type="button"
-        hidden={confirming}
-        onClick={() => setConfirming(true)}
-        className="rounded-lg border border-danger px-4 py-2 text-danger"
-      >
-        Quitter l'organisation
-      </button>
-      {confirming && (
-        <ConfirmBox
-          title={`Quitter « ${organization.name} » ?`}
-          confirmLabel="Confirmer le départ"
-          cancelLabel="Annuler"
-          busy={submitting}
-          onConfirm={() => void onConfirm()}
-          onCancel={() => setConfirming(false)}
-        >
-          Vous n'aurez plus accès à cette organisation tant qu'on ne vous aura pas invité à nouveau.
-        </ConfirmBox>
-      )}
-      {error !== null && (
-        <p role="alert" className="text-sm text-danger">
-          {error}
-        </p>
-      )}
-    </section>
-  )
-}
-
 
 function MailAccessSetting({ organization, onSet }: { organization: ActiveOrganization; onSet: () => void }) {
   const [mode, setMode] = useState(organization.mail_access)

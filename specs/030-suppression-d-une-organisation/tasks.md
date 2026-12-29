@@ -41,11 +41,11 @@
 
 ## Phase 5 — L'interface et la fin
 
-- [ ] **T012** `frontend` — Contrat : `api.ts`, `errors.ts`, journal.
-- [ ] **T013** `frontend` — `useOrganizations`, sélecteur, `SuspendedOrganization`. **AC-5, AC-7, AC-14.**
-- [ ] **T014** `frontend` — `DeleteOrganization`. **AC-1, AC-2, AC-14.**
-- [ ] **T015** `docs` — `architecture.md`, `base-de-donnees.md`, `conventions.md`, note dans la spec 001 (FR-40), ADR-0025 accepté.
-- [ ] **T016** — Parcours dans un vrai Chrome (clavier, 320 pixels), puis `review.md`. **AC-14.**
+- [x] **T012** `frontend` — Contrat : `api.ts`, `errors.ts`, journal.
+- [x] **T013** `frontend` — `useOrganizations`, sélecteur, `SuspendedOrganization`. **AC-5, AC-7, AC-14.**
+- [x] **T014** `frontend` — `DeleteOrganization`. **AC-1, AC-2, AC-14.**
+- [x] **T015** `docs` — `architecture.md`, `base-de-donnees.md`, `conventions.md`, note dans la spec 001 (FR-40), ADR-0025 accepté.
+- [x] **T016** — Parcours dans un vrai Chrome (clavier, 320 pixels), puis `review.md`. **AC-14.**
 
 ## Journal
 
@@ -57,3 +57,4 @@
   - Filet ajouté devant chaque question à Google sur un fichier (`drive_access`), que le plan ne nommait pas.
 - **2026-12-29, phase 4.** Tests nommés et voisins verts. Garde vue rouge : une table retirée de la liste des racines fait échouer `test_nothing_is_left`, qui compare toute la base avant et après, ligne par ligne.
   - **Écart au plan, P5** : `app_erase_organization` rend une troisième valeur, le code d'erreur du lot qui échoue. Sans elle, le worker ne saurait pas quelle organisation passer, et `p_skip` ne servirait à rien.
+- **2026-12-29, phase 5.** Interface, documentation et parcours dans Chrome (clavier, 320 pixels, thème sombre à 1 280). Tests des écrans touchés, `lint` et `typecheck` verts. Le signal de suspension vaut aussi pour une fin de flux, que le plan ne nommait pas.

@@ -209,6 +209,7 @@ Scénarios :
 
 - **FR-40** : Le journal d'audit d'une organisation DOIT être consultable, en lecture seule, par ses Propriétaires et ses Admins, et par personne d'autre. Il NE DOIT être ni modifiable ni supprimable par l'application. Il est soumis à l'isolation (FR-34).
   *Pourquoi : un journal qu'on peut modifier ne prouve rien. Et le journal d'une organisation est lui-même une donnée de cette organisation.*
+  *Exception (spec 030, ADR-0025) : le journal est effacé avec toute l'organisation, 14 jours après la demande d'un Propriétaire.*
 
 - **FR-41** : Aucun journal NE DOIT contenir de secret : ni jeton Google, ni identifiant de session, ni preuve anti-CSRF.
   *Pourquoi : les journaux sont lus par plus de personnes, et conservés plus longtemps, que les données qu'ils décrivent. Un secret dans un journal est un secret qui a fuité.*

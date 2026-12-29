@@ -19,6 +19,8 @@ export type Permission =
   | 'organization:read'
   | 'organization:leave'
   | 'organization:rename'
+  // Spec 030: an Owner alone.
+  | 'organization:delete'
   | 'agents:use'
   | 'members:read'
   | 'members:manage'
@@ -79,12 +81,27 @@ export interface SessionInfo {
 }
 
 /** `app/schemas/organizations.py` */
-export interface OrganizationSummary {
+interface OrganizationIdentity {
   id: string
   name: string
   role: Role
 }
-export interface ActiveOrganization extends OrganizationSummary {
+/** Spec 030: a deletion that is asked. Nothing is usable until `due_at`, then all is erased. */
+export interface OrganizationDeletion {
+  due_at: string
+  can_cancel: boolean
+}
+export interface OrganizationSummary extends OrganizationIdentity {
+  deletion: OrganizationDeletion | null
+}
+/** Spec 030 (FR-2): what a deletion asked now would erase, in numbers only. */
+export interface DeletionPreview {
+  due_at: string
+  members: number
+  knowledge_bases: number
+  documents: number
+}
+export interface ActiveOrganization extends OrganizationIdentity {
   /** Sorted alphabetically by the server. */
   permissions: Permission[]
   /** Spec 022 (FR-14): may the results of this organization be sent to Google. */
@@ -208,6 +225,9 @@ export type AuditAction =
   // Spec 042: what is allowed of the copilot; how many forbidden sites, never which ones.
   | 'organization.copilot_access_changed'
   | 'organization.copilot_sites_changed'
+  // Spec 030 (FR-16).
+  | 'organization.deletion_scheduled'
+  | 'organization.deletion_cancelled'
   | 'tool_server.created'
   | 'tool_server.updated'
   | 'tool_server.deleted'
@@ -1073,7 +1093,12 @@ export interface ErrorBody {
 }
 
 /** `code` of an SSE `error` event (spec 003). */
-export type StreamErrorCode = 'model_unavailable' | 'agent_error' | 'conversation_deleted'
+export type StreamErrorCode =
+  | 'model_unavailable'
+  | 'agent_error'
+  | 'conversation_deleted'
+  // Spec 030: the organization was suspended while the answer was being written.
+  | 'organization_suspended'
 
 /**
  * `data` of an SSE `step` event of the RAG agent (spec 004, FR-50). Spec 008: `contextualization`
@@ -1364,6 +1389,7 @@ export type ProposalErrorCode =
   | 'agent_error'
   | 'access_lost'
   | 'model_not_allowed'
+  | 'organization_suspended'
 /** SSE events of a request for a proposal: nothing is sent before Forge has checked the answer. */
 export type ProposalEvent =
   | { type: 'metadata'; model: ModelRef }
@@ -1591,7 +1617,14 @@ const ANALYSIS_LIMITS: readonly AnalysisLimit[] = [
 ]
 const DOCUMENT_READINGS: readonly DocumentReading[] = ['full', 'partial', 'unread']
 const UNCOUNTED_STEPS = ['understand', 'search', 'select', 'write', 'verify'] as const
+const STREAM_ERRORS: readonly StreamErrorCode[] = [
+  'model_unavailable',
+  'agent_error',
+  'conversation_deleted',
+  'organization_suspended',
+]
 const ANALYSIS_ERRORS: readonly AnalysisErrorCode[] = [
+  'organization_suspended',
   'conversation_deleted',
   'model_unavailable',
   'agent_error',
@@ -1612,6 +1645,7 @@ const WORKFLOW_RULES: readonly WorkflowRule[] = [
   'mail_approval',
 ]
 const WORKFLOW_ERRORS: readonly WorkflowErrorCode[] = [
+  'organization_suspended',
   'model_unavailable',
   'agent_error',
   'access_lost',
@@ -1622,6 +1656,7 @@ const WORKFLOW_ERRORS: readonly WorkflowErrorCode[] = [
   'mail_unreachable',
 ]
 const PROPOSAL_ERRORS: readonly ProposalErrorCode[] = [
+  'organization_suspended',
   'proposal_rejected',
   'model_unavailable',
   'agent_error',
@@ -1664,6 +1699,8 @@ export class ApiError extends Error {
   readonly spending: SpendingRefusal | null
   readonly workflow: WorkflowRefusal | null
   readonly attachmentVolume: AttachmentVolume | null
+  /** Spec 030, only on `organization_suspended`: when the organization is erased. */
+  readonly deletionDueAt: string | null
 
   constructor(
     status: number,
@@ -1676,6 +1713,7 @@ export class ApiError extends Error {
       spending?: SpendingRefusal | null
       workflow?: WorkflowRefusal | null
       attachmentVolume?: AttachmentVolume | null
+      deletionDueAt?: string | null
     } = {},
   ) {
     super(message)
@@ -1688,6 +1726,7 @@ export class ApiError extends Error {
     this.spending = details.spending ?? null
     this.workflow = details.workflow ?? null
     this.attachmentVolume = details.attachmentVolume ?? null
+    this.deletionDueAt = details.deletionDueAt ?? null
   }
 }
 
@@ -1704,6 +1743,7 @@ export const MAIL_AUTHORIZE_URL = `${BASE}/drive/mail-authorize`
 
 let csrfToken: string | null = null
 let onUnauthenticated: (() => void) | null = null
+let onOrganizationSuspended: (() => void) | null = null
 
 /** Token returned by `GET /api/auth/session`; kept in memory only. `null` clears it. */
 export function setCsrfToken(token: string | null): void {
@@ -1713,6 +1753,11 @@ export function setCsrfToken(token: string | null): void {
 /** Called on every 401 (session expired or revoked); `null` removes the handler. */
 export function setOnUnauthenticated(handler: (() => void) | null): void {
   onUnauthenticated = handler
+}
+
+/** Called when any answer, or the end of a stream, says that the organization is suspended. */
+export function setOnOrganizationSuspended(handler: (() => void) | null): void {
+  onOrganizationSuspended = handler
 }
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -1787,6 +1832,8 @@ function toWorkflowRefusal(value: unknown): WorkflowRefusal | null {
   return { rule, step_index: stepIndex }
 }
 
+const ORGANIZATION_SUSPENDED = 'organization_suspended'
+
 export async function toApiError(res: Response): Promise<ApiError> {
   let body: unknown = null
   try {
@@ -1796,7 +1843,7 @@ export async function toApiError(res: Response): Promise<ApiError> {
   }
   if (isObject(body) && typeof body.code === 'string') {
     const message = typeof body.message === 'string' ? body.message : ''
-    const { reason, retry_after_seconds: retryAfter } = body
+    const { reason, retry_after_seconds: retryAfter, deletion_due_at: dueAt } = body
     return new ApiError(res.status, body.code, message, {
       existingDocument:
         body.code === 'duplicate_content' || body.code === 'duplicate_name'
@@ -1808,6 +1855,8 @@ export async function toApiError(res: Response): Promise<ApiError> {
       workflow: body.code === 'invalid_workflow' ? toWorkflowRefusal(body.workflow) : null,
       attachmentVolume: body.code === 'attachment_quota_full' && isCount(body.used_bytes) && isCount(body.limit_bytes, 1)
         ? { used_bytes: body.used_bytes, limit_bytes: body.limit_bytes } : null,
+      deletionDueAt:
+        body.code === ORGANIZATION_SUSPENDED && typeof dueAt === 'string' ? dueAt : null,
     })
   }
   if (res.status === 422) return new ApiError(422, 'validation_error', 'Validation error.')
@@ -1846,7 +1895,11 @@ async function request(path: string, options: RequestOptions = {}): Promise<Resp
     throw new ApiError(0, 'network_error', 'Network error.')
   }
   if (res.status === 401) onUnauthenticated?.()
-  if (!res.ok) throw await toApiError(res)
+  if (!res.ok) {
+    const error = await toApiError(res)
+    if (error.code === ORGANIZATION_SUSPENDED) onOrganizationSuspended?.()
+    throw error
+  }
   return res
 }
 
@@ -1905,6 +1958,23 @@ export function renameOrganization(orgId: string, name: string): Promise<ActiveO
 
 export function leaveOrganization(orgId: string): Promise<void> {
   return requestVoid('/organization/leave', { method: 'POST', orgId })
+}
+
+/** Spec 030 (FR-2): the date and the three numbers shown before a deletion is confirmed. */
+export function previewOrganizationDeletion(orgId: string): Promise<DeletionPreview> {
+  return requestJson('/organization/deletion', { orgId })
+}
+
+/** `name`: as it is written, compared by the server. The organization is suspended at once. */
+export function scheduleOrganizationDeletion(
+  orgId: string,
+  name: string,
+): Promise<OrganizationDeletion> {
+  return requestJson('/organization/deletion', { method: 'POST', orgId, body: { name } })
+}
+
+export function cancelOrganizationDeletion(orgId: string): Promise<void> {
+  return requestVoid('/organization/deletion', { method: 'DELETE', orgId })
 }
 
 export function listMembers(orgId: string): Promise<Member[]> {
@@ -2352,7 +2422,7 @@ export function toStreamEvent(event: string, data: string): StreamEvent | null {
       return {
         type: 'error',
         message: typeof payload.message === 'string' ? payload.message : '',
-        code: payload.code === 'conversation_deleted' ? 'conversation_deleted' : payload.code === 'model_unavailable' ? 'model_unavailable' : 'agent_error',
+        code: STREAM_ERRORS.find((known) => known === payload.code) ?? 'agent_error',
       }
     case 'done':
       return { type: 'done' }
@@ -2855,6 +2925,9 @@ async function* streamEvents<T>(
   const res = await request(path, { method: 'POST', orgId, body, signal })
   if (res.body === null) throw new ApiError(res.status, 'http_error', 'Empty stream.')
   for await (const msg of readSSE(res.body)) {
+    if (msg.event === 'error' && toPayload(msg.data)?.code === ORGANIZATION_SUSPENDED) {
+      onOrganizationSuspended?.()
+    }
     const event = read(msg.event, msg.data)
     if (event !== null) yield event
   }

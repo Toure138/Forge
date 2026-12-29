@@ -840,3 +840,13 @@ describe('message propre à chaque refus du copilote (spec 042)', () => {
     expectHumanMessage(messageFor(code))
   })
 })
+
+it('says when a suspended organization is erased, as soon as the server gives it (spec 030)', () => {
+  const code = 'organization_suspended'
+  expect(errorMessage({ code, deletionDueAt: '2027-01-12T10:00:00Z' })).toBe(
+    'Cette organisation sera supprimée le 12 janvier 2027.',
+  )
+  for (const known of [code, 'organization_name_mismatch', 'deletion_not_scheduled']) {
+    expect(messageFor(known)).not.toBe(GENERIC_ERROR)
+  }
+})

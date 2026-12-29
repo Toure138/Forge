@@ -557,3 +557,14 @@ it('serveurs MCP : seuls les détails autorisés sont affichés', () => {
 it('announces conversation deletion as the reason an agent stopped', () => {
   expect(detailLines(entry('agent.run', {result: 'stopped', reason: 'conversation_deleted'})).join(' ')).toContain('conversation supprimée')
 })
+
+it('a deletion of the organization shows its date and the invitations it cancelled (spec 030)', () => {
+  const details = { due_at: '2027-01-12T10:00:00Z', invitations: 2, name: 'CANARI' }
+  expect(detailLines(entry('organization.deletion_scheduled', details))).toEqual([
+    'Effacement prévu le 12 janvier 2027',
+    'Invitations annulées : 2',
+  ])
+  expect(detailLines(entry('organization.deletion_cancelled', { name: 'CANARI' }))).toEqual([])
+  const stopped = entry('agent.run', { result: 'stopped', reason: 'organization_suspended' })
+  expect(detailLines(stopped).join(' ')).toContain('organisation en cours de suppression')
+})

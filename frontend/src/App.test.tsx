@@ -42,8 +42,8 @@ const SESSION = {
   user: { id: 'u-bob', email: 'bob@acme.test', name: 'Bob Martin', picture_url: null },
   csrf_token: 'csrf-bob',
 }
-const ACME: OrganizationSummary = { id: 'org-acme', name: 'Acme', role: 'admin' }
-const GLOBEX: OrganizationSummary = { id: 'org-globex', name: 'Globex', role: 'member' }
+const ACME: OrganizationSummary = { id: 'org-acme', name: 'Acme', role: 'admin', deletion: null }
+const GLOBEX: OrganizationSummary = { id: 'org-globex', name: 'Globex', role: 'member', deletion: null }
 const CONTRATS: KnowledgeBaseSummary = {
   id: 'kb-contrats',
   name: 'Contrats',
@@ -144,7 +144,7 @@ describe('App', () => {
   })
 
   it('enters the organization just created', async () => {
-    const created: OrganizationSummary = { id: 'org-new', name: 'Initech', role: 'owner' }
+    const created: OrganizationSummary = { id: 'org-new', name: 'Initech', role: 'owner', deletion: null }
     const spy = backend([], {
       'GET /api/organizations': [json([]), json([created])],
       'POST /api/organizations': json(created, 201),
@@ -529,7 +529,7 @@ describe('App', () => {
   })
 
   it('shows pending invitations inside the app', async () => {
-    const joined: OrganizationSummary = { id: 'org-initech', name: 'Initech', role: 'member' }
+    const joined: OrganizationSummary = { id: 'org-initech', name: 'Initech', role: 'member', deletion: null }
     backend([ACME], {
       'GET /api/organizations': [json([ACME]), json([ACME, joined])],
       'POST /api/invitations/inv-initech/accept': json(joined),
@@ -546,7 +546,7 @@ describe('App', () => {
   })
 
   it('the focus goes to the title after leaving, then after joining', async () => {
-    const joined: OrganizationSummary = { id: 'org-initech', name: 'Initech', role: 'member' }
+    const joined: OrganizationSummary = { id: 'org-initech', name: 'Initech', role: 'member', deletion: null }
     const open = (org: OrganizationSummary) => json({ ...SETTINGS, ...org, permissions: PERMISSIONS_OF[org.role] })
     backend([], {
       'GET /api/organizations': [json([ACME]), json([]), json([joined])],
@@ -568,6 +568,40 @@ describe('App', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: /^Accepter l'invitation/ }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Initech' })).toHaveFocus()
+  })
+
+  it('an Owner deletes the organization then takes it back, with the keyboard alone (spec 030, AC-14)', async () => {
+    const acme: OrganizationSummary = { ...ACME, role: 'owner' }
+    const deletion = { due_at: '2027-01-12T10:00:00Z', can_cancel: true }
+    const preview = { due_at: deletion.due_at, members: 4, knowledge_bases: 1, documents: 12 }
+    const spy = backend([acme], {
+      'GET /api/organizations': [json([acme]), json([{ ...acme, deletion }]), json([acme])],
+      'GET /api/organization/deletion': json(preview),
+      'POST /api/organization/deletion': json(deletion),
+      'DELETE /api/organization/deletion': noContent(),
+      'GET /api/drive/connection': json(DRIVE_GUEST),
+    })
+    render(<App />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Organisation' }))
+    screen.getByRole('button', { name: "Supprimer l'organisation" }).focus()
+    await userEvent.keyboard('{Enter}')
+    expect(await screen.findByLabelText("Nom de l'organisation")).toHaveFocus()
+    await userEvent.keyboard('Acme{Enter}')
+
+    const cancel = await screen.findByRole('button', { name: 'Annuler la suppression' })
+    const title = screen.getByRole('heading', { level: 1, name: 'Acme' })
+    expect(title).toHaveFocus()
+    expect(title).toHaveAccessibleDescription('Cette organisation sera supprimée le 12 janvier 2027.')
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /^Acme/ })).toHaveTextContent('suppression le 12 janvier 2027')
+
+    await userEvent.tab()
+    expect(cancel).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    expect(await screen.findByRole('tab', { name: 'Chat' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Acme' })).toHaveFocus()
+    expect(screen.getByText('La suppression est annulée.')).toHaveAttribute('aria-live', 'polite')
+    expect(callsTo(spy, 'POST /api/organization/deletion')[0].body).toEqual({ name: 'Acme' })
   })
 
   it('chat runs in the active organization; a Guest sees the no-agent message', async () => {

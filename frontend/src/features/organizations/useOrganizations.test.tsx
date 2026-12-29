@@ -1,11 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ActiveOrganization, OrganizationSummary } from '../../lib/api'
-import { type FetchCall, callsTo, json, jsonResponse, mockFetch } from '../../test/fetch'
+import { type ActiveOrganization, type OrganizationSummary, listMembers } from '../../lib/api'
+import { type FetchCall, apiError, callsTo, json, jsonResponse, mockFetch } from '../../test/fetch'
 import { ACTIVE_ORGANIZATION_KEY, useOrganizations } from './useOrganizations'
 
-const ACME: OrganizationSummary = { id: 'org-acme', name: 'Acme', role: 'admin' }
-const GLOBEX: OrganizationSummary = { id: 'org-globex', name: 'Globex', role: 'member' }
+const ACME: OrganizationSummary = { id: 'org-acme', name: 'Acme', role: 'admin', deletion: null }
+const GLOBEX: OrganizationSummary = { id: 'org-globex', name: 'Globex', role: 'member', deletion: null }
+const DELETION = { due_at: '2027-01-12T10:00:00Z', can_cancel: true }
 const PERMISSIONS: Record<string, ActiveOrganization['permissions']> = {
   'org-acme': ['agents:use', 'audit:read', 'members:manage', 'members:read', 'organization:read'],
   'org-globex': ['agents:use', 'organization:leave', 'organization:read'],
@@ -100,6 +101,48 @@ describe('useOrganizations', () => {
     act(() => result.current.refresh())
     await waitFor(() =>
       expect(result.current.state).toMatchObject({ organizations: [ACME], active: { id: 'org-acme' } }),
+    )
+  })
+
+  it('prefers a usable organization, and never opens a suspended one (spec 030)', async () => {
+    localStorage.setItem(ACTIVE_ORGANIZATION_KEY, 'org-acme')
+    const suspended = { ...ACME, deletion: DELETION }
+    const spy = mockFetch({
+      'GET /api/organizations': json([suspended, GLOBEX]),
+      'GET /api/organization': activeFor,
+    })
+    const { result } = renderHook(() => useOrganizations())
+    await waitFor(() => expect(result.current.state).toMatchObject({ active: { id: 'org-globex' } }))
+
+    act(() => result.current.switchTo('org-acme'))
+    expect(result.current.state).toMatchObject({ status: 'suspended', organization: suspended })
+    act(() => result.current.switchTo('org-globex'))
+    await waitFor(() => expect(result.current.state).toMatchObject({ active: { id: 'org-globex' } }))
+
+    const asked = callsTo(spy, 'GET /api/organization')
+    expect(asked.map((call) => call.headers.get('X-Organization-Id'))).toEqual([
+      'org-globex',
+      'org-globex',
+    ])
+  })
+
+  it('an organization suspended while it is open shows it, on any call (spec 030, AC-5)', async () => {
+    const suspended = { ...ACME, deletion: DELETION }
+    mockFetch({
+      'GET /api/organizations': [json([ACME, GLOBEX]), json([suspended, GLOBEX])],
+      'GET /api/organization': activeFor,
+      'GET /api/organization/members': apiError(409, 'organization_suspended'),
+    })
+    const { result } = renderHook(() => useOrganizations())
+    await waitFor(() => expect(result.current.state.status).toBe('ready'))
+
+    await act(async () => {
+      await listMembers('org-acme').catch(() => undefined)
+    })
+
+    // Not the other organization: the person must see what happened to this one.
+    await waitFor(() =>
+      expect(result.current.state).toMatchObject({ status: 'suspended', organization: suspended }),
     )
   })
 

@@ -111,6 +111,7 @@ import {
   listKnowledgeBaseMembers,
   listKnowledgeBases,
   listKnowledgeBasesForAdministration,
+  listMembers,
   listMyOrganizations,
   listUsableModels,
   listWorkflowModels,
@@ -133,6 +134,7 @@ import {
   searchKnowledgeBases,
   setCsrfToken,
   setMemberSpendingLimit,
+  setOnOrganizationSuspended,
   setOnUnauthenticated,
   setResultExport,
   setMailAccess,
@@ -244,6 +246,7 @@ async function collect<T>(stream: AsyncGenerator<T>): Promise<T[]> {
 
 afterEach(() => {
   setCsrfToken(null)
+  setOnOrganizationSuspended(null)
   setOnUnauthenticated(null)
   vi.restoreAllMocks()
 })
@@ -328,6 +331,27 @@ describe('api client', () => {
     await expect(getSession()).rejects.toMatchObject({ status: 401 })
 
     expect(onUnauthenticated).toHaveBeenCalledOnce()
+  })
+
+  it('tells that the organization is suspended, by a refusal or by the end of a stream (spec 030)', async () => {
+    const onSuspended = vi.fn()
+    setOnOrganizationSuspended(onSuspended)
+    const refusal = { code: 'organization_suspended', message: '', deletion_due_at: '2027-01-12T10:00:00Z' }
+    const end = 'event: error\ndata: {"message":"","code":"organization_suspended"}\n\n'
+    mockFetch({
+      'GET /api/organization/members': json(refusal, 409),
+      'POST /api/agents/assistant/stream': sse(metadata() + end + DONE),
+    })
+
+    await expect(listMembers(ORG)).rejects.toMatchObject({
+      code: 'organization_suspended',
+      deletionDueAt: '2027-01-12T10:00:00Z',
+    })
+    expect(onSuspended).toHaveBeenCalledOnce()
+
+    const events = await collect(streamAgent(ORG, 'assistant', 'Salut'))
+    expect(events).toContainEqual({ type: 'error', message: '', code: 'organization_suspended' })
+    expect(onSuspended).toHaveBeenCalledTimes(2)
   })
 
   it('does not call onUnauthenticated on other errors', async () => {

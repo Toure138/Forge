@@ -99,7 +99,7 @@ import type {
 } from '../../lib/api'
 import { AGENT_FIELD_LABELS } from '../../lib/agents'
 import { ANALYSIS_LIMIT_LABELS } from '../../lib/errors'
-import { formatBytes } from '../../lib/format'
+import { formatBytes, formatDate } from '../../lib/format'
 import {
   KB_ROLE_LABELS,
   LEVEL_LABELS,
@@ -189,6 +189,8 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'organization.mail_access_changed': "Lecture des courriels modifiée pour l'organisation",
   'organization.copilot_access_changed': "Copilote modifié pour l'organisation",
   'organization.copilot_sites_changed': 'Sites interdits au copilote modifiés',
+  'organization.deletion_scheduled': "Suppression de l'organisation programmée",
+  'organization.deletion_cancelled': "Suppression de l'organisation annulée",
   'tool_server.created': 'Serveur MCP ajouté',
   'tool_server.updated': 'Serveur MCP modifié',
   'tool_server.deleted': 'Serveur MCP supprimé',
@@ -236,6 +238,7 @@ const PERMISSION_LABELS: Readonly<
   'organization:read': "voir l'organisation",
   'organization:leave': "quitter l'organisation",
   'organization:rename': "renommer l'organisation",
+  'organization:delete': "supprimer l'organisation",
   'agents:use': 'utiliser les agents',
   'members:read': 'voir les membres',
   'members:manage': 'gérer les membres',
@@ -287,6 +290,7 @@ const PERMISSION_LABELS: Readonly<
 }
 
 const REASON_LABELS: Readonly<Record<string, string>> = {
+  organization_suspended: 'organisation en cours de suppression',
   conversation_deleted: 'conversation supprimée',
   last_owner: 'dernier Propriétaire',
   // Refusals of a run before it starts (spec 003, FR-29).
@@ -727,6 +731,8 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
     return new Set(['before', 'after'])
   }
   if (action === 'organization.copilot_sites_changed') return new Set(['added', 'removed'])
+  if (action === 'organization.deletion_scheduled') return new Set(['due_at', 'invitations'])
+  if (action === 'organization.deletion_cancelled') return new Set()
   if (action.startsWith('tool_server.')) return new Set(['name', 'host', 'level', 'name_before', 'name_after', 'host_before', 'host_after', 'level_before', 'level_after', 'address_changed', 'tool', 'kind_before', 'kind_after'])
   return isDriveAction(action) ? DRIVE_KEYS : null
 }
@@ -843,6 +849,15 @@ export function detailLines(event: AuditEntry): string[] {
   if (event.action === 'organization.copilot_sites_changed') {
     const count = (value: AuditDetailValue | undefined) => (typeof value === 'number' ? value : 'inconnu')
     return [`Sites ajoutés : ${count(take('added'))} ; retirés : ${count(take('removed'))}`]
+  }
+  if (event.action === 'organization.deletion_scheduled') {
+    const dueAt = take('due_at')
+    const invitations = take('invitations')
+    if (typeof dueAt === 'string' && !Number.isNaN(Date.parse(dueAt))) {
+      lines.push(`Effacement prévu le ${formatDate(dueAt)}`)
+    }
+    if (typeof invitations === 'number') lines.push(`Invitations annulées : ${invitations}`)
+    return lines
   }
   if (isWorkflowAction(event.action)) {
     const source = take('source')

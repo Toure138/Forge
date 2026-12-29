@@ -1,4 +1,5 @@
 import type { OrganizationSummary } from '../../lib/api'
+import { formatDate } from '../../lib/format'
 import { ROLE_LABELS } from '../../lib/roles'
 import { FacedSelect } from '../layout/FacedSelect'
 import { Icon } from '../layout/Icon'
@@ -8,6 +9,12 @@ interface Props {
   activeId: string
   onSwitch: (organizationId: string) => void
   disabled?: boolean
+}
+
+/** My role; for a suspended organization, also when it is erased (spec 030). */
+function describe({ role, deletion }: OrganizationSummary): string {
+  if (deletion === null) return ROLE_LABELS[role]
+  return `${ROLE_LABELS[role]}, suppression le ${formatDate(deletion.due_at)}`
 }
 
 /** The active organization and my role in it, and the choice of another one. */
@@ -24,8 +31,8 @@ export function OrganizationSwitcher({ organizations, activeId, onSwitch, disabl
         <div className="flex min-h-12 items-center justify-between gap-2 px-3 py-1.5">
           <div className="min-w-0">
             <p className="truncate font-semibold">{active?.name}</p>
-            <p className="text-[0.8125rem] text-muted">
-              {active !== undefined && ROLE_LABELS[active.role]}
+            <p className="text-[0.8125rem] text-pretty text-muted">
+              {active !== undefined && describe(active)}
             </p>
           </div>
           <Icon name="select" />
@@ -34,7 +41,7 @@ export function OrganizationSwitcher({ organizations, activeId, onSwitch, disabl
     >
       {organizations.map((o) => (
         <option key={o.id} value={o.id}>
-          {o.name} ({ROLE_LABELS[o.role]})
+          {o.name} ({describe(o)})
         </option>
       ))}
     </FacedSelect>

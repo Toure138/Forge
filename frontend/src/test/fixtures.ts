@@ -99,6 +99,7 @@ export const ADMIN_PERMISSIONS: Permission[] = [
 export const OWNER_PERMISSIONS: Permission[] = [
   ...ADMIN_PERMISSIONS,
   'admins:manage',
+  'organization:delete',
   'organization:rename',
   'owners:manage',
 ]
