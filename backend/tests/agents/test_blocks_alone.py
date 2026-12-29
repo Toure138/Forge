@@ -241,7 +241,7 @@ def test_access_and_meter_cannot_be_forgotten() -> None:
     """FR-25: the access and the meter are mandatory for every part that reads or calls the model
     (`checks` call none, `read_documents` leaves the access to its `read_one`), as are the check of
     the model and the run, for it."""
-    checks = ("read_again", "verify", "passages_of")
+    checks = ("read_again", "show_again", "verify", "passages_of")
     parts = {
         name: inspect.signature(function).parameters
         for module in (search, read, write)
@@ -260,6 +260,7 @@ def test_access_and_meter_cannot_be_forgotten() -> None:
         "write_from",
         "rewrite",
         "read_again",
+        "show_again",
         "verify",
     }
     for name, parameters in parts.items():

@@ -10,11 +10,11 @@
 
 ## Phase 2 — L'agent
 
-- [ ] **T004** — `schemas/missions.py`, `mission/plan.py` : l'outil et le contrôle. `test_mission_plan.py`. **P2. AC-3, AC-4.**
-- [ ] **T005** — `mission/prompts.py`, dans `SECURITY`. `test_mission_prompts.py`. **P2, P4. AC-13.**
-- [ ] **T006** — `mission/cost.py` et la réserve des rédactions du `Meter`. **P3. AC-6.**
-- [ ] **T007** — `mission/graph.py` : préparer. **P2. AC-3, AC-4.**
-- [ ] **T008** — `mission/graph.py` : exécuter, étiquettes, échecs, arrêt. `test_mission_graph.py`, dans `SECURITY`. **P4. AC-7, AC-8, AC-9, AC-11, AC-13.**
+- [x] **T004** — `schemas/missions.py`, `mission/plan.py` : l'outil et le contrôle. `test_mission_plan.py`. **P2. AC-3, AC-4.**
+- [x] **T005** — `mission/prompts.py`, dans `SECURITY`. `test_mission_prompts.py`. **P2, P4. AC-13.**
+- [x] **T006** — `mission/cost.py` et la réserve des rédactions du `Meter`. **P3. AC-6.**
+- [x] **T007** — `mission/graph.py` : préparer. **P2. AC-3, AC-4.**
+- [x] **T008** — `mission/graph.py` : exécuter, étiquettes, échecs, arrêt. `test_mission_graph.py`, dans `SECURITY`. **P4. AC-7, AC-8, AC-9, AC-11, AC-13.**
 
 ## Phase 3 — Données et API
 
@@ -44,3 +44,4 @@
 
 - **2026-12-29, phase 1.** Registre, étiquettes et blocs communs écrits. Les tests des workflows passent sans changement. `test_blocks_alone.py`, qui fige la liste des fonctions des blocs, a reçu les trois nouvelles. `write_from` a son propre fichier de tests, `test_blocks_write_from.py`.
 - **Rattrapage de la 030** : les contrôles « rien dans les journaux » lisent maintenant `erased_organizations` avec son propriétaire ; ils échouaient depuis cette table.
+- **2026-12-29, phase 2.** L'agent est écrit : `mission/{plan,prompts,context,cost,tasks,graph}.py`. Un seul événement `mission` remplace les quatre prévus. Un texte écarté parce qu'il doit quelque chose à un document perdu rend le résultat « incomplet », sans dire pourquoi.

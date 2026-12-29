@@ -28,17 +28,23 @@ async def propose[T: BaseModel](
         try:
             if isinstance(failure, CallFailed):
                 await meter.pause(failure, "prepare")
-            answer = await meter.call(model, messages, stage="prepare", tools=[tool])
+            found = await ask(model, meter, messages, tool)
         except CallFailed as failed:
             if failed.fatal:
                 raise
             failure = failed
             continue
-        found = _arguments(answer, tool)
         if found is not None:
             return found
         failure = PreparationFailed()
     raise failure
+
+
+async def ask[T: BaseModel](
+    model: BaseChatModel, meter: Meter, messages: list[BaseMessage], tool: type[T]
+) -> T | None:
+    """The same, asked once: None when the answer cannot be used."""
+    return _arguments(await meter.call(model, messages, stage="prepare", tools=[tool]), tool)
 
 
 def _arguments[T: BaseModel](answer: AIMessage, tool: type[T]) -> T | None:

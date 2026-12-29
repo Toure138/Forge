@@ -1,0 +1,157 @@
+"""The plan of a Mission: what the model proposes, judged by code, then asked once more (spec 033,
+T004 and T007; plan P2; FR-6 to FR-10; AC-3, AC-4)."""
+
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from app.agents.blocks.limits import CallFailed
+from app.agents.mission import graph as mission
+from app.agents.mission.context import PlanRejected, Preparing
+from app.agents.mission.cost import first_call_bytes, preparation_micros
+from app.agents.mission.plan import Prepared, PrepareMission, checked
+from app.agents.mission.prompts import PROBLEMS
+from app.schemas.missions import MAX_FULL_REQUEST, MissionPlan
+from tests.agents.bench import GEMINI, Bench, model_of, sent
+from tests.agents.missions import SUMMARY, THREE, UNDERSTOOD, answer, prepared, task
+from tests.fakes.models import FakeModels
+
+BASES = [uuid4(), uuid4()]
+
+
+def judged(tasks: list[dict[str, Any]], **more: Any) -> Any:
+    given = PrepareMission.model_validate(answer(tasks=tasks, **more))
+    return checked(given, BASES, may_ask=True)
+
+
+def test_a_good_plan_is_put_in_the_order_it_runs() -> None:
+    """The tasks are given in any order; positions replace the ids, and the settings are filled."""
+    tasks = [
+        task("fin", "write", "choix", "détail"),
+        task("détail", "read", "clause", "choix"),
+        task("choix", "write", "lu"),
+        task("clause", "search", "choix", knowledge_bases=["b2"], max_documents=1),
+        task("lu", "read", "tout"),
+        task("tout", "search", recent_days=30, max_documents=8),
+    ]
+    found = judged(tasks, not_possible=["Envoyer le courriel", " "])
+    assert isinstance(found, Prepared) and found.outcome == "plan"
+    plan = found.plan
+    names = [one.name.removeprefix("Tâche ") for one in plan.tasks]
+    assert names == ["tout", "lu", "choix", "clause", "détail", "fin"]
+    assert [one.after for one in plan.tasks] == [(), (0,), (1,), (2,), (2, 3), (2, 4)]
+    assert (plan.tasks[0].knowledge_base_ids, plan.tasks[0].recent_days) == (tuple(BASES), 30)
+    assert plan.tasks[3].knowledge_base_ids == (BASES[1],)
+    assert [one.max_documents for one in plan.tasks] == [8, None, None, 1, None, None]
+    assert plan.not_possible == ("Envoyer le courriel",)
+
+
+@pytest.mark.parametrize(
+    ("problem", "tasks"),
+    [
+        ("too_few_tasks", THREE[:1]),
+        ("too_many_tasks", [*THREE, *(task(f"s{n}", "search") for n in range(6))]),
+        ("duplicate_task", [*THREE, task("t1", "search")]),
+        ("unknown_capability", [*THREE, task("t4", "send_mail", "t3")]),
+        ("unknown_dependency", [*THREE[:2], task("t3", "write", "t9")]),
+        ("cycle", [task("t1", "search", "t3"), *THREE[1:]]),
+        ("cycle", [*THREE[:2], task("t3", "write", "t3")]),
+        ("wrong_input", [task("t1", "read"), task("t2", "write", "t1")]),
+        ("wrong_input", [*THREE, task("t4", "read", "t2"), task("t5", "write", "t3", "t4")]),
+        ("wrong_input", [task("t1", "search", recent_days=12), *THREE[1:]]),
+        ("useless_task", [*THREE, task("t4", "search")]),
+        ("several_results", [*THREE, task("t4", "write", "t2")]),
+        ("no_result", THREE[:2]),
+        ("unknown_knowledge_base", [task("t1", "search", knowledge_bases=["b3"]), *THREE[1:]]),
+        ("too_many_documents", [task("t1", "search", max_documents=21), *THREE[1:]]),
+        ("empty_text", [task("t1", "search", instructions=" \x07 "), *THREE[1:]]),
+    ],
+    ids=lambda value: value if isinstance(value, str) else "",
+)
+def test_a_wrong_plan_is_refused_whole(problem: str, tasks: list[dict[str, Any]]) -> None:
+    """AC-4: the plan that follows every rule but one is refused, for that reason."""
+    assert isinstance(judged(THREE), Prepared)
+    assert problem in judged(tasks)
+
+
+async def prepare(bench: Bench, models: FakeModels, **more: Any) -> Prepared:
+    context = Preparing(
+        meter=bench.meter(None), request="Compare", bases=[(i, "RH") for i in BASES], **more
+    )
+    output = await mission.build(model_of(models)).ainvoke({}, context=context)
+    found = output["prepared"]
+    assert isinstance(found, Prepared)
+    return found
+
+
+async def test_a_wrong_plan_is_asked_once_more_in_our_words(bench: Bench) -> None:
+    """AC-4: one new attempt, told what was wrong and nothing of the refused plan; then the end."""
+    wrong = prepared(answer(tasks=[*THREE, task("t4", "send_mail", "t3", name="CANARI")]))
+    models = FakeModels(default=[wrong, prepared(answer(tasks=THREE))])
+    found = await prepare(bench, models)
+    assert found.outcome == "plan" and len(found.plan.tasks) == 3
+    first, second = map(sent, models.received)
+    assert PROBLEMS["unknown_capability"] not in first
+    assert PROBLEMS["unknown_capability"] in second and "CANARI" not in second
+
+    for unusable in (wrong, "Voici le plan : cherche puis lis."):
+        models = FakeModels(default=[unusable, unusable, prepared(answer(tasks=THREE))])
+        with pytest.raises(PlanRejected) as refused:
+            await prepare(bench, models)
+        assert len(models.received) == 2
+        assert set(refused.value.problems) <= set(PROBLEMS)
+
+
+async def test_two_calls_at_most_whatever_fails(bench: Bench) -> None:
+    models = FakeModels(by_model={GEMINI.id: RuntimeError("canari")})
+    with pytest.raises(CallFailed):
+        await prepare(bench, models)
+    assert len(models.calls) == 2
+
+
+async def test_questions_are_asked_once(bench: Bench) -> None:
+    """AC-3: 1 to 3 questions, then never again even if the model wants to."""
+    asks = prepared(answer("questions", questions=[f"Q{n} ?" for n in range(5)]))
+    found = await prepare(bench, FakeModels(default=[asks]))
+    assert (found.outcome, found.plan.questions) == ("questions", ("Q0 ?", "Q1 ?", "Q2 ?"))
+    models = FakeModels(default=[asks, prepared(answer(tasks=THREE))])
+    assert (await prepare(bench, models, may_ask=False)).outcome == "plan"
+    with pytest.raises(PlanRejected) as refused:
+        await prepare(bench, FakeModels(default=[asks, asks]), may_ask=False)
+    assert refused.value.problems == ("already_asked",)
+
+
+async def test_simple_and_impossible_requests(bench: Bench) -> None:
+    """AC-3, FR-9, FR-10: no task in either case, and what Forge cannot do is said."""
+    found = await prepare(bench, FakeModels(default=[prepared(answer("simple", tasks=THREE))]))
+    assert (found.outcome, found.plan) == ("simple", MissionPlan(understanding=UNDERSTOOD))
+    cannot = prepared(answer("impossible", not_possible=["Envoyer un courriel"]))
+    found = await prepare(bench, FakeModels(default=[cannot]))
+    assert (found.outcome, found.plan.not_possible) == ("impossible", ("Envoyer un courriel",))
+    silent = PrepareMission.model_validate(answer("impossible"))
+    assert checked(silent, BASES, may_ask=True) == ("empty_text",)
+
+
+async def test_the_most_a_preparation_costs_is_known(bench: Bench) -> None:
+    """FR-11: two of the largest calls, whatever the person writes and corrects."""
+    longest = '"' * MAX_FULL_REQUEST
+    huge = [task(f"t{n}", "search", instructions=longest, name=longest) for n in range(7)]
+    huge.append(task("t9", "write", *(f"t{n}" for n in range(7)), instructions=longest))
+    previous = judged(huge, **{key: longest for key in SUMMARY})
+    assert isinstance(previous, Prepared)
+    meter = bench.meter(None)
+    context = Preparing(
+        meter=meter,
+        request=longest,
+        bases=[(uuid4(), '"' * 100) for _ in range(10)],
+        earlier=[longest] * 5,
+        previous=previous.plan,
+    )
+    models = FakeModels(default=[prepared({"outcome": "?"})] * 2)
+    with pytest.raises(PlanRejected):
+        await mission.build(model_of(models)).ainvoke({}, context=context)
+    assert len(models.received) == 2
+    # The fake model does not say what it used: each call keeps its whole reservation.
+    assert 0 < meter.spent_micros <= preparation_micros(GEMINI)
+    assert first_call_bytes() < 95_000

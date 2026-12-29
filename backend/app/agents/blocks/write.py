@@ -92,12 +92,13 @@ MaterialMessages = Callable[[Material], list[BaseMessage]]
 @dataclass(frozen=True)
 class Draft:
     """What the model wrote, not verified; `documents` as they were just before. `supports`: those
-    of the text it takes up, if any."""
+    of the text it takes up, if any. `left_out`: a text it was to take up was not (`write_from`)."""
 
     text: str
     documents: list[DocumentNotes]
     truncated: bool = False
     supports: tuple[UUID, ...] = ()
+    left_out: bool = False
 
 
 @dataclass(frozen=True)
@@ -192,7 +193,7 @@ async def rewrite(
     if not previous.sources:
         return Draft(NOT_FOUND, [], supports=previous.supports)
     room = min(PREVIOUS_TEXT_BYTES, MAX_INPUT_BYTES - input_bytes(messages_of("")))
-    given = _first_lines(previous.text, room)
+    given = first_lines(previous.text, room)
     sources: list[Passage] = []
 
     async def prepare() -> list[BaseMessage]:
@@ -268,6 +269,7 @@ async def write_from(
         [*(material.documents or documents), *_by_document(sources)],
         truncated or cut,
         tuple(dict.fromkeys(supports)),
+        left_out=None in material.texts,
     )
 
 
@@ -280,6 +282,13 @@ async def read_again(access: SourceAccess, text: WrittenText) -> list[Passage]:
     if len(found) != len(wanted):
         raise AccessLost
     return [found[chunk_id] for chunk_id in text.sources]
+
+
+async def show_again(access: SourceAccess, text: WrittenText) -> VerifiedAnswer:
+    """A finished text, to show it with the rights of the moment. `AccessLost`: a single document
+    that it relies on is out of reach, or in doubt, and nothing of it is shown (spec 018, FR-28)."""
+    sources = await read_again(access, text)
+    return verify_citations(text.text, sources, {passage.chunk_id for passage in sources})
 
 
 def to_keep(draft: Draft, result: Result) -> WrittenText:
@@ -407,7 +416,7 @@ def _material(
 
     for_texts = min(PREVIOUS_TEXT_BYTES, room // 2 if bare else room)
     shown = [
-        None if text is None else _first_lines(text.text, for_texts // len(written))
+        None if text is None else first_lines(text.text, for_texts // len(written))
         for text in texts
     ]
     room -= sum(note_size(line) for text in shown if text for line in text.split("\n"))
@@ -455,7 +464,7 @@ def _shared(documents: Sequence[DocumentNotes], room: int) -> list[DocumentNotes
     ]
 
 
-def _first_lines(text: str, room: int) -> str:
+def first_lines(text: str, room: int) -> str:
     """`text`, or its first whole lines that take `room` bytes at most once escaped; the start of
     its first line when that one alone does not fit."""
     lines = text.split("\n")

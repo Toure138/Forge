@@ -168,8 +168,9 @@ class Meter:
         self._run = run
         self._clock = clock
         self._sleep = sleep
-        self._writing_reserve = writings * largest_call(entry)
-        self._writing_time = writing_time
+        self.entry, self.limits = entry, limits  # as they were given
+        self._largest_call = largest_call(entry)
+        self.keep_for_writings(writings, writing_time)
         self._failures: Counter[UUID] = Counter()
         self._account, self._spent_before = account, spent_micros
         self.spent_micros = spent_micros
@@ -180,6 +181,12 @@ class Meter:
         self.calls = 0
         self.input_tokens: int | None = 0
         self.output_tokens: int | None = 0
+
+    def keep_for_writings(self, writings: int, time: timedelta) -> None:
+        """What the next readings leave: a run that knows its writings to come says so again as they
+        are done (spec 033)."""
+        self._writing_reserve = writings * self._largest_call
+        self._writing_time = time
 
     async def check(self) -> None:
         """The model is still permitted, then the run still at work, its lease extended."""

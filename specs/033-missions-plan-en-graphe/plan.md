@@ -40,7 +40,7 @@ Aucun document n'est lu ni cherché avant l'accord. Le modèle qui prépare ne v
 
 Outil décrit au modèle : `PrepareMission` (`outcome`, compréhension, `questions`, `tasks`, `not_possible`). Une tâche : `id`, `name`, `capability`, `instructions`, `expected`, `after`, et pour Chercher `knowledge_bases` (numéros `b1`…), `max_documents`, `recent_days`.
 
-`checked(answer, bases)` rend un `Plan` rangé dans l'ordre d'exécution, ou les défauts, d'une liste fermée (`MissionProblem`) : `too_few_tasks`, `too_many_tasks`, `duplicate_task`, `unknown_capability`, `unknown_dependency`, `cycle`, `wrong_input`, `useless_task`, `several_results`, `no_result`, `unknown_knowledge_base`, `too_many_documents`, `empty_text`.
+`checked(answer, bases)` rend un `Plan` rangé dans l'ordre d'exécution, ou les défauts, d'une liste fermée (`MissionProblem`) : `too_few_tasks`, `too_many_tasks`, `duplicate_task`, `unknown_capability`, `unknown_dependency`, `cycle`, `wrong_input`, `useless_task`, `several_results`, `no_result`, `unknown_knowledge_base`, `too_many_documents`, `empty_text`, et pour une réponse sans plan `unreadable_answer`, `already_asked`.
 
 Un seul nouvel essai, commun aux réponses inutilisables et aux plans faux : le second message ajoute les codes des défauts, qui sont nos mots, jamais le plan fautif. Après deux échecs : événement `error` `mission_not_planned` avec les défauts.
 
@@ -84,7 +84,7 @@ Aucune permission nouvelle : `agents:use`, exigée par toutes ces routes, est d�
 
 ## P6. Flux
 
-Préparation : `metadata`, `notice`, `step` (`prepare`), puis `questions`, `plan`, `simple`, `impossible` ou `error`, puis `done`.
+Préparation : `metadata`, `notice`, `step` (`prepare`), puis `mission` (la même forme que `GET /missions/{id}` ; son `status` dit s'il s'agit de questions, d'un plan, d'une demande simple ou impossible) ou `error`, puis `done`.
 Exécution : `metadata`, `notice`, `step` (`task`, `state`, documents lus), `final` ou `error`, `done`.
 `analysis_runs._Stream` devient `PlanStream`, avec le nom de l'agent en paramètre ; `mission_runs.py` en hérite.
 
