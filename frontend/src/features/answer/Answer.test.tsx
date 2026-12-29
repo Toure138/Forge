@@ -1,7 +1,8 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AnswerBlock } from '../../lib/api'
+import type { AnswerBlock, GalleryBlock, GivenBlock } from '../../lib/api'
+import { CHARTED, CHARTED_BLOCKS } from '../../test/answer'
 import { mockFetch } from '../../test/fetch'
 import { Answer } from './Answer'
 import { blockFor } from './charts/blockFor'
@@ -35,6 +36,37 @@ afterEach(() => vi.restoreAllMocks())
 // The only other `svg` is the sign of our own button, which sorts a table (spec 026).
 const FORBIDDEN =
   'img, a, script, iframe, object, embed, picture, svg:not(button[aria-label^="Trier par "] > svg), style, form'
+
+describe('la galerie de la 028', () => {
+  const gallery: GalleryBlock = {
+    version: 1,
+    id: 'gallery',
+    kind: 'gallery',
+    items: [{ n: 1, image: { id: '00000000-0000-4000-8000-000000000001', width: 320, height: 240 } }],
+    more: 0,
+  }
+
+  it('avec elle, les graphiques sont les mêmes ; une image écrite reste un texte, sans requête', () => {
+    const spy = mockFetch({})
+    const { id } = gallery.items[0].image
+    const written = `![plan](/api/previews/${id})`
+    const text = `${CHARTED}\n\n${written} [1]`
+    const view = (blocks: readonly GivenBlock[]) => {
+      const { container, unmount } = render(
+        <Answer text={text} blocks={blocks} citationNumbers={[1]} onCite={() => {}} />,
+      )
+      expect(container.querySelector('img, a')).toBeNull()
+      expect(container).toHaveTextContent(written)
+      expect(screen.getAllByRole('button', { name: /^Voir en / }).length).toBeGreaterThan(0)
+      // The identifiers that React makes differ from one time to the other.
+      const html = container.innerHTML.replaceAll(/_r_\w+_/g, '')
+      unmount()
+      return html
+    }
+    expect(view([...CHARTED_BLOCKS, gallery])).toBe(view(CHARTED_BLOCKS))
+    expect(spy).not.toHaveBeenCalled()
+  })
+})
 
 describe('Answer', () => {
   it('chaque forme de FR-3 : titres sous ceux de la page, listes, gras', () => {

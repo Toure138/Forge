@@ -7,6 +7,7 @@ import { THREAD } from '../../test/analysis'
 import { ADD, LIST, added, attachment, listed, pdf } from '../../test/attachments'
 import { type Handler, apiError, callsTo, json, jsonResponse, mockFetch, noContent } from '../../test/fetch'
 import { HOSTILE_NAME } from '../../test/fixtures'
+import { jpeg, previewRef, previewRoute, stubObjectUrls } from '../../test/previews'
 import { Attachments } from './Attachments'
 import { useAttachments } from './useAttachments'
 
@@ -69,6 +70,36 @@ describe('Attachments (spec 017)', () => {
     expect(within(list).getByText(HOSTILE_NAME)).toBeInTheDocument()
     expect(list.querySelector('img, script, a')).toBeNull()
     expect(screen.getByText('Vos fichiers joints : 3 Mo utilisés sur 1 Go.')).toBeInTheDocument()
+  })
+
+  it('image prête : sa vignette s’agrandit au clavier ; PDF : aucune (spec 028, FR-15)', async () => {
+    const urls = stubObjectUrls()
+    const preview = { thumbnail: previewRef(1, 320, 240), page: previewRef(2, 1600, 1200) }
+    const spy = show({
+      [LIST]: json(
+        listed(
+          attachment({ id: '1', name: HOSTILE_NAME, media_type: 'png', preview }),
+          attachment({ id: '2', name: 'Offre.pdf', preview: null }),
+        ),
+      ),
+      [previewRoute(1)]: jpeg,
+      [previewRoute(2)]: jpeg,
+    })
+    const label = `Image « ${HOSTILE_NAME} »`
+    const thumbnail = await screen.findByRole('img', { name: label })
+    const enlarge = screen.getByRole('button', { name: /^Agrandir/ })
+    expect(enlarge).toHaveAccessibleName(`Agrandir : ${label}`)
+    expect(enlarge).toContainElement(thumbnail)
+    expect(callsTo(spy, previewRoute(2))).toHaveLength(0)
+    enlarge.focus()
+    await userEvent.keyboard('{Enter}')
+    const dialog = screen.getByRole('dialog', { name: label })
+    expect(await within(dialog).findByRole('img', { name: label })).toBeInTheDocument()
+    expect(callsTo(spy, previewRoute(2))).toHaveLength(1)
+    expect(document.querySelector('img:not([src^="blob:"]), script, a')).toBeNull()
+    await userEvent.keyboard('{Escape}')
+    expect(enlarge).toHaveFocus()
+    urls.restore()
   })
 
   it('supprimer : la confirmation, « Annuler » d’abord, Échap, l’annonce (FR-20)', async () => {

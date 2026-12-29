@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef } from 'react'
 import type { HistoryExchange, PastAnswer } from '../../lib/api'
 import { Answer } from '../answer/Answer'
+import { Gallery } from '../answer/Gallery'
 import { AnswerCopy } from '../answer/AnswerCopy'
 import { ANSWER_STOPPED, OUTCOME_MESSAGES } from '../../lib/errors'
 import { Sources } from './Sources'
@@ -74,10 +75,14 @@ function PastAnswerView({ orgId, conversationId, answer, canDownload }: {
   }
   if (shown.outcome !== null && shown.outcome !== 'answered') return <p>{OUTCOME_MESSAGES[shown.outcome]}</p>
   const numbers = shown.citations.map((source) => source.n)
+  const onCite = (n: number, returnTo: HTMLElement) =>
+    viewer.open(n, { returnTo, moveFocus: true })
   return <div className="space-y-3">
     <Answer text={shown.text} blocks={shown.blocks} citationNumbers={numbers}
       openNumber={viewer.opened?.n}
-      onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })} />
+      onCite={onCite} />
+    <Gallery orgId={orgId} blocks={shown.blocks} sources={shown.citations}
+      openNumber={viewer.opened?.n} onCite={onCite} />
     <AnswerCopy text={shown.text} citationNumbers={numbers} />
     <Sources orgId={orgId} sources={shown.citations} viewer={viewer} canDownload={canDownload} />
   </div>

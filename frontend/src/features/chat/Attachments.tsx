@@ -6,6 +6,9 @@ import { ACCEPT_ATTRIBUTE, LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { useLeaveGuard } from '../../lib/leaveGuard'
 import { BUTTON, DANGER_BUTTON, DARK_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
+import { EnlargeButton } from '../previews/PreviewDialog'
+import { PreviewImage } from '../previews/PreviewImage'
+import { sourceLabel } from '../previews/previewLabel'
 import { AttachmentLevel } from './AttachmentLevel'
 import { attachmentState } from './attachmentWords'
 import { type AttachmentsOf, type ChosenFile, NOT_CONFIDENTIAL } from './useAttachments'
@@ -227,6 +230,8 @@ function AttachedRow({ file, files }: { file: Attachment; files: AttachmentsOf }
   const deleteButton = useRef<HTMLButtonElement>(null)
   const textId = useId()
   const isDeleting = files.deleting === file.id
+  const { preview } = file
+  const label = sourceLabel('image', 1, file.name)
 
   const cancel = () => {
     setIsAsking(false)
@@ -237,7 +242,23 @@ function AttachedRow({ file, files }: { file: Attachment; files: AttachmentsOf }
   return (
     <li className="py-2">
       <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0 leading-snug wrap-anywhere">
+        {preview != null && (
+          <EnlargeButton
+            orgId={files.orgId}
+            image={preview.page}
+            label={label}
+            className="grid size-14 shrink-0 cursor-pointer place-items-center overflow-hidden rounded-lg border border-line p-0.5 hover:bg-control"
+          >
+            <PreviewImage
+              orgId={files.orgId}
+              image={preview.thumbnail}
+              label={label}
+              maxHeight="3rem"
+              refused={null}
+            />
+          </EnlargeButton>
+        )}
+        <div className="min-w-0 flex-1 leading-snug wrap-anywhere">
           <p className="font-semibold">{file.name}</p>
           <p className={`text-sm ${file.status === 'error' ? 'text-warn' : 'text-muted'}`}>
             {`${formatBytes(file.size_bytes)} · ${LEVEL_LABELS[file.level]} · ${attachmentState(file)}`}

@@ -6,6 +6,7 @@ import type { AnswerBlock } from '../lib/api'
 import { CHART_SAMPLES } from './charts'
 import { Discussion } from './Discussion'
 import { FULL_PLAN, type MeasurePlan, measure } from './measure'
+import { Previews } from './Previews'
 import { SAMPLES, SORTED_ANSWER, type Sample, type SampleKind, VERIFIED_SOURCES } from './samples'
 
 type RenderingId = 'formatted' | 'plain'
@@ -146,6 +147,7 @@ export function Demo({ plan = FULL_PLAN }: { plan?: MeasurePlan }) {
               />
             )}
           />
+          <Previews />
           {ALL.map((sample) => (
             <SampleView
               key={sample.title}

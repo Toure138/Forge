@@ -81,6 +81,7 @@ export function Sources({ orgId, sources, viewer, canDownload }: Props) {
               titleRef={titleRef}
               canDownload={canDownload}
               conversationId={viewer.conversationId}
+              onImageGone={viewer.readAgain}
               onBack={viewer.backToList}
               onClose={viewer.close}
             />
@@ -155,6 +156,7 @@ function SourceList({
                         titleRef={viewer.titleRef}
                         canDownload={canDownload}
                         conversationId={viewer.conversationId}
+                        onImageGone={viewer.readAgain}
                       />
                     ),
                   }

@@ -2,6 +2,7 @@ import { useId } from 'react'
 import type { AnalysisFinal, PlannedDocument } from '../../lib/api'
 import { OUTCOME_MESSAGES, limitsSentence } from '../../lib/errors'
 import { Answer } from '../answer/Answer'
+import { Gallery } from '../answer/Gallery'
 import { CopyButton } from './CopyButton'
 import { Readings } from './Readings'
 import { Sources } from './Sources'
@@ -26,6 +27,8 @@ export function AnalysisResult({ orgId, conversationId, documents, final }: Prop
   const titleId = useId()
   const title = useArrival<HTMLHeadingElement>()
   const viewer = useCitationViewer(orgId, conversationId, final.message_id, final.citations)
+  const onCite = (n: number, returnTo: HTMLElement) =>
+    viewer.open(n, { returnTo, moveFocus: true })
   const text = final.text.trim() === '' ? null : final.text
   const readingOf = new Map(final.readings.map((r) => [r.document_id, r.reading]))
   // A document of which nothing was said is never shown as read.
@@ -61,9 +64,16 @@ export function AnalysisResult({ orgId, conversationId, documents, final }: Prop
               blocks={final.blocks}
               citationNumbers={final.citations.map((c) => c.n)}
               openNumber={viewer.opened?.n}
-              onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })}
+              onCite={onCite}
             />
           </div>
+          <Gallery
+            orgId={orgId}
+            blocks={final.blocks}
+            sources={final.citations}
+            openNumber={viewer.opened?.n}
+            onCite={onCite}
+          />
           <CopyButton text={text} />
         </>
       )}

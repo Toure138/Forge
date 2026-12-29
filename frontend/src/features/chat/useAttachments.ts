@@ -234,6 +234,7 @@ export function useAttachments(
 
   const waiting = chosen.filter((f) => f.status !== 'refused')
   return {
+    orgId,
     chosen,
     list: current?.list ?? null,
     error: current?.error ?? null,

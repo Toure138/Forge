@@ -1,9 +1,13 @@
-import { type RefObject, useId } from 'react'
+import { type RefObject, useId, useRef } from 'react'
+import type { Citation, SourcePreview } from '../../lib/api'
 import { formatPassageSource } from '../../lib/drive'
 import { CITATION_STATUS_MESSAGES, messageFor } from '../../lib/errors'
-import { ROUND_BUTTON } from '../agents/styles'
+import { BUTTON, ROUND_BUTTON } from '../agents/styles'
 import { OpenInDrive } from '../drive/OpenInDrive'
 import { Icon } from '../layout/Icon'
+import { EnlargeButton } from '../previews/PreviewDialog'
+import { PreviewImage } from '../previews/PreviewImage'
+import { sourceLabel } from '../previews/previewLabel'
 import { placeOf } from './groupSources'
 import { type OpenedCitation, type OriginalPlace, useOriginalDownload } from './useCitationViewer'
 
@@ -16,6 +20,8 @@ interface Props {
   canDownload: boolean
   /** The conversation of an attached file: its original is always the person's own (spec 017). */
   conversationId?: string
+  /** Its image was refused, though the source was given: the source is to be read again. */
+  onImageGone?: () => void
   /** Alone in its panel: back to the list, and close it all. Under its line, neither. */
   onBack?: () => void
   onClose?: () => void
@@ -33,11 +39,22 @@ export function Passage({
   titleRef,
   canDownload,
   conversationId,
+  onImageGone,
   onBack,
   onClose,
 }: Props) {
   const titleId = useId()
   const { state, download } = useOriginalDownload(orgId)
+  // Once: a source that is still given, without its image, is shown without it.
+  const hasReadAgain = useRef(false)
+  const pageView = useRef<HTMLDivElement>(null)
+  const onGone = () => {
+    if (hasReadAgain.current) return
+    hasReadAgain.current = true
+    // The button of the image leaves with it: its focus goes to the title.
+    if (pageView.current?.contains(document.activeElement)) titleRef.current?.focus()
+    onImageGone?.()
+  }
   const citation =
     opened.status === 'ready' && opened.view.status === 'available' ? opened.view.citation : null
   const place = citation === null ? '' : formatPassageSource(citation)
@@ -123,9 +140,66 @@ export function Passage({
         </p>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 split:px-6 split:py-7">
+        {citation !== null && opened.status === 'ready' && opened.view.preview != null && (
+          <PageView
+            boxRef={pageView}
+            orgId={orgId}
+            citation={citation}
+            preview={opened.view.preview}
+            onGone={onGone}
+          />
+        )}
         <PassageText opened={opened} />
       </div>
     </section>
+  )
+}
+
+const UNAVAILABLE = (
+  <p className="text-sm text-muted">Aperçu indisponible pour cette page.</p>
+)
+
+/** The page that holds the passage, or the photo itself (spec 028, FR-11, FR-12). */
+function PageView({
+  boxRef,
+  orgId,
+  citation,
+  preview: { image, label: kind, page },
+  onGone,
+}: {
+  boxRef: RefObject<HTMLDivElement | null>
+  orgId: string
+  citation: Citation
+  preview: SourcePreview
+  onGone: () => void
+}) {
+  const label = sourceLabel(kind, page, citation.document_name)
+  return (
+    <div ref={boxRef} className="mx-auto mb-4 max-w-150 space-y-2">
+      {image === null ? (
+        UNAVAILABLE
+      ) : (
+        <>
+          <PreviewImage
+            orgId={orgId}
+            image={image}
+            label={label}
+            maxHeight="60dvh"
+            refused={UNAVAILABLE}
+            onGone={onGone}
+          />
+          <EnlargeButton
+            orgId={orgId}
+            image={image}
+            label={label}
+            onGone={onGone}
+            className={BUTTON}
+          >
+            Agrandir
+          </EnlargeButton>
+        </>
+      )}
+    </div>
   )
 }
 

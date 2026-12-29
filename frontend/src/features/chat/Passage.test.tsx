@@ -1,13 +1,15 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { type Citation, type CitationView, setCsrfToken } from '../../lib/api'
+import { type Citation, type CitationView, type SourcePreview, setCsrfToken } from '../../lib/api'
 import { CITATION_STATUS_MESSAGES, messageFor } from '../../lib/errors'
 import { CITATION } from '../../test/analysis'
 import { apiError, callsTo, json, mockFetch } from '../../test/fetch'
 import { HOSTILE_NAME, KB_CONTRATS } from '../../test/fixtures'
+import { jpeg, previewRef, previewRoute, stubObjectUrls } from '../../test/previews'
 import { Passage } from './Passage'
-import type { OpenedCitation } from './useCitationViewer'
+import { Sources } from './Sources'
+import { type OpenedCitation, useCitationViewer } from './useCitationViewer'
 
 const DOCUMENT = `/api/knowledge-bases/${KB_CONTRATS.id}/documents/${CITATION.document_id}`
 const ORIGINAL = `GET ${DOCUMENT}/original`
@@ -242,3 +244,96 @@ describe('un fichier joint (spec 017, FR-18, FR-20)', () => {
     expect(downloadButton()).toBeNull()
   })
 })
+
+describe('voir la page (spec 028)', () => {
+  let urls: ReturnType<typeof stubObjectUrls>
+  beforeEach(() => (urls = stubObjectUrls()))
+  afterEach(() => urls.restore())
+
+  const page = (preview: SourcePreview | null, name = 'Rapport.pdf'): OpenedCitation => ({
+    n: 3,
+    status: 'ready',
+    view: { status: 'available', citation: { ...CITATION, n: 3, document_name: name }, preview },
+  })
+  const given = (label: 'page' | 'image', number: number): SourcePreview => ({
+    status: 'available',
+    label,
+    page: number,
+    image: previewRef(1, 1200, 800),
+  })
+  const PASSAGE = 'Le préavis est de trois mois.'
+
+  it.each([
+    [given('image', 1), 'plan-étage.png', 'Image « plan-étage.png »'],
+    [given('page', 7), 'Rapport.pdf', 'Page 7 de « Rapport.pdf »'],
+  ])('au-dessus du passage, avec « Agrandir », sans prendre le focus', async (preview, name, label) => {
+    mockFetch({ [previewRoute(1)]: jpeg })
+    show(page(preview, name))
+    // Its place is kept before it arrives.
+    const place = region().querySelector('[style*="aspect-ratio"]')
+    expect(place).toHaveStyle({ aspectRatio: '1200 / 800' })
+    const image = await screen.findByRole('img', { name: label })
+    expect(place).toContainElement(image)
+    const after = Node.DOCUMENT_POSITION_FOLLOWING
+    expect(image.compareDocumentPosition(screen.getByText(PASSAGE)) & after).toBe(after)
+    expect(screen.getByRole('button', { name: `Agrandir : ${label}` })).toBeInTheDocument()
+    expect(document.body).toHaveFocus()
+  })
+
+  it('DOCX : comme avant ; page sans aperçu : le dit, avec son passage', () => {
+    const spy = mockFetch({})
+    const { unmount } = show(page(null))
+    expect(region()).not.toHaveTextContent('Aperçu')
+    unmount()
+    show(page({ status: 'unavailable', label: 'page', page: 7, image: null }))
+    expect(region()).toHaveTextContent('Aperçu indisponible pour cette page.')
+    expect(region()).toHaveTextContent(PASSAGE)
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it.each(['access_removed', 'document_deleted'] as const)(
+    'image refusée (%s) : la source est rouverte, son message sans image',
+    async (status) => {
+      const route = 'GET /api/conversations/conv-1/messages/answer-1/citations/1'
+      const source = { ...CITATION, n: 1 }
+      const opened = { status: 'available', citation: source, preview: given('page', 7) }
+      const spy = mockFetch({
+        [route]: [json(opened), json({ status, citation: null, preview: null })],
+        [previewRoute(1)]: [jpeg, apiError(404, 'preview_not_found')],
+      })
+      render(<OneSource sources={[source]} />)
+      await userEvent.click(screen.getByRole('button', { name: 'Sources (1)' }))
+      await userEvent.click(screen.getByRole('button', { name: /^Source 1/ }))
+      await screen.findByRole('img')
+      // The right leaves between the image and the larger one.
+      await userEvent.click(screen.getByRole('button', { name: /^Agrandir/ }))
+      expect(await screen.findByText(CITATION_STATUS_MESSAGES[status])).toBeInTheDocument()
+      expect(screen.queryByRole('img')).toBeNull()
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(screen.queryByText(PASSAGE)).toBeNull()
+      expect(screen.getByText('Source 1')).toHaveFocus()
+      expect(callsTo(spy, route)).toHaveLength(2)
+    },
+  )
+
+  it('image toujours refusée, source toujours donnée : relue une seule fois', async () => {
+    const route = 'GET /api/conversations/conv-1/messages/answer-1/citations/1'
+    const source = { ...CITATION, n: 1 }
+    const spy = mockFetch({
+      [route]: json({ status: 'available', citation: source, preview: given('page', 7) }),
+      [previewRoute(1)]: apiError(404, 'preview_not_found'),
+    })
+    render(<OneSource sources={[source]} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Sources (1)' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Source 1/ }))
+    await vi.waitFor(() => expect(callsTo(spy, route)).toHaveLength(2))
+    expect(await screen.findByText('Aperçu indisponible pour cette page.')).toBeInTheDocument()
+    expect(screen.getByText(PASSAGE)).toBeInTheDocument()
+    expect(callsTo(spy, route)).toHaveLength(2)
+  })
+})
+
+function OneSource({ sources }: { sources: Citation[] }) {
+  const viewer = useCitationViewer('org-acme', 'conv-1', 'answer-1', sources)
+  return <Sources orgId="org-acme" sources={sources} viewer={viewer} canDownload={false} />
+}

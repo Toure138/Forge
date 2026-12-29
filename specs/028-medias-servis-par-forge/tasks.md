@@ -131,24 +131,24 @@
 
 ## Phase 6 — Interface
 
-- [ ] **T020** `frontend` — Charger, montrer et agrandir une image.
+- [x] **T020** `frontend` — Charger, montrer et agrandir une image.
   - **Contenu** — `features/previews/usePreview.ts`, `PreviewImage.tsx`, `PreviewDialog.tsx`, `previewLabel.ts` (plan P12).
   - **Tests** — `usePreview.test.tsx` (chaque montage redemande ; seule `/api/previews/<uuid>` est appelée, avec l'organisation et `no-store` ; identifiant en forme d'adresse : aucune requête ; `Blob` révoqué et requête annulée à la fermeture ; refus : code rendu) ; `PreviewDialog.test.tsx` (« Agrandir » ouvre, redemande l'image, défile dans sa zone, « Fermer » et Échap, focus rendu au bouton) ; `previewLabel.test.ts` (« Page 3 de « Rapport visite.pdf » », « Image « plan-étage.png » », « Image 2 sur 5 de la galerie » suivi du nom ; balise en texte, caractère invisible rendu visible).
   - **Fichiers** — `features/previews/*`.
   - **FR-21, FR-22, FR-24, FR-28. AC-16, AC-17, AC-19.**
-- [ ] **T021** `frontend` — « Voir la page » dans la vue d'une source.
+- [x] **T021** `frontend` — « Voir la page » dans la vue d'une source.
   - **Tests** — `Passage.test.tsx` « photo et page 7 au-dessus du passage, avec Agrandir ; DOCX comme avant ; page sans aperçu : « Aperçu indisponible pour cette page. » ; image refusée : la source est rouverte et son message (« accès retiré », « document supprimé ») s'affiche, sans image ; place réservée, focus inchangé à l'arrivée de l'image ».
   - **Fichiers** — `features/chat/Passage.tsx`, `features/chat/useCitationViewer.ts`.
   - **FR-11, FR-12, FR-20, FR-28. AC-7, AC-13, AC-19.**
-- [ ] **T022** `frontend` [P] — La galerie sous la réponse.
+- [x] **T022** `frontend` [P] — La galerie sous la réponse.
   - **Tests** — `Gallery.test.tsx` (vignettes avec leur numéro, flèches, un seul arrêt de tabulation, Entrée ouvre la source `n`, « 2 autres images dans les sources », textes de remplacement) ; `Answer.test.tsx` « galerie seulement après l'arrivée ; graphiques de la 027 inchangés avec une galerie ; image écrite vers `/api/previews/…` : texte, aucune requête ».
   - **Fichiers** — `features/answer/Gallery.tsx`, `features/answer/Answer.tsx`, `features/answer/answerBlocks.ts`.
   - **FR-13, FR-14, FR-17, FR-28. AC-8, AC-11, AC-19.**
-- [ ] **T023** `frontend` [P] — La vignette d'un fichier joint.
+- [x] **T023** `frontend` [P] — La vignette d'un fichier joint.
   - **Tests** — `Attachments.test.tsx` « image prête : vignette à côté du nom, activée au clavier, s'agrandit ; PDF joint : aucune vignette ; nom piégé en texte ».
   - **Fichiers** — `features/chat/Attachments.tsx`.
   - **FR-15, FR-28. AC-9, AC-19.**
-- [ ] **T024** `frontend` — La page de démonstration.
+- [x] **T024** `frontend` — La page de démonstration.
   - **Contenu** — « Voir la page », « Agrandir », galerie, vignette de fichier joint, page « sans aperçu », nom piégé, image très haute et très large ; images fictives d'un chargeur injecté, sans serveur.
   - **Tests** — `demo/Demo.test.tsx` « chaque cas s'affiche sans requête au serveur ».
   - **Fichiers** — `demo/Demo.tsx`, `demo/samples.ts`, `demo/previews.ts`.
@@ -192,3 +192,10 @@
 - **T017 à T019** — `test_preview_leaks.py`, `test_preview_model.py` et `test_preview_logs.py`, ajoutés à `SECURITY`. Aucun défaut trouvé : les messages reçus par le modèle, le nombre d'appels, le coût et l'entrée du journal sont les mêmes avant et après la fabrication des aperçus (flux, agent configuré, Analyste ; standard et confidentiel).
 - **T018** — la comparaison se fait dans le même test, avant puis après les aperçus, et non avec un instantané écrit avant la branche : elle prouve la même chose sans fichier à tenir à jour.
 - **Listes fermées** — `test_kb_admin.py` (une source d'un PDF lu avant les aperçus dit « indisponible ») et `evaluations/test_surface.py` (la route de la 028). `test_kb_permission_matrix.py` relancé : vert.
+
+### Phase 6 (2026-12-29)
+
+- **T020** — « Agrandir » et la fenêtre sont dans `PreviewDialog.tsx` (`EnlargeButton`), qui garde aussi le focus à rendre. Un chargeur injecté (`PreviewLoader`) sert à la page de démonstration.
+- **T021** — une image refusée fait relire la source **une seule fois** : si la source est toujours donnée, le passage reste, avec « Aperçu indisponible pour cette page. ». Sans cette borne, un refus qui dure ferait relire sans fin.
+- **T022** — écart de forme avec le plan : `Gallery` est placée sous la réponse par les trois écrans qui la reçoivent (Discussion, conversation relue, Analyste), et non par `Answer`. Elle a besoin de l'organisation et des noms des sources, que `Answer` ignore, et `Answer` était à 1 100 octets de sa limite de poids. Comportement identique.
+- **T024** — `demo/Previews.tsx` et `demo/previewSamples.ts`.

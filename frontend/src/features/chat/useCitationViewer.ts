@@ -36,6 +36,8 @@ export interface CitationViewer {
   opened: OpenedCitation | null
   /** Asks the server again at EVERY call (FR-49): rights are checked at each opening. */
   open: (n: number, origin?: CitationOrigin) => void
+  /** Asks again for the source shown now: something of it was refused (spec 028, FR-20). */
+  readAgain: () => void
   /** Closes everything; the focus goes back to the control that opened it. */
   close: () => void
   /** The title of the opened citation (`tabIndex={-1}`), focused when `moveFocus` asks for it. */
@@ -213,11 +215,17 @@ export function useSourceViewer(
     if (target?.isConnected === true) target.focus()
   }, [])
 
+  const shownNumber = panel?.opened?.n
+  const readAgain = useCallback(() => {
+    if (shownNumber !== undefined) show(shownNumber)
+  }, [show, shownNumber])
+
   // Closed by the opening of another answer's citation, which has the focus by then.
   const shown = conversation === null || conversation.answerId === messageId ? panel : null
   return {
     opened: shown?.opened ?? null,
     open,
+    readAgain,
     close,
     titleRef,
     isOpen: shown !== null,

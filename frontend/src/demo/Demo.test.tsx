@@ -1,11 +1,15 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mockFetch } from '../test/fetch'
+import { stubObjectUrls } from '../test/previews'
 import { Demo } from './Demo'
 import { SAMPLES, longAnswer, manyFormulas } from './samples'
 
+let urls: ReturnType<typeof stubObjectUrls>
+beforeEach(() => (urls = stubObjectUrls()))
 afterEach(() => {
+  urls.restore()
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -38,6 +42,12 @@ const FORMS: [string, RegExp][] = [
     .map((name): [string, RegExp] => [`code ${name}`, new RegExp(`^\`\`\`${name}$`, 'm')]),
 ]
 
+/** What could load something; the images of « Images et pages » are drawn by the page itself. */
+const loadedIn = (container: HTMLElement) =>
+  [...container.querySelectorAll('[src], [href], script, iframe, img')].filter(
+    (one) => one.closest('[data-previews]') === null,
+  )
+
 /** The text that a sample shows, without its title. */
 const shownIn = (title: string) =>
   within(screen.getByRole('region', { name: title })).getByTestId('answer').textContent
@@ -62,7 +72,7 @@ describe('Demo', () => {
 
     await userEvent.click(zone.getByRole('button', { name: 'le guide des contrats' }))
     expect(screen.getByRole('alertdialog')).toHaveTextContent('guide.example')
-    expect(container.querySelector('[src], [href], script, iframe, img')).toBeNull()
+    expect(loadedIn(container)).toEqual([])
     expect(spy).not.toHaveBeenCalled()
   }, 30_000)
 
@@ -88,7 +98,7 @@ describe('Demo', () => {
 
     // Little by little: a beginning, never something else, then everything.
     fireEvent.click(screen.getByRole('button', { name: 'Petit à petit' }))
-    expect(screen.getByRole('status')).toHaveTextContent('Texte en cours d’arrivée')
+    expect(screen.getAllByRole('status')[0]).toHaveTextContent('Texte en cours d’arrivée')
     act(() => vi.advanceTimersByTime(300))
     for (const { title, text } of SAMPLES) {
       const shown = shownIn(title) ?? ''
@@ -98,9 +108,9 @@ describe('Demo', () => {
     expect(SAMPLES.some(({ title, text }) => shownIn(title) !== text)).toBe(true)
     act(() => vi.advanceTimersByTime(60_000))
     for (const { title, text } of SAMPLES) expect(shownIn(title), title).toBe(text)
-    expect(screen.getByRole('status')).toHaveTextContent('Texte entier')
+    expect(screen.getAllByRole('status')[0]).toHaveTextContent('Texte entier')
 
-    expect(container.querySelector('[src], [href], script, iframe, img')).toBeNull()
+    expect(loadedIn(container)).toEqual([])
     expect(spy).not.toHaveBeenCalled()
   }, 30_000)
 
@@ -153,7 +163,7 @@ describe('Demo', () => {
     await userEvent.click(table.getByRole('button', { name: 'Trier par Montant' }))
     expect(amounts().slice(0, 50)).toEqual(written)
 
-    expect(container.querySelector('[src], [href], script, iframe, img')).toBeNull()
+    expect(loadedIn(container)).toEqual([])
     expect(spy).not.toHaveBeenCalled()
   }, 30_000)
 
@@ -234,13 +244,53 @@ describe('Demo', () => {
       expect(figure).toHaveTextContent('<img src=x onerror=alert()>')
       expect(figure).toHaveTextContent('U+202E')
     }
-    expect(container.querySelector('[src], [href], script, iframe, img')).toBeNull()
+    expect(loadedIn(container)).toEqual([])
 
     // As it was written, nothing is drawn.
     await userEvent.click(screen.getByRole('button', { name: 'Texte brut' }))
     expect(screen.queryByRole('button', { name: /^Voir/ })).not.toBeInTheDocument()
     expect(spy).not.toHaveBeenCalled()
   }, 120_000)
+
+  it('images et pages : chaque cas, sans requête au serveur', async () => {
+    // Spec 028: the images are drawn by the page.
+    const spy = mockFetch({})
+    render(<Demo />)
+    const section = screen.getByRole('region', { name: 'Images et pages' })
+    const zone = within(section)
+    const gallery = within(zone.getByRole('list', { name: 'Images citées' }))
+    expect(await gallery.findAllByRole('img')).toHaveLength(4)
+    expect(zone.getByText('2 autres images dans les sources')).toBeVisible()
+    expect(zone.getAllByRole('button', { name: /^Agrandir : .*U\+202E/ })).toHaveLength(1)
+    expect(section).toHaveTextContent('![plan](/api/previews/photo)')
+
+    const see = async (n: number, shown: RegExp) => {
+      await userEvent.click(zone.getByRole('button', { name: `Ouvrir la source ${n}` }))
+      const source = within(await zone.findByRole('region', { name: `Source ${n}` }))
+      expect(await source.findByText(shown)).toBeVisible()
+      return source
+    }
+    for (const [n, name, passage] of [
+      [1, 'Image « Façade nord.jpg »', /^Fissure/],
+      [2, 'Page 7 de « Rapport de visite.pdf »', /trois millimètres/],
+      [5, 'Image « Mètre ruban.png »', /^12 mètres/],
+      [6, 'Image « Panorama.png »', /^Rue des Lilas/],
+    ] as const) {
+      const source = await see(n, passage)
+      expect(await source.findByRole('img', { name })).toBeVisible()
+    }
+    await see(3, /^Aperçu indisponible/)
+    expect((await see(4, /seconde visite/)).queryByRole('img')).toBeNull()
+
+    await see(1, /^Fissure/)
+    await userEvent.click(zone.getByRole('button', { name: 'Agrandir : Image « Façade nord.jpg »' }))
+    expect(screen.getByRole('dialog', { name: 'Image « Façade nord.jpg »' })).toBeVisible()
+    await userEvent.keyboard('{Escape}')
+    for (const image of section.querySelectorAll('img')) {
+      expect(image.getAttribute('src')).toMatch(/^blob:/)
+    }
+    expect(spy).not.toHaveBeenCalled()
+  }, 30_000)
 
   it('la mesure donne une ligne par affichage et par passage', async () => {
     expect(longAnswer(20_000)).toHaveLength(20_000)

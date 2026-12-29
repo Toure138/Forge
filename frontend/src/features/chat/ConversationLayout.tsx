@@ -10,6 +10,7 @@ import {
   stoppedMessage,
 } from '../../lib/errors'
 import { Answer } from '../answer/Answer'
+import { Gallery } from '../answer/Gallery'
 import { AnswerCopy } from '../answer/AnswerCopy'
 import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
 import { ConfirmationCard } from './ConfirmationCard'
@@ -267,6 +268,9 @@ function DocumentAnswer({
     return final.truncated ? <AnswerCut /> : <p>{OUTCOME_MESSAGES.not_found}</p>
   }
   const numbers = final.citations.map((c) => c.n)
+  // T085: the citation takes the focus; closing it gives the focus back to this marker.
+  const onCite = (n: number, returnTo: HTMLElement) =>
+    viewer.open(n, { returnTo, moveFocus: true })
   return (
     <div>
       <Answer
@@ -274,10 +278,16 @@ function DocumentAnswer({
         blocks={final.blocks}
         citationNumbers={numbers}
         openNumber={viewer.opened?.n}
-        // T085: the citation takes the focus; closing it gives the focus back to this marker.
-        onCite={(n, marker) => viewer.open(n, { returnTo: marker, moveFocus: true })}
+        onCite={onCite}
       />
       {final.truncated && <AnswerCut />}
+      <Gallery
+        orgId={orgId}
+        blocks={final.blocks}
+        sources={final.citations}
+        openNumber={viewer.opened?.n}
+        onCite={onCite}
+      />
       <div className="mt-3">
         <AnswerCopy text={final.text} citationNumbers={numbers} />
       </div>
