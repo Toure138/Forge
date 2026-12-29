@@ -40,6 +40,26 @@ it('provides messages for attachment refusals', () => {
     expect(messageFor(code)).not.toBe(GENERIC_ERROR)
   }
 })
+
+it('a duplicate attachment names the file of the discussion, never a base (spec 017, AC-5)', () => {
+  const name = 'Offre <b>Globex</b>.pdf'
+  const caught = (code: string) =>
+    errorMessage({ code, existingDocument: { id: 'd-1', name } }, { purpose: 'attachment' })
+
+  expect(caught('duplicate_name')).toBe(
+    `Un fichier joint à cette discussion porte déjà ce nom : « ${name} ». Renommez votre fichier ou supprimez l'ancien.`,
+  )
+  expect(caught('duplicate_content')).toBe(
+    `Ce contenu est déjà joint à cette discussion sous le nom « ${name} ».`,
+  )
+  for (const code of ['duplicate_name', 'duplicate_content']) {
+    const unnamed = messageFor(code, { purpose: 'attachment' })
+    expect(unnamed).not.toBe(GENERIC_ERROR)
+    expect(unnamed).not.toMatch(/base/)
+  }
+  // Any other code keeps its own message.
+  expect(messageFor('storage_full', { purpose: 'attachment' })).toBe(messageFor('storage_full'))
+})
 // Spec 003 (FR-33): refusals and errors of the models (tasks.md, journal of phase 4).
 const MODEL_CODES = [
   'model_not_allowed',

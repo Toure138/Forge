@@ -189,11 +189,17 @@ def _announced_media_type(name: str) -> MediaType | None:
         return None
 
 
-def read_upload_headers(headers: Mapping[str, str], settings: Settings) -> Upload:
+def read_upload_headers(
+    headers: Mapping[str, str],
+    settings: Settings,
+    *,
+    max_file_bytes: int | None = None,
+    check_batch: bool = True,
+) -> Upload:
     """Steps 2 to 4 of the plan, in its order; raises the `ApiError` of the first failure, or
     `UnsafeFileName` for a name refused for a security reason (see `accept_upload_headers`)."""
     raw_batch = headers.get(BATCH_SIZE_HEADER)
-    if raw_batch is not None:
+    if check_batch and raw_batch is not None:
         batch = _count(raw_batch)
         if batch is None or not 1 <= batch <= settings.upload_max_files:
             raise too_many_files(settings.upload_max_files)
@@ -201,7 +207,7 @@ def read_upload_headers(headers: Mapping[str, str], settings: Settings) -> Uploa
     size = _count(raw_length) if raw_length is not None else None
     if size is None:
         raise length_required()
-    if size > settings.upload_max_file_bytes:
+    if size > (settings.upload_max_file_bytes if max_file_bytes is None else max_file_bytes):
         raise file_too_large()
     try:
         decoded = _decoded_file_name(headers.get(FILE_NAME_HEADER))
@@ -347,10 +353,13 @@ async def used_storage(db: RequestDb, organization_id: UUID) -> int:
     which no copy is kept (spec 006, FR-30)."""
     d = tables.documents
     used = select(func.coalesce(func.sum(d.c.size_bytes), 0)).where(
-        d.c.organization_id == organization_id, d.c.drive_item_id.is_(None)
+        d.c.organization_id == organization_id,
+        d.c.drive_item_id.is_(None),
+        d.c.conversation_id.is_(None),
     )
     total: int = (await db.connection.execute(used)).scalar_one()
-    return total
+    attachment_bytes = await db.connection.scalar(select(func.app_organization_attachment_bytes()))
+    return total + int(attachment_bytes or 0)
 
 
 async def _check_room(

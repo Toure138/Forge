@@ -1,7 +1,7 @@
 ---
 id: "017"
 title: Fichiers joints à une discussion, privés, supprimés avec elle, cités comme les autres documents
-status: ready   # draft → planned → ready → in-progress → review → done
+status: in-progress   # draft → planned → ready → in-progress → review → done
 created: 2026-12-26
 owner: utilisateur
 ---

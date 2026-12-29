@@ -1,6 +1,6 @@
 # Tâches : spec 017 — Fichiers joints à une discussion, privés, supprimés avec elle, cités comme les autres documents
 
-**État** : phase 1 terminée (4/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
+**État** : phase 2 en cours (6/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
 
 **Règles communes**
 
@@ -38,11 +38,11 @@
 
 ## Phase 2 — Déposer, lister, supprimer
 
-- [ ] **T005** `backend` — Les contrôles d'un fichier joint.
+- [x] **T005** `backend` — Les contrôles d'un fichier joint.
   - **Tests** — (S) `tests/api/test_attachment_checks.py` : programme renommé en PDF, binaire nommé en texte, 21 Mo (413 avant le corps), onzième fichier, volume personnel dépassé (message avec la place et la limite), plafond de l'organisation atteint par les fichiers d'une autre personne : refus, aucun fichier en staging ni dans les originaux, aucune ligne ; niveau absent : 422 ; nom avec `../` et une balise : gardé tel quel, original nommé par son identifiant ; aucune entrée d'audit.
   - **Fichiers** — `app/services/attachments.py` (en-têtes, corps, contrôles, place), `app/services/documents.py` (`read_upload_headers` paramétrée, `used_storage`).
   - **FR-6, FR-7, FR-9. AC-4, AC-6.**
-- [ ] **T006** `backend` — Joindre à une conversation existante.
+- [x] **T006** `backend` — Joindre à une conversation existante.
   - **Tests** — `tests/api/test_attachment_upload.py` : `::test_attach_to_rag_and_configured` (201, `pending`, travail `for_attachment`, `unasked_until` repoussé seulement sans question) ; `::test_closed_conversation_refused` (modèle retiré par Alice, agent supprimé : rien conservé) ; `::test_duplicates_in_conversation_only` (même nom, même contenu : nom du fichier existant ; autre conversation et « Contrats » : accepté, sans les mentionner) ; `::test_level_and_confidential_model` (sans niveau ; confidentiel sur un modèle non permis : refusé avant le corps, modèle inchangé, aucun modèle appelé) ; inventaires de routes.
   - **Fichiers** — `app/services/attachments.py` (transaction de dépôt), `app/api/routes/attachments.py`, `app/main.py`.
   - **FR-5, FR-6, FR-8, FR-9, FR-19. AC-3, AC-5, AC-6.**
@@ -110,7 +110,7 @@
 ## Phase 6 — Interface
 
 - [ ] **T018** `frontend` — Les fichiers d'une conversation.
-  - **Tests** — `useAttachments.test.tsx` (liste, relue toutes les 3 s tant qu'un fichier est en attente ou en cours, puis plus ; dépôt un par un ; suppression) ; `Attachments.test.tsx` (nom en texte, taille, niveau, états « En attente », « En cours », « Prêt », « Erreur : … » ; volume et limite ; « Supprimer » avec la confirmation de FR-20, « Annuler » par défaut ; annonces d'état, de refus et de fin de suppression).
+  - **Tests** — `useAttachments.test.tsx` (liste, relue toutes les 3 s tant qu'un fichier est en attente ou en cours, puis plus ; dépôt un par un ; suppression) ; `Attachments.test.tsx` (nom en texte, taille, niveau, états « En attente », « En cours », « Prêt », « Erreur : … » ; volume et limite ; « Supprimer » avec la confirmation de FR-20, « Annuler » par défaut ; annonces d'état, de refus et de fin de suppression ; refus traduits avec `purpose: 'attachment'`, pour qu'un doublon nomme le fichier de la discussion et jamais une base).
   - **Fichiers** — `features/chat/useAttachments.ts`, `Attachments.tsx`, `ConversationLayout.tsx`.
   - **FR-12, FR-20, FR-30. AC-7, AC-12, AC-19.**
 - [ ] **T019** `frontend` [P] — Choisir les fichiers et leur niveau.
@@ -152,6 +152,10 @@
 | AC-10 | T011, T015 | | |
 
 ## Journal
+
+- Relecture de T005 et T006 (2026-12-29) : un doublon nomme maintenant le fichier deja joint, pour le nom comme pour le contenu, sans parler de base (FR-8, AC-5 ; `messageFor` avec `purpose: 'attachment'`, a utiliser en T018). Tests ajoutes, vus rouges avant le correctif des doublons : meme fichier present dans « Contrats » ou dans une autre conversation accepte ; apres un refus (modele retire, agent supprime, confidentiel), disque, documents et travaux inchanges ; modele de la conversation inchange. `test_attachment_upload.py` rejoint `SECURITY`. `ruff format` applique a tout le backend (27 fichiers des specs 014, 017, 023 et 024). Trois inventaires de `test_migrations.py` (index de `chunks` et de `documents`, colonnes de `conversations`) etaient rouges depuis les migrations 0020 a 0022 : mis a jour.
+
+- T005 et T006 : tests rouges vus pour les controles avant implementation ; depot verifie par la route des conversations existantes, taille et type reels, niveau, volume personnel et organisationnel, doublons limites a la conversation, original par identifiant, file d'ingestion prioritaire et echeance sans question repoussee. RAG et agent configure, refus de modele retire ou non permis pour le confidentiel, agent supprime, autre auteur et absence d'audit de depot verifies. Tests cibles, regression des documents, protections de routes, surface et controle de types verts sur forge_test.
 
 - T002 : trois tests rouges vus avant implementation. Priorite des fichiers joints, expiration des conversations sans question et total organisationnel ; isolation entre organisations et auteurs, droits de forge_expiry bornes aux colonnes du quota, signature du worker et descente de migration verifiees. Garde des deux filtres (fonction et RLS) sur forge_test : total inter-organisations detecte, fonction et politique restaurees, test vert (SHA-256 ccc8073e4d6dbc051e275451bf3ce87738fe8fbab9f1159c635ae7976c5a5e54). Tests cibles, permissions, Ruff et mypy verts. Le groupe db inclut deja les tests de fonctions de conversation et de fichiers joints ; suppression de l'entree redondante dans SECURITY.
 

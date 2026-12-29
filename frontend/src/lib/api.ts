@@ -956,7 +956,8 @@ export interface ExistingDocument {
 export interface ErrorBody {
   code: string
   message: string
-  /** Only on `duplicate_content` (spec 004, AC-28): the document already in the base. */
+  /** On `duplicate_content` (spec 004, AC-28): the document already in the base. For an attachment
+   *  (spec 017, FR-8), also on `duplicate_name`: the file already in the conversation. */
   existing_document?: ExistingDocument
   /** Spec 006, only when set: a value of a closed list that refines `code` (the reason of a
    *  suspended Drive mount, `drive_mount_suspended`). */
@@ -1544,8 +1545,9 @@ const LOCATION_KINDS: readonly LocationKind[] = ['page', 'slide', 'sheet', 'none
  * A refused or failed call. `code` is the backend's `ErrorBody.code`, or one of the client codes:
  * `validation_error` (FastAPI 422), `network_error` (status 0), `http_error` (unexpected body).
  * `message` is for developers only: the UI shows `messageFor(code)` (lib/errors.ts, FR-47).
- * `existingDocument`: the document a refused upload duplicates (`duplicate_content`, AC-28), read
- * from `ErrorBody.existing_document`; null for any other error. `reason` (a value of a closed list)
+ * `existingDocument`: the document a refused upload duplicates (`duplicate_content`, AC-28; also
+ * `duplicate_name` for an attachment, spec 017), read from `ErrorBody.existing_document`; null for
+ * any other error. `reason` (a value of a closed list)
  * and `retryAfterSeconds` refine a Drive refusal (spec 006); null when absent or malformed.
  * `spending` (spec 013): the limit reached, on `spending_limit_reached` only. `workflow` (spec
  * 018): the rule broken and the step to change, on `invalid_workflow` only.
@@ -1693,7 +1695,9 @@ async function toApiError(res: Response): Promise<ApiError> {
     const { reason, retry_after_seconds: retryAfter } = body
     return new ApiError(res.status, body.code, message, {
       existingDocument:
-        body.code === 'duplicate_content' ? toExistingDocument(body.existing_document) : null,
+        body.code === 'duplicate_content' || body.code === 'duplicate_name'
+          ? toExistingDocument(body.existing_document)
+          : null,
       reason: typeof reason === 'string' ? reason : null,
       retryAfterSeconds: isCount(retryAfter) ? retryAfter : null,
       spending: body.code === 'spending_limit_reached' ? toSpendingRefusal(body.spending) : null,

@@ -729,7 +729,7 @@ describe('api client: knowledge bases (spec 004)', () => {
     expect(error).toMatchObject({ name: 'AbortError' })
   })
 
-  it('reads existing_document on a duplicate_content error, and only there', async () => {
+  it('reads existing_document on a duplicate error, and only there', async () => {
     const key = `POST /api/knowledge-bases/${KB}/documents`
     mockFetch({
       [key]: [
@@ -741,9 +741,14 @@ describe('api client: knowledge bases (spec 004)', () => {
           },
           409,
         ),
-        // Never sent by the server on another code: not read there either.
+        // Sent for an attachment (spec 017, AC-5).
         json(
           { code: 'duplicate_name', message: 'x', existing_document: { id: DOC, name: 'a.pdf' } },
+          409,
+        ),
+        // Never sent by the server on another code: not read there either.
+        json(
+          { code: 'storage_full', message: 'x', existing_document: { id: DOC, name: 'a.pdf' } },
           409,
         ),
         json({ code: 'duplicate_content', message: 'x', existing_document: { id: 1 } }, 409),
@@ -753,6 +758,7 @@ describe('api client: knowledge bases (spec 004)', () => {
 
     const duplicate = await uploadDocument(ORG, KB, file, 1).catch((e: unknown) => e)
     const sameName = await uploadDocument(ORG, KB, file, 1).catch((e: unknown) => e)
+    const otherCode = await uploadDocument(ORG, KB, file, 1).catch((e: unknown) => e)
     const malformed = await uploadDocument(ORG, KB, file, 1).catch((e: unknown) => e)
 
     expect(duplicate).toBeInstanceOf(ApiError)
@@ -761,7 +767,11 @@ describe('api client: knowledge bases (spec 004)', () => {
       code: 'duplicate_content',
       existingDocument: { id: DOC, name: 'Ancien <b>contrat</b>.pdf' },
     })
-    expect(sameName).toMatchObject({ code: 'duplicate_name', existingDocument: null })
+    expect(sameName).toMatchObject({
+      code: 'duplicate_name',
+      existingDocument: { id: DOC, name: 'a.pdf' },
+    })
+    expect(otherCode).toMatchObject({ code: 'storage_full', existingDocument: null })
     expect(malformed).toMatchObject({ code: 'duplicate_content', existingDocument: null })
   })
 

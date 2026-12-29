@@ -12,6 +12,7 @@ from app.agents.registry import AgentRegistry
 from app.api.routes import (
     agents,
     analyses,
+    attachments,
     audit,
     auth,
     configured_agents,
@@ -218,6 +219,7 @@ def create_app(
     app.include_router(workflow_runs.router, prefix="/api")
     app.include_router(workflow_proposals.router, prefix="/api")
     app.include_router(conversations.router, prefix="/api")
+    app.include_router(attachments.router, prefix="/api")
     # `/knowledge-bases/search` before `/knowledge-bases/{kb_id}` (plan « Contrat API », RP20).
     app.include_router(search.router, prefix="/api")
     app.include_router(drive_mounts.router, prefix="/api")

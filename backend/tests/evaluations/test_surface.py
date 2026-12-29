@@ -280,6 +280,7 @@ ROUTES_ADDED_BY_014 = frozenset(
         ("GET", "/api/conversations/{conversation_id}"),
         ("GET", "/api/conversations/{conversation_id}/exchanges"),
         ("POST", "/api/conversations/list"),
+        ("POST", "/api/conversations/{conversation_id}/attachments"),
         ("PUT", "/api/conversations/{conversation_id}/title"),
         ("DELETE", "/api/conversations/{conversation_id}"),
         ("DELETE", "/api/conversations"),

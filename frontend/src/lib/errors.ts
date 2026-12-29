@@ -459,7 +459,7 @@ function spendingAdvice(
 function spendingMessage(
   spending: SpendingRefusal,
   canManage: boolean,
-  purpose?: MessageContext['purpose'],
+  purpose?: keyof typeof MAY_COST,
 ): string {
   const { limit, needed_usd: needed, available_usd: available } = spending
   let reached = LIMIT_REACHED[limit]
@@ -506,13 +506,15 @@ const WORKFLOW_MESSAGES: Readonly<Record<string, string>> = {
 }
 
 export interface MessageContext {
-  /** The screens of a workflow (specs 018 and 021) have their own words for some codes. */
-  purpose?: 'workflow' | 'proposal'
+  /** The screens of a workflow (specs 018 and 021) and the files of a discussion (spec 017) have
+   *  their own words for some codes. */
+  purpose?: 'workflow' | 'proposal' | 'attachment'
   /** Whose the workflow is (its name: untrusted, plain text): `no_readable_knowledge_base`. */
   owner?: Owned
   /** Display name of the conversation's model (from the catalog): named by `model_unavailable`. */
   model?: string
-  /** Name of the document already in the base (untrusted, plain text): `duplicate_content`. */
+  /** Name of the document already in the base (untrusted, plain text): `duplicate_content`; of the
+   *  file already in the discussion, with the purpose `attachment`: `duplicate_name` too. */
   existingDocument?: string
   /** Why a mount is suspended (closed list, else ignored): `drive_mount_suspended`. */
   reason?: string
@@ -532,6 +534,20 @@ function isSuspensionReason(reason: string): reason is DriveSuspensionReason {
   return Object.hasOwn(SUSPENSION_MESSAGES, reason)
 }
 
+/** Spec 017 (FR-8): the file is already in the discussion. Never a word of a base. */
+function duplicateAttachment(
+  code: 'duplicate_name' | 'duplicate_content',
+  existing: string | undefined,
+): string {
+  if (code === 'duplicate_name') {
+    const named = existing === undefined ? '.' : ` : « ${existing} ».`
+    return `Un fichier joint à cette discussion porte déjà ce nom${named} Renommez votre fichier ou supprimez l'ancien.`
+  }
+  return existing === undefined
+    ? 'Ce contenu est déjà joint à cette discussion.'
+    : `Ce contenu est déjà joint à cette discussion sous le nom « ${existing} ».`
+}
+
 /** French message for an error code; a generic message for any unknown code. */
 export function messageFor(code: string, context: MessageContext = {}): string {
   if (code === 'no_readable_knowledge_base' && context.purpose === 'workflow' && context.owner) {
@@ -546,12 +562,20 @@ export function messageFor(code: string, context: MessageContext = {}): string {
   if (code === 'model_unavailable' && context.model !== undefined) {
     return `Le modèle ${context.model} est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.`
   }
+  if (
+    context.purpose === 'attachment' &&
+    (code === 'duplicate_name' || code === 'duplicate_content')
+  ) {
+    return duplicateAttachment(code, context.existingDocument)
+  }
   if (code === 'duplicate_content' && context.existingDocument !== undefined) {
     return `Ce contenu existe déjà dans cette base sous le nom « ${context.existingDocument} ».`
   }
   if (code === 'spending_limit_reached' && context.spending !== undefined) {
     const { spending, canManageSpending = false, purpose } = context
-    return spendingMessage(spending, canManageSpending, purpose)
+    // Attaching a file costs nothing: it has no words of its own here.
+    const costly = purpose === 'attachment' ? undefined : purpose
+    return spendingMessage(spending, canManageSpending, costly)
   }
   if (code === 'limit_above_platform_cap' && context.platformCapUsd !== undefined) {
     const cap = formatSpending(context.platformCapUsd)

@@ -150,7 +150,7 @@ N/A : aucun agent, outil, sous-agent ni consigne nouveaux ; `RAG_PROMPT_VERSION`
 - `Attachment` : `id`, `name`, `media_type`, `size_bytes`, `level: "standard" | "confidential"`, `status: DocumentStatus` (`pending`, `processing`, `indexed`, `error`), `error_reason: DocumentErrorReason | None`, `page_count`, `created_at`.
 - `AttachmentList` : `attachments: list[Attachment]`, `volume: AttachmentVolume` (`used_bytes`, `limit_bytes`).
 - `AttachmentAdded` : `conversation: {id, model: ModelRef}`, `attachment: Attachment`.
-- Erreur `attachment_quota_full` : `used_bytes`, `limit_bytes` ; `duplicate_content` : `existing_document` (le fichier de la conversation).
+- Erreur `attachment_quota_full` : `used_bytes`, `limit_bytes` ; `duplicate_name` et `duplicate_content` : `existing_document` (le fichier de la conversation, FR-8), avec un message qui ne parle ni de base ni d'une autre conversation.
 - `CitedSource` / `Citation` : `knowledge_base_id: UUID | None`, `attachment: bool` (faux par défaut). Un validateur : `attachment` vrai ⇔ `knowledge_base_id` vide, et alors `knowledge_base_name` vide.
 - SSE `notice` : code `attachments_not_ready`, `count: int`.
 - Permission `attachments:add` dans `OrganizationPermission` et `lib/api.ts`.

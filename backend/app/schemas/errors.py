@@ -21,7 +21,8 @@ class ErrorBody(BaseModel):
     `code` is stable and machine-readable (the frontend translates it, FR-47); `message` is a
     short generic English text that never carries internal details. `existing_document` is only
     present (never null) on `duplicate_content` (spec 004): the interface needs the name of the
-    document already in the base.
+    document already in the base. For an attachment (spec 017, FR-8), also on `duplicate_name`:
+    the file already attached to the conversation.
 
     Spec 006 (plan « Codes d'erreur nouveaux »), present only when set (never null): `reason`, a
     value of a closed list that refines the code (the reason of a suspended Drive mount,
