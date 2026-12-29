@@ -1,11 +1,12 @@
 import type { MissionView } from '../../lib/api'
-import { PAST_MISSION } from '../../lib/missions'
-import { NotPossible, Understood } from './MissionPlanCard'
-import { FoldedTasks } from './MissionTasks'
+import { ENDING_TITLES, PAST_MISSION, allTasks } from '../../lib/missions'
+import { Missing, NotPossible, Understood } from './MissionPlanCard'
+import { FoldedTasks, Revisions } from './MissionTasks'
 
 /** What a past message to « Mission » prepared (spec 033, FR-25), besides its result, if any. */
 export function PastMission({ mission }: { mission: MissionView }) {
-  const { status, tasks, understanding, questions } = mission
+  const { status, tasks, understanding, questions, ending, revisions, added } = mission
+  const expected = mission.expected_items
   return (
     <div className="space-y-3">
       {status !== 'completed' && status !== 'impossible' && <p>{PAST_MISSION[status]}</p>}
@@ -16,7 +17,17 @@ export function PastMission({ mission }: { mission: MissionView }) {
           <NotPossible mission={mission} />
         </>
       )}
-      <FoldedTasks tasks={tasks} states={tasks.map((task) => task.state)} />
+      {ending !== null && (
+        <p className={`font-semibold ${ending === 'complete' ? '' : 'text-warn'}`}>
+          {ENDING_TITLES[ending]}
+        </p>
+      )}
+      <Missing findings={mission.findings} expected={expected} />
+      <Revisions revisions={revisions} expected={expected} />
+      <FoldedTasks
+        tasks={allTasks(tasks, revisions)}
+        states={[...tasks.map((task) => task.state), ...added]}
+      />
     </div>
   )
 }

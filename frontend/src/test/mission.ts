@@ -50,6 +50,14 @@ export const PENDING: MissionView = {
   questions: [],
   tasks: TASKS,
   not_possible: ["Envoyer le tableau par courriel n'existe pas encore"],
+  expected_items: [
+    { text: 'Les préavis comparés', form: 'table' },
+    { text: 'Le montant des pénalités', form: 'text' },
+  ],
+  revisions: [],
+  added: [],
+  ending: null,
+  findings: [],
   offer: {
     fingerprint: 'empreinte-1',
     knowledge_bases: [{ id: KB_CONTRATS.id, name: KB_CONTRATS.name }],
@@ -60,7 +68,7 @@ export const PENDING: MissionView = {
   },
   expires_at: '2026-12-30T12:00:00Z',
 }
-const without = { tasks: [], not_possible: [], offer: null }
+const without = { tasks: [], not_possible: [], expected_items: [], offer: null }
 export const ASKING: MissionView = {
   ...PENDING,
   ...without,
@@ -81,6 +89,8 @@ export const FINAL: MissionFinal = {
   citations: [SOURCE],
   message_id: MESSAGE,
   states: ['done', 'done', 'done', 'done'],
+  ending: 'complete',
+  findings: [],
   readings: [
     { document_id: NORD.document_id, name: NORD.name, reading: 'full' },
     { document_id: SUD.document_id, name: SUD.name, reading: 'full' },

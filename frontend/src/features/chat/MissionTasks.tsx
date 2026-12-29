@@ -1,5 +1,10 @@
-import type { MissionTask, MissionTaskState } from '../../lib/api'
-import { CAPABILITY_LABELS, TASK_STATE_LABELS, countTasks } from '../../lib/missions'
+import type { ExpectedItem, MissionRevision, MissionTask, MissionTaskState } from '../../lib/api'
+import {
+  CAPABILITY_LABELS,
+  TASK_STATE_LABELS,
+  countTasks,
+  revisionSentence,
+} from '../../lib/missions'
 
 const STATE_COLOURS: Readonly<Record<MissionTaskState, string>> = {
   waiting: 'text-muted',
@@ -7,6 +12,7 @@ const STATE_COLOURS: Readonly<Record<MissionTaskState, string>> = {
   done: 'text-muted',
   failed: 'text-warn',
   skipped: 'text-warn',
+  avoided: 'text-muted',
 }
 
 interface Props {
@@ -72,6 +78,21 @@ function factsOf(task: MissionTask): string[] {
   }
   if (task.recent_days !== null) facts.push(`${task.recent_days} derniers jours`)
   return facts
+}
+
+/** Spec 034 (FR-15): each change of the plan, for what and why, in one line. */
+export function Revisions({
+  revisions,
+  expected,
+}: {
+  revisions: readonly MissionRevision[]
+  expected: readonly ExpectedItem[]
+}) {
+  return revisions.map((revision, place) => (
+    <p key={place} className="wrap-anywhere text-pretty">
+      {revisionSentence(revision, expected)}
+    </p>
+  ))
 }
 
 /** The tasks of a Mission that is over, folded unless something was not done. */

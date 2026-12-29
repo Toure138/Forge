@@ -42,9 +42,9 @@ created: 2026-12-29
 
 ## Phase 6 — Écran
 
-- [ ] **T018** `lib/api.ts`, `lib/missions.ts` : contrat et événement `revision`. (FR-15, FR-19)
-- [ ] **T019** Attendus, tâches ensemble, révision, état final, historique. (FR-7, FR-10, FR-15, FR-19 ; AC-9)
-- [ ] **T020** Journal d'audit : libellés. (FR-19)
+- [x] **T018** `lib/api.ts`, `lib/missions.ts` : contrat et événement `revision`. (FR-15, FR-19)
+- [x] **T019** Attendus, tâches ensemble, révision, état final, historique. (FR-7, FR-10, FR-15, FR-19 ; AC-9)
+- [x] **T020** Journal d'audit : libellés. (FR-19)
 
 ## Phase 7 — Fin
 

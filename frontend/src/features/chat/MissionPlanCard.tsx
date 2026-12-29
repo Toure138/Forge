@@ -1,6 +1,12 @@
 import { type ReactNode, useId } from 'react'
-import type { MissionUnderstanding, MissionView } from '../../lib/api'
+import type {
+  ExpectedItem,
+  MissionFinding,
+  MissionUnderstanding,
+  MissionView,
+} from '../../lib/api'
 import { formatDeadline } from '../../lib/format'
+import { CAUSE_LABELS, expectedItemLabel } from '../../lib/missions'
 import { DOCUMENTS_SENTENCES, formatSpending, modelRefLabel } from '../../lib/models'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
 import { MissionTasks } from './MissionTasks'
@@ -48,6 +54,8 @@ export function MissionPlanCard({ mission, busy, refusal, onApprove, onRefuse }:
       </div>
 
       {mission.understanding !== null && <Understood of={mission.understanding} />}
+
+      <Expected items={mission.expected_items} />
 
       <div>
         <h4 className="mb-2 font-semibold">Tâches</h4>
@@ -152,6 +160,46 @@ export function Understood({ of }: { of: MissionUnderstanding }) {
   )
 }
 
+/** Spec 034 (FR-7): what the result must hold. */
+function Expected({ items }: { items: readonly ExpectedItem[] }) {
+  const titleId = useId()
+  if (items.length === 0) return null
+  return (
+    <div>
+      <h4 id={titleId} className="font-semibold">
+        Attendu
+      </h4>
+      <Sentences titleId={titleId} sentences={items.map(expectedItemLabel)} />
+    </div>
+  )
+}
+
+/** Spec 034 (FR-10): each expected item that has no sure answer, and why. */
+export function Missing({
+  findings,
+  expected,
+}: {
+  findings: readonly MissionFinding[]
+  expected: readonly ExpectedItem[]
+}) {
+  const titleId = useId()
+  if (findings.length === 0) return null
+  return (
+    <div>
+      <h4 id={titleId} className="font-semibold">
+        À compléter ou à vérifier
+      </h4>
+      <Sentences
+        titleId={titleId}
+        sentences={findings.map(({ item, cause }) => {
+          const about = item === null ? undefined : expected[item]
+          return `${about?.text ?? 'Le texte'} : ${CAUSE_LABELS[cause]}`
+        })}
+      />
+    </div>
+  )
+}
+
 /** FR-9: what no capability of Forge can do. */
 export function NotPossible({ mission: { not_possible: sentences } }: { mission: MissionView }) {
   const titleId = useId()
@@ -161,13 +209,19 @@ export function NotPossible({ mission: { not_possible: sentences } }: { mission:
       <h4 id={titleId} className="font-semibold">
         Forge ne sait pas encore
       </h4>
-      <ul aria-labelledby={titleId} className="mt-1 list-disc space-y-1 pl-5">
-        {sentences.map((sentence, place) => (
-          <li key={place} className="wrap-anywhere text-pretty">
-            {sentence}
-          </li>
-        ))}
-      </ul>
+      <Sentences titleId={titleId} sentences={sentences} />
     </div>
+  )
+}
+
+function Sentences({ titleId, sentences }: { titleId: string; sentences: readonly string[] }) {
+  return (
+    <ul aria-labelledby={titleId} className="mt-1 list-disc space-y-1 pl-5">
+      {sentences.map((sentence, place) => (
+        <li key={place} className="wrap-anywhere text-pretty">
+          {sentence}
+        </li>
+      ))}
+    </ul>
   )
 }

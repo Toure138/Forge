@@ -1284,8 +1284,37 @@ export type MissionStatus =
   | 'interrupted'
   | 'failed'
 export type MissionCapability = 'search' | 'read' | 'write'
-export type MissionTaskState = 'waiting' | 'running' | 'done' | 'failed' | 'skipped'
+/** `avoided`: the result was already there without it (spec 034). */
+export type MissionTaskState = 'waiting' | 'running' | 'done' | 'failed' | 'skipped' | 'avoided'
 export type MissionLimit = 'documents' | 'volume' | 'duration' | 'cost'
+/** Spec 034: what a check found. `not_found` also stands for a right that was lost. */
+export type MissionCause =
+  | 'not_found'
+  | 'no_source'
+  | 'wrong_number'
+  | 'form'
+  | 'not_read'
+  | 'task_failed'
+  | 'limit'
+  | 'language'
+  | 'doubt'
+export type MissionEnding = 'complete' | 'incomplete' | 'failed'
+/** Something that the result must hold; written by a model: untrusted, plain text only. */
+export interface ExpectedItem {
+  text: string
+  form: 'text' | 'table' | 'list'
+}
+/** `item`: the position of the expected item; null: the whole result. */
+export interface MissionFinding {
+  item: number | null
+  cause: MissionCause
+}
+/** Tasks added while it runs, for which items and why; they come after all the others. */
+export interface MissionRevision {
+  items: number[]
+  causes: MissionCause[]
+  added: MissionCapability[]
+}
 /** Why a plan was refused twice: closed list. */
 export type MissionProblem =
   | 'unreadable_answer'
@@ -1303,6 +1332,8 @@ export type MissionProblem =
   | 'unknown_knowledge_base'
   | 'too_many_documents'
   | 'empty_text'
+  | 'wrong_items'
+  | 'too_costly'
 export type MissionErrorCode =
   | StreamErrorCode
   | 'mission_not_planned'
@@ -1346,6 +1377,13 @@ export interface MissionView {
   questions: string[]
   tasks: MissionTask[]
   not_possible: string[]
+  expected_items: ExpectedItem[]
+  revisions: MissionRevision[]
+  /** Where the tasks of the revisions are, in their order. */
+  added: MissionTaskState[]
+  /** Of a Mission that gave a result. */
+  ending: MissionEnding | null
+  findings: MissionFinding[]
   offer: MissionOffer | null
   expires_at: string
 }
@@ -1370,8 +1408,10 @@ export interface MissionFinal {
   outcome: RagOutcome
   citations: CitedSource[]
   message_id: string
-  /** Of each task of the plan, in its order. */
+  /** Of each task, those of the revisions last. */
   states: MissionTaskState[]
+  ending: MissionEnding
+  findings: MissionFinding[]
   readings: { document_id: string; name: string; reading: DocumentReading }[]
   limits: MissionLimit[]
   incomplete: boolean
@@ -1386,6 +1426,7 @@ export type MissionEvent =
   | ({ type: 'step' } & MissionProgress)
   /** What the preparation gave: a plan, questions, or neither. */
   | { type: 'mission'; mission: MissionView }
+  | ({ type: 'revision' } & MissionRevision)
   | ({ type: 'final' } & MissionFinal)
   | { type: 'error'; code: MissionErrorCode; problems: MissionProblem[] }
   | { type: 'error'; code: 'spending_limit_reached'; spending: SpendingRefusal | null }
@@ -1786,7 +1827,21 @@ const MISSION_TASK_STATES: readonly MissionTaskState[] = [
   'done',
   'failed',
   'skipped',
+  'avoided',
 ]
+const MISSION_CAUSES: readonly MissionCause[] = [
+  'not_found',
+  'no_source',
+  'wrong_number',
+  'form',
+  'not_read',
+  'task_failed',
+  'limit',
+  'language',
+  'doubt',
+]
+const MISSION_ENDINGS: readonly MissionEnding[] = ['complete', 'incomplete', 'failed']
+const ITEM_FORMS: readonly ExpectedItem['form'][] = ['text', 'table', 'list']
 const MISSION_LIMITS: readonly MissionLimit[] = ['documents', 'volume', 'duration', 'cost']
 const MISSION_PROBLEMS: readonly MissionProblem[] = [
   'unreadable_answer',
@@ -1804,6 +1859,8 @@ const MISSION_PROBLEMS: readonly MissionProblem[] = [
   'unknown_knowledge_base',
   'too_many_documents',
   'empty_text',
+  'wrong_items',
+  'too_costly',
 ]
 const MISSION_ERRORS: readonly MissionErrorCode[] = [
   ...STREAM_ERRORS,
@@ -2740,6 +2797,36 @@ function toMissionState(value: unknown): MissionTaskState | null {
   return MISSION_TASK_STATES.find((known) => known === value) ?? null
 }
 
+function toMissionCapability(value: unknown): MissionCapability | null {
+  return MISSION_CAPABILITIES.find((known) => known === value) ?? null
+}
+
+function toMissionCause(value: unknown): MissionCause | null {
+  return MISSION_CAUSES.find((known) => known === value) ?? null
+}
+
+function toExpectedItem(value: unknown): ExpectedItem | null {
+  if (!isObject(value) || typeof value.text !== 'string') return null
+  const form = ITEM_FORMS.find((known) => known === value.form)
+  return form === undefined ? null : { text: value.text, form }
+}
+
+function toMissionFinding(value: unknown): MissionFinding | null {
+  if (!isObject(value)) return null
+  const { item } = value
+  const cause = toMissionCause(value.cause)
+  return cause === null || (item !== null && !isCount(item)) ? null : { item, cause }
+}
+
+function toMissionRevision(value: unknown): MissionRevision | null {
+  if (!isObject(value)) return null
+  const items = toList(value.items, (item) => (isCount(item) ? item : null))
+  const causes = toList(value.causes, toMissionCause)
+  const added = toList(value.added, toMissionCapability)
+  if (items === null || causes === null || added === null || added.length === 0) return null
+  return { items, causes, added }
+}
+
 function toMissionUnderstanding(value: unknown): MissionUnderstanding | null {
   if (!isObject(value)) return null
   const { goal, deliverable } = value
@@ -2754,12 +2841,12 @@ function toMissionUnderstanding(value: unknown): MissionUnderstanding | null {
 function toMissionTask(value: unknown): MissionTask | null {
   if (!isObject(value)) return null
   const { name, instructions, expected, max_documents, recent_days } = value
-  const capability = MISSION_CAPABILITIES.find((known) => known === value.capability)
+  const capability = toMissionCapability(value.capability)
   const state = toMissionState(value.state)
   const after = toList(value.after, (item) => (isCount(item) ? item : null))
   const knowledge_bases = toList(value.knowledge_bases, toSentence)
   if (typeof name !== 'string' || typeof instructions !== 'string') return null
-  if (typeof expected !== 'string' || capability === undefined || state === null) return null
+  if (typeof expected !== 'string' || capability === null || state === null) return null
   if (after === null || knowledge_bases === null) return null
   if (max_documents !== null && !isCount(max_documents, 1)) return null
   if (recent_days !== null && recent_days !== 7 && recent_days !== 30 && recent_days !== 90) {
@@ -2806,10 +2893,17 @@ function toMissionView(payload: Record<string, unknown>): MissionView | null {
   const tasks = toList(payload.tasks, toMissionTask)
   const not_possible = toList(payload.not_possible, toSentence)
   const offer = payload.offer === null ? null : toMissionOffer(payload.offer)
+  const expected_items = toList(payload.expected_items, toExpectedItem)
+  const revisions = toList(payload.revisions, toMissionRevision)
+  const added = toList(payload.added, toMissionState)
+  const findings = toList(payload.findings, toMissionFinding)
+  const ending = MISSION_ENDINGS.find((known) => known === payload.ending) ?? null
   if (typeof mission_id !== 'string' || status === undefined) return null
   if (understanding === null && payload.understanding !== null) return null
   if (offer === null && payload.offer !== null) return null
   if (questions === null || tasks === null || not_possible === null) return null
+  if (expected_items === null || revisions === null || added === null) return null
+  if (findings === null || (ending === null && payload.ending !== null)) return null
   if (tasks.some((task, place) => task.after.some((n) => n >= place))) return null
   if (typeof expires_at !== 'string' || Number.isNaN(Date.parse(expires_at))) return null
   return {
@@ -2819,6 +2913,11 @@ function toMissionView(payload: Record<string, unknown>): MissionView | null {
     questions,
     tasks,
     not_possible,
+    expected_items,
+    revisions,
+    added,
+    ending,
+    findings,
     offer,
     expires_at,
   }
@@ -2843,6 +2942,8 @@ function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
   const outcome = RAG_OUTCOMES.find((known) => known === payload.outcome)
   const citations = toList(payload.citations, toCitedSource)
   const states = toList(payload.states, toMissionState)
+  const ending = MISSION_ENDINGS.find((known) => known === payload.ending)
+  const findings = toList(payload.findings, toMissionFinding)
   const limits = toList(
     payload.limits,
     (item) => MISSION_LIMITS.find((limit) => limit === item) ?? null,
@@ -2856,6 +2957,7 @@ function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
   if (typeof text !== 'string' || typeof message_id !== 'string') return null
   if (outcome === undefined || citations === null || states === null) return null
   if (readings === null || limits === null) return null
+  if (ending === undefined || findings === null) return null
   if (typeof incomplete !== 'boolean' || typeof truncated !== 'boolean') return null
   const blocks = toAnswerBlocks(payload.blocks)
   return {
@@ -2864,6 +2966,8 @@ function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
     citations,
     message_id,
     states,
+    ending,
+    findings,
     readings,
     limits,
     incomplete,
@@ -2890,6 +2994,10 @@ export function toMissionEvent(event: string, data: string): MissionEvent | null
     case 'mission': {
       const mission = toMissionView(payload)
       return mission === null ? null : { type: 'mission', mission }
+    }
+    case 'revision': {
+      const revision = toMissionRevision(payload)
+      return revision === null ? null : { type: 'revision', ...revision }
     }
     case 'final': {
       const final = toMissionFinal(payload)

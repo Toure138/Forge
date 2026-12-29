@@ -3,6 +3,7 @@ import {
   type MissionEvent,
   type MissionFinal,
   type MissionProblem,
+  type MissionRevision,
   type MissionTaskState,
   type MissionView,
   type ModelRef,
@@ -30,15 +31,23 @@ export type MissionState =
     }
   /** Nothing to approve: questions to answer, or why there is no plan. */
   | { status: 'answered'; mission: MissionView }
-  /** `read`: while a task « Lire » works. */
+  /** `states`: of the tasks of the plan, then of the revisions. `reads`: for each task « Lire » at
+   * work, its documents. */
   | {
       status: 'running'
       mission: MissionView
       states: MissionTaskState[]
-      read: { done: number; total: number } | null
+      revisions: MissionRevision[]
+      reads: Readonly<Record<number, { done: number; total: number }>>
       stopping: boolean
     }
-  | { status: 'finished'; mission: MissionView; final: MissionFinal; conversationId: string }
+  | {
+      status: 'finished'
+      mission: MissionView
+      revisions: readonly MissionRevision[]
+      final: MissionFinal
+      conversationId: string
+    }
   | { status: 'refused' }
   | { status: 'replaced' }
   | { status: 'stopped'; during: 'preparation' | 'mission' }
@@ -92,12 +101,18 @@ function applyEvent(turn: MissionTurn, ev: MissionEvent): MissionTurn {
     return { ...turn, partialAccess: { readable: ev.readable, total: ev.total } }
   }
   const { state } = turn
+  if (ev.type === 'revision' && state.status === 'running') {
+    const { type: _, ...revision } = ev
+    const states = [...state.states, ...ev.added.map((): MissionTaskState => 'waiting')]
+    return { ...turn, state: { ...state, states, revisions: [...state.revisions, revision] } }
+  }
   if (ev.type !== 'step' || ev.task === null || state.status !== 'running') return turn
   const { task, documents_read: done, documents_total: total } = ev
   if (task >= state.states.length) return turn
   const states = state.states.map((known, place) => (place === task ? ev.state : known))
-  const read = done === null || total === null ? null : { done, total }
-  return { ...turn, state: { ...state, states, read } }
+  const { [task]: _, ...others } = state.reads
+  const reads = done === null || total === null ? others : { ...others, [task]: { done, total } }
+  return { ...turn, state: { ...state, states, reads } }
 }
 
 /**
@@ -278,21 +293,36 @@ export function useMission(orgId: string, initial?: MissionStart) {
     show(turnId, { status: 'planned', mission, busy: 'approving', refusal: null })
     let end: MissionState | null = null
     let opened = false
+    const revisions: MissionRevision[] = []
     try {
       for await (const ev of approveMission(orgId, missionId, offer.fingerprint, abort.signal)) {
         if (abort.signal.aborted) return
         if (!opened) {
           opened = true
           const states = mission.tasks.map((task) => task.state)
-          show(turnId, { status: 'running', mission, states, read: null, stopping: false })
+          show(turnId, {
+            status: 'running',
+            mission,
+            states,
+            revisions: [],
+            reads: {},
+            stopping: false,
+          })
         }
         if (ev.type === 'error') {
           end =
             ev.code === 'mission_stopped' ? { status: 'stopped', during: 'mission' } : failedBy(ev)
         } else if (ev.type === 'final' && threadId.current !== undefined) {
           const { type: _, ...final } = ev
-          end = { status: 'finished', mission, final, conversationId: threadId.current }
+          end = {
+            status: 'finished',
+            mission,
+            revisions,
+            final,
+            conversationId: threadId.current,
+          }
         } else {
+          if (ev.type === 'revision') revisions.push(ev)
           update(turnId, (turn) => applyEvent(turn, ev))
         }
         if (end !== null) break

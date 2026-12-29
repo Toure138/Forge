@@ -452,6 +452,8 @@ export const MISSION_PROBLEM_MESSAGES: Readonly<Record<MissionProblem, string>> 
   unknown_knowledge_base: "Le plan utilisait une base que vous n'avez pas choisie.",
   too_many_documents: 'Le plan lisait trop de documents.',
   empty_text: 'Une tâche était incomplète.',
+  wrong_items: "Le plan ne disait pas ce qu'il faut attendre du résultat.",
+  too_costly: 'Le plan coûtait trop cher.',
 }
 
 /** FR-47: « vous n'avez plus accès à N des M bases de cette conversation ». */

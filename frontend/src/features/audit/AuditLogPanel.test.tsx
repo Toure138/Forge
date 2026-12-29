@@ -833,6 +833,9 @@ describe('AuditLogPanel (spec 004)', () => {
               tasks: 5,
               dependencies: 6,
               tasks_failed: 2,
+              tasks_avoided: 1,
+              revisions: 2,
+              ending: 'incomplete',
               limits: 'cost',
               plan: CANARY_TEXT,
               goal: CANARY_TEXT,
@@ -857,6 +860,9 @@ describe('AuditLogPanel (spec 004)', () => {
       'Tâches : 5',
       'Dépendances : 6',
       'Tâches non faites ou échouées : 2',
+      'Tâches évitées : 1',
+      'Révisions du plan : 2',
+      'État final : incomplet',
       'Limites atteintes : coût',
     ]) {
       expect(run).toHaveTextContent(line)

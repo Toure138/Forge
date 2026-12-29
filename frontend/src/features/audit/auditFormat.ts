@@ -52,7 +52,8 @@
  * stage `analysis`, `limits` (names joined by commas; an unknown one is dropped) ·
  * `agent.plan_decided {decision, model_id, provider, documents_kept, documents_removed}`.
  * Spec 033 (FR-26), target: `mission`. The same, with `{capabilities, tasks, dependencies,
- * tasks_failed}` for a run and `{tasks}` for a decision.
+ * tasks_failed}` for a run and `{tasks}` for a decision. Spec 034 (FR-19) adds to a run
+ * `{tasks_avoided, revisions, ending}`.
  *
  * Spec 013 (FR-22, AC-19), amounts in millionths of a dollar: `spending.limits_updated
  * {from_organization_limit_micros, to_organization_limit_micros}` and the same for `member` and
@@ -95,6 +96,7 @@ import type {
   AuditOutcome,
   AuditTargetType,
   KnowledgeBasePermission,
+  MissionEnding,
   ModelProvider,
   Permission,
   SupportEndReason,
@@ -610,6 +612,13 @@ const TASK_COUNTERS: Readonly<Record<string, string>> = {
   tasks: 'Tâches',
   dependencies: 'Dépendances',
   tasks_failed: 'Tâches non faites ou échouées',
+  tasks_avoided: 'Tâches évitées',
+  revisions: 'Révisions du plan',
+}
+const ENDING_LABELS: Readonly<Record<MissionEnding, string>> = {
+  complete: 'complet',
+  incomplete: 'incomplet',
+  failed: 'sans réponse',
 }
 const AGENT_KEYS: ReadonlySet<string> = new Set([
   'agent_kind',
@@ -648,6 +657,7 @@ const AGENT_KEYS: ReadonlySet<string> = new Set([
   // The Missions (spec 033).
   'capabilities',
   ...Object.keys(TASK_COUNTERS),
+  'ending',
   'limits',
   'cost_micros',
   'spending_limit',
@@ -1063,6 +1073,8 @@ export function detailLines(event: AuditEntry): string[] {
     const count = take(key)
     if (count !== undefined) lines.push(`${label} : ${text(count)}`)
   }
+  const ending = take('ending')
+  if (ending !== undefined) lines.push(`État final : ${lookup(ENDING_LABELS, ending)}`)
   const limits = take('limits')
   if (limits !== undefined) {
     lines.push(`Limites atteintes : ${knownNames(limits, ANALYSIS_LIMIT_LABELS) || 'aucune'}`)

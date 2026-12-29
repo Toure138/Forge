@@ -17,6 +17,8 @@ interface Props {
   /** The name of their list. */
   documentsLabel?: string
   final: AnalysisFinal | MissionFinal
+  /** The title, when it says more than whether the result is whole. */
+  heading?: string
   /** What else says how the result was made. */
   children?: ReactNode
 }
@@ -33,6 +35,7 @@ export function AnalysisResult({
   documents,
   documentsLabel = "Documents de l'analyse",
   final,
+  heading = final.incomplete ? 'Résultat incomplet' : 'Résultat',
   children,
 }: Props) {
   const titleId = useId()
@@ -58,7 +61,7 @@ export function AnalysisResult({
           tabIndex={-1}
           className={`scroll-my-6 text-xl leading-snug font-bold outline-none ${final.incomplete ? 'text-warn' : ''}`}
         >
-          {final.incomplete ? 'Résultat incomplet' : 'Résultat'}
+          {heading}
         </h3>
         {final.limits.length > 0 && <p>{limitsSentence(final.limits)}</p>}
         {final.truncated && <p>Le texte ci-dessous a été coupé avant la fin.</p>}

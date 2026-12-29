@@ -138,6 +138,10 @@ describe('Mission : demande et plan', () => {
     expect(card.getByRole('list', { name: 'Forge ne sait pas encore' })).toHaveTextContent(
       'Envoyer le tableau par courriel',
     )
+    expect(taskLines(card.getByRole('list', { name: 'Attendu' }))).toEqual([
+      'Les préavis comparés (tableau)',
+      'Le montant des pénalités',
+    ])
     // FR-28: an ordered list, where each task names those it waits for.
     const tasks = card.getByRole('list', { name: 'Tâches du plan' })
     expect(tasks.tagName).toBe('OL')
@@ -199,6 +203,7 @@ describe('Mission : demande et plan', () => {
     const hostile: MissionView = {
       ...PENDING,
       tasks: TASKS.map((task) => ({ ...task, name: HOSTILE_NAME, expected: HOSTILE_NAME })),
+      expected_items: [{ text: HOSTILE_NAME, form: 'text' }],
       not_possible: [HOSTILE_NAME],
     }
     await open({ [PREPARE]: prepared(hostile) })
@@ -355,10 +360,42 @@ describe('Mission : suivre et arrêter', () => {
       stream.end()
     })
     const region = await result()
-    expect(within(region).getByRole('heading', { name: 'Résultat' })).toHaveFocus()
+    expect(within(region).getByRole('heading', { name: 'Résultat complet' })).toHaveFocus()
     expect(within(region).getByText('4 finies')).toBeInTheDocument()
     expect(within(region).getByText('2 lus en entier')).toBeInTheDocument()
     expect(within(region).getByRole('button', { name: 'Ouvrir la source 1' })).toBeInTheDocument()
+  })
+
+  it('plusieurs tâches ensemble, puis un plan revu (spec 034, AC-9)', async () => {
+    const { stream, progress } = await running()
+    const status = within(progress).getByRole('status')
+    act(() => stream.push(step(2, 'running', { documents_read: 2, documents_total: 2 })))
+    await waitFor(() =>
+      expect(status).toHaveTextContent('Relever les préavis, Relever les pénalités'),
+    )
+    expect(status).toHaveTextContent('3 documents lus sur 5')
+
+    const change = { items: [1], causes: ['not_found'], added: ['search', 'write'] }
+    act(() =>
+      stream.push(
+        [1, 2, 3].map((task) => step(task, 'done')).join('') +
+          ev('revision', change) +
+          step(4, 'running'),
+      ),
+    )
+    const told = 'Plan revu : Le montant des pénalités (non trouvé). Ajouté : Chercher, Rédiger.'
+    expect((await screen.findByText(told)).closest('[role=status]')).not.toBeNull()
+    expect(status).toHaveTextContent('Tâche ajoutée')
+    expect(status).toHaveTextContent('4 tâches terminées sur 6')
+
+    const states = ['done', 'done', 'done', 'done', 'done', 'avoided']
+    act(() => {
+      stream.push(ev('final', { ...FINAL, states }) + ev('done'))
+      stream.end()
+    })
+    const region = await result()
+    expect(within(region).getByText(told)).toBeInTheDocument()
+    expect(within(region).getByText('5 finies, 1 pas nécessaire')).toBeInTheDocument()
   })
 
   it('incomplet : les tâches non faites sont dites (FR-18)', async () => {
@@ -369,6 +406,11 @@ describe('Mission : suivre et arrêter', () => {
         states: ['done', 'failed', 'done', 'skipped'],
         limits: ['cost'],
         incomplete: true,
+        ending: 'incomplete',
+        findings: [
+          { item: 1, cause: 'not_found' },
+          { item: null, cause: 'wrong_number' },
+        ],
       }),
     })
     await send()
@@ -377,6 +419,12 @@ describe('Mission : suivre et arrêter', () => {
     expect(within(region).getByRole('heading', { name: 'Résultat incomplet' })).toHaveFocus()
     expect(within(region).getByText('Limite atteinte : coût.')).toBeInTheDocument()
     expect(within(region).getByText('2 finies, 1 échouée, 1 non faite')).toBeInTheDocument()
+    // Spec 034, FR-10: what is missing is named, and why.
+    const missing = within(region).getByRole('list', { name: 'À compléter ou à vérifier' })
+    expect(taskLines(missing)).toEqual([
+      'Le montant des pénalités : non trouvé',
+      'Le texte : un nombre ne correspond pas à sa source',
+    ])
     expect(within(region).getByRole('list', { name: 'Tâches de la mission' })).toBeVisible()
   })
 
@@ -444,6 +492,10 @@ describe('Mission : dans l’historique (FR-25)', () => {
       ...PENDING,
       status: 'completed',
       tasks: TASKS.map((task) => ({ ...task, state: 'done' })),
+      revisions: [{ items: [1], causes: ['no_source'], added: ['write'] }],
+      added: ['done'],
+      ending: 'incomplete',
+      findings: [{ item: 1, cause: 'doubt' }],
     }
     const spy = reopen([
       past({ ...SIMPLE, mission_id: 'm0' }, { question: 'Une question' }),
@@ -465,7 +517,10 @@ describe('Mission : dans l’historique (FR-25)', () => {
     ])
     expect(await screen.findByText('Plan refusé.')).toBeInTheDocument()
     expect(screen.getByText(SIMPLE_REQUEST)).toBeInTheDocument()
-    expect(screen.getByText('4 finies')).toBeInTheDocument()
+    expect(screen.getByText('5 finies')).toBeInTheDocument()
+    expect(screen.getByText('Résultat incomplet')).toBeInTheDocument()
+    expect(screen.getByText('Le montant des pénalités : à vérifier')).toBeInTheDocument()
+    expect(screen.getByText(/^Plan revu : .*sans source.* Ajouté : Rédiger\.$/)).toBeInTheDocument()
     expect(screen.getByText(/Trois mois/)).toBeInTheDocument()
     expect(screen.queryByText('Aucun résultat')).toBeNull()
     expect(callsTo(spy, `GET /api/missions/${MISSION}`)).toHaveLength(0)

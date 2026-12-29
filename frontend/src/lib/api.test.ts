@@ -1850,9 +1850,17 @@ describe('api client: the Missions (spec 033)', () => {
       { ...PENDING, tasks: [{ ...first, after: [1] }, ...others] },
       { ...PENDING, tasks: [{ ...first, capability: 'send' }, ...others] },
       { ...PENDING, questions: [1] },
+      { ...PENDING, expected_items: [{ text: 'Un tableau', form: 'html' }] },
+      { ...PENDING, findings: [{ item: 0, cause: 'secret' }] },
+      { ...PENDING, ending: 'perfect' },
     ]) {
       expect(read('mission', bad)).toBeNull()
     }
+    const revision = { items: [0], causes: ['not_found'], added: ['search', 'write'] }
+    expect(read('revision', revision)).toEqual({ type: 'revision', ...revision })
+    expect(read('revision', { ...revision, added: [] })).toBeNull()
+    expect(read('revision', { ...revision, causes: ['x'] })).toBeNull()
+    expect(read('final', { ...FINAL, ending: undefined })).toBeNull()
     expect(read('final', { ...FINAL, states: undefined })).toBeNull()
     expect(read('final', { ...FINAL, limits: ['searches'] })).toBeNull()
     expect(read('step', { task: 0, state: 'maybe' })).toBeNull()

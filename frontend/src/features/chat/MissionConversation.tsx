@@ -2,7 +2,7 @@ import { type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import { MISSION_AGENT, type MissionView, listPreparationCosts } from '../../lib/api'
 import { MISSION_PROBLEM_MESSAGES, messageFor } from '../../lib/errors'
 import { readCount } from '../../lib/format'
-import { SIMPLE_REQUEST } from '../../lib/missions'
+import { ENDING_TITLES, SIMPLE_REQUEST, allTasks } from '../../lib/missions'
 import { formatSpending } from '../../lib/models'
 import { BUTTON } from '../agents/styles'
 import { AnalysisResult } from './AnalysisResult'
@@ -10,8 +10,8 @@ import { BasesChoice, ModelChoice } from './BasesAndModel'
 import { ChatDraftContext } from './chatDraft'
 import { NoSharedAgent } from './ChatFrame'
 import { ConversationFrame, RequestTitle } from './ConversationFrame'
-import { MissionPlanCard, NotPossible, Understood } from './MissionPlanCard'
-import { FoldedTasks, MissionTasks } from './MissionTasks'
+import { Missing, MissionPlanCard, NotPossible, Understood } from './MissionPlanCard'
+import { FoldedTasks, MissionTasks, Revisions } from './MissionTasks'
 import { PastMission, Questions } from './PastMission'
 import { useRefusalMessage } from './refusal'
 import { RunProgress } from './RunProgress'
@@ -151,7 +151,7 @@ function Turn({ orgId, turn: { request, state }, model, actions }: {
     case 'running':
       return <Running state={state} onStop={() => void actions.stop()} />
     case 'finished': {
-      const { mission, final } = state
+      const { mission, revisions, final } = state
       return (
         <AnalysisResult
           orgId={orgId}
@@ -159,8 +159,11 @@ function Turn({ orgId, turn: { request, state }, model, actions }: {
           documents={final.readings}
           documentsLabel="Documents de la mission"
           final={final}
+          heading={ENDING_TITLES[final.ending]}
         >
-          <FoldedTasks tasks={mission.tasks} states={final.states} open={final.incomplete} />
+          <Missing findings={final.findings} expected={mission.expected_items} />
+          <Revisions revisions={revisions} expected={mission.expected_items} />
+          <FoldedTasks tasks={allTasks(mission.tasks, revisions)} states={final.states} open={final.incomplete} />
         </AnalysisResult>
       )
     }
@@ -213,20 +216,30 @@ function WithoutPlan({ request, mission }: { request: string; mission: MissionVi
   )
 }
 
-function Running({ state: { mission, states, read, stopping }, onStop }: {
+function Running({ state: { mission, states, revisions, reads, stopping }, onStop }: {
   state: Extract<MissionState, { status: 'running' }>
   onStop: () => void
 }) {
-  const { tasks } = mission
+  const tasks = allTasks(mission.tasks, revisions)
+  const running = tasks.filter((_, place) => states[place] === 'running')
   // Between two tasks, the next one: the words announced do not go back and forth.
-  const at = states.findIndex((state) => state === 'waiting' || state === 'running')
+  const next = tasks[states.indexOf('waiting')]
+  const now = running.length > 0 || next === undefined ? running : [next]
+  const counted = Object.values(reads)
+  const read =
+    counted.length === 0
+      ? null
+      : {
+          done: counted.reduce((sum, one) => sum + one.done, 0),
+          total: counted.reduce((sum, one) => sum + one.total, 0),
+        }
   const over = states.filter((state) => state !== 'waiting' && state !== 'running').length
   const place = `${over} ${over > 1 ? 'tâches terminées' : 'tâche terminée'} sur ${tasks.length}`
   return (
     <>
       <RunProgress
         title="Mission en cours"
-        step={tasks[at]?.name ?? 'Mission en cours'}
+        step={now.map((task) => task.name).join(', ') || 'Vérification du résultat'}
         details={read === null ? [place] : [place, readCount(read.done, read.total)]}
         read={read}
         hint="Quitter cet écran arrête la mission."
@@ -234,6 +247,9 @@ function Running({ state: { mission, states, read, stopping }, onStop }: {
         onStop={onStop}
         takesFocus
       />
+      <div role="status">
+        <Revisions revisions={revisions} expected={mission.expected_items} />
+      </div>
       <MissionTasks label="Tâches de la mission" tasks={tasks} states={states} />
     </>
   )
