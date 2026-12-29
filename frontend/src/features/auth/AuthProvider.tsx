@@ -13,7 +13,7 @@ type SessionState =
   | { status: 'loading' }
   | { status: 'error' }
   | { status: 'visitor'; reason: VisitorReason }
-  | { status: 'signed_in'; user: User }
+  | { status: 'signed_in'; user: User; supportOperator: boolean }
 
 function isUnauthenticated(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401
@@ -48,7 +48,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then((info) => {
         if (!current) return
         setCsrfToken(info.csrf_token)
-        setSession({ status: 'signed_in', user: info.user })
+        setSession({
+          status: 'signed_in',
+          user: info.user,
+          supportOperator: info.support_operator,
+        })
       })
       .catch((error: unknown) => {
         if (!current) return

@@ -95,6 +95,8 @@ import type {
   KnowledgeBasePermission,
   ModelProvider,
   Permission,
+  SupportEndReason,
+  SupportSheetPart,
   WorkflowAction,
 } from '../../lib/api'
 import { AGENT_FIELD_LABELS } from '../../lib/agents'
@@ -109,6 +111,7 @@ import {
 import { PROVIDER_LABELS } from '../../lib/models'
 import { ROLE_LABELS, isRole } from '../../lib/roles'
 import { BLOCK_LABELS } from '../../lib/workflows'
+import { SHEET_PART_LABELS, SUPPORT_END_LABELS } from '../support/supportWords'
 
 export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'organization.created': 'Organisation créée',
@@ -191,6 +194,14 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'organization.copilot_sites_changed': 'Sites interdits au copilote modifiés',
   'organization.deletion_scheduled': "Suppression de l'organisation programmée",
   'organization.deletion_cancelled': "Suppression de l'organisation annulée",
+  // Spec 031.
+  'support.requested': 'Accès de support demandé',
+  'support.accepted': 'Accès de support accepté',
+  'support.refused': 'Accès de support refusé',
+  'support.stopped': 'Accès de support arrêté',
+  'support.ended': 'Accès de support terminé',
+  'support.viewed': 'Fiche consultée par le support',
+  'support.code_replaced': 'Code de support remplacé',
   'tool_server.created': 'Serveur MCP ajouté',
   'tool_server.updated': 'Serveur MCP modifié',
   'tool_server.deleted': 'Serveur MCP supprimé',
@@ -273,6 +284,8 @@ const PERMISSION_LABELS: Readonly<
   'mail:manage': 'gérer la lecture des courriels dans l’organisation',
   'copilot:use': 'utiliser le copilote',
   'copilot:manage': 'régler le copilote de l’organisation',
+  'support:read': 'voir les accès de support ouverts',
+  'support:manage': 'gérer l’accès de support',
   'kb:read': 'lire le contenu de la base',
   // Spec 006 (FR-10): mounting a Drive folder needs the same permission as an upload.
   'kb:write': 'modifier les documents et les dossiers Drive de la base',
@@ -461,6 +474,11 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
 function idList(value: AuditDetailValue): string {
   if (value === '') return 'aucun'
   return typeof value === 'string' ? value.split(',').join(', ') : text(value)
+}
+
+/** A failure of the sheet of the support (spec 031): a code of the log, or itself. */
+export function failureLabel(code: string): string {
+  return lookup(CATEGORY_LABELS, lookup(REASON_LABELS, code))
 }
 
 function isProvider(value: AuditDetailValue): value is ModelProvider {
@@ -733,6 +751,7 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (action === 'organization.copilot_sites_changed') return new Set(['added', 'removed'])
   if (action === 'organization.deletion_scheduled') return new Set(['due_at', 'invitations'])
   if (action === 'organization.deletion_cancelled') return new Set()
+  if (action.startsWith('support.')) return new Set(['hours', 'part', 'reason', 'user_id'])
   if (action.startsWith('tool_server.')) return new Set(['name', 'host', 'level', 'name_before', 'name_after', 'host_before', 'host_after', 'level_before', 'level_after', 'address_changed', 'tool', 'kind_before', 'kind_after'])
   return isDriveAction(action) ? DRIVE_KEYS : null
 }
@@ -857,6 +876,17 @@ export function detailLines(event: AuditEntry): string[] {
       lines.push(`Effacement prévu le ${formatDate(dueAt)}`)
     }
     if (typeof invitations === 'number') lines.push(`Invitations annulées : ${invitations}`)
+    return lines
+  }
+  if (event.action.startsWith('support.')) {
+    const [hours, part, reason] = [take('hours'), take('part'), take('reason')]
+    if (typeof hours === 'number') lines.push(`Durée : ${hours} h`)
+    if (typeof part === 'string' && Object.hasOwn(SHEET_PART_LABELS, part)) {
+      lines.push(`Partie : ${SHEET_PART_LABELS[part as SupportSheetPart]}`)
+    }
+    if (typeof reason === 'string' && Object.hasOwn(SUPPORT_END_LABELS, reason)) {
+      lines.push(`Raison : ${SUPPORT_END_LABELS[reason as SupportEndReason]}`)
+    }
     return lines
   }
   if (isWorkflowAction(event.action)) {

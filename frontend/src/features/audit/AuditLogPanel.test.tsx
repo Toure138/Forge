@@ -330,6 +330,17 @@ const NEW_ACTION_LABELS = [
   // Spec 042 (FR-20, FR-21).
   ['organization.copilot_access_changed', "Copilote modifié pour l'organisation"],
   ['organization.copilot_sites_changed', 'Sites interdits au copilote modifiés'],
+  // Spec 030.
+  ['organization.deletion_scheduled', "Suppression de l'organisation programmée"],
+  ['organization.deletion_cancelled', "Suppression de l'organisation annulée"],
+  // Spec 031 (FR-11).
+  ['support.requested', 'Accès de support demandé'],
+  ['support.accepted', 'Accès de support accepté'],
+  ['support.refused', 'Accès de support refusé'],
+  ['support.stopped', 'Accès de support arrêté'],
+  ['support.ended', 'Accès de support terminé'],
+  ['support.viewed', 'Fiche consultée par le support'],
+  ['support.code_replaced', 'Code de support remplacé'],
   ['tool_server.created', 'Serveur MCP ajouté'],
   ['tool_server.updated', 'Serveur MCP modifié'],
   ['tool_server.deleted', 'Serveur MCP supprimé'],

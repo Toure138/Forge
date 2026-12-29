@@ -14,6 +14,7 @@ const ACME: ActiveOrganization = {
   result_export_enabled: true,
   mail_access: 'off',
   copilot_access: 'off',
+  support_available: false,
 }
 const PREVIEW = {
   due_at: '2027-01-12T10:00:00Z',

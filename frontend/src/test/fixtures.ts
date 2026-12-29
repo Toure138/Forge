@@ -93,6 +93,7 @@ export const ADMIN_PERMISSIONS: Permission[] = [
   'mail:manage',
   'results:manage_export',
   'spending:manage',
+  'support:read',
   'tool_servers:manage',
   'workflows:administer',
 ]
@@ -102,6 +103,7 @@ export const OWNER_PERMISSIONS: Permission[] = [
   'organization:delete',
   'organization:rename',
   'owners:manage',
+  'support:manage',
 ]
 
 export const AS_ADMIN: ActiveOrganization = {
@@ -112,6 +114,7 @@ export const AS_ADMIN: ActiveOrganization = {
   result_export_enabled: true,
   mail_access: 'off',
   copilot_access: 'off',
+  support_available: false,
 }
 export const AS_OWNER: ActiveOrganization = {
   ...AS_ADMIN,

@@ -56,6 +56,9 @@ export type Permission =
   // Spec 042: use the browser copilot; decide what the organization allows of it.
   | 'copilot:use'
   | 'copilot:manage'
+  // Spec 031: know that a support access is open; the code, the requests and every decision.
+  | 'support:read'
+  | 'support:manage'
 /**
  * Spec 009: what a person may do with one configured agent (`AgentAction`, `app/core/authz.py`).
  * Derived by the server, never granted by a role: only met in a refusal of the audit log.
@@ -78,6 +81,8 @@ export interface User {
 export interface SessionInfo {
   user: User
   csrf_token: string
+  /** Spec 031: designated by the platform to ask organizations for a support access. */
+  support_operator: boolean
 }
 
 /** `app/schemas/organizations.py` */
@@ -108,6 +113,8 @@ export interface ActiveOrganization extends OrganizationIdentity {
   result_export_enabled: boolean
   mail_access: MailAccessMode
   copilot_access: CopilotAccess
+  /** Spec 031: the platform has operators, and I may know of the open accesses. */
+  support_available: boolean
 }
 
 /** `app/schemas/members.py` */
@@ -237,6 +244,14 @@ export type AuditAction =
   | 'tool_server.tool_closed'
   | 'tool_server.tool_kind_changed'
   | 'tool_server.tool_changed'
+  // Spec 031 (FR-13): never the text of a request.
+  | 'support.requested'
+  | 'support.accepted'
+  | 'support.refused'
+  | 'support.stopped'
+  | 'support.ended'
+  | 'support.viewed'
+  | 'support.code_replaced'
 export type AuditTargetType =
   | 'organization'
   | 'member'
@@ -4166,4 +4181,121 @@ export async function fetchPreview(
   const res = await request(`/previews/${id(previewId)}`, { orgId, signal, cache: 'no-store' })
   if (res.headers.get('Content-Type') !== 'image/jpeg') throw refused(res.status)
   return res.blob()
+}
+
+// --- Support access (spec 031, ADR-0028) -------------------------------------------------------
+
+export type SupportHours = 1 | 24 | 72
+export type SupportStatus = 'pending' | 'open' | 'refused' | 'ended'
+export type SupportEndReason =
+  | 'stopped'
+  | 'expired'
+  | 'unanswered'
+  | 'became_member'
+  | 'organization_suspended'
+  | 'operator_removed'
+/** `app/schemas/support.py`. `reason` is untrusted text. `expires_at`: of the wait, then of the
+ * access. */
+export interface SupportRequest {
+  id: string
+  reason: string
+  hours: SupportHours
+  status: SupportStatus
+  created_at: string
+  expires_at: string
+  end_reason: SupportEndReason | null
+}
+export interface ReceivedSupportRequest extends SupportRequest {
+  operator_email: string
+  decided_at: string | null
+  ended_at: string | null
+}
+/** Newest first, fifty at most. */
+export interface SupportRequests {
+  code: string
+  requests: ReceivedSupportRequest[]
+}
+export interface OpenSupportAccess {
+  id: string
+  expires_at: string
+}
+export type SupportDecision = 'accept' | 'refuse' | 'stop'
+
+/** What an operator sees: a closed list, without any content nor name but the organization's. */
+export type SupportSheet =
+  | {
+      part: 'organization'
+      name: string
+      created_at: string
+      members: Partial<Record<Role, number>>
+    }
+  | {
+      part: 'settings'
+      allowed_model_ids: string[]
+      default_model_id: string
+      confidential_model_ids: string[]
+      organization_limit_micros: number | null
+      member_limit_micros: number | null
+      guest_limit_micros: number | null
+      result_export_enabled: boolean
+      mail_access: MailAccessMode
+      copilot_access: CopilotAccess
+    }
+  | { part: 'documents'; bases: SupportSheetBase[] }
+  | { part: 'drive'; folders: SupportSheetFolder[] }
+  | { part: 'errors'; errors: SupportSheetError[] }
+  | { part: 'spending'; month: string; used_micros: number }
+export type SupportSheetPart = SupportSheet['part']
+export interface SupportSheetBase {
+  number: number
+  statuses: Record<string, number>
+  reasons: Record<string, number>
+}
+export interface SupportSheetFolder {
+  number: number
+  state: string
+  last_success_at: string | null
+  reason: string | null
+}
+export interface SupportSheetError {
+  occurred_at: string
+  agent: 'assistant' | 'rag' | 'analyst' | 'configured' | 'workflow' | 'workflow_proposal'
+  model_id: string | null
+  reason: string | null
+}
+
+export async function listOpenSupport(orgId: string): Promise<OpenSupportAccess[]> {
+  return (await requestJson<{ open: OpenSupportAccess[] }>('/organization/support', { orgId })).open
+}
+/** The code is made at the first reading. */
+export function listReceivedSupport(orgId: string): Promise<SupportRequests> {
+  return requestJson('/organization/support/requests', { orgId })
+}
+/** The old code leads nowhere from now on. */
+export async function replaceSupportCode(orgId: string): Promise<string> {
+  const path = '/organization/support/code'
+  return (await requestJson<{ code: string }>(path, { method: 'PUT', orgId })).code
+}
+/** 409 `support_request_closed` when somebody, or time, was faster. */
+export function decideSupport(
+  orgId: string,
+  requestId: string,
+  decision: SupportDecision,
+): Promise<void> {
+  const path = `/organization/support/requests/${id(requestId)}/${decision}`
+  return requestVoid(path, { method: 'POST', orgId })
+}
+export function listMySupportRequests(): Promise<SupportRequest[]> {
+  return requestJson('/support/requests')
+}
+/** The same answer whether the code leads somewhere or not. */
+export function askForSupport(code: string, reason: string, hours: SupportHours): Promise<void> {
+  return requestVoid('/support/requests', { method: 'POST', body: { code, reason, hours } })
+}
+/** Each call is written in the log of the organization. 410 `support_access_ended`: it is over. */
+export function readSupportSheet(
+  requestId: string,
+  part: SupportSheetPart,
+): Promise<SupportSheet> {
+  return requestJson(`/support/requests/${id(requestId)}/sheet/${part}`)
 }

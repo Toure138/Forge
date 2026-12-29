@@ -568,3 +568,15 @@ it('a deletion of the organization shows its date and the invitations it cancell
   const stopped = entry('agent.run', { result: 'stopped', reason: 'organization_suspended' })
   expect(detailLines(stopped).join(' ')).toContain('organisation en cours de suppression')
 })
+
+it('the support access shows its length, the part that was read and why it ended (spec 031)', () => {
+  const canary = { user_id: 'u-omar', code: 'CANARI', motive: 'CANARI' }
+  expect(detailLines(entry('support.accepted', { ...canary, hours: 24 }))).toEqual(['Durée : 24 h'])
+  expect(detailLines(entry('support.viewed', { ...canary, part: 'errors' }))).toEqual([
+    'Partie : Erreurs',
+  ])
+  expect(detailLines(entry('support.ended', { ...canary, reason: 'operator_removed' }))).toEqual([
+    "Raison : l'opérateur n'est plus désigné",
+  ])
+  expect(detailLines(entry('support.refused', canary))).toEqual([])
+})

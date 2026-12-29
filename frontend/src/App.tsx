@@ -40,6 +40,8 @@ import { OrganizationSwitcher } from './features/organizations/OrganizationSwitc
 import { SuspendedOrganization } from './features/organizations/SuspendedOrganization'
 import { useOrganizations } from './features/organizations/useOrganizations'
 import { SpendingPanel } from './features/spending/SpendingPanel'
+import { SupportBanner } from './features/support/SupportBanner'
+import { SupportPanel } from './features/support/SupportPanel'
 import { StopRunBox } from './features/workflows/StopRunBox'
 import type { ActiveOrganization, DriveCallbackResult, Permission, User } from './lib/api'
 import { OpenMyDriveProvider } from './lib/driveNavigation'
@@ -108,7 +110,13 @@ function Root() {
     case 'visitor':
       return <LoginPage reason={auth.reason} />
     case 'signed_in':
-      return <SignedIn user={auth.user} logout={auth.logout} />
+      return (
+        <SignedIn
+          user={auth.user}
+          supportOperator={auth.supportOperator}
+          logout={auth.logout}
+        />
+      )
   }
 }
 
@@ -138,11 +146,11 @@ function Failure({ message, onRetry }: { message: string; onRetry: () => void })
 }
 
 /** No organization → FR-17 screen; otherwise the organization's shell. */
-function SignedIn({ user, logout }: { user: User; logout: () => Promise<void> }) {
+function SignedIn({ user, supportOperator, logout }: AccountProps) {
   const { state, switchTo, refresh } = useOrganizations()
   const { result: driveResult, clear: clearDriveResult } = useDriveResult()
   const [announcement, setAnnouncement] = useState('')
-  const account = <Account user={user} logout={logout} />
+  const account = <Account user={user} supportOperator={supportOperator} logout={logout} />
   // An organization left or joined takes away what had the focus: it goes to the title shown now.
   const before = useRef(state)
   useLayoutEffect(() => {
@@ -265,8 +273,15 @@ function RemainingDrive({
   )
 }
 
-function Account({ user, logout }: { user: User; logout: () => Promise<void> }) {
+interface AccountProps {
+  user: User
+  supportOperator: boolean
+  logout: () => Promise<void>
+}
+
+function Account({ user, supportOperator, logout }: AccountProps) {
   const [error, setError] = useState<string | null>(null)
+  const [isSupportOpen, setSupportOpen] = useState(false)
   const onLogout = () => {
     setError(null)
     logout().catch((err: unknown) => setError(errorMessage(err)))
@@ -284,6 +299,18 @@ function Account({ user, logout }: { user: User; logout: () => Promise<void> }) 
           Déconnexion
         </button>
       </div>
+      {/* Spec 031: over the screen, which stays as it is; with or without an organization. */}
+      {supportOperator && (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => setSupportOpen(true)}
+          className="min-h-11 cursor-pointer rounded-lg px-3 text-sm underline underline-offset-3 hover:bg-control"
+        >
+          Support
+        </button>
+      )}
+      {isSupportOpen && <SupportPanel onClose={() => setSupportOpen(false)} />}
       {error !== null && (
         <p role="alert" className="px-3 pt-1 text-sm text-danger">
           {error}
@@ -409,6 +436,9 @@ function OrganizationShell({
     organization.permissions.includes('conversations:manage_own'),
     historyVersion,
   )
+  /** Spec 031: a decision about the support access, taken in the settings or in the banner. */
+  const [supportVersion, setSupportVersion] = useState(0)
+  const onSupportDecided = useCallback(() => setSupportVersion((version) => version + 1), [])
   const guard = useLeaveGuardScope()
   // The run is over, or waits: leaving stops nothing any more.
   if (pending?.reason === 'run' && guard.reason !== 'run') setPending(null)
@@ -545,6 +575,13 @@ function OrganizationShell({
           </>,
           menu.sections,
         )}
+      {organization.support_available && organization.permissions.includes('support:read') && (
+        <SupportBanner
+          organization={organization}
+          version={supportVersion}
+          onStopped={onSupportDecided}
+        />
+      )}
       {current === 'chat' && (
         // The chat has its own header: the agent and the conversation.
         <h1 tabIndex={-1} className="sr-only">
@@ -637,7 +674,12 @@ function OrganizationShell({
           {current === 'audit' && <AuditLogPanel orgId={organization.id} />}
           {current === 'models' && <ModelsPanel orgId={organization.id} />}
           {current === 'organization' && (
-            <OrganizationSettings organization={organization} onChanged={onChanged} />
+            <OrganizationSettings
+              organization={organization}
+              onChanged={onChanged}
+              supportVersion={supportVersion}
+              onSupportDecided={onSupportDecided}
+            />
           )}
         </LeaveGuardProvider>
       </div>

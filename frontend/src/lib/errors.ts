@@ -217,6 +217,12 @@ const MESSAGES: Readonly<Record<string, string>> = {
   copilot_off: 'Le copilote est coupé dans votre organisation.',
   copilot_confidential_off: "Votre organisation n'autorise pas les pages confidentielles.",
   copilot_site_forbidden: 'Ce site est interdit au copilote.',
+  // Spec 031: the support access.
+  support_request_not_found: "Cette demande n'existe plus.",
+  support_request_closed: "Cette demande n'est plus en attente.",
+  support_request_open: 'Une demande avec ce code est déjà en cours.',
+  too_many_support_requests: 'Vous avez fait dix demandes en une heure. Réessayez plus tard.',
+  support_access_ended: 'Cet accès est terminé.',
   mail_disabled: "La lecture des courriels est coupée dans votre organisation.",
   mail_not_authorized: "Autorisez la lecture de vos courriels pour lancer ou relancer ce workflow.",
   mail_reconnect_required: "Renouvelez l'autorisation de lecture de vos courriels puis relancez le workflow.",

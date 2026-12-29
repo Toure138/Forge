@@ -9,6 +9,7 @@ import { useAuth } from './useAuth'
 const SESSION = {
   user: { id: 'u-1', email: 'alice@acme.test', name: 'Alice', picture_url: null },
   csrf_token: 'csrf-alice',
+  support_operator: false,
 }
 
 function Probe() {

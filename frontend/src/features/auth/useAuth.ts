@@ -8,7 +8,13 @@ export type AuthState =
   | { status: 'loading' }
   | { status: 'error'; retry: () => void }
   | { status: 'visitor'; reason: VisitorReason }
-  | { status: 'signed_in'; user: User; logout: () => Promise<void> }
+  /** `supportOperator`: designated by the platform to ask for support accesses (spec 031). */
+  | {
+      status: 'signed_in'
+      user: User
+      supportOperator: boolean
+      logout: () => Promise<void>
+    }
 
 export const AuthContext = createContext<AuthState | null>(null)
 

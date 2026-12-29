@@ -41,6 +41,7 @@ const ORGANIZATION_MODELS = {
 const SESSION = {
   user: { id: 'u-bob', email: 'bob@acme.test', name: 'Bob Martin', picture_url: null },
   csrf_token: 'csrf-bob',
+  support_operator: false,
 }
 const ACME: OrganizationSummary = { id: 'org-acme', name: 'Acme', role: 'admin', deletion: null }
 const GLOBEX: OrganizationSummary = { id: 'org-globex', name: 'Globex', role: 'member', deletion: null }
@@ -61,7 +62,7 @@ const INVITATION: MyInvitation = {
 }
 
 /** An organization that has said nothing yet of mail nor of the copilot. */
-const SETTINGS = { result_export_enabled: true, mail_access: 'off', copilot_access: 'off' }
+const SETTINGS = { result_export_enabled: true, mail_access: 'off', copilot_access: 'off', support_available: false }
 
 /** A signed-in backend: `organizations` with their roles, `GET /organization` by header. */
 function backend(
@@ -971,5 +972,54 @@ describe('retour drive_export dans la fenêtre ouverte par Forge (spec 022, FR-1
     expect(await screen.findByRole('tab', { name: 'Chat' })).toBeInTheDocument()
     expect(window.location.search).toBe('')
     expect(screen.queryByText(/Vous pouvez fermer cette fenêtre/)).not.toBeInTheDocument()
+  })
+
+  // Spec 031.
+  it.each([
+    ['with an organization', [ACME]],
+    ['without any', []],
+  ])('the support window is only for an operator, %s', async (_case, organizations) => {
+    const operator = json({ ...SESSION, support_operator: true })
+    backend(organizations, {
+      'GET /api/auth/session': [json(SESSION), operator],
+      'GET /api/support/requests': json([]),
+    })
+    const { unmount } = render(<App />)
+    await screen.findByRole('button', { name: 'Déconnexion' })
+    expect(screen.queryByRole('button', { name: 'Support' })).not.toBeInTheDocument()
+    unmount()
+
+    render(<App />)
+    // The screen of an organization has its own frame: not while it loads.
+    if (organizations.length > 0) await screen.findByRole('tab', { name: 'Chat' })
+    await userEvent.click(await screen.findByRole('button', { name: 'Support' }))
+    expect(screen.getByRole('dialog', { name: 'Support' })).toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Support' })).toHaveFocus()
+  })
+
+  it.each([
+    ['admin', true],
+    ['member', false],
+    ['guest', false],
+  ] as const)('an open support access is told above the screens: %s, %s', async (role, isShown) => {
+    // The route is not even asked without the permission: an unknown request fails the test.
+    const organization = { ...ACME, role, support_available: true }
+    const spy = backend(
+      [organization],
+      isShown
+        ? {
+            'GET /api/organization/support': json({
+              open: [{ id: 'req-1', expires_at: '2026-12-30T09:05:00Z' }],
+            }),
+          }
+        : {},
+    )
+    render(<App />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Organisation' }))
+
+    if (isShown) expect(await screen.findByText(/Accès de support ouvert jusqu'au/)).toBeVisible()
+    else expect(callsTo(spy, 'GET /api/organization/support')).toHaveLength(0)
   })
 })

@@ -23,6 +23,7 @@ const OWNER: ActiveOrganization = {
   result_export_enabled: true,
   mail_access: 'off',
   copilot_access: 'off',
+  support_available: false,
 }
 const ADMIN: ActiveOrganization = {
   ...OWNER,

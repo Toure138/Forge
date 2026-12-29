@@ -10,6 +10,7 @@ import { errorMessage } from '../../lib/errors'
 import { ROLE_LABELS } from '../../lib/roles'
 import { CopilotSettings } from '../copilot/CopilotSettings'
 import { MoreAbout } from '../layout/MoreAbout'
+import { SupportSettings } from '../support/SupportSettings'
 import { ORGANIZATION_NAME_MAX } from './CreateOrganizationForm'
 import { DeleteOrganization } from './DeleteOrganization'
 import { LeaveOrganization } from './LeaveOrganization'
@@ -18,10 +19,20 @@ interface Props {
   organization: ActiveOrganization
   /** Called after a rename, a departure or a deletion asked: the parent reloads the organizations. */
   onChanged: () => void
+  /** Spec 031: changes with each decision about the support access taken in the banner. */
+  supportVersion?: number
+  onSupportDecided?: () => void
 }
 
+const nothing = () => undefined
+
 /** The active organization: what it is, its settings, then leaving or deleting it. */
-export function OrganizationSettings({ organization, onChanged }: Props) {
+export function OrganizationSettings({
+  organization,
+  onChanged,
+  supportVersion = 0,
+  onSupportDecided = nothing,
+}: Props) {
   const canRename = organization.permissions.includes('organization:rename')
   const canLeave = organization.permissions.includes('organization:leave')
   const canDelete = organization.permissions.includes('organization:delete')
@@ -43,6 +54,13 @@ export function OrganizationSettings({ organization, onChanged }: Props) {
       {organization.permissions.includes('mail:manage') && <MailAccessSetting organization={organization} onSet={onChanged} />}
       {organization.permissions.includes('copilot:manage') && (
         <CopilotSettings organization={organization} onSet={onChanged} />
+      )}
+      {organization.support_available && organization.permissions.includes('support:manage') && (
+        <SupportSettings
+          orgId={organization.id}
+          version={supportVersion}
+          onDecided={onSupportDecided}
+        />
       )}
       {canLeave && (
         <section className="space-y-2">
