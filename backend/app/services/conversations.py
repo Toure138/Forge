@@ -63,8 +63,9 @@ from app.schemas.conversations import (
     HistoryCursor,
 )
 from app.schemas.search import Citation, CitationView, PassageAddress
-from app.services import configured_agents, knowledge_bases, shown_sources
+from app.services import configured_agents, knowledge_bases, shown_sources, storage
 from app.services.conversation_titles import make_title, title_key
+from app.services.storage import OriginalStore
 
 
 class ConversationGone(Exception):
@@ -395,7 +396,10 @@ async def append_exchange(
     `no_documents`) with its outcome, the references of its citations and its partial access.
     Returns the id of the answer's message (`RagResult.message_id`): `answer_id`, made by the server
     and told before the answer (spec 025), or a new one. The conversation was found or
-    created for this user: RLS and the composite foreign key refuse any other."""
+    created for this user: RLS and the composite foreign key refuse any other.
+
+    Spec 017 (FR-4): the first question of a conversation started by a file gives it its title, and
+    it is no longer deleted after a day."""
     organization_id, user_id = _owner(db)
     m = tables.conversation_messages
     await db.connection.execute(_LOCK_CONVERSATION, {"key": _lock_key(conversation_id)})
@@ -442,6 +446,20 @@ async def append_exchange(
                 ),
             },
         ],
+    )
+    c = tables.conversations
+    title = make_title(question)
+    await db.connection.execute(
+        update(c)
+        .where(c.c.id == conversation_id)
+        .where(c.c.organization_id == organization_id)
+        .where(c.c.user_id == user_id)
+        .where(c.c.unasked_until.is_not(None))
+        .values(
+            unasked_until=None,
+            title=func.coalesce(c.c.title, title),
+            title_key=func.coalesce(c.c.title_key, title_key(title)),
+        )
     )
     return answer_id
 
@@ -728,14 +746,34 @@ async def delete_for_departure(db: RequestDb, user_id: UUID) -> None:
     await db.connection.execute(select(func.app_delete_member_conversations(user_id)))
 
 
+async def _attached_files(
+    db: RequestDb, ctx: OrgContext, *which: ColumnElement[bool]
+) -> list[UUID]:
+    """The files the person attached to these conversations, which go with them (spec 017)."""
+    d = tables.documents
+    found = await db.connection.execute(
+        select(d.c.id).where(
+            d.c.organization_id == ctx.organization_id,
+            d.c.uploaded_by == ctx.principal.user_id,
+            d.c.conversation_id.is_not(None),
+            *which,
+        )
+    )
+    return list(found.scalars().all())
+
+
 async def delete_one(
     db: RequestDb,
     ctx: OrgContext,
     conversation_id: UUID,
+    store: OriginalStore,
     now: datetime,
     retention_days: int,
 ) -> None:
+    """The conversation and all it holds, its files included (cascades); once committed, their
+    originals (spec 017, FR-21; one still in use is left to the sweep of orphans, FR-22)."""
     c = tables.conversations
+    files = await _attached_files(db, ctx, tables.documents.c.conversation_id == conversation_id)
     deleted = (
         await db.connection.execute(
             delete(c)
@@ -745,10 +783,14 @@ async def delete_one(
     ).scalar_one_or_none()
     if deleted is None:
         raise conversation_not_found()
+    await db.release()
+    await storage.delete_originals(store, ctx.organization_id, files)
 
 
-async def delete_all(db: RequestDb, ctx: OrgContext) -> int:
+async def delete_all(db: RequestDb, ctx: OrgContext, store: OriginalStore) -> int:
+    """All the person's conversations in the organization, as `delete_one` does."""
     c = tables.conversations
+    files = await _attached_files(db, ctx)
     deleted = await db.connection.execute(
         delete(c)
         .where(
@@ -757,4 +799,7 @@ async def delete_all(db: RequestDb, ctx: OrgContext) -> int:
         )
         .returning(c.c.id)
     )
-    return len(deleted.scalars().all())
+    count = len(deleted.scalars().all())
+    await db.release()
+    await storage.delete_originals(store, ctx.organization_id, files)
+    return count

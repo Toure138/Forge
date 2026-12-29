@@ -86,7 +86,7 @@ async def open_workflow_source(
     for passage in await access.passages([chunk_id]):
         engine: AsyncEngine = request.app.state.engine
         async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
-            base_name = await shown_sources.base_name(tx, passage.knowledge_base_id)
+            base_name = await shown_sources.base_name(tx, passage.base_id)
         citation = citation_of(n, passage).model_copy(update={"knowledge_base_name": base_name})
         return CitationView(status="available", citation=citation)
     return CitationView(status="access_removed", citation=None)

@@ -331,7 +331,9 @@ def test_prechecks_run_before_any_reader(kb_world: World) -> None:
     sound = script.add(simple_document("Lu."), content=files.pdf(8, pages=2))
     reader = script.reader()
 
-    assert run_worker_until_idle(world, reader=reader, settings={"read_max_pages": 2}) == 4
+    # The limit of attached files (spec 017) can never be above the platform's.
+    limits = {"read_max_pages": 2, "attachment_read_max_pages": 2}
+    assert run_worker_until_idle(world, reader=reader, settings=limits) == 4
 
     assert status_of(world, bomb) == ("error", "dangerous_content")
     assert status_of(world, locked) == ("error", "password_protected")

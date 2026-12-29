@@ -61,8 +61,8 @@ HEADING = "Article 12 Sortie"
 
 def reference(citation: dict[str, Any]) -> dict[str, Any]:
     """What the memory keeps of a citation of the API: everything but the names of its document and
-    of its base, and its Drive path, read again at each opening."""
-    left_out = ("document_name", "knowledge_base_name", "drive_path")
+    of its base, its Drive path and whether it is an attached file, read again at each opening."""
+    left_out = ("document_name", "knowledge_base_name", "drive_path", "attachment")
     return {key: value for key, value in citation.items() if key not in left_out}
 
 
@@ -225,8 +225,9 @@ def test_deleted_document_citation_and_memory(kb_world: World) -> None:
     """AC-44 (FR-62, FR-63): Carole's answer cites D and E of « Contrats »; opened, the citation
     of D shows its text, name and address. Carole deletes D: the citation now says
     `document_deleted`, without any text; the one of E is still available; the stored memory holds
-    no text of D; at the next message, the fake model receives no text of D; the past answer is
-    still there, unchanged; a direct search and a new conversation of Carole give nothing of D."""
+    no text of D; at the next message, the fake model receives no text of D, nor the past answer
+    that cites it (spec 014, FR-13), which is still stored; a direct search and a new conversation
+    of Carole give nothing of D."""
     world = kb_world
     d_text, e_text = "Préavis Quetzalcoatl de trois mois.", "Préavis Tlaloc de deux mois."
     d = world.indexed_document(
@@ -266,7 +267,7 @@ def test_deleted_document_citation_and_memory(kb_world: World) -> None:
     assert follow.status_code == 200, follow.text
     for turn in (-2, -1):  # the rewriting of the question (spec 008), then the answer
         assert "Quetzalcoatl" not in received_text(models, turn)
-    assert "Trois mois, deux mois." in received_text(models)  # the past answer, unchanged
+    assert "Trois mois, deux mois." not in received_text(models)  # it cites a deleted document
     assert messages_of(world, world.carole, thread_id)[1]["content"] == rows[1]["content"]
     searched = carole.post(
         "/api/knowledge-bases/search",

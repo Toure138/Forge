@@ -67,6 +67,7 @@ import os
 import sys
 from collections.abc import Callable, Coroutine, Sequence
 from contextlib import suppress
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -239,6 +240,14 @@ class _MalformedVectors(Exception):
     """The embedder returned a wrong number of vectors, or vectors of a wrong dimension."""
 
 
+@dataclass(frozen=True)
+class _Limits:
+    """What one document may cost: the limits of the reader, and the time it may take."""
+
+    read: ReadLimits
+    timeout: timedelta
+
+
 class _Lease:
     """Renews the job's lease every `LEASE_RENEW_SECONDS` of the injected clock."""
 
@@ -313,7 +322,14 @@ class Worker:
             poll_seconds if poll_seconds is not None else settings.ingestion_poll_seconds
         )
         self.tick_seconds = tick_seconds
-        self.limits = ReadLimits.from_settings(settings)
+        self.limits = _Limits(
+            ReadLimits.from_settings(settings), timedelta(seconds=settings.read_timeout_seconds)
+        )
+        # Spec 017, FR-10: a file attached to a conversation, whose author is waiting for it.
+        self.attachment_limits = _Limits(
+            replace(self.limits.read, max_pages=settings.attachment_read_max_pages),
+            timedelta(seconds=settings.attachment_read_timeout_seconds),
+        )
         # Spec 006: the only part of the worker that talks to Google, and to Google only.
         self._drive_http = httpx.AsyncClient(
             transport=GoogleOnlyTransport(drive_transport),
@@ -538,7 +554,13 @@ class Worker:
             if started.drive is None:
                 original = self.store.path_for(job.organization_id, job.document_id)
                 await self._index(
-                    job, _Lease(self, job), media_type, begun, original, document_name=started.name
+                    job,
+                    _Lease(self, job),
+                    media_type,
+                    begun,
+                    original,
+                    document_name=started.name,
+                    limits=self.attachment_limits if started.attachment else self.limits,
                 )
             else:
                 await self._index_from_drive(
@@ -618,7 +640,14 @@ class Worker:
                 _log("unchanged", job, media_type=media_type)
                 return
             await self._index(
-                job, lease, media_type, begun, path, content, document_name=document_name
+                job,
+                lease,
+                media_type,
+                begun,
+                path,
+                content,
+                document_name=document_name,
+                limits=self.limits,
             )
         except ReadError as error:  # an export whose directory cannot be trusted
             await self._fail(job, media_type, error.reason, source)
@@ -662,19 +691,20 @@ class Worker:
         content: jobs.DriveContent | None = None,
         *,
         document_name: str,
+        limits: _Limits,
     ) -> None:
         source = None if content is None else content.source
         exported = content is not None and content.fingerprint is not None
         read = partial(self._read, strip_annotations=True) if exported else self._read
         try:
-            parsed = await self._read_document(job, lease, media_type, path, read)
+            parsed = await self._read_document(job, lease, media_type, path, read, limits)
         except ReadError as error:
             await self._fail(job, media_type, error.reason, source)
             return
         except _DeadlineExceeded:
             await self._fail(job, media_type, "timeout", source)
             return
-        if parsed.page_count > self.settings.read_max_pages:
+        if parsed.page_count > limits.read.max_pages:
             await self._fail(job, media_type, "too_long", source)
             return
         drafts = await anyio.to_thread.run_sync(
@@ -726,6 +756,7 @@ class Worker:
         media_type: MediaType,
         path: Path,
         read: Callable[..., ParsedDocument],
+        limits: _Limits,
     ) -> ParsedDocument:
         """Read the original, or the staged copy, at `path` (prechecks first), watched by
         `_guarded`. A time limit or a lost job kills the reading child: it is replaced at the
@@ -734,8 +765,8 @@ class Worker:
         try:
             return await self._guarded(
                 lease,
-                partial(read, path, media_type, self.limits),
-                timedelta(seconds=self.settings.read_timeout_seconds),
+                partial(read, path, media_type, limits.read),
+                limits.timeout,
             )
         except (_DeadlineExceeded, _Abandoned):
             if self.reader_process is not None:

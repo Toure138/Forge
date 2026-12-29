@@ -71,7 +71,7 @@ def _hit(rank: int, passage: search.Passage) -> SearchHit:
         chunk_id=passage.chunk_id,
         document_id=passage.document_id,
         document_name=passage.document_name,
-        knowledge_base_id=passage.knowledge_base_id,
+        knowledge_base_id=passage.base_id,
         address=PassageAddress(
             location_kind=passage.location_kind,  # type: ignore[arg-type]  # CHECK constraint
             page_start=passage.page_start,

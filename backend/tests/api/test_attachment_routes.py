@@ -4,23 +4,13 @@ FR-22; AC-7, AC-12)."""
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app.core.config import Settings
-from tests.api.test_attachment_checks import headers
 from tests.api.test_documents_upload import stored_files
+from tests.attachment_helpers import add
 from tests.factories import World
 
 NAME = "Offre <b>Globex</b>.txt"
-
-
-def add(client: TestClient, content: bytes, name: str = NAME, thread: str | None = None) -> dict:
-    path = "/api/agents/rag/attachments"
-    if thread is not None:
-        path = f"/api/conversations/{thread}/attachments"
-    response = client.post(path, content=content, headers=headers(name, len(content)))
-    assert response.status_code == 201, response.text
-    return response.json()
 
 
 def worker_sets(world: World, document_id: str, **values: object) -> None:
@@ -35,7 +25,7 @@ def worker_sets(world: World, document_id: str, **values: object) -> None:
 
 def test_list_with_states_and_volume(world: World) -> None:
     client = world.client_as(world.carole, world.acme)
-    first = add(client, b"First file.")
+    first = add(client, b"First file.", NAME)
     thread = first["conversation"]["id"]
     world.clock.advance(minutes=1)
     second = add(client, b"Second file.", "second.txt", thread)
@@ -95,7 +85,7 @@ def test_original_is_always_a_download(world: World) -> None:
 
 def test_delete_gives_the_volume_back(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     client = world.client_as(world.carole, world.acme)
-    first = add(client, b"First file.")
+    first = add(client, b"First file.", NAME)
     thread = first["conversation"]["id"]
     kept = add(client, b"Second file.", "second.txt", thread)
     base = f"/api/conversations/{thread}/attachments"

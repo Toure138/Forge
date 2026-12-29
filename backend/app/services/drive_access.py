@@ -591,9 +591,11 @@ async def passages_in(
     reranker: Reranker | None = None,
     bounds: CheckBounds | None = None,
     told: bool = True,
+    attached: search.AttachedTo | None = None,
 ) -> Retrieval:
     """`readable_passages`, the Drive side of the question known (`drive_scope`). `bounds`: those
-    of a question unless given. `told`: the person is shown the notice of the `Retrieval`."""
+    of a question unless given. `told`: the person is shown the notice of the `Retrieval`.
+    `attached`: the conversation whose files are searched too (spec 017)."""
     user_id, reader = principal.user_id, scope.reader
     checks = (
         LiveChecks(
@@ -607,7 +609,14 @@ async def passages_in(
     if reader is not None and checks is not None:
         async with organization_transaction(engine, principal, organization_id) as db:
             candidates = await search.drive_candidates(
-                db, user_id, kb_ids, vector, model_id, query_text=question, drive=reader.drive
+                db,
+                user_id,
+                kb_ids,
+                vector,
+                model_id,
+                query_text=question,
+                drive=reader.drive,
+                attached=attached,
             )
         # No connection held while Google is asked.
         await checks.check([candidate.file_id for candidate in candidates])
@@ -626,6 +635,7 @@ async def passages_in(
             query_text=question,
             drive=None if reader is None else reader.drive,
             allowed_files=None if reader is None else allowed,
+            attached=attached,
         )
         left_out = await search.count_left_out(
             db, user_id, kb_ids, drive=None if reader is None else reader.drive

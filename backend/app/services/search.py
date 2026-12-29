@@ -10,6 +10,8 @@ from ONE admissible set, built once (`_admissible`) and read by both rankings (F
 - of the bases asked for AND of the bases the user is a member of, read in the same query (P10 of
   spec 004, constitution XI): even if a route forgot its checks, nothing of a base the user cannot
   read would come out, and the scope is recomputed at every search (FR-37);
+- or, when the search is given a conversation (`AttachedTo`, spec 017), of the files that this very
+  person attached to it; no other search ever sees an attached file (it is in no base);
 - of `indexed` documents only (FR-38);
 - made by the embedding model of the question (`model_id`, FR-32, AC-38);
 - of the Drive files that pass the filter below, minus `excluded_files`, or of `allowed_files`.
@@ -154,7 +156,7 @@ class Passage:
     chunk_id: UUID
     document_id: UUID
     document_name: str  # untrusted (FR-19)
-    knowledge_base_id: UUID
+    knowledge_base_id: UUID | None  # None: of a file attached to the conversation (spec 017)
     text: str
     heading_path: list[str]
     page_start: int | None
@@ -170,6 +172,27 @@ class Passage:
     # there), for the usage counters (FR-23); never shown.
     sense_rank: int | None = None
     word_rank: int | None = None
+
+    @property
+    def attachment(self) -> bool:
+        return self.knowledge_base_id is None
+
+    @property
+    def base_id(self) -> UUID:
+        """The base of a passage found without a conversation's files: always there."""
+        if self.knowledge_base_id is None:
+            raise RuntimeError("a passage of an attached file is in no base")
+        return self.knowledge_base_id
+
+
+@dataclass(frozen=True)
+class AttachedTo:
+    """The conversation whose files are searched with the bases (spec 017, FR-14): only the
+    person's own, by the search's own filter. `standard_only`: the confidential ones left out, for a
+    model that may not receive them (FR-19). Without it, no search sees an attached file (FR-15)."""
+
+    conversation_id: UUID
+    standard_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -247,28 +270,58 @@ def _passes_drive_filter(drive: DriveReader | None) -> ColumnElement[bool]:
     return uploaded if drive is None else or_(uploaded, names_reader(drive))
 
 
-def _citable_chunks(organization_id: UUID, user_id: UUID, drive: DriveReader | None) -> Any:
-    """The passages of the organization in an `indexed` document of a base the user is a member
-    of, the Drive ones for their reader only: the FROM and WHERE shared by `search` and
-    `still_citable`."""
+def _of_document() -> ColumnElement[bool]:
+    """A passage and its document (a base's or a conversation's): the join of every search."""
+    c, d = tables.chunks, tables.documents
+    return and_(d.c.organization_id == c.c.organization_id, d.c.id == c.c.document_id)
+
+
+def _readable_passages(
+    organization_id: UUID,
+    user_id: UUID,
+    kb_ids: Sequence[UUID] | None,
+    attached: AttachedTo | None,
+) -> ColumnElement[bool]:
+    """The passages of the bases the user is a member of, only those of `kb_ids` when given, and
+    those of the files the user attached to the conversation `attached`, when given."""
+    c, d = tables.chunks, tables.documents
+    of_bases: ColumnElement[bool] = c.c.knowledge_base_id.in_(
+        _member_bases(organization_id, user_id)
+    )
+    if kb_ids is not None:
+        of_bases = and_(of_bases, c.c.knowledge_base_id.in_(list(kb_ids)))
+    if attached is None:
+        return of_bases
+    of_files: ColumnElement[bool] = and_(
+        c.c.conversation_id == attached.conversation_id, c.c.user_id == user_id
+    )
+    if attached.standard_only:
+        of_files = and_(of_files, d.c.attachment_level == "standard")
+    return or_(of_bases, of_files)
+
+
+def _citable_chunks(
+    organization_id: UUID,
+    user_id: UUID,
+    drive: DriveReader | None,
+    *,
+    kb_ids: Sequence[UUID] | None,
+    attached: AttachedTo | None = None,
+) -> Any:
+    """The passages of the organization in an `indexed` document that the user may read
+    (`_readable_passages`), the Drive ones for their reader only: the FROM and WHERE shared by
+    `search` and `still_citable`."""
     c, d, i = tables.chunks, tables.documents, tables.drive_items
     return (
         select()
         .select_from(
-            c.join(
-                d,
-                and_(
-                    d.c.organization_id == c.c.organization_id,
-                    d.c.knowledge_base_id == c.c.knowledge_base_id,
-                    d.c.id == c.c.document_id,
-                ),
-            ).outerjoin(
+            c.join(d, _of_document()).outerjoin(
                 i, and_(i.c.organization_id == d.c.organization_id, i.c.id == d.c.drive_item_id)
             )
         )
         .where(c.c.organization_id == organization_id)
         .where(d.c.organization_id == organization_id)
-        .where(c.c.knowledge_base_id.in_(_member_bases(organization_id, user_id)))
+        .where(_readable_passages(organization_id, user_id, kb_ids, attached))
         .where(d.c.status == "indexed")
         .where(_passes_drive_filter(drive))
     )
@@ -293,6 +346,7 @@ class _Scope:
     drive: DriveReader | None
     excluded_files: Collection[str]
     allowed_files: Collection[str] | None
+    attached: AttachedTo | None = None
 
 
 def _admissible(scope: _Scope, query_vector: Sequence[float]) -> CTE:
@@ -302,9 +356,14 @@ def _admissible(scope: _Scope, query_vector: Sequence[float]) -> CTE:
     c, d, i = tables.chunks, tables.documents, tables.drive_items
     distance = c.c.embedding.cosine_distance(list(query_vector)) + literal_column("0")
     statement = (
-        _citable_chunks(scope.organization_id, scope.user_id, scope.drive)
+        _citable_chunks(
+            scope.organization_id,
+            scope.user_id,
+            scope.drive,
+            kb_ids=scope.kb_ids,
+            attached=scope.attached,
+        )
         .add_columns(c.c.id, distance.label("distance"))
-        .where(c.c.knowledge_base_id.in_(list(scope.kb_ids)))
         .where(c.c.embedding_model == scope.model_id)
     )
     if scope.excluded_files:
@@ -398,14 +457,7 @@ def _statement(
         .select_from(
             fused.join(admissible, admissible.c.id == fused.c.id)
             .join(c, and_(c.c.organization_id == organization_id, c.c.id == fused.c.id))
-            .join(
-                d,
-                and_(
-                    d.c.organization_id == c.c.organization_id,
-                    d.c.knowledge_base_id == c.c.knowledge_base_id,
-                    d.c.id == c.c.document_id,
-                ),
-            )
+            .join(d, _of_document())
             .outerjoin(
                 i, and_(i.c.organization_id == d.c.organization_id, i.c.id == d.c.drive_item_id)
             )
@@ -439,6 +491,7 @@ async def drive_candidates(
     *,
     query_text: str,
     drive: DriveReader,
+    attached: AttachedTo | None = None,
 ) -> list[DriveCandidate]:
     """Spec 007, P10 (amended): the Drive files whose passages are among the `CHANNEL_DEPTH` first
     of EITHER ranking, on the admissible passages of `drive` (the filter of the copied rights
@@ -446,7 +499,7 @@ async def drive_candidates(
     identifier. Identifiers only: no text, no name. `db` carries the organization's context."""
     if not kb_ids:
         return []
-    scope = _Scope(_organization(db), user_id, kb_ids, model_id, drive, (), None)
+    scope = _Scope(_organization(db), user_id, kb_ids, model_id, drive, (), None, attached)
     c, d, i = tables.chunks, tables.documents, tables.drive_items
     admissible, fused = _rankings(scope, query_vector, query_text)
     place = func.row_number().over(
@@ -469,14 +522,7 @@ async def drive_candidates(
             placed.join(
                 c, and_(c.c.organization_id == scope.organization_id, c.c.id == placed.c.id)
             )
-            .join(
-                d,
-                and_(
-                    d.c.organization_id == c.c.organization_id,
-                    d.c.knowledge_base_id == c.c.knowledge_base_id,
-                    d.c.id == c.c.document_id,
-                ),
-            )
+            .join(d, _of_document())
             .join(i, and_(i.c.organization_id == d.c.organization_id, i.c.id == d.c.drive_item_id))
         )
         .where(d.c.organization_id == scope.organization_id)
@@ -499,16 +545,18 @@ async def search(
     drive: DriveReader | None = None,
     excluded_files: Collection[str] = (),
     allowed_files: Collection[str] | None = None,
+    attached: AttachedTo | None = None,
 ) -> list[Passage]:
     """The `k` most relevant passages for the question `query_text` (its vector `query_vector`) in
     the bases `kb_ids` that `user_id` is a member of (module docstring), in the order of the
     fusion. `db` carries the organization's context. Of the Drive files (by their Drive
     identifiers), those of `excluded_files` are left out, as all but `allowed_files` when it is
-    given; the uploaded documents are never concerned."""
-    if not kb_ids or k < 1:
+    given; the uploaded documents are never concerned. The files of the conversation `attached`
+    are ranked with the bases, without any place set aside (spec 017, FR-14)."""
+    if (not kb_ids and attached is None) or k < 1:
         return []
     scope = _Scope(
-        _organization(db), user_id, kb_ids, model_id, drive, excluded_files, allowed_files
+        _organization(db), user_id, kb_ids, model_id, drive, excluded_files, allowed_files, attached
     )
     rows = await _rows(db, user_id, _statement(scope, query_vector, query_text, k))
     return [
@@ -565,20 +613,19 @@ async def still_citable(
     kb_ids: Sequence[UUID] | None = None,
     drive: DriveReader | None = None,
     allowed_files: Collection[str] = (),
+    attached: AttachedTo | None = None,
 ) -> set[UUID]:
     """Of `chunk_ids`, those still citable by `user_id` now (module docstring), in one query; only
-    those of the bases `kb_ids` when given."""
+    those of the bases `kb_ids` when given, and of the files of the conversation `attached`."""
     if not chunk_ids:
         return set()
     c = tables.chunks
     statement = (
-        _citable_chunks(_organization(db), user_id, drive)
+        _citable_chunks(_organization(db), user_id, drive, kb_ids=kb_ids, attached=attached)
         .add_columns(c.c.id)
         .where(c.c.id.in_(list(chunk_ids)))
         .where(_of_files(allowed_files))
     )
-    if kb_ids is not None:
-        statement = statement.where(c.c.knowledge_base_id.in_(list(kb_ids)))
     return set((await db.connection.execute(statement)).scalars().all())
 
 
@@ -598,9 +645,8 @@ async def passages_by_id(
         return {}
     c = tables.chunks
     statement = (
-        _citable_chunks(_organization(db), user_id, drive)
+        _citable_chunks(_organization(db), user_id, drive, kb_ids=kb_ids)
         .add_columns(*_passage_columns(), literal(0.0).label("score"))
-        .where(c.c.knowledge_base_id.in_(list(kb_ids)))
         .where(c.c.id.in_(list(chunk_ids)))
         .where(_of_files(allowed_files))
     )
@@ -742,10 +788,9 @@ async def files_of(
     c, i = tables.chunks, tables.drive_items
     wanted = c.c.id.in_(list(chunk_ids)) if document_id is None else c.c.document_id == document_id
     statement = (
-        _citable_chunks(_organization(db), user_id, drive)
+        _citable_chunks(_organization(db), user_id, drive, kb_ids=kb_ids)
         .add_columns(i.c.file_id)
         .where(i.c.file_id.is_not(None))
-        .where(c.c.knowledge_base_id.in_(list(kb_ids)))
         .where(wanted)
         .distinct()
         .order_by(i.c.file_id)
@@ -798,7 +843,7 @@ async def read_document(
         order_by=(distance.asc().nulls_last(), c.c.ordinal), rows=(None, 0)
     )
     readable = (
-        _citable_chunks(organization_id, user_id, drive)
+        _citable_chunks(organization_id, user_id, drive, kb_ids=kb_ids)
         .add_columns(
             *_passage_columns(),
             func.coalesce(1 - distance, 0).label("score"),
@@ -806,7 +851,6 @@ async def read_document(
             func.sum(length).over().label("characters"),
             taken.label("taken"),
         )
-        .where(c.c.knowledge_base_id.in_(list(kb_ids)))
         .where(c.c.document_id == document_id)
         .where(_of_files(allowed_files))
         .subquery("readable")

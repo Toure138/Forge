@@ -23,7 +23,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Path, Query, Request, Response
 
-from app.api.dependencies import CatalogDep, ClockDep, FileAccessDep, SettingsDep
+from app.api.dependencies import CatalogDep, ClockDep, FileAccessDep, SettingsDep, StoreDep
 from app.api.routes.agents import model_chooser
 from app.core.authz import OrgContext, require
 from app.db.context import RequestDbDep
@@ -127,16 +127,19 @@ async def delete_conversation(
     db: RequestDbDep,
     clock: ClockDep,
     settings: SettingsDep,
+    store: StoreDep,
 ) -> Response:
     await conversations.delete_one(
-        db, ctx, conversation_id, clock.now(), settings.conversation_retention_days
+        db, ctx, conversation_id, store, clock.now(), settings.conversation_retention_days
     )
     return Response(status_code=204)
 
 
 @router.delete("", response_model=DeletedConversations)
-async def delete_conversations(ctx: HistoryContext, db: RequestDbDep) -> DeletedConversations:
-    return DeletedConversations(deleted=await conversations.delete_all(db, ctx))
+async def delete_conversations(
+    ctx: HistoryContext, db: RequestDbDep, store: StoreDep
+) -> DeletedConversations:
+    return DeletedConversations(deleted=await conversations.delete_all(db, ctx, store))
 
 
 @router.get("/{conversation_id}", response_model=ConversationView)

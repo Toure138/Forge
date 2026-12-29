@@ -40,7 +40,7 @@ def test_expiry_erases_old_conversations_and_keeps_recent(world):
     assert old != recent
 
 
-def test_failed_pass_retries_next_day(world, monkeypatch: pytest.MonkeyPatch, caplog):
+def test_failed_pass_is_tried_again(world, monkeypatch: pytest.MonkeyPatch, caplog):
     attempts = []
 
     async def flaky(engine, *, now, retention_days):
@@ -55,7 +55,7 @@ def test_failed_pass_retries_next_day(world, monkeypatch: pytest.MonkeyPatch, ca
         worker_in_background(world, reader=FakeReader({})),
     ):
         wait_until(lambda: len(attempts) == 1)
-        world.clock.advance(days=1)
+        world.clock.advance(hours=1)
         wait_until(lambda: len(attempts) == 2)
     assert "PRIVATE_CONVERSATION_CONTENT" not in caplog.text
     assert "error_class=RuntimeError" in caplog.text

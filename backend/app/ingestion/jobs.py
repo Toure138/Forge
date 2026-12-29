@@ -129,17 +129,21 @@ class DriveContent:
 @dataclass(frozen=True)
 class StartedDocument:
     """The document of a started job, read under its organization. `drive`: where its content
-    is, when it was not uploaded."""
+    is, when it was not uploaded. `attachment`: a file attached to a conversation (spec 017), in
+    no base, read within lower limits."""
 
-    knowledge_base_id: UUID
+    knowledge_base_id: UUID | None
     media_type: MediaType
     name: str
     drive: DriveSource | None = None
+    attachment: bool = False
 
 
 @dataclass(frozen=True)
 class _LockedDocument:
-    knowledge_base_id: UUID
+    knowledge_base_id: UUID | None
+    conversation_id: UUID | None
+    uploaded_by: UUID | None
     name: str
     media_type: MediaType
     size_bytes: int
@@ -213,7 +217,13 @@ async def start(
                     .where(_document_filter(job))
                     .values(status="processing", updated_at=now)
                 )
-            return StartedDocument(document.knowledge_base_id, media_type, document.name, source)
+            return StartedDocument(
+                document.knowledge_base_id,
+                media_type,
+                document.name,
+                source,
+                attachment=document.conversation_id is not None,
+            )
     # Committed: the row is gone for good; its original may have been left (file in use).
     await storage.delete_originals(store, job.organization_id, [job.document_id])
     return "document_deleted"
@@ -436,6 +446,9 @@ async def write_result(
                 "organization_id": job.organization_id,
                 # The passage is always in its document's base (the search filters on it).
                 "knowledge_base_id": document.knowledge_base_id,
+                # Of an attached file (spec 017): its conversation and its author instead.
+                "conversation_id": document.conversation_id,
+                "user_id": document.uploaded_by if document.conversation_id is not None else None,
                 "document_id": job.document_id,
                 "ordinal": chunk.draft.ordinal,
                 "text": chunk.draft.text,
@@ -494,8 +507,9 @@ async def fail(
     in one transaction. No retry: a closed reason is the document's own. `dangerous_content` is
     also audited in that transaction (`document.rejected_dangerous`, FR-66, R14: no actor, the
     document by id, base, type and size, never its name); the caller deletes the original after
-    the commit (FR-26, FR-36). Of a Drive document, the passages of an earlier version are deleted
-    too (spec 006, FR-21)."""
+    the commit (FR-26, FR-36). A file attached to a conversation is private: the organization's
+    audit log never tells of it (spec 017, FR-27). Of a Drive document, the passages of an earlier
+    version are deleted too (spec 006, FR-21)."""
     async with worker_transaction(engine, job.organization_id) as db:
         document = await _lock_document(db.connection, job)
         if document is None:
@@ -504,7 +518,7 @@ async def fail(
             return "lease_lost"
         await _set_error(db.connection, job, reason, now)
         await _end(db.connection, job, source, now)
-        if reason == "dangerous_content":
+        if reason == "dangerous_content" and document.conversation_id is None:
             await audit.record_without_id(
                 db,
                 action="document.rejected_dangerous",
@@ -723,6 +737,8 @@ async def _lock_document(connection: AsyncConnection, job: ClaimedJob) -> _Locke
         await connection.execute(
             select(
                 _documents.c.knowledge_base_id,
+                _documents.c.conversation_id,
+                _documents.c.uploaded_by,
                 _documents.c.name,
                 _documents.c.media_type,
                 _documents.c.size_bytes,

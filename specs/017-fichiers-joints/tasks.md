@@ -1,6 +1,6 @@
 # Tâches : spec 017 — Fichiers joints à une discussion, privés, supprimés avec elle, cités comme les autres documents
 
-**État** : phase 2 terminée (8/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
+**État** : phase 3 terminée (11/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
 
 **Règles communes**
 
@@ -59,11 +59,11 @@
 
 ## Phase 3 — Lire
 
-- [ ] **T009** `backend` — Le worker lit les fichiers joints.
+- [x] **T009** `backend` — Le worker lit les fichiers joints.
   - **Tests** — (S) `tests/ingestion/test_attachment_ingestion.py` : `::test_read_before_bases` (500 documents en attente ; le fichier lu d'abord ; aucun fournisseur de modèle appelé) ; `::test_reading_limits` (DOCX trop décompressé : « contenu dangereux », original détruit, aucune entrée d'audit ; 201 pages : `too_long` ; lecture factice de plus de 10 minutes : `timeout`) ; `::test_passages_carry_their_conversation` ; `::test_deleted_while_read` (rien écrit, original effacé, ne réapparaît pas).
   - **Fichiers** — `app/ingestion/jobs.py` (`start`, `write_result`, `fail`), `app/ingestion/worker.py` (limites).
   - **FR-6, FR-10, FR-11, FR-20, FR-27. AC-4, AC-7, AC-12.**
-- [ ] **T010** `backend` — Supprimer avec la conversation, et après 24 heures sans question.
+- [x] **T010** `backend` — Supprimer avec la conversation, et après 24 heures sans question.
   - **Tests** — (S) `tests/api/test_attachment_deletion.py` : `::test_delete_one_leaves_nothing` (lecture sans filtre de toutes les tables d'Acme : ni phrase témoin, ni passage, ni vecteur ; disque vide) ; `::test_each_cause` (suppression de la conversation, « Tout supprimer », expiration à 366 jours, départ de Carole : tous ses fichiers partis au même moment ; original retenu : illisible, puis effacé par `sweep_orphans` ; Alice supprime « Contrats » ou « Juridique » : fichiers gardés) ; (S) `tests/ingestion/test_unasked_expiry.py` (24 h sans question : conversation et fichiers supprimés ; question reçue : gardée ; dépôt à 20 h : échéance repoussée ; première question : `unasked_until` effacé et titre écrit).
   - **Fichiers** — `app/services/conversations.py` (`delete_one`, `delete_all`, `append_exchange`), `app/ingestion/conversation_expiry.py`.
   - **FR-4, FR-21, FR-22, FR-23. AC-2, AC-12, AC-14.**
@@ -72,7 +72,7 @@
 
 ## Phase 4 — Chercher et citer
 
-- [ ] **T011** `backend` — Une seule recherche, filtrée sur la conversation.
+- [x] **T011** `backend` — Une seule recherche, filtrée sur la conversation.
   - **Tests** — (S) `tests/services/test_search_attachments.py` : bases et fichier dans un même classement ; fichier `pending` ou `error` jamais trouvé ; autre conversation de Carole, conversation de Dave, Globex : rien ; `still_citable` refuse un passage d'une autre conversation ; `passages_by_id`, `list_documents`, `read_document`, recherche directe : jamais un passage de fichier joint.
   - **Fichiers** — `app/services/search.py`, `app/services/drive_access.py` (`passages_in`).
   - **Garde** — recherche sans le filtre de la conversation.
@@ -152,6 +152,12 @@
 | AC-10 | T011, T015 | | |
 
 ## Journal
+
+- T011 : `_citable_chunks` réunit les bases et les fichiers de la conversation (`AttachedTo`) ; sans elle, aucune recherche ne voit un fichier joint. `standard_only` retire les fichiers confidentiels (pour T012). **Garde vue rouge** : sans le filtre de la conversation, `test_bases_and_file_in_one_ranking` et `test_only_ready_files` échouent ; filtre restauré, tout vert.
+
+- T010 : les originaux partent juste après le commit ; après une expiration ou un départ, au balayage. Les conversations sans question sont cherchées **toutes les heures** (chaque jour depuis la 014) : le délai d'une heure de FR-4 l'exige. La première question donne le titre. Deux tests de la 004 (`test_conversation_persistence.py`) étaient rouges depuis la 014 et T004 : mis à jour selon ces specs (une réponse qui cite un document supprimé n'est plus donnée au modèle).
+
+- T009 : le worker lit un fichier joint avant les bases, avec 200 pages et 10 minutes au plus ; ses passages portent la conversation et la personne ; un contenu dangereux n'entre pas dans le journal d'audit.
 
 - T008 : liste, original (toujours un téléchargement) et suppression, avec `conversations:manage_own`. Un original refusé pour contenu dangereux n'est jamais rendu, même si sa destruction a pris du retard.
 
