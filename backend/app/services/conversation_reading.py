@@ -29,10 +29,11 @@ from app.schemas.conversations import (
 )
 from app.schemas.models import ModelRef
 from app.schemas.search import CitedSource
-from app.services import configured_agents, conversations, knowledge_bases, model_gateway
+from app.services import configured_agents, conversations, knowledge_bases
 from app.services.answer_access import AnswerReferences, CitationRef, SourceKey, check_answers
 from app.services.answer_blocks import blocks_of
 from app.services.drive_access import CheckBounds, CheckBudget, FileAccess
+from app.services.model_gateway import ModelChooser
 
 
 def _assistant_exchange(
@@ -358,8 +359,8 @@ async def _header(
     ctx: OrgContext,
     row: Any,
     catalog: Catalog,
-    settings: Settings,
     registry: AgentRegistry,
+    choose: ModelChooser,
 ) -> tuple[ModelRef, ConversationBases | None, Continuation]:
     model = catalog.require(row.model_id)
     reference = ModelRef(id=model.id, display_name=model.display_name, provider=model.provider)
@@ -398,20 +399,9 @@ async def _header(
             )
         ).scalar_one_or_none()
         confidential = level == "confidential"
-    spec = registry.spec(name)
-    if spec is None:
+    if registry.spec(name) is None:
         return reference, bases, Continuation(possible=False, reason="agent_unavailable")
-    decision = model_gateway.decide(
-        rules=await model_gateway.read_rules(db),
-        catalog=catalog,
-        settings=settings,
-        required=spec.required_capabilities,
-        requested_model_id=None,
-        conversation_model_id=row.model_id,
-        agent_default_model_id=None,
-        confidential=confidential,
-        requires_known_price=spec.requires_known_price,
-    )
+    decision = await choose(db, name, row.model_id, confidential=confidential)
     possible = isinstance(decision, ModelEntry)
     return (
         reference,
@@ -429,7 +419,9 @@ async def open_history(
     registry: AgentRegistry,
     catalog: Catalog,
     access: FileAccess,
+    choose: ModelChooser,
 ) -> ConversationView:
+    """`choose`: the decision of the model, given by the agent routes, its only callers."""
     row = await _history_row(db, ctx, conversation_id, now, settings.conversation_retention_days)
     if row.title is None:
 
@@ -445,7 +437,7 @@ async def open_history(
             db, ctx, conversation_id, now, settings.conversation_retention_days
         )
     entry = conversations._entry(row, await conversations._agent_names(db, ctx, [row]))
-    model, bases, continuation = await _header(db, ctx, row, catalog, settings, registry)
+    model, bases, continuation = await _header(db, ctx, row, catalog, registry, choose)
     page = await _exchanges(db, ctx, row, None, settings, registry, access)
     return ConversationView(
         **entry.model_dump(),

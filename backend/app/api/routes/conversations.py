@@ -24,6 +24,7 @@ from uuid import UUID
 from fastapi import APIRouter, Path, Query, Request, Response
 
 from app.api.dependencies import CatalogDep, ClockDep, FileAccessDep, SettingsDep
+from app.api.routes.agents import model_chooser
 from app.core.authz import OrgContext, require
 from app.db.context import RequestDbDep
 from app.schemas.conversations import (
@@ -150,7 +151,15 @@ async def read_conversation(
     request: Request,
 ) -> ConversationView:
     return await conversation_reading.open_history(
-        db, ctx, conversation_id, clock.now(), settings, request.app.state.registry, catalog, files
+        db,
+        ctx,
+        conversation_id,
+        clock.now(),
+        settings,
+        request.app.state.registry,
+        catalog,
+        files,
+        model_chooser(request),
     )
 
 

@@ -1,6 +1,6 @@
 # Tâches : spec 017 — Fichiers joints à une discussion, privés, supprimés avec elle, cités comme les autres documents
 
-**État** : phase 2 en cours (6/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
+**État** : phase 2 en cours (7/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
 
 **Règles communes**
 
@@ -46,7 +46,7 @@
   - **Tests** — `tests/api/test_attachment_upload.py` : `::test_attach_to_rag_and_configured` (201, `pending`, travail `for_attachment`, `unasked_until` repoussé seulement sans question) ; `::test_closed_conversation_refused` (modèle retiré par Alice, agent supprimé : rien conservé) ; `::test_duplicates_in_conversation_only` (même nom, même contenu : nom du fichier existant ; autre conversation et « Contrats » : accepté, sans les mentionner) ; `::test_level_and_confidential_model` (sans niveau ; confidentiel sur un modèle non permis : refusé avant le corps, modèle inchangé, aucun modèle appelé) ; inventaires de routes.
   - **Fichiers** — `app/services/attachments.py` (transaction de dépôt), `app/api/routes/attachments.py`, `app/main.py`.
   - **FR-5, FR-6, FR-8, FR-9, FR-19. AC-3, AC-5, AC-6.**
-- [ ] **T007** `backend` — Joindre à une nouvelle conversation.
+- [x] **T007** `backend` — Joindre à une nouvelle conversation.
   - **Tests** — `tests/api/test_attachment_new_conversation.py` : `::test_rag_without_base` (conversation créée avec son modèle, sans appel ni réserve, titre vide, `unasked_until` à 24 h) ; `::test_rag_without_base_or_file_refused` (premier message sans base : refus d'aujourd'hui) ; `::test_configured_agent` (bases de l'agent) ; `::test_confidential_models_offered` (`confidential_attachment=true` : seuls les modèles permis) ; refus du fichier : aucune conversation créée.
   - **Fichiers** — `app/services/attachments.py`, `app/api/routes/agents.py` (route et modèles de `rag`), `app/api/routes/configured_agents.py`, `app/services/conversations.py` (`create` sans question).
   - **FR-3, FR-19. AC-2, AC-6.**
@@ -152,6 +152,8 @@
 | AC-10 | T011, T015 | | |
 
 ## Journal
+
+- T007 : le premier fichier crée la conversation (`rag` avec 0 à 10 bases, agent configuré), sans appel ni réserve, avec `unasked_until` à 24 h ; un fichier refusé ne crée rien. `GET …/models` accepte `confidential_attachment` : donné (vrai ou faux), aucune base n'est exigée. **Garde trouvée rouge** : `test_single_model_path.py` (décision unique du modèle), par `conversation_reading` depuis la 014 et par `attachments` depuis T006. Corrigé par la structure : les droits et la conversation sont dans `app/api/attachment_targets.py`, et la décision reste dans `routes/agents.py` (`attachment_model`, `model_chooser`), donnée aux services.
 
 - Relecture de T005 et T006 (2026-12-29) : un doublon nomme maintenant le fichier deja joint, pour le nom comme pour le contenu, sans parler de base (FR-8, AC-5 ; `messageFor` avec `purpose: 'attachment'`, a utiliser en T018). Tests ajoutes, vus rouges avant le correctif des doublons : meme fichier present dans « Contrats » ou dans une autre conversation accepte ; apres un refus (modele retire, agent supprime, confidentiel), disque, documents et travaux inchanges ; modele de la conversation inchange. `test_attachment_upload.py` rejoint `SECURITY`. `ruff format` applique a tout le backend (27 fichiers des specs 014, 017, 023 et 024). Trois inventaires de `test_migrations.py` (index de `chunks` et de `documents`, colonnes de `conversations`) etaient rouges depuis les migrations 0020 a 0022 : mis a jour.
 

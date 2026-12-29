@@ -1,8 +1,10 @@
-"""Upload checks and private storage limits of conversation attachments (spec 017)."""
+"""Attachments of a conversation (spec 017): the checks of an upload, the private storage limits
+and the transaction that adds a file. The rights and the model come from
+`app/api/attachment_targets.py`."""
 
-from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import timedelta
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -14,12 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.datastructures import Headers
 from starlette.requests import ClientDisconnect
 
-from app.agents.registry import AgentRegistry
-from app.core.authz import OrgContext, permissions_now
+from app.core.authz import OrgContext
 from app.core.clock import Clock
 from app.core.config import Settings
 from app.core.errors import ApiError
-from app.core.llm.catalog import Catalog, ModelEntry
+from app.core.llm.catalog import ModelEntry
 from app.db import tables
 from app.db.context import RequestDb, organization_transaction
 from app.schemas.attachments import (
@@ -31,9 +32,12 @@ from app.schemas.attachments import (
 )
 from app.schemas.errors import ExistingDocument
 from app.schemas.models import ModelRef
-from app.services import configured_agents, conversations, documents, knowledge_bases, model_gateway
+from app.services import conversations, documents
 from app.services.file_checks import FileCheckError, check_content, name_key
 from app.services.storage import OriginalStore
+
+# A conversation that no question reached is deleted this long after its last file (FR-4).
+UNASKED_TTL = timedelta(hours=24)
 
 
 @dataclass(frozen=True)
@@ -150,143 +154,41 @@ async def check_room(
         raise documents.storage_full()
 
 
-async def existing_model(
-    db: RequestDb,
-    ctx: OrgContext,
-    conversation_id: UUID,
-    level: AttachmentLevel,
-    settings: Settings,
-    catalog: Catalog,
-    registry: AgentRegistry,
-    now: datetime,
-) -> ModelRef:
-    c, d = tables.conversations, tables.documents
-    ctx = replace(
-        ctx,
-        permissions=await permissions_now(
-            db,
-            ctx.organization_id,
-            ctx.principal.user_id,
-        ),
-    )
-    if "attachments:add" not in ctx.permissions:
-        raise ApiError(403, "permission_denied", "Permission denied.")
-    row = (
-        await db.connection.execute(
-            select(c)
-            .where(
-                c.c.id == conversation_id,
-                conversations.visible(ctx, now, settings.conversation_retention_days),
-                c.c.agent_name.in_(("rag", "configured")),
-                (c.c.unasked_until.is_(None) | (c.c.unasked_until > now)),
-            )
-            .with_for_update(key_share=True)
-        )
-    ).one_or_none()
-    if row is None:
-        raise conversations.conversation_not_found()
-    name = row.agent_name
-    recorded = await conversations.knowledge_bases_of(db, conversation_id)
-    readable = await knowledge_bases.readable_now(db, ctx, recorded)
-    if name == "configured":
-        try:
-            if row.configured_agent_id is None:
-                raise ApiError(404, "agent_not_found", "Agent not found.")
-            await configured_agents.authorize(
-                db, ctx, row.configured_agent_id, "agent:run", now=now
-            )
-            config = await configured_agents.run_configuration(db, ctx, row.configured_agent_id)
-        except ApiError as error:
-            if error.status_code not in (403, 404):
-                raise
-            raise ApiError(409, "conversation_closed", "Conversation is closed.") from None
-        name = config.kind
-        readable = [
-            base for base in readable if base.knowledge_base_id in config.knowledge_base_ids
-        ]
-    spec = registry.spec(name)
-    if spec is None:
-        raise ApiError(409, "conversation_closed", "Conversation is closed.")
-    existing_confidential = await db.connection.scalar(
-        select(func.count())
-        .select_from(d)
-        .where(
-            d.c.organization_id == ctx.organization_id,
-            d.c.uploaded_by == ctx.principal.user_id,
-            d.c.conversation_id == conversation_id,
-            d.c.attachment_level == "confidential",
-        )
-    )
-    confidential = bool(existing_confidential) or any(
-        base.level == "confidential" for base in readable
-    )
-    rules = await model_gateway.read_rules(db)
+@dataclass(frozen=True)
+class Target:
+    """Where a file goes, every right checked: a conversation (`conversation_id`), or the new one
+    to create with what is fixed for its whole life (FR-3)."""
 
-    def decide(protected: bool) -> ModelEntry | model_gateway.ModelRefusal:
-        return model_gateway.decide(
-            rules=rules,
-            catalog=catalog,
-            settings=settings,
-            required=spec.required_capabilities,
-            requested_model_id=None,
-            conversation_model_id=row.model_id,
-            agent_default_model_id=None,
-            confidential=protected,
-            requires_known_price=spec.requires_known_price,
-        )
-
-    decision = decide(confidential)
-    if not isinstance(decision, ModelEntry):
-        entry = catalog.get(row.model_id)
-        await db.record_denial(
-            ApiError(409, "conversation_closed", "Conversation is closed."),
-            action="agent.run",
-            now=now,
-            target_type="agent",
-            target_id=str(row.configured_agent_id) if row.configured_agent_id else row.agent_name,
-            details={
-                "model_id": row.model_id,
-                "provider": entry.provider if entry else None,
-                "mode": "stream",
-                "result": "refused",
-                "reason": decision.code,
-            },
-        )
-    if level == "confidential" and not confidential and not isinstance(decide(True), ModelEntry):
-        await db.record_denial(
-            ApiError(
-                409,
-                "conversation_model_not_confidential",
-                "Model is not allowed for confidential documents.",
-            ),
-            action="agent.run",
-            now=now,
-            target_type="agent",
-            target_id=str(row.configured_agent_id) if row.configured_agent_id else row.agent_name,
-            details={
-                "model_id": row.model_id,
-                "provider": decision.provider,
-                "mode": "stream",
-                "result": "refused",
-                "reason": "conversation_model_not_confidential",
-            },
-        )
-    return ModelRef(id=decision.id, display_name=decision.display_name, provider=decision.provider)
+    model: ModelEntry
+    conversation_id: UUID | None = None
+    agent_name: str = "rag"
+    configured_agent_id: UUID | None = None
+    knowledge_base_ids: Sequence[UUID] = ()
 
 
-async def add_existing(
+# Checks the rights again and decides the model, given by the route: only the agent routes decide
+# (`tests/test_single_model_path.py`).
+Prepare = Callable[[RequestDb], Awaitable[Target]]
+
+
+def _reference(entry: ModelEntry) -> ModelRef:
+    return ModelRef(id=entry.id, display_name=entry.display_name, provider=entry.provider)
+
+
+async def add(
     staged: documents.Staged,
     upload: AttachmentUpload,
     ctx: OrgContext,
-    conversation_id: UUID,
+    prepare: Prepare,
     *,
     engine: AsyncEngine,
     store: OriginalStore,
     settings: Settings,
-    catalog: Catalog,
-    registry: AgentRegistry,
     clock: Clock,
 ) -> AttachmentAdded:
+    """One transaction (plan P4, step 5): the rights again (`prepare`), the organization locked,
+    the room, then the conversation when it is new, the document and its job. The staging file is
+    consumed; the original is deleted again if the transaction does not commit."""
     document_id = uuid4()
     moved: Path | None = None
     org = ctx.organization_id
@@ -294,14 +196,23 @@ async def add_existing(
     try:
         async with organization_transaction(engine, ctx.principal, org) as db:
             now = clock.now()
-            model = await existing_model(
-                db, ctx, conversation_id, upload.level, settings, catalog, registry, now
-            )
+            target = await prepare(db)
             o, d = tables.organizations, tables.documents
             await db.connection.execute(
                 select(o.c.id).where(o.c.id == org).with_for_update(key_share=True)
             )
-            await check_room(db, conversation_id, staged.size, settings)
+            await check_room(db, target.conversation_id, staged.size, settings)
+            conversation_id = target.conversation_id
+            if conversation_id is None:
+                conversation_id = await conversations.create(
+                    db,
+                    target.agent_name,
+                    target.model.id,
+                    now,
+                    knowledge_base_ids=target.knowledge_base_ids,
+                    configured_agent_id=target.configured_agent_id,
+                    unasked_until=now + UNASKED_TTL,
+                )
             existing = select(d.c.id, d.c.name).where(
                 d.c.organization_id == org,
                 d.c.uploaded_by == user,
@@ -353,13 +264,13 @@ async def add_existing(
                     c.c.id == conversation_id,
                     c.c.unasked_until.is_not(None),
                 )
-                .values(unasked_until=now + timedelta(hours=24))
+                .values(unasked_until=now + UNASKED_TTL)
             )
             moved = await anyio.to_thread.run_sync(
                 store.put_from_staging, staged.path, org, document_id
             )
         return AttachmentAdded(
-            conversation=AttachmentConversation(id=conversation_id, model=model),
+            conversation=AttachmentConversation(id=conversation_id, model=_reference(target.model)),
             attachment=Attachment(
                 id=document_id,
                 name=upload.file.name,

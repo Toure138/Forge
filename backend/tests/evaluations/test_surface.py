@@ -280,10 +280,18 @@ ROUTES_ADDED_BY_014 = frozenset(
         ("GET", "/api/conversations/{conversation_id}"),
         ("GET", "/api/conversations/{conversation_id}/exchanges"),
         ("POST", "/api/conversations/list"),
-        ("POST", "/api/conversations/{conversation_id}/attachments"),
         ("PUT", "/api/conversations/{conversation_id}/title"),
         ("DELETE", "/api/conversations/{conversation_id}"),
         ("DELETE", "/api/conversations"),
+    }
+)
+
+# Spec 017: the private files of a conversation, never read by an evaluation (FR-15).
+ROUTES_ADDED_BY_017 = frozenset(
+    {
+        ("POST", "/api/conversations/{conversation_id}/attachments"),
+        ("POST", "/api/agents/rag/attachments"),
+        ("POST", "/api/configured-agents/{agent_id}/attachments"),
     }
 )
 
@@ -380,6 +388,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_023
         | ROUTES_ADDED_BY_024
         | ROUTES_ADDED_BY_014
+        | ROUTES_ADDED_BY_017
     )
     assert routes == expected_routes, (
         "the routes differ from those of the end of spec 004, 006, 009, 012, 013, 018, 020, 021 "

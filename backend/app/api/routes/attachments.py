@@ -1,54 +1,134 @@
-"""Private attachments of an existing conversation."""
+"""Private attachments of a conversation (spec 017, plan « Contrat API »).
 
+POST /conversations/{conversation_id}/attachments        -> a file for an existing conversation
+POST /agents/rag/attachments                             -> a file that starts one with `rag`
+POST /configured-agents/{agent_id}/attachments           -> the same with a configured agent
+
+One file per request, its raw body, like an upload to a base (spec 004). Each needs
+`attachments:add` (never a Guest), then the agent. The order: permission -> headers -> conversation,
+agent, bases and model -> room -> the connection released, the body received and checked -> ONE
+transaction that checks it all again and adds the file (`attachments.add`). A refused file leaves
+nothing, no conversation either, and is never written to a log.
+"""
+
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 
-from app.api.dependencies import CatalogDep, ClockDep, SettingsDep, StoreDep
-from app.core.authz import OrgContext, require
-from app.db.context import RequestDbDep
-from app.schemas.attachments import AttachmentAdded
+from app.api import attachment_targets
+from app.api.dependencies import ClockDep, SettingsDep, StoreDep
+from app.core.authz import AgentContext, OrgContext, require, require_agent
+from app.core.clock import Clock
+from app.core.config import Settings
+from app.db.context import RequestDb, RequestDbDep
+from app.schemas.attachments import AttachmentAdded, AttachmentLevel
+from app.schemas.models import ModelId
 from app.services import attachments
+from app.services.attachments import Target
+from app.services.storage import OriginalStore
 
-router = APIRouter(prefix="/conversations", tags=["attachments"])
+router = APIRouter(tags=["attachments"])
+
+MayAttach = Annotated[OrgContext, require("attachments:add")]
+RequestedModel = Annotated[ModelId | None, Query()]
 
 
-@router.post("/{conversation_id}/attachments", response_model=AttachmentAdded, status_code=201)
-async def upload_attachment(
-    conversation_id: UUID,
+async def _receive(
     request: Request,
-    ctx: Annotated[OrgContext, require("attachments:add")],
-    db: RequestDbDep,
-    clock: ClockDep,
-    settings: SettingsDep,
-    store: StoreDep,
-    catalog: CatalogDep,
+    ctx: OrgContext,
+    db: RequestDb,
+    clock: Clock,
+    settings: Settings,
+    store: OriginalStore,
+    find: Callable[[RequestDb, AttachmentLevel], Awaitable[Target]],
 ) -> AttachmentAdded:
     upload = attachments.read_headers(request.headers, settings)
-    registry = request.app.state.registry
-    await attachments.existing_model(
-        db,
-        ctx,
-        conversation_id,
-        upload.level,
-        settings,
-        catalog,
-        registry,
-        clock.now(),
-    )
-    await attachments.check_room(db, conversation_id, upload.file.size, settings)
-    await db.release()
+    target = await find(db, upload.level)
+    await attachments.check_room(db, target.conversation_id, upload.file.size, settings)
+    await db.release()  # nothing is held while the body arrives
+
+    async def again(tx: RequestDb) -> Target:
+        return await find(tx, upload.level)
+
     staged = await attachments.receive_checked(request.stream(), upload, store, settings)
-    return await attachments.add_existing(
+    return await attachments.add(
         staged,
         upload,
         ctx,
-        conversation_id,
+        again,
         engine=request.app.state.engine,
         store=store,
         settings=settings,
         clock=clock,
-        catalog=catalog,
-        registry=registry,
     )
+
+
+@router.post(
+    "/conversations/{conversation_id}/attachments",
+    name="upload_attachment",
+    response_model=AttachmentAdded,
+    status_code=201,
+)
+async def upload_attachment(
+    conversation_id: UUID,
+    request: Request,
+    ctx: MayAttach,
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    store: StoreDep,
+) -> AttachmentAdded:
+    async def find(tx: RequestDb, level: AttachmentLevel) -> Target:
+        return await attachment_targets.existing(tx, ctx, clock, request, conversation_id, level)
+
+    return await _receive(request, ctx, db, clock, settings, store, find)
+
+
+@router.post(
+    "/agents/rag/attachments",
+    name="upload_first_attachment",
+    response_model=AttachmentAdded,
+    status_code=201,
+)
+async def upload_first_attachment(
+    request: Request,
+    ctx: MayAttach,
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    store: StoreDep,
+    knowledge_base_ids: Annotated[list[UUID] | None, Query()] = None,
+    model_id: RequestedModel = None,
+) -> AttachmentAdded:
+    async def find(tx: RequestDb, level: AttachmentLevel) -> Target:
+        return await attachment_targets.new_rag(
+            tx, ctx, clock, request, knowledge_base_ids or [], model_id, level
+        )
+
+    return await _receive(request, ctx, db, clock, settings, store, find)
+
+
+@router.post(
+    "/configured-agents/{agent_id}/attachments",
+    name="upload_first_agent_attachment",
+    response_model=AttachmentAdded,
+    status_code=201,
+)
+async def upload_first_agent_attachment(
+    request: Request,
+    ctx: MayAttach,
+    agent: Annotated[AgentContext, require_agent("agent:run")],
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    store: StoreDep,
+    model_id: RequestedModel = None,
+) -> AttachmentAdded:
+    async def find(tx: RequestDb, level: AttachmentLevel) -> Target:
+        return await attachment_targets.new_configured(
+            tx, ctx, clock, request, agent.agent_id, model_id, level
+        )
+
+    return await _receive(request, ctx, db, clock, settings, store, find)

@@ -1910,6 +1910,11 @@ export function updateOrganizationModels(
 
 // --- Agents (spec 000, in the active organization: `agents:use`) -----------------------------
 
+/** A yes or no of a query; undefined is not sent. */
+function queryFlag(value: boolean | undefined): string | undefined {
+  return value === undefined ? undefined : String(value)
+}
+
 export function listAgents(orgId: string): Promise<AgentInfo[]> {
   return requestJson('/agents', { orgId })
 }
@@ -1919,16 +1924,23 @@ export function listAgents(orgId: string): Promise<AgentInfo[]> {
  * `knowledgeBaseIds` (spec 004): the bases of a new RAG conversation, repeated in the query
  * (required for `rag`: 422 `knowledge_bases_required`; refused for any other agent: 422
  * `knowledge_bases_not_supported`); the first unreadable base refuses the whole list (404, 403).
+ * `confidentialAttachment` (spec 017): given when a file starts the conversation with `rag`, true
+ * if it is confidential; no base is then required.
  */
 export function listUsableModels(
   orgId: string,
   agent: string,
   knowledgeBaseIds?: readonly string[],
   toolServerId?: string,
+  confidentialAttachment?: boolean,
 ): Promise<UsableModels> {
   return requestJson(`/agents/${id(agent)}/models`, {
     orgId,
-    query: { knowledge_base_ids: knowledgeBaseIds, tool_server_id: toolServerId },
+    query: {
+      knowledge_base_ids: knowledgeBaseIds,
+      tool_server_id: toolServerId,
+      confidential_attachment: queryFlag(confidentialAttachment),
+    },
   })
 }
 
@@ -2855,10 +2867,17 @@ export function unshareConfiguredAgent(
  * The models usable for a NEW conversation with this agent, for the bases I can read now. A null
  * `default_model_id`: the default cannot be used, and no other model takes its place (FR-13). 409
  * `no_readable_agent_knowledge_base`, or `too_many_agent_knowledge_bases` (the operator lowered the
- * limit after the agent was made).
+ * limit after the agent was made). `confidentialAttachment` as for `listUsableModels` (spec 017).
  */
-export function listConfiguredAgentModels(orgId: string, agentId: string): Promise<UsableModels> {
-  return requestJson(`/configured-agents/${id(agentId)}/models`, { orgId })
+export function listConfiguredAgentModels(
+  orgId: string,
+  agentId: string,
+  confidentialAttachment?: boolean,
+): Promise<UsableModels> {
+  return requestJson(`/configured-agents/${id(agentId)}/models`, {
+    orgId,
+    query: { confidential_attachment: queryFlag(confidentialAttachment) },
+  })
 }
 
 /** What a run of a configured agent may say: its bases come from the agent, never from here. */

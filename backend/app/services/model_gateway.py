@@ -24,7 +24,7 @@ violation there would be a 500).
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, Protocol
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -131,6 +131,15 @@ class ModelRefusal:
 
     code: RefusalCode
     model_id: str | None
+
+
+class ModelChooser(Protocol):
+    """`decide` for the model of an existing conversation, as the agent routes give it to a service
+    that needs its answer: they stay the only callers of `decide`."""
+
+    async def __call__(
+        self, db: RequestDb, agent_name: str, model_id: str, *, confidential: bool
+    ) -> ModelEntry | ModelRefusal: ...
 
 
 def _usable(

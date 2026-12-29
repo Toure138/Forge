@@ -361,6 +361,11 @@ def conversation_knowledge_bases_fixed() -> ApiError:
     )
 
 
+def conversation_closed() -> ApiError:
+    """Spec 017 (FR-5): the conversation can no longer go on; the history says why (spec 014)."""
+    return ApiError(409, "conversation_closed", "This conversation is closed.")
+
+
 def no_readable_knowledge_base() -> ApiError:
     return ApiError(
         409,
@@ -407,13 +412,17 @@ def too_many_agent_knowledge_bases() -> ApiError:
     )
 
 
-def _scope_refusal(
-    readable: Sequence[KbContext], settings: Settings, *, new_conversation: bool
+def agent_scope_refusal(
+    readable: Sequence[KbContext],
+    settings: Settings,
+    *,
+    new_conversation: bool,
+    with_file: bool = False,
 ) -> ApiError | None:
     """Why a person who can read `readable`, of the bases of a configured agent, cannot ask it:
     none, or more than one request may search. As for `rag`, the limit is that of a NEW
-    conversation."""
-    if not readable:
+    conversation. `with_file` (spec 017, FR-3): none is enough."""
+    if not readable and not with_file:
         return no_readable_agent_knowledge_base()
     if new_conversation and len(readable) > knowledge_bases.max_per_request(settings):
         return too_many_agent_knowledge_bases()
@@ -428,12 +437,16 @@ def _readable_scope(readable: list[KbContext], total: int) -> KnowledgeBaseScope
     )
 
 
-def _check_knowledge_base_ids(knowledge_base_ids: list[UUID] | None, settings: Settings) -> None:
+def check_knowledge_base_ids(
+    knowledge_base_ids: list[UUID] | None, settings: Settings, *, with_file: bool = False
+) -> None:
     """1 to `knowledge_bases.max_per_request` distinct bases (422 `knowledge_bases_required`),
-    before any is read."""
+    before any is read; none is enough `with_file` (spec 017, FR-3)."""
     if (
         knowledge_base_ids is None
-        or not 1 <= len(knowledge_base_ids) <= knowledge_bases.max_per_request(settings)
+        or not (0 if with_file else 1)
+        <= len(knowledge_base_ids)
+        <= knowledge_bases.max_per_request(settings)
         or len(set(knowledge_base_ids)) != len(knowledge_base_ids)
     ):
         raise knowledge_bases.knowledge_bases_required(settings)
@@ -446,6 +459,8 @@ async def _knowledge_base_scope(
     knowledge_base_ids: list[UUID] | None,
     settings: Settings,
     now: datetime,
+    *,
+    with_file: bool = False,
 ) -> KnowledgeBaseScope | None:
     """The bases of a request, by the agent's spec (spec 004, FR-46, FR-51, FR-54).
 
@@ -459,7 +474,9 @@ async def _knowledge_base_scope(
         if knowledge_base_ids is not None:
             raise knowledge_bases_not_supported()
         return None
-    _check_knowledge_base_ids(knowledge_base_ids, settings)
+    if with_file and knowledge_base_ids is None:
+        knowledge_base_ids = []
+    check_knowledge_base_ids(knowledge_base_ids, settings, with_file=with_file)
     assert knowledge_base_ids is not None
     bases = await knowledge_bases.require_readable(db, ctx, knowledge_base_ids, now=now)
     return KnowledgeBaseScope(
@@ -511,6 +528,18 @@ async def list_agents(_: AgentsUse, request: Request) -> list[AgentInfo]:
     return [AgentInfo(name=a.name, description=a.description) for a in _registry(request).list()]
 
 
+# Spec 017 (FR-19, AC-6): given, a file starts the conversation: a base is no longer required.
+AttachmentScope = Annotated[
+    bool | None,
+    Query(
+        description=(
+            "Given when a file starts the NEW conversation (`rag` or a configured agent), true if "
+            "that file is confidential: no knowledge base is then required."
+        )
+    ),
+]
+
+
 @router.get("/{name}/models", name="list_agent_models", response_model=UsableModels)
 async def list_agent_models(
     name: str,
@@ -530,6 +559,7 @@ async def list_agent_models(
         ),
     ] = None,
     tool_server_id: UUID | None = None,
+    confidential_attachment: AttachmentScope = None,
 ) -> UsableModels:
     """FR-16, FR-23: the usable models of the ACTIVE organization, in catalog order; the
     organization's default when it is one of them, else null (FR-20, FR-25).
@@ -548,14 +578,23 @@ async def list_agent_models(
             )
         servers: ToolServers = request.app.state.tool_servers
         external_confidential = await servers.is_confidential(db, tool_server_id)
-    scope = await _knowledge_base_scope(db, ctx, spec, knowledge_base_ids, settings, clock.now())
+    scope = await _knowledge_base_scope(
+        db,
+        ctx,
+        spec,
+        knowledge_base_ids,
+        settings,
+        clock.now(),
+        with_file=name == "rag" and confidential_attachment is not None,
+    )
     rules = await model_gateway.read_rules(db)
     return usable_models(
         rules,
         catalog,
         settings,
         spec,
-        confidential=external_confidential or (scope is not None and scope.confidential),
+        confidential=external_confidential
+        or (scope is not None and (scope.confidential or bool(confidential_attachment))),
         default_model_id=rules.default_model_id,
     )
 
@@ -572,13 +611,19 @@ async def list_configured_agent_models(
     catalog: CatalogDep,
     settings: SettingsDep,
     request: Request,
+    confidential_attachment: AttachmentScope = None,
 ) -> UsableModels:
     """Spec 009 (FR-13): the usable models for a NEW conversation of this person with this agent,
     in the scope of the bases they can read now, never the owner's. Preselected: the agent's
     default, else the organization's."""
     agent = await configured_agents.run_configuration(db, ctx.org, ctx.agent_id)
     readable = await knowledge_bases.readable_now(db, ctx.org, agent.knowledge_base_ids)
-    refusal = _scope_refusal(readable, settings, new_conversation=True)
+    refusal = agent_scope_refusal(
+        readable,
+        settings,
+        new_conversation=True,
+        with_file=confidential_attachment is not None,
+    )
     if refusal is not None:
         raise refusal
     rules = await model_gateway.read_rules(db)
@@ -587,7 +632,7 @@ async def list_configured_agent_models(
         catalog,
         settings,
         _agent_spec(request, agent.kind),
-        confidential=knowledge_bases.confidential_scope(readable),
+        confidential=knowledge_bases.confidential_scope(readable) or bool(confidential_attachment),
         default_model_id=agent.default_model_id or rules.default_model_id,
     )
 
@@ -948,7 +993,7 @@ async def _ask(
         question = _rag_question(body.message)
     if spec.uses_knowledge_bases and body.thread_id is not None:
         if body.knowledge_base_ids is not None:
-            _check_knowledge_base_ids(body.knowledge_base_ids, settings)
+            check_knowledge_base_ids(body.knowledge_base_ids, settings)
         thread_id, conversation_model_id = await conversations.find(
             db,
             body.thread_id,
@@ -1077,6 +1122,78 @@ async def _decided(
 def _model_refused(refusal: ModelRefusal) -> ApiError:
     status, message = REFUSALS[refusal.code]
     return ApiError(status, refusal.code, message)
+
+
+def model_chooser(request: Request) -> model_gateway.ModelChooser:
+    """The decision for a conversation reopened from the history (spec 014, FR-14): whether its
+    model may still answer. Given by this module, the only caller of `decide()`."""
+
+    async def choose(
+        db: RequestDb, agent_name: str, model_id: str, *, confidential: bool
+    ) -> ModelEntry | ModelRefusal:
+        decided = await _choice(
+            db,
+            request,
+            agent_name,
+            requested_model_id=None,
+            conversation_model_id=model_id,
+            agent_default_model_id=None,
+            confidential=confidential,
+        )
+        return decided if isinstance(decided, ModelRefusal) else decided.entry
+
+    return choose
+
+
+async def attachment_model(
+    db: RequestDb,
+    clock: Clock,
+    request: Request,
+    agent: RunAgent,
+    *,
+    requested_model_id: str | None,
+    conversation_model_id: str | None,
+    confidential: bool,
+    confidential_file: bool,
+) -> ModelEntry:
+    """The model of the conversation that receives a file (spec 017, FR-5, FR-19), by the rules of
+    a message; a refusal is journaled like that of a run, without anything of the file.
+    `confidential`: the scope without this file. A conversation that cannot go on is closed,
+    whatever the file; one that can, but not with a confidential file, says so."""
+    if conversation_model_id is None:
+        scope = confidential or confidential_file
+        decided = await _decided(
+            db,
+            clock,
+            request,
+            "stream",
+            agent,
+            requested_model_id=requested_model_id,
+            conversation_model_id=None,
+            confidential=scope,
+        )
+        return decided.entry
+    choose = model_chooser(request)
+    catalog: Catalog = request.app.state.catalog
+    entry = await choose(db, agent.name, conversation_model_id, confidential=confidential)
+    if isinstance(entry, ModelRefusal):
+        # Journaled with its own reason, told as a closed conversation.
+        await db.record_denial(
+            conversation_closed(),
+            action="agent.run",
+            now=clock.now(),
+            target_type="agent",
+            target_id=agent.target_id,
+            details=_run_refusal_details(
+                agent, conversation_model_id, catalog, "stream", _model_refused(entry)
+            ),
+        )
+    if confidential_file and not confidential:
+        checked = await choose(db, agent.name, conversation_model_id, confidential=True)
+        if isinstance(checked, ModelRefusal):
+            error = _model_refused(checked)
+            await _refuse_run(db, error, conversation_model_id, catalog, clock, agent, "stream")
+    return entry
 
 
 async def _choice(
@@ -1225,7 +1342,7 @@ async def _prepare_configured(
         recorded = await conversations.knowledge_bases_of(db, thread_id)
         bases = [base for base in recorded if base in bases]
     readable = await knowledge_bases.readable_now(db, ctx, bases)
-    refusal = _scope_refusal(readable, settings, new_conversation=thread_id is None)
+    refusal = agent_scope_refusal(readable, settings, new_conversation=thread_id is None)
     if refusal is not None:
         await _refuse_run(
             db,

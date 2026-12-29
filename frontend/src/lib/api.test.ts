@@ -158,6 +158,19 @@ import {
   toWorkflowEvent,
 } from './api'
 
+it('asks for the models of a conversation started by a file (spec 017)', async () => {
+  const usable = { models: [], default_model_id: null }
+  const rag = 'GET /api/agents/rag/models'
+  const configured = 'GET /api/configured-agents/agent/models'
+  const spy = mockFetch({ [rag]: json(usable), [configured]: json(usable) })
+
+  await listUsableModels('org', 'rag', [], undefined, true)
+  await listConfiguredAgentModels('org', 'agent', false)
+
+  expect([...callsTo(spy, rag)[0].query]).toEqual([['confidential_attachment', 'true']])
+  expect([...callsTo(spy, configured)[0].query]).toEqual([['confidential_attachment', 'false']])
+})
+
 it('uploads, lists, deletes and downloads conversation attachments', async () => {
   const path = '/api/conversations/thread/attachments'
   const item = { id: 'file', name: 'Report.pdf', media_type: 'pdf', size_bytes: 3,

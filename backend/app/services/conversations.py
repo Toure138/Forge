@@ -175,6 +175,7 @@ async def create(
     configured_agent_id: UUID | None = None,
     tool_server_id: UUID | None = None,
     question: str | None = None,
+    unasked_until: datetime | None = None,
 ) -> UUID:
     """A new conversation of the current user with `agent_name` in the active organization, made
     by the server, with `model_id` as its model for its whole life (FR-18). Called only once the
@@ -183,6 +184,9 @@ async def create(
     Spec 004 (FR-46): a RAG conversation records its bases, checked readable by the route, in the
     same transaction; they are fixed for its whole life (`forge_app` has neither UPDATE nor DELETE
     on `conversation_knowledge_bases`).
+
+    Spec 017 (FR-3, FR-4): the first file creates it before any question, without a title, until
+    `unasked_until`.
 
     Spec 009: a conversation with a configured agent records its id and ALL its bases, readable or
     not. If the agent was deleted meanwhile (foreign key), it answers as one that does not
@@ -202,6 +206,7 @@ async def create(
         configured_agent_id=configured_agent_id,
         tool_server_id=tool_server_id,
         had_tool_server=tool_server_id is not None,
+        unasked_until=unasked_until,
     )
     try:
         await db.connection.execute(statement)

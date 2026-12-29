@@ -439,6 +439,12 @@ CONFIGURED_AGENT_ROUTES: dict[str, tuple[str, str, set[str]]] = {
         "/api/configured-agents/{agent_id}/shares/{user_id}",
         {"configured_agents:use", "agent:manage"},
     ),
+    # Spec 017: the file that starts a conversation with the agent.
+    "upload_first_agent_attachment": (
+        "POST",
+        "/api/configured-agents/{agent_id}/attachments",
+        {"attachments:add", "configured_agents:use", "agent:run"},
+    ),
     # Declared in `routes/agents.py`, with the only caller of `decide`.
     "list_configured_agent_models": (
         "GET",
@@ -779,6 +785,8 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/tool-confirmations/{confirmation_id}"),
         ("POST", "/api/conversations/list"),
         ("POST", "/api/conversations/{conversation_id}/attachments"),
+        ("POST", "/api/agents/rag/attachments"),
+        ("POST", "/api/configured-agents/{agent_id}/attachments"),
         ("PUT", "/api/conversations/{conversation_id}/title"),
         ("DELETE", "/api/conversations/{conversation_id}"),
         ("DELETE", "/api/conversations"),
