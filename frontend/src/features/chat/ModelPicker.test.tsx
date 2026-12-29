@@ -118,6 +118,16 @@ describe('ModelPicker', () => {
     expect(details()).not.toHaveTextContent('Anthropic')
   })
 
+  it('shows the name alone, and the rest to who asks for it', async () => {
+    mockFetch({ 'GET /api/agents/assistant/models': json(usable([OPUS], OPUS.id)) })
+    render(<Harness />)
+
+    expect(await screen.findByText(OPUS.display_name)).toBeVisible()
+    expect(screen.getByText('Vos messages sont envoyés à Anthropic.')).not.toBeVisible()
+    await userEvent.click(screen.getByText('Détails'))
+    expect(screen.getByText('Vos messages sont envoyés à Anthropic.')).toBeVisible()
+  })
+
   it('an unconfirmed price is shown as not communicated, without any figure', async () => {
     mockFetch({ 'GET /api/agents/assistant/models': json(usable([OPUS, GEMINI], GEMINI.id)) })
     render(<Harness />)
@@ -186,6 +196,8 @@ describe('ModelPicker', () => {
     // on the focused control.
     await userEvent.selectOptions(select, GEMINI.id)
     expect(details()).toHaveTextContent('Google')
+    await userEvent.tab()
+    expect(screen.getByText('Détails')).toHaveFocus()
     await userEvent.tab()
     expect(screen.getByRole('button', { name: 'Envoyer' })).toHaveFocus()
   })

@@ -122,13 +122,17 @@ export function ModelPicker({
   )
 }
 
+/** Closed at first: the chat shows the name of the model alone, and the rest to who asks. */
 function ModelDetails({ model }: { model: CatalogModel }) {
   return (
-    <div role="group" aria-label="Détails du modèle" className="space-y-0.5 text-sm text-muted">
-      <p>{model.description}</p>
-      <p>Fournisseur : {PROVIDER_LABELS[model.provider]}</p>
-      <p>{DESTINATION_SENTENCES[model.data_destination]}</p>
-      <p>Coût indicatif : {formatCost(model)}</p>
-    </div>
+    <details aria-label="Détails du modèle" className="w-fit max-w-full text-sm text-muted">
+      <summary className="cursor-pointer py-1 underline">Détails</summary>
+      <div className="space-y-0.5 pt-1">
+        <p>{model.description}</p>
+        <p>Fournisseur : {PROVIDER_LABELS[model.provider]}</p>
+        <p>{DESTINATION_SENTENCES[model.data_destination]}</p>
+        <p>Coût indicatif : {formatCost(model)}</p>
+      </div>
+    </details>
   )
 }
