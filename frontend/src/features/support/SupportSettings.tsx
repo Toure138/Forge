@@ -38,6 +38,8 @@ export function SupportSettings({ orgId, version, onDecided }: Props) {
   const [message, setMessage] = useState<string | null>(null)
   const [isReplacing, setReplacing] = useState(false)
   const busy = useRef(false)
+  /** The next change of `version` comes from here. */
+  const isMine = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
 
   const read = useCallback(
@@ -46,6 +48,9 @@ export function SupportSettings({ orgId, version, onDecided }: Props) {
     [orgId],
   )
   useEffect(() => {
+    // Decided in the banner: what was said here is no longer true.
+    if (!isMine.current) setMessage(null)
+    isMine.current = false
     void read()
   }, [read, version])
 
@@ -69,6 +74,7 @@ export function SupportSettings({ orgId, version, onDecided }: Props) {
   const decide = (request: ReceivedSupportRequest, decision: SupportDecision) =>
     act(async () => {
       await decideSupport(orgId, request.id, decision)
+      isMine.current = true
       onDecided()
     }, SAID[decision])
   const replace = () => {
@@ -106,7 +112,7 @@ export function SupportSettings({ orgId, version, onDecided }: Props) {
             <span className="text-muted">Code de support</span>
             <br />
             <code className="text-base font-semibold break-all">
-              {shown.code.match(/.{1,5}/g)?.join(' ')}
+              {shown.code.match(/.{1,4}/g)?.join(' ')}
             </code>
           </p>
           <div className="flex flex-wrap gap-2">

@@ -95,3 +95,11 @@ pour calculer un titre ou relire la mémoire.
 - Tout travail long (réponse, analyse, workflow, tâche du worker) appelle `organizations.require_open` là où il vérifie déjà qu'il est vivant, donc avant chaque appel à un modèle, à Google ou à un serveur externe. Il laisse passer `OrganizationSuspended` : jamais de `except` large autour.
 - Rien n'est notifié par courriel, et aucun journal n'écrit le nom de l'organisation.
 - Interface : un 409 `organization_suspended`, ou une fin de flux avec ce code, recharge la liste des organisations (`setOnOrganizationSuspended`). Aucun écran ne le gère lui-même.
+
+## Accès de support (031, ADR-0028)
+
+- L'opérateur est désigné par `SUPPORT_OPERATORS`, jamais par une table ni par un rôle d'organisation. Il n'est membre de rien, et aucune route d'organisation ne s'ouvre à lui.
+- La fiche est une liste fermée : des nombres, des dates, des valeurs d'une liste, et le nom de l'organisation. Jamais un contenu, un nom de base, de document ou de personne. Une partie de plus demande une spec.
+- Un code faux, remplacé ou refusé ne se distingue pas d'un bon. `support_code_unknown` va dans le journal technique, sans le code.
+- Le motif est un texte de quelqu'un d'autre : affiché tel quel, en texte.
+- Interface : `supportWords.ts` porte les mots communs aux trois écrans et au journal. Le bandeau est relu chaque minute, seulement avec `support_available` et `support:read`.

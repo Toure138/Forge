@@ -80,7 +80,7 @@ export function SupportSheetView({ sheet }: { sheet: SupportSheet }) {
           {({ state, reason, last_success_at }) => (
             <>
               <p>{state === 'active' ? 'Actif' : 'Suspendu'}</p>
-              {reason !== null && <p>{word(SUSPENSION_LABELS, reason)}</p>}
+              {reason !== null && <p className="first-letter:uppercase">{word(SUSPENSION_LABELS, reason)}</p>}
               <p className="text-muted">
                 {last_success_at === null
                   ? 'Jamais synchronisé'
@@ -97,7 +97,7 @@ export function SupportSheetView({ sheet }: { sheet: SupportSheet }) {
         <ul className="divide-y divide-line">
           {sheet.errors.map((error, index) => (
             <li key={index} className="py-2">
-              <p className="font-medium">
+              <p className="font-medium first-letter:uppercase">
                 {error.reason === null ? 'Raison inconnue' : failureLabel(error.reason)}
               </p>
               <p className="text-muted wrap-anywhere">

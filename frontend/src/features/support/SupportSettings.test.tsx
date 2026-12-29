@@ -6,6 +6,7 @@ import { formatDateTime } from '../../lib/format'
 import { apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
 import { AS_ADMIN, AS_OWNER } from '../../test/fixtures'
 import { OrganizationSettings } from '../organizations/OrganizationSettings'
+import { SupportSettings } from './SupportSettings'
 
 const REQUESTS = 'GET /api/organization/support/requests'
 const CODE = 'ABCDEFGHJKMNPQRSTVWX'
@@ -51,14 +52,14 @@ it('shows the code and replaces it after a question (AC-3)', async () => {
   })
   show()
 
-  expect(await screen.findByText('ABCDE FGHJK MNPQR STVWX')).toBeInTheDocument()
+  expect(await screen.findByText('ABCD EFGH JKMN PQRS TVWX')).toBeInTheDocument()
   await userEvent.click(await button('Remplacer le code de support'))
   const box = screen.getByRole('alertdialog', { name: 'Remplacer le code de support ?' })
   expect(callsTo(fetch, 'PUT /api/organization/support/code')).toHaveLength(0)
   await userEvent.click(within(box).getByRole('button', { name: 'Remplacer' }))
 
-  expect(await screen.findByText('ZZZZZ YYYYY XXXXX WWWWW')).toBeInTheDocument()
-  expect(screen.queryByText('ABCDE FGHJK MNPQR STVWX')).not.toBeInTheDocument()
+  expect(await screen.findByText('ZZZZ ZYYY YYXX XXXW WWWW')).toBeInTheDocument()
+  expect(screen.queryByText('ABCD EFGH JKMN PQRS TVWX')).not.toBeInTheDocument()
   expect(screen.getByText('Code remplacé.')).toBeInTheDocument()
 })
 
@@ -112,4 +113,22 @@ it('the reason is only text, whatever it holds (AC-12)', async () => {
   const shown = await screen.findByText((_, node) => node?.textContent === reason && node.tagName === 'P')
   expect(shown.children).toHaveLength(0)
   expect(container.querySelector('img, b, a')).toBeNull()
+})
+
+it('forgets what it said when the access is stopped from the banner', async () => {
+  const open: ReceivedSupportRequest = { ...OMAR, status: 'open' }
+  mockFetch({
+    [REQUESTS]: [received(OMAR), received(open), received({ ...open, status: 'ended' })],
+    'POST /api/organization/support/requests/req-1/accept': noContent(),
+  })
+  const at = (version: number) => (
+    <SupportSettings orgId="org-acme" version={version} onDecided={() => rerender(at(1))} />
+  )
+  const { rerender } = render(at(0))
+  await userEvent.click(await button('Accepter la demande de omar@forge.test'))
+  expect(await screen.findByText('Accès de support accepté.')).toBeInTheDocument()
+
+  rerender(at(2))
+  expect(await screen.findByText(/Terminé/)).toBeInTheDocument()
+  expect(screen.queryByText('Accès de support accepté.')).not.toBeInTheDocument()
 })

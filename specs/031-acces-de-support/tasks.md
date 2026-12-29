@@ -19,7 +19,7 @@
 - [x] **T007** `frontend` — Contrat, erreurs, journal.
 - [x] **T008** `frontend` — `SupportSettings`, `SupportBanner`. **AC-3, AC-4, AC-6, AC-12, AC-13.**
 - [x] **T009** `frontend` — `SupportPanel` et la fiche. **AC-2, AC-7, AC-13.**
-- [ ] **T010** `docs` — `architecture.md`, `base-de-donnees.md`, `conventions.md`, `commandes.md`, `.env.example`.
-- [ ] **T011** — Parcours dans Chrome (clavier, 320 pixels), `review.md`.
+- [x] **T010** `docs` — `architecture.md`, `base-de-donnees.md`, `conventions.md`, `commandes.md`, `.env.example`.
+- [x] **T011** — Parcours dans Chrome (clavier, 320 pixels), `review.md`.
 
 ## Journal

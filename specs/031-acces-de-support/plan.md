@@ -22,7 +22,7 @@ Une demande est une ligne de `support_requests`. Elle est écrite par une foncti
 
 ### P1. Les données (migration 0027)
 
-- `support_codes` : `organization_id` (clé), `code` unique, `created_at`. Créé à la première ouverture par un Propriétaire : 32 caractères tirés par `secrets`. Il est gardé lisible, car les Propriétaires doivent le relire ; seul, il ne permet que de demander.
+- `support_codes` : `organization_id` (clé), `code` unique, `created_at`. Créé à la première ouverture par un Propriétaire : 26 caractères tirés par `secrets` (130 bits), sans lettre qu'on confond avec un chiffre. Il est gardé lisible, car les Propriétaires doivent le relire ; seul, il ne permet que de demander.
 - `support_requests` : `id`, `organization_id` **vide si le code n'a mené à rien**, `operator_user_id`, `operator_email`, `code_hash`, `reason` (10 à 300), `hours` (1, 24, 72), `status` (`pending`, `open`, `refused`, `ended`), `created_at`, `expires_at`, `decided_at`, `decided_by`, `ended_at`, `ended_by`, `end_reason` (`stopped`, `expired`, `unanswered`, `became_member`, `organization_suspended`, `operator_removed`).
 - Index unique partiel : une seule demande `pending` ou `open` par opérateur et par organisation. Index partiel des échecs du journal, pour la fiche.
 - Les deux tables sont des racines de l'effacement (030) : `app_erase_organization` est redéfinie avec elles.
