@@ -30,8 +30,9 @@ Only a passage the user was given, and that the answer cited, can ever be opened
 """
 
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Final
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -298,6 +299,39 @@ async def knowledge_bases_of(db: RequestDb, conversation_id: UUID) -> list[UUID]
     return list((await db.connection.execute(statement)).scalars().all())
 
 
+@dataclass(frozen=True)
+class ConversationFiles:
+    """The files attached to a conversation (spec 017), by their states and levels only: how many,
+    how many are not read yet, and whether one is confidential (FR-19)."""
+
+    total: int = 0
+    not_ready: int = 0
+    confidential: bool = False
+
+
+NO_FILES: Final = ConversationFiles()
+
+
+async def files_of(db: RequestDb, conversation_id: UUID) -> ConversationFiles:
+    """The files that the current user attached to this conversation, whatever their state."""
+    organization_id, user_id = _owner(db)
+    d = tables.documents
+    waiting = d.c.status.in_(("pending", "processing"))
+    statement = (
+        select(
+            func.count().label("total"),
+            func.count().filter(waiting).label("not_ready"),
+            func.count().filter(d.c.attachment_level == "confidential").label("confidential"),
+        )
+        .select_from(d)
+        .where(d.c.organization_id == organization_id)
+        .where(d.c.uploaded_by == user_id)
+        .where(d.c.conversation_id == conversation_id)
+    )
+    row = (await db.connection.execute(statement)).one()
+    return ConversationFiles(row.total, row.not_ready, row.confidential > 0)
+
+
 async def mark_discarded(db: RequestDb, conversation_id: UUID, answer_ids: Sequence[UUID]) -> None:
     if not answer_ids:
         return
@@ -364,7 +398,10 @@ def citation_reference(citation: Citation) -> dict[str, Any]:
         "n": citation.n,
         "chunk_id": str(citation.chunk_id),
         "document_id": str(citation.document_id),
-        "knowledge_base_id": str(citation.knowledge_base_id),
+        # Null: of a file attached to the conversation (spec 017).
+        "knowledge_base_id": (
+            None if citation.knowledge_base_id is None else str(citation.knowledge_base_id)
+        ),
         "address": citation.address.model_dump(mode="json"),
     }
 
@@ -547,6 +584,63 @@ async def _passage_now(db: RequestDb, reference: dict[str, Any]) -> Any:
     return (await db.connection.execute(statement)).one_or_none()
 
 
+async def _attachment_passage_now(
+    db: RequestDb, conversation_id: UUID, reference: dict[str, Any]
+) -> Any:
+    """`_passage_now` for a file attached to a conversation (spec 017, FR-18): the passage only if
+    it is of an `indexed` file of THIS conversation, attached by the current user."""
+    organization_id, user_id = _owner(db)
+    c, d = tables.chunks, tables.documents
+    statement = (
+        select(
+            c.c.text,
+            c.c.heading_path,
+            c.c.page_start,
+            c.c.page_end,
+            c.c.location_kind,
+            d.c.name,
+        )
+        .select_from(
+            c.join(d, and_(d.c.organization_id == c.c.organization_id, d.c.id == c.c.document_id))
+        )
+        .where(c.c.id == UUID(reference["chunk_id"]))
+        .where(d.c.id == UUID(reference["document_id"]))
+        .where(d.c.organization_id == organization_id)
+        .where(d.c.conversation_id == conversation_id)
+        .where(d.c.uploaded_by == user_id)
+        .where(d.c.status == "indexed")
+    )
+    return (await db.connection.execute(statement)).one_or_none()
+
+
+def _opened(
+    n: int, reference: dict[str, Any], passage: Any, base: UUID | None, base_name: str | None
+) -> CitationView:
+    path = getattr(passage, "path", None)
+    return CitationView(
+        status="available",
+        citation=Citation(
+            n=n,
+            chunk_id=UUID(reference["chunk_id"]),
+            document_id=UUID(reference["document_id"]),
+            document_name=passage.name,
+            knowledge_base_id=base,
+            attachment=base is None,
+            knowledge_base_name=base_name,
+            address=PassageAddress.model_validate(
+                {
+                    "location_kind": passage.location_kind,
+                    "page_start": passage.page_start,
+                    "page_end": passage.page_end,
+                    "heading_path": list(passage.heading_path),
+                }
+            ),
+            text=passage.text,
+            drive_path=None if path is None else list(path),
+        ),
+    )
+
+
 async def open_citation(
     db: RequestDb,
     ctx: OrgContext,
@@ -564,6 +658,11 @@ async def open_citation(
     `db` is then released before Google may be asked, and the refusal is « access removed »."""
     await _require_own(db, ctx, conversation_id, now, retention_days)
     reference = await _stored_reference(db, conversation_id, message_id, n)
+    if reference["knowledge_base_id"] is None:
+        attached = await _attachment_passage_now(db, conversation_id, reference)
+        if attached is None:
+            return CitationView(status="document_deleted", citation=None)
+        return _opened(n, reference, attached, None, None)
     knowledge_base_id = UUID(reference["knowledge_base_id"])
     if not await knowledge_bases.readable_now(db, ctx, [knowledge_base_id]):
         await knowledge_bases.refuse_known_non_member(db, ctx, knowledge_base_id, now=now)
@@ -579,27 +678,7 @@ async def open_citation(
         )
         if not allowed:
             return CitationView(status="access_removed", citation=None)
-    return CitationView(
-        status="available",
-        citation=Citation(
-            n=n,
-            chunk_id=UUID(reference["chunk_id"]),
-            document_id=UUID(reference["document_id"]),
-            document_name=passage.name,
-            knowledge_base_id=knowledge_base_id,
-            knowledge_base_name=base_name,
-            address=PassageAddress.model_validate(
-                {
-                    "location_kind": passage.location_kind,
-                    "page_start": passage.page_start,
-                    "page_end": passage.page_end,
-                    "heading_path": list(passage.heading_path),
-                }
-            ),
-            text=passage.text,
-            drive_path=None if passage.path is None else list(passage.path),
-        ),
-    )
+    return _opened(n, reference, passage, knowledge_base_id, base_name)
 
 
 def checkpoint_key(organization_id: UUID, user_id: UUID, conversation_id: UUID) -> str:

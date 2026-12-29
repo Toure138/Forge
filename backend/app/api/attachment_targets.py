@@ -12,7 +12,7 @@ from dataclasses import replace
 from uuid import UUID
 
 from fastapi import Request
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 
 from app.api.routes.agents import (
     RunAgent,
@@ -38,21 +38,6 @@ async def _permitted(db: RequestDb, ctx: OrgContext, *needed: OrganizationPermis
     if not held.issuperset(needed):
         raise ApiError(403, "permission_denied", "Permission denied.")
     return replace(ctx, permissions=held)
-
-
-async def _has_confidential_file(db: RequestDb, ctx: OrgContext, conversation_id: UUID) -> bool:
-    d = tables.documents
-    statement = (
-        select(func.count())
-        .select_from(d)
-        .where(
-            d.c.organization_id == ctx.organization_id,
-            d.c.uploaded_by == ctx.principal.user_id,
-            d.c.conversation_id == conversation_id,
-            d.c.attachment_level == "confidential",
-        )
-    )
-    return bool(await db.connection.scalar(statement))
 
 
 async def existing(
@@ -103,9 +88,8 @@ async def existing(
         readable = [
             base for base in readable if base.knowledge_base_id in config.knowledge_base_ids
         ]
-    confidential = knowledge_bases.confidential_scope(readable) or await _has_confidential_file(
-        db, ctx, conversation_id
-    )
+    files = await conversations.files_of(db, conversation_id)
+    confidential = knowledge_bases.confidential_scope(readable) or files.confidential
     model = await attachment_model(
         db,
         clock,

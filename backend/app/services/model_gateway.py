@@ -494,7 +494,10 @@ class RagRunUsage:
 
     knowledge_base_ids: Sequence[UUID]
     partial_access: bool
-    passage_document_ids: Sequence[UUID] | None = None  # None: the run did not complete
+    # None: the run did not complete. Of the bases only: never the identifier of a file attached to
+    # the conversation (spec 017, FR-27), whose passages are only counted, in `passages`.
+    passage_document_ids: Sequence[UUID] | None = None
+    passages: int | None = None  # None: as many as `passage_document_ids`
     citations_kept: int = 0
     citations_removed: int = 0
     outcome: str | None = None
@@ -524,7 +527,9 @@ def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
     if usage.passage_document_ids is not None:
         documents = dict.fromkeys(usage.passage_document_ids)
         details |= {
-            "passages": len(usage.passage_document_ids),
+            "passages": (
+                len(usage.passage_document_ids) if usage.passages is None else usage.passages
+            ),
             **(usage.origins or {}),
             "document_ids": AUDIT_ID_SEPARATOR.join(str(document) for document in documents),
             "citations_kept": usage.citations_kept,

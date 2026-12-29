@@ -1,6 +1,6 @@
 # Tâches : spec 017 — Fichiers joints à une discussion, privés, supprimés avec elle, cités comme les autres documents
 
-**État** : phase 3 terminée (11/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
+**État** : phase 4 terminée (13/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
 
 **Règles communes**
 
@@ -77,11 +77,11 @@
   - **Fichiers** — `app/services/search.py`, `app/services/drive_access.py` (`passages_in`).
   - **Garde** — recherche sans le filtre de la conversation.
   - **FR-14, FR-15, FR-17. AC-9, AC-10.**
-- [ ] **T012** `backend` — Le flux de `rag` et des agents configurés.
+- [x] **T012** `backend` — Le flux de `rag` et des agents configurés.
   - **Tests** — `tests/api/test_rag_attachments.py` : `::test_bases_and_file_cited` (`rag` sur « Contrats » et « Juridique » : passages des deux dans la zone délimitée ; seconde recherche de la 008 sur le fichier ; tableau chiffré du fichier : graphique) ; `::test_not_ready_notice` (« 1 fichier joint », même message pour deux questions) ; `::test_nothing_searchable` (sans base, seul fichier en erreur : réponse de la 004, aucun appel) ; `::test_confidential_file_rules_the_model` (fichier confidentiel : conversation confidentielle ; modèle plus permis : fichiers confidentiels retirés de la recherche) ; `::test_same_reserve` (même réserve avec et sans fichier, aucun appel de plus, dépôt et lecture non comptés).
   - **Fichiers** — `app/api/routes/agents.py` (`_conversation_scope`, `_prepare_configured`, `_start_rag`, `_rag_context`, `_scope_for_model`, `notice`, `_rag_usage`), `app/services/model_gateway.py`.
   - **FR-13, FR-14, FR-16, FR-19, FR-29. AC-8, AC-9, AC-18.**
-- [ ] **T013** `backend` — Citations, sources et masquage.
+- [x] **T013** `backend` — Citations, sources et masquage.
   - **Tests** — `tests/api/test_attachment_citations.py` : `::test_open_and_download` (Carole : passage, « Fichier joint », original) ; `::test_deleted_file_shows_document_deleted` (sans texte) ; `::test_deleted_file_hides_answer` (relecture : message de masquage de la 014 ; message suivant : réponse non donnée au modèle factice) ; `::test_reference_without_base_stored` (référence à base vide, aucune autre clé).
   - **Fichiers** — `app/services/conversations.py` (`open_citation`, `_attachment_passage_now`), `app/services/answer_access.py`, `app/services/shown_sources.py`, `app/agents/rag/citations.py`.
   - **Garde** — `open_citation` d'un fichier joint sans le contrôle de la conversation.
@@ -152,6 +152,10 @@
 | AC-10 | T011, T015 | | |
 
 ## Journal
+
+- T013 : une référence de fichier joint garde une base vide ; l'ouverture et la relecture exigent la conversation de la réponse, la personne et un fichier prêt. **Garde vue rouge** : sans le contrôle de la conversation dans `_attachment_passage_now`, `test_forged_reference_to_another_conversation` échoue ; contrôle restauré. `test_rag_agent.py` attendait des sources sans la clé `attachment` depuis T004 : mis à jour.
+
+- T012 : `conversations.files_of` (nombre, fichiers pas prêts, confidentialité) est lu avec les bases, pour `rag`, les agents configurés, le dépôt et l'en-tête d'une conversation rouverte. `_scope_for_model` remplace `_bases_for_model`. Le journal d'usage compte tous les passages, sans identifiant de fichier joint.
 
 - T011 : `_citable_chunks` réunit les bases et les fichiers de la conversation (`AttachedTo`) ; sans elle, aucune recherche ne voit un fichier joint. `standard_only` retire les fichiers confidentiels (pour T012). **Garde vue rouge** : sans le filtre de la conversation, `test_bases_and_file_in_one_ranking` et `test_only_ready_files` échouent ; filtre restauré, tout vert.
 

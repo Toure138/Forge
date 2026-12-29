@@ -565,6 +565,7 @@ def test_answer_with_citation(kb_world: World, mode: str) -> None:
             "document_name": "Contrat de maintenance fictif.pdf",
             "knowledge_base_id": str(world.contrats.id),
             "knowledge_base_name": world.contrats.name,
+            "attachment": False,
             "address": {
                 "location_kind": stored["location_kind"],
                 "page_start": stored["page_start"],
@@ -1127,6 +1128,7 @@ def test_stream_event_order(kb_world: World) -> None:
                 "document_name": "Préavis.pdf",
                 "knowledge_base_id": str(world.contrats.id),
                 "knowledge_base_name": world.contrats.name,
+                "attachment": False,
                 "address": {
                     "location_kind": stored["location_kind"],
                     "page_start": stored["page_start"],

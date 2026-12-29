@@ -162,6 +162,7 @@ def citation_of(n: int, passage: "Passage") -> Citation:
         document_id=passage.document_id,
         document_name=passage.document_name,
         knowledge_base_id=passage.knowledge_base_id,
+        attachment=passage.attachment,
         address=PassageAddress.model_validate(
             {
                 "location_kind": passage.location_kind,

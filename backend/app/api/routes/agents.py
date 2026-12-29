@@ -185,6 +185,7 @@ from app.db.tables import CONFIGURED_AGENT_NAME
 from app.ingestion.embedder import Embedder
 from app.schemas.agents import (
     AgentInfo,
+    AttachmentsNotReady,
     IncompleteReason,
     PartialAccess,
     RagFinal,
@@ -221,6 +222,7 @@ from app.services import (
 from app.services.analyses import Analysis
 from app.services.answer_blocks import blocks_of
 from app.services.configured_agents import RunConfiguration
+from app.services.conversations import NO_FILES, ConversationFiles
 from app.services.document_access import PREPARATION, BasesNow, plugged_bases
 from app.services.drive_access import CheckBudget, DriveScope, FileAccess, Retrieval
 from app.services.mail_access import MailUnavailable, mail_level_now
@@ -390,12 +392,13 @@ def spending_limit_reached(told: SpendingRefusal) -> ApiError:
 @dataclass(frozen=True)
 class KnowledgeBaseScope:
     """The bases of a RAG request that the user can read (those searched), whether one is
-    confidential, and how many bases the conversation has (more than the readable ones: partial
-    access, FR-47)."""
+    confidential, or a file of the conversation is (spec 017, FR-19), how many bases the
+    conversation has (more than the readable ones: partial access, FR-47), and its files."""
 
     knowledge_base_ids: list[UUID]
     confidential: bool
     total: int
+    files: ConversationFiles = NO_FILES
 
     @property
     def partial_access(self) -> PartialAccess | None:
@@ -429,11 +432,14 @@ def agent_scope_refusal(
     return None
 
 
-def _readable_scope(readable: list[KbContext], total: int) -> KnowledgeBaseScope:
+def _readable_scope(
+    readable: list[KbContext], total: int, files: ConversationFiles = NO_FILES
+) -> KnowledgeBaseScope:
     return KnowledgeBaseScope(
         [base.knowledge_base_id for base in readable],
-        knowledge_bases.confidential_scope(readable),
+        knowledge_bases.confidential_scope(readable) or files.confidential,
         total=total,
+        files=files,
     )
 
 
@@ -661,6 +667,8 @@ class RagRun:
     instructions: str = ""
     # Spec 027: a table was asked for, for this question only: never kept nor shown.
     as_table: bool = False
+    # Spec 017: the files of the conversation, as they were when the question came.
+    files: ConversationFiles = NO_FILES
     # Spec 025: the id of the answer, if it is saved; told before the graph runs.
     answer_id: UUID = field(default_factory=uuid4)
 
@@ -737,17 +745,19 @@ async def _conversation_scope(
     """The scope of a next message of a RAG conversation (FR-46, FR-47, FR-8), recomputed at
     each message: the conversation's bases (fixed: a request that names another set is refused,
     409 `conversation_knowledge_bases_fixed`) that the user can read NOW; none left -> 409
-    `no_readable_knowledge_base`. Both refusals are journaled `agent.run` with the conversation's
-    model, like the refusals of the decision, before any vector and any model."""
+    `no_readable_knowledge_base`, unless a file is attached to it (spec 017, FR-3). Both refusals
+    are journaled `agent.run` with the conversation's model, like the refusals of the decision,
+    before any vector and any model."""
     stored = await conversations.knowledge_bases_of(db, conversation_id)
     if knowledge_base_ids is not None and set(knowledge_base_ids) != set(stored):
         await _refuse_run(
             db, conversation_knowledge_bases_fixed(), model_id, catalog, clock, agent, mode
         )
     readable = await knowledge_bases.readable_now(db, ctx, stored)
-    if not readable:
+    files = await conversations.files_of(db, conversation_id)
+    if not readable and not files.total:
         await _refuse_run(db, no_readable_knowledge_base(), model_id, catalog, clock, agent, mode)
-    return _readable_scope(readable, len(stored))
+    return _readable_scope(readable, len(stored), files)
 
 
 async def _refuse_run(
@@ -1305,6 +1315,7 @@ async def _start_rag(
         drive=drive,
         instructions=instructions,
         as_table=as_table,
+        files=scope.files,
     )
     return PreparedRun(decided, thread_id, _config(ctx, thread_id), account, rag)
 
@@ -1322,14 +1333,15 @@ async def _prepare_configured(
     records ALL the bases plugged into the agent: an access obtained later then counts. A next
     message keeps, of those, the ones still plugged in (FR-17): a base added since is for new
     conversations only. Of either, only those the person who asks can read now are searched
-    (FR-10); none, or too many for a new conversation -> 409, journaled, before the model is
-    decided."""
+    (FR-10); none (without a file attached to the conversation, spec 017), or too many for a new
+    conversation -> 409, journaled, before the model is decided."""
     configuration = await configured_agents.run_configuration(db, ctx, agent_id)
     agent = RunAgent(configuration.kind, configuration)
     settings: Settings = request.app.state.settings
     bases = configuration.knowledge_base_ids
     thread_id: UUID | None = None
     conversation_model_id: str | None = None
+    files = NO_FILES
     if body.thread_id is not None:
         thread_id, conversation_model_id = await conversations.find(
             db,
@@ -1339,10 +1351,13 @@ async def _prepare_configured(
             now=clock.now(),
             retention_days=settings.conversation_retention_days,
         )
+        files = await conversations.files_of(db, thread_id)
         recorded = await conversations.knowledge_bases_of(db, thread_id)
         bases = [base for base in recorded if base in bases]
     readable = await knowledge_bases.readable_now(db, ctx, bases)
-    refusal = agent_scope_refusal(readable, settings, new_conversation=thread_id is None)
+    refusal = agent_scope_refusal(
+        readable, settings, new_conversation=thread_id is None, with_file=files.total > 0
+    )
     if refusal is not None:
         await _refuse_run(
             db,
@@ -1353,7 +1368,7 @@ async def _prepare_configured(
             agent,
             "stream",
         )
-    scope = _readable_scope(readable, len(bases))
+    scope = _readable_scope(readable, len(bases), files)
     decided = await _decided(
         db,
         clock,
@@ -1699,12 +1714,17 @@ async def proposal_may_go_on(
     return isinstance(decided, Decided)
 
 
-async def _bases_for_model(
-    request: Request, ctx: OrgContext, rag: RagRun, entry: ModelEntry
-) -> list[UUID]:
-    """The bases of the question that its model may still be given (spec 008, FR-9): when `entry`
-    is not, or no longer, permitted for confidential bases, those that are confidential NOW are
-    left out. Their levels and the rules may have changed while the model was writing."""
+async def _scope_for_model(
+    request: Request,
+    ctx: OrgContext,
+    rag: RagRun,
+    entry: ModelEntry,
+    attached: search.AttachedTo | None,
+) -> tuple[list[UUID], search.AttachedTo | None]:
+    """The bases and the files of the question that its model may still be given (spec 008, FR-9;
+    spec 017, FR-19): when `entry` is not, or no longer, permitted for confidential content, what is
+    confidential NOW is left out. The levels and the rules may have changed while the model was
+    writing."""
     async with organization_transaction(
         request.app.state.engine, ctx.principal, ctx.organization_id
     ) as tx:
@@ -1723,7 +1743,9 @@ async def _bases_for_model(
     )
     if isinstance(decision, ModelRefusal):
         bases = [base for base in bases if not knowledge_bases.confidential_scope([base])]
-    return [base.knowledge_base_id for base in bases]
+        if attached is not None:
+            attached = replace(attached, standard_only=True)
+    return [base.knowledge_base_id for base in bases], attached
 
 
 def _rag_context(
@@ -1735,18 +1757,21 @@ def _rag_context(
     again in the SQL (P10). The graph gives the text only (spec 008, FR-8): None for the question
     as written, with its vector already computed; another text is embedded here, no connection
     held. A search that follows a call to the model reads again what may have changed meanwhile: the
-    levels of the bases (`_bases_for_model`) and the Drive connection (`drive_access.scope_now`)."""
+    levels of the bases (`_scope_for_model`) and the Drive connection (`drive_access.scope_now`).
+    The files attached to the conversation, if any, are searched with its bases (spec 017)."""
     settings: Settings = request.app.state.settings
     engine: AsyncEngine = request.app.state.engine
     user_id = ctx.principal.user_id
 
     scope = rag.drive or drive_access.DriveScope(has_mount=False, state="unavailable")
+    attached = search.AttachedTo(conversation_id) if rag.files.total else None
 
     async def alive() -> None:
         async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
             await conversations.require_alive(tx, conversation_id)
 
     async def find(query: str | None) -> list[search.Passage]:
+        nonlocal attached
         vector = rag.vector
         if query is not None:
             try:
@@ -1761,8 +1786,8 @@ def _rag_context(
                 raise QueryEmbeddingError from error
         kb_ids, drive = rag.knowledge_base_ids, scope
         if query is not None or rag.history or rag.retrieval:
-            kb_ids = await _bases_for_model(request, ctx, rag, entry)
-            if not kb_ids:
+            kb_ids, attached = await _scope_for_model(request, ctx, rag, entry, attached)
+            if not kb_ids and attached is None:
                 return []
             drive = await drive_access.scope_now(engine, ctx.principal, ctx.organization_id, scope)
         # Spec 006: the intersection (pre-filter in the SQL, then the live check with the reader's
@@ -1780,6 +1805,7 @@ def _rag_context(
             settings=settings,
             clock=request.app.state.clock,
             reranker=request.app.state.reranker,
+            attached=attached,
         )
         rag.retrieval.append(retrieval)
         return retrieval.passages
@@ -1794,6 +1820,7 @@ def _rag_context(
                 chunk_ids,
                 drive=None if retrieval is None else retrieval.reader,
                 allowed_files=() if retrieval is None else retrieval.allowed_files,
+                attached=attached,
             )
 
     return RagContext(
@@ -2010,11 +2037,12 @@ def _total(tokens: Iterable[int | None]) -> int | None:
 def _rag_usage(rag: RagRun, state: dict[str, Any]) -> RagRunUsage:
     """The usage of a completed RAG run (FR-67): its scope, the passages given to the model (their
     documents, and spec 007: how many by each ranking), the citations kept and removed, the
-    outcome. Never a text nor a name."""
+    outcome. Never a text nor a name, nor an identifier of an attached file (spec 017, FR-27)."""
     passages = state.get("passages", [])
     return replace(
         _rag_scope(rag),
-        passage_document_ids=[passage.document_id for passage in passages],
+        passage_document_ids=[p.document_id for p in passages if not p.attachment],
+        passages=len(passages),
         origins=search.origin_counts(passages),
         citations_kept=len(state["citations"]),
         citations_removed=state["citations_removed"],
@@ -2651,6 +2679,8 @@ async def _rag_events(
     A person who stops between the two sees no answer, though it is saved: they know its id from
     `metadata`, and their next questions leave it out (spec 025, `conversations.history`)."""
     yield sse("metadata", {**_metadata(run), "answer_id": str(rag.answer_id)})
+    if rag.files.not_ready:  # spec 017, FR-13: they are not read for this question
+        yield sse("notice", AttachmentsNotReady(count=rag.files.not_ready).model_dump())
     if rag.partial_access is not None:
         yield sse("notice", {"code": "partial_access", **rag.partial_access.model_dump()})
     warned = False

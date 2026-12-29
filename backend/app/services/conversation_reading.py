@@ -116,19 +116,22 @@ class StoredExchange:
     limits: list[AnalysisLimit]
 
 
+def _source(reference: dict[str, Any], conversation_id: UUID) -> SourceKey:
+    """The source of a stored reference: of a base or, without one, of a file attached to the
+    conversation of the answer (spec 017)."""
+    document_id, chunk_id = UUID(reference["document_id"]), UUID(reference["chunk_id"])
+    if reference["knowledge_base_id"] is None:
+        return SourceKey(None, document_id, chunk_id, conversation_id)
+    return SourceKey(UUID(reference["knowledge_base_id"]), document_id, chunk_id)
+
+
 def _references(
-    citations: list[dict[str, Any]], documents: tuple[SourceKey, ...] = ()
+    citations: list[dict[str, Any]],
+    conversation_id: UUID,
+    documents: tuple[SourceKey, ...] = (),
 ) -> AnswerReferences | None:
     try:
-        refs = tuple(
-            CitationRef(
-                ref["n"],
-                SourceKey(
-                    UUID(ref["knowledge_base_id"]), UUID(ref["document_id"]), UUID(ref["chunk_id"])
-                ),
-            )
-            for ref in citations
-        )
+        refs = tuple(CitationRef(ref["n"], _source(ref, conversation_id)) for ref in citations)
     except (ValueError, KeyError, TypeError):
         return None
     return AnswerReferences(refs, documents)
@@ -172,7 +175,9 @@ async def _rag_page(
         await db.connection.execute(statement.order_by(question.c.seq.desc()).limit(limit))
     ).all()
     return [
-        StoredExchange(row.position, row.question, row, _references(row.citations), [])
+        StoredExchange(
+            row.position, row.question, row, _references(row.citations, conversation_id), []
+        )
         for row in rows
     ]
 
@@ -235,7 +240,7 @@ async def _analyst_page(
             row.position,
             row.question,
             row if row.id is not None else None,
-            _references(row.citations, tuple(by_analysis.get(row.analysis_id, [])))
+            _references(row.citations, conversation_id, tuple(by_analysis.get(row.analysis_id, [])))
             if row.id is not None
             else None,
             list(row.limits),
@@ -387,7 +392,8 @@ async def _header(
             scope = set(configuration.knowledge_base_ids)
             readable = [base for base in readable if base.knowledge_base_id in scope]
             name = configuration.kind
-        confidential = any(base.level == "confidential" for base in readable)
+        files = await conversations.files_of(db, row.id)
+        confidential = files.confidential or any(base.level == "confidential" for base in readable)
     elif name == "assistant" and row.tool_server_id is not None:
         server = tables.tool_servers
         level = (

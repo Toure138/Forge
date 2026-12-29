@@ -16,9 +16,12 @@ from app.services.drive_access import CheckBounds, CheckBudget, FileAccess, Live
 
 @dataclass(frozen=True)
 class SourceKey:
-    knowledge_base_id: UUID
+    knowledge_base_id: UUID | None
     document_id: UUID
     chunk_id: UUID | None = None
+    # Of a file attached to a conversation (spec 017): the conversation of the answer that cites it,
+    # the only one where it may be read. A key has a base or a conversation.
+    conversation_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -50,9 +53,66 @@ class CurrentSource:
     acl_uncertain: bool
 
 
+async def _attached_sources(
+    db: RequestDb, ctx: OrgContext, keys: Sequence[SourceKey]
+) -> dict[SourceKey, CurrentSource]:
+    """Of `keys`, the passages of files attached to a conversation (spec 017): still there, of an
+    `indexed` file of the very conversation of the answer, attached by the person who reads."""
+    wanted = {key.chunk_id: key for key in keys if key.chunk_id is not None}
+    if not wanted:
+        return {}
+    d, c = tables.documents, tables.chunks
+    statement = (
+        select(
+            c.c.id,
+            c.c.text,
+            c.c.location_kind,
+            c.c.page_start,
+            c.c.page_end,
+            c.c.heading_path,
+            d.c.id.label("document_id"),
+            d.c.conversation_id,
+            d.c.name,
+        )
+        .select_from(
+            c.join(d, and_(d.c.organization_id == c.c.organization_id, d.c.id == c.c.document_id))
+        )
+        .where(
+            c.c.id.in_(list(wanted)),
+            d.c.organization_id == ctx.organization_id,
+            d.c.uploaded_by == ctx.principal.user_id,
+            d.c.conversation_id.in_({key.conversation_id for key in keys}),
+            d.c.status == "indexed",
+        )
+    )
+    result: dict[SourceKey, CurrentSource] = {}
+    for row in await db.connection.execute(statement):
+        key = SourceKey(None, row.document_id, row.id, row.conversation_id)
+        if key != wanted[row.id]:
+            continue
+        result[key] = CurrentSource(
+            name=row.name,
+            base_name=None,
+            text=row.text,
+            address=PassageAddress(
+                location_kind=row.location_kind,
+                page_start=row.page_start,
+                page_end=row.page_end,
+                heading_path=list(row.heading_path),
+            ),
+            file_id=None,
+            drive_path=None,
+            acl_emails=(),
+            acl_uncertain=False,
+        )
+    return result
+
+
 async def _current_sources(
     db: RequestDb, ctx: OrgContext, keys: Sequence[SourceKey]
 ) -> dict[SourceKey, CurrentSource]:
+    if not keys:
+        return {}
     requested = values(
         column("base_id", Uuid),
         column("document_id", Uuid),
@@ -208,6 +268,7 @@ def _citation(ref: CitationRef, row: CurrentSource) -> Citation:
         chunk_id=ref.source.chunk_id,
         document_id=ref.source.document_id,
         knowledge_base_id=ref.source.knowledge_base_id,
+        attachment=ref.source.knowledge_base_id is None,
         document_name=row.name,
         knowledge_base_name=row.base_name,
         address=row.address,
@@ -233,7 +294,9 @@ async def check_answers(
     keys = list(dict.fromkeys(key for answer in answers for key in answer.required))
     if not keys:
         return [[] for _ in answers]
-    rows = await _current_sources(db, ctx, keys)
+    of_bases = [key for key in keys if key.knowledge_base_id is not None]
+    of_files = [key for key in keys if key.knowledge_base_id is None]
+    rows = await _current_sources(db, ctx, of_bases) | await _attached_sources(db, ctx, of_files)
     files = [rows[key] for key in keys if key in rows and rows[key].file_id is not None]
     readable = await _readable_drive(db, ctx, files, access, budget, bounds)
     result: list[list[Citation] | None] = []
