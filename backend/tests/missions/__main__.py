@@ -34,7 +34,7 @@ from tests.fakes.catalog import TEST_CATALOG
 from tests.missions import campaign, missions, results
 from tests.missions.meter import LIMITS
 from tests.missions.missions import Dataset, DatasetError
-from tests.missions.modes import MODES
+from tests.missions.modes import MODES, STARTING
 
 LABELS: Final = {name: mode.label for name, mode in MODES.items()}
 
@@ -218,7 +218,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--confirm")
     for each in (run, plan):
         each.add_argument("--part", choices=("tuning", "measured"), default="tuning")
-        each.add_argument("--modes", type=_modes, default=tuple(MODES))
+        each.add_argument("--modes", type=_modes, default=STARTING)
         each.add_argument("--budget", choices=tuple(LIMITS), default="equal")
         each.add_argument("--model", default=campaign.DEFAULT_MODEL)
         each.add_argument("--cap", type=_cap, default=DEFAULT_CAP_USD)

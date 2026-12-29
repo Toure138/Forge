@@ -137,7 +137,9 @@ class DriveSheet(_Closed):
 
 class SheetError(_Closed):
     occurred_at: datetime
-    agent: Literal["assistant", "rag", "analyst", "configured", "workflow", "workflow_proposal"]
+    agent: Literal[
+        "assistant", "rag", "analyst", "mission", "configured", "workflow", "workflow_proposal"
+    ]
     model_id: str | None
     reason: str | None
 

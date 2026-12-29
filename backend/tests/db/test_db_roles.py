@@ -38,6 +38,8 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_024,
     ROUTES_ADDED_BY_028,
     ROUTES_ADDED_BY_030,
+    ROUTES_ADDED_BY_031,
+    ROUTES_ADDED_BY_033,
     ROUTES_ADDED_BY_042,
     ROUTES_AT_END_OF_004,
     route_inventory,
@@ -307,6 +309,7 @@ APP_PRIVILEGES = {
     # (UPDATE: columns below); no DELETE.
     "analyses": {"SELECT", "INSERT"},
     "analysis_documents": {"SELECT", "INSERT"},
+    "missions": {"SELECT", "INSERT"},  # spec 033 (migration 0028): the same
     # Spec 013 (migration 0012): counted, then settled (UPDATE: columns below); no DELETE.
     # `platform_spending` is absent on purpose (ADR-0015).
     "person_spending": {"SELECT", "INSERT"},
@@ -455,6 +458,17 @@ DRAFT_WRITES = (
 ANALYSIS_WRITES = {
     "analyses": ("status", "limits", "lease_expires_at", "finished_at", "message_id"),
     "analysis_documents": ("reading",),
+    # Spec 033: where its tasks are, never what was asked nor the plan.
+    "missions": (
+        "status",
+        "task_states",
+        "readings",
+        "limits",
+        "label",
+        "lease_expires_at",
+        "finished_at",
+        "message_id",
+    ),
 }
 # Spec 013: the counter of a person, and the end of a reservation, never its amount nor its month.
 SPENDING_WRITES = {
@@ -1222,6 +1236,8 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_015
         | ROUTES_ADDED_BY_042
         | ROUTES_ADDED_BY_030
+        | ROUTES_ADDED_BY_031
+        | ROUTES_ADDED_BY_033
     )
     api_sources = [
         path

@@ -40,7 +40,6 @@ MissionStatus = Literal[
     "pending",  # waits for the approval of its plan
     "simple",
     "impossible",
-    "rejected",  # the model gave no plan that can be used
     "refused",
     "abandoned",
     "running",

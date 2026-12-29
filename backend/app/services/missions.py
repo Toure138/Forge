@@ -1,0 +1,520 @@
+"""The Missions: the plan, its approval, its tasks and its end (spec 033, plan P3 and P5; ADR-0026).
+
+A Mission belongs to one person, in one organization, in one conversation. Every query names both
+explicitly, with RLS underneath: that of anyone else, administrators included, is
+`conversation_not_found`, like one that does not exist. The approval is the move from `pending` to
+`running`, once, for the offer that was shown. Each message of the conversation that gave something
+has a row: a question asked, a plan, or neither.
+
+Every change that starts, ends or answers a Mission first takes the lock of its person
+(`person_runs.lock`), then that of the conversation, as for the analyses. What is kept is what the
+person wrote and the plan, made from it: never a passage, a note or the text of a task.
+"""
+
+import hashlib
+import json
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Any, Final, Literal
+from uuid import UUID, uuid4
+
+from sqlalchemy import and_, insert, select, update
+
+from app.agents.blocks.limits import Limits
+from app.agents.capabilities.labels import Label
+from app.agents.mission.context import DocumentRead
+from app.agents.mission.cost import documents_at_most, maximum_micros
+from app.agents.mission.plan import Outcome
+from app.core.authz import KbContext
+from app.core.config import Settings
+from app.core.errors import ApiError
+from app.core.llm import Catalog, ModelEntry
+from app.db import tables
+from app.db.context import RequestDb
+from app.schemas.agents import RagOutcome
+from app.schemas.missions import (
+    MAX_FULL_REQUEST,
+    MissionBase,
+    MissionLimit,
+    MissionOffer,
+    MissionPlan,
+    MissionStatus,
+    MissionTaskView,
+    MissionView,
+    TaskState,
+)
+from app.schemas.models import ModelRef
+from app.schemas.search import Citation
+from app.services import audit, person_runs
+from app.services.analyses import plan_not_pending
+from app.services.conversations import append_exchange, conversation_not_found, require_alive
+
+AGENT_NAME: Final = person_runs.MISSION
+EARLIER_REQUESTS: Final = 3
+_LOOKED_BACK: Final = 20
+
+Decision = Literal["approved", "refused", "abandoned"]
+_STATUS: Final[dict[Outcome, MissionStatus]] = {
+    "plan": "pending",
+    "questions": "asking",
+    "simple": "simple",
+    "impossible": "impossible",
+}
+_WAITING: Final = ("asking", "pending")
+
+_missions = tables.missions
+
+
+@dataclass(frozen=True)
+class Mission:
+    id: UUID
+    conversation_id: UUID
+    model_id: str  # the one of its conversation
+    status: MissionStatus
+    request: str
+    full_request: str
+    asked: bool
+    plan: MissionPlan
+    task_states: tuple[TaskState, ...]
+    created_at: datetime
+    expires_at: datetime
+    message_id: UUID | None
+
+
+@dataclass(frozen=True)
+class Preparation:
+    """What a message starts: a new Mission, or one that waited, answered or corrected. `earlier`:
+    the other requests of the conversation."""
+
+    request: str
+    full_request: str
+    previous: MissionPlan | None = None  # the plan corrected
+    asked: bool = False  # a question was already asked
+    earlier: tuple[str, ...] = ()
+
+
+# The offer of the moment for a waiting plan, or its own `ApiError`: given by the route, since
+# `decide()` is only called there.
+OfferNow = Callable[[Mission], Awaitable[MissionOffer]]
+
+
+def mission_changed() -> ApiError:
+    return ApiError(409, "mission_changed", "What the plan needs has changed. Read it again.")
+
+
+def mission_request_too_long() -> ApiError:
+    return ApiError(
+        422, "mission_request_too_long", "This request, with its corrections, is too long."
+    )
+
+
+# --- reading ---
+
+
+def _of_person(db: RequestDb) -> Any:
+    organization_id, user_id = person_runs.owner(db)
+    m = _missions
+    return and_(m.c.organization_id == organization_id, m.c.user_id == user_id)
+
+
+async def _select(db: RequestDb, *conditions: Any) -> list[Mission]:
+    """The Missions of the current person in the active organization that meet `conditions`."""
+    m, c = _missions, tables.conversations
+    statement = (
+        select(m, c.c.model_id)
+        .join(
+            c,
+            and_(
+                c.c.organization_id == m.c.organization_id,
+                c.c.user_id == m.c.user_id,
+                c.c.id == m.c.conversation_id,
+            ),
+        )
+        .where(_of_person(db), *conditions)
+        .order_by(m.c.created_at, m.c.id)
+    )
+    return [from_row(row) for row in (await db.connection.execute(statement)).all()]
+
+
+def from_row(row: Any) -> Mission:
+    """A row of `missions`, with the model of its conversation."""
+    return Mission(
+        id=row.id,
+        conversation_id=row.conversation_id,
+        model_id=row.model_id,
+        status=row.status,
+        request=row.request,
+        full_request=row.full_request,
+        asked=row.asked,
+        plan=MissionPlan.model_validate(row.plan),
+        task_states=tuple(row.task_states),
+        created_at=row.created_at,
+        expires_at=row.expires_at,
+        message_id=row.message_id,
+    )
+
+
+async def find(db: RequestDb, mission_id: UUID) -> Mission:
+    """The current person's Mission; 404 `conversation_not_found` for any other."""
+    found = await _select(db, _missions.c.id == mission_id)
+    if not found:
+        raise conversation_not_found()
+    return found[0]
+
+
+async def next_preparation(
+    db: RequestDb, conversation_id: UUID, message: str, *, now: datetime
+) -> Preparation:
+    """What `message` prepares in its conversation: the answer to the questions, or the correction
+    of the plan, that still waits there; a new Mission otherwise. Nothing changes until something is
+    prepared (`record`)."""
+    m = _missions
+    waiting = await _select(
+        db, m.c.conversation_id == conversation_id, m.c.status.in_(_WAITING), m.c.expires_at > now
+    )
+    prepared = Preparation(message, message)
+    if waiting:
+        before = waiting[0]
+        full = f"{before.full_request}\n\n{message}"
+        if len(full) > MAX_FULL_REQUEST:
+            raise mission_request_too_long()
+        plan = before.plan if before.plan.tasks else None
+        prepared = Preparation(message, full, plan, before.asked)
+    others = (
+        select(m.c.request)
+        .where(_of_person(db), m.c.conversation_id == conversation_id)
+        .order_by(m.c.created_at.desc(), m.c.id)
+        .limit(_LOOKED_BACK)
+    )
+    rows = (await db.connection.execute(others)).scalars().all()
+    earlier = [text for text in dict.fromkeys(rows) if text not in prepared.full_request]
+    return replace(prepared, earlier=tuple(reversed(earlier[:EARLIER_REQUESTS])))
+
+
+# --- writing ---
+
+
+async def _change(db: RequestDb, mission_id: UUID, before: MissionStatus, **values: Any) -> bool:
+    """Change the current person's Mission if its status is still `before`; whether it was."""
+    m = _missions
+    result = await db.connection.execute(
+        update(m).where(_of_person(db), m.c.id == mission_id, m.c.status == before).values(**values)
+    )
+    return result.rowcount == 1
+
+
+async def _record_decision(
+    db: RequestDb, mission: Mission, decision: Decision, *, catalog: Catalog, now: datetime
+) -> None:
+    """What became of a plan (FR-29): the decision, the model and a number."""
+    await audit.record(
+        db,
+        action="agent.plan_decided",
+        outcome="success",
+        now=now,
+        target_type="agent",
+        target_id=AGENT_NAME,
+        details={
+            "decision": decision,
+            "model_id": mission.model_id,
+            "provider": catalog.require(mission.model_id).provider,
+            "tasks": len(mission.plan.tasks),
+        },
+    )
+
+
+async def _close_waiting(
+    db: RequestDb,
+    mission: Mission,
+    decision: Literal["refused", "abandoned"],
+    *,
+    catalog: Catalog,
+    now: datetime,
+) -> None:
+    await _change(db, mission.id, mission.status, status=decision, finished_at=now)
+    if mission.status == "pending":  # questions are no plan
+        await _record_decision(db, mission, decision, catalog=catalog, now=now)
+
+
+async def record(
+    db: RequestDb,
+    conversation_id: UUID,
+    preparation: Preparation,
+    outcome: Outcome,
+    plan: MissionPlan,
+    *,
+    catalog: Catalog,
+    now: datetime,
+) -> Mission:
+    """What the preparation gave, about to be shown. What waited in the conversation until now is
+    abandoned; a plan or questions then wait for `APPROVAL_LIFETIME`."""
+    await person_runs.lock(db)
+    await require_alive(db, conversation_id)
+    m = _missions
+    for before in await _select(
+        db, m.c.conversation_id == conversation_id, m.c.status.in_(_WAITING)
+    ):
+        await _close_waiting(db, before, "abandoned", catalog=catalog, now=now)
+    organization_id, user_id = person_runs.owner(db)
+    mission_id, status = uuid4(), _STATUS[outcome]
+    await db.connection.execute(
+        insert(m).values(
+            id=mission_id,
+            organization_id=organization_id,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            request=preparation.request,
+            full_request=preparation.full_request,
+            asked=preparation.asked or outcome == "questions",
+            plan=plan.model_dump(mode="json"),
+            status=status,
+            task_states=["waiting" for _ in plan.tasks],
+            readings=[],
+            limits=[],
+            created_at=now,
+            expires_at=now + person_runs.APPROVAL_LIFETIME,
+            finished_at=None if status in _WAITING else now,
+        )
+    )
+    return await find(db, mission_id)
+
+
+async def _waiting_plan(
+    db: RequestDb, mission_id: UUID, *, catalog: Catalog, now: datetime
+) -> Mission:
+    """The person's plan, still to be answered; 409 `plan_not_pending` otherwise. A plan found
+    expired is abandoned, and that is committed although the request is refused."""
+    await person_runs.lock(db)
+    mission = await find(db, mission_id)
+    if mission.status != "pending":
+        raise plan_not_pending()
+    if mission.expires_at <= now:
+        await _close_waiting(db, mission, "abandoned", catalog=catalog, now=now)
+        await db.commit_and_raise(plan_not_pending())
+    return mission
+
+
+async def approve(
+    db: RequestDb,
+    mission_id: UUID,
+    fingerprint: str,
+    *,
+    offer_now: OfferNow,
+    catalog: Catalog,
+    now: datetime,
+) -> Mission:
+    """Start a plan, in the request's transaction, before any stream is opened. The checks come in
+    this order: the person's plan (404), still waiting (409), the bases and the model now
+    (`offer_now`), the same offer as the one that was shown (409), nothing else at work (409). A
+    refusal leaves the plan waiting."""
+    mission = await _waiting_plan(db, mission_id, catalog=catalog, now=now)
+    if (await offer_now(mission)).fingerprint != fingerprint:
+        raise mission_changed()
+    if await person_runs.at_work(db, catalog=catalog, now=now) is not None:
+        raise person_runs.run_in_progress()
+    await _change(
+        db, mission_id, "pending", status="running", lease_expires_at=now + person_runs.LEASE
+    )
+    await _record_decision(db, mission, "approved", catalog=catalog, now=now)
+    return await find(db, mission_id)
+
+
+async def refuse(db: RequestDb, mission_id: UUID, *, catalog: Catalog, now: datetime) -> None:
+    """The person refuses their plan: nothing is read, and no call to the model follows."""
+    mission = await _waiting_plan(db, mission_id, catalog=catalog, now=now)
+    await _close_waiting(db, mission, "refused", catalog=catalog, now=now)
+
+
+async def keep_running(db: RequestDb, mission_id: UUID, *, now: datetime) -> bool:
+    """Whether the person's Mission is still at work, its lease then extended: asked before each
+    task and each call to the model."""
+    await person_runs.lock(db)
+    return await _change(db, mission_id, "running", lease_expires_at=now + person_runs.LEASE)
+
+
+async def record_states(db: RequestDb, mission_id: UUID, states: Sequence[TaskState]) -> None:
+    """Where the tasks are; nothing once the Mission is over."""
+    await _change(db, mission_id, "running", task_states=list(states))
+
+
+async def stop(db: RequestDb, mission_id: UUID) -> None:
+    """The person stops their Mission (404 for any other); nothing if it is over. Without a
+    `finished_at`, its end is still to be logged: by its stream (`close`), or by a later approval if
+    the stream is dead (`person_runs.at_work`)."""
+    await person_runs.lock(db)
+    await find(db, mission_id)
+    await _change(db, mission_id, "running", status="interrupted", lease_expires_at=None)
+
+
+async def close(
+    db: RequestDb,
+    mission_id: UUID,
+    status: Literal["interrupted", "failed"],
+    *,
+    now: datetime,
+) -> Literal["interrupted", "failed"] | None:
+    """The end of a Mission without a result, for its stream: how it ended, which the caller logs in
+    this same transaction. « interrupted », whatever `status`, once its person stopped it. None: its
+    end is already logged."""
+    await person_runs.lock(db)
+    if await _change(
+        db, mission_id, "running", status=status, lease_expires_at=None, finished_at=now
+    ):
+        return status
+    m = _missions
+    stopped = await db.connection.execute(
+        update(m)
+        .where(_of_person(db), m.c.id == mission_id)
+        .where(m.c.status == "interrupted", m.c.finished_at.is_(None))
+        .values(finished_at=now)
+    )
+    return "interrupted" if stopped.rowcount == 1 else None
+
+
+async def finish(
+    db: RequestDb,
+    mission: Mission,
+    *,
+    answer: str,
+    outcome: RagOutcome,
+    citations: Sequence[Citation],
+    states: Sequence[TaskState],
+    readings: Sequence[DocumentRead],
+    limits: Sequence[MissionLimit],
+    label: Label,
+    now: datetime,
+) -> UUID | None:
+    """Record the verified result, in one transaction: the exchange, the states of the tasks and how
+    each document was read. Returns the id of the answer; None, with nothing written, if the Mission
+    is not at work any more."""
+    await person_runs.lock(db)
+    await require_alive(db, mission.conversation_id)
+    if (await find(db, mission.id)).status != "running":
+        return None
+    message_id = await append_exchange(
+        db,
+        mission.conversation_id,
+        question=mission.request,
+        answer=answer,
+        outcome=outcome,
+        citations=citations,
+        partial_access=None,
+        now=now,
+    )
+    await _change(
+        db,
+        mission.id,
+        "running",
+        status="completed",
+        lease_expires_at=None,
+        finished_at=now,
+        task_states=list(states),
+        readings=[
+            {
+                "document_id": str(one.document_id),
+                "knowledge_base_id": str(one.knowledge_base_id),
+                "reading": one.reading,
+            }
+            for one in readings
+        ],
+        limits=list(limits),
+        label=label,
+        message_id=message_id,
+    )
+    return message_id
+
+
+# --- what is shown ---
+
+
+def bases_of(plan: MissionPlan) -> list[UUID]:
+    """The bases that its tasks search, each once."""
+    return list(dict.fromkeys(base for task in plan.tasks for base in task.knowledge_base_ids))
+
+
+def limits_of(mission: Mission, entry: ModelEntry, settings: Settings) -> Limits:
+    """What the run of this plan may use: the most that it can need, within the limits of the
+    operator."""
+    limits = Limits.from_settings(settings)
+    tasks = mission.plan.tasks
+    return replace(
+        limits,
+        documents=documents_at_most(tasks, limits),
+        cost_micros=maximum_micros(entry, tasks, limits),
+    )
+
+
+def offer(
+    mission: Mission, readable: Sequence[KbContext], entry: ModelEntry, settings: Settings
+) -> MissionOffer | None:
+    """What an approval would agree to now, on the bases of the plan among those that the person can
+    read, `readable`; None without any."""
+    used = set(bases_of(mission.plan))
+    bases = sorted(
+        (base for base in readable if base.knowledge_base_id in used),
+        key=lambda base: str(base.knowledge_base_id),
+    )
+    if not bases:
+        return None
+    limits = limits_of(mission, entry, settings)
+    minutes = int(limits.duration.total_seconds() // 60)
+    agreed = {
+        "mission": str(mission.id),
+        "plan": mission.plan.model_dump(mode="json"),
+        "bases": [[str(base.knowledge_base_id), base.name, base.level] for base in bases],
+        "model": [entry.id, entry.provider, repr(entry.cost)],
+        "limits": [limits.documents, minutes, limits.cost_micros],
+    }
+    canonical = json.dumps(agreed, sort_keys=True, ensure_ascii=True).encode()
+    return MissionOffer(
+        fingerprint=hashlib.sha256(canonical).hexdigest(),
+        knowledge_bases=[MissionBase(id=base.knowledge_base_id, name=base.name) for base in bases],
+        model=ModelRef(id=entry.id, display_name=entry.display_name, provider=entry.provider),
+        max_documents=limits.documents,
+        max_minutes=minutes,
+        max_cost_usd=limits.cost_micros / 1_000_000,
+    )
+
+
+def view(
+    mission: Mission,
+    names: Mapping[UUID, str],
+    *,
+    now: datetime,
+    offer: MissionOffer | None = None,
+) -> MissionView:
+    """`names`: those of the bases that the person can read now. What waited too long is abandoned,
+    even if nothing wrote it yet; a task at work, or still to come, of a Mission that is over was
+    not done."""
+    plan, status = mission.plan, mission.status
+    if status in _WAITING and mission.expires_at <= now:
+        status, offer = "abandoned", None
+    over = status in ("completed", "interrupted", "failed")
+    states: list[TaskState] = [
+        "skipped" if over and state in ("waiting", "running") else state
+        for state in mission.task_states
+    ]
+    return MissionView(
+        mission_id=mission.id,
+        status=status,
+        understanding=plan.understanding,
+        questions=list(plan.questions),
+        tasks=[
+            MissionTaskView(
+                name=task.name,
+                capability=task.capability,
+                instructions=task.instructions,
+                expected=task.expected,
+                after=list(task.after),
+                knowledge_bases=[names[b] for b in task.knowledge_base_ids if b in names],
+                max_documents=task.max_documents,
+                recent_days=task.recent_days,
+                state=state,
+            )
+            for task, state in zip(plan.tasks, states, strict=True)
+        ],
+        not_possible=list(plan.not_possible),
+        offer=offer,
+        expires_at=mission.expires_at,
+    )

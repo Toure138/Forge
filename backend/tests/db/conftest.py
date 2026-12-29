@@ -111,6 +111,8 @@ ORG_TABLES: dict[str, str] = {
     # `conversations`).
     "analyses": "organization_id",
     "analysis_documents": "organization_id",
+    # Spec 033 (migration 0028): a Mission, owner only like an analysis.
+    "missions": "organization_id",
     # Spec 013 (migration 0012): the spending of a person per month (read by the whole
     # organization, written by the person only), and her reservations (hers only).
     "person_spending": "organization_id",
@@ -557,6 +559,27 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "finished_at": None,
             "message_id": None,
         },
+        # Spec 033 (migration 0028). A real conversation of `user`: pass `conversation_id=`.
+        "missions": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "user_id": user,
+            "conversation_id": uuid.uuid4(),
+            "request": "Compare nos contrats.",
+            "full_request": "Compare nos contrats.",
+            "asked": False,
+            "plan": Jsonb({"understanding": {}, "tasks": []}),
+            "status": "pending",
+            "task_states": ["waiting", "waiting"],
+            "readings": Jsonb([]),
+            "limits": [],
+            "label": None,
+            "created_at": NOW,
+            "expires_at": NOW + timedelta(hours=24),
+            "lease_expires_at": None,
+            "finished_at": None,
+            "message_id": None,
+        },
         "analysis_documents": {
             "organization_id": org,
             "user_id": user,
@@ -895,7 +918,12 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                     row["document_id"] = documents[org]
                 if table == "conversations":
                     conversations[org] = row["id"]
-                if table in ("conversation_knowledge_bases", "conversation_messages", "analyses"):
+                if table in (
+                    "conversation_knowledge_bases",
+                    "conversation_messages",
+                    "analyses",
+                    "missions",
+                ):
                     row["conversation_id"] = conversations[org]
                 if table in (
                     "conversation_knowledge_bases",

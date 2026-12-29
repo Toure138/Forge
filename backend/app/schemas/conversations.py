@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.schemas.agents import RagOutcome
 from app.schemas.analyses import AnalysisLimit
 from app.schemas.answer_blocks import AnswerBlocks
+from app.schemas.missions import MissionView
 from app.schemas.models import ModelRef
 from app.schemas.search import CitedSource
 from app.services.conversation_titles import rename_title
@@ -36,7 +37,7 @@ class ConversationQuery(ClosedModel):
 
 
 class AgentRef(ClosedModel):
-    kind: Literal["assistant", "rag", "analyst", "configured"]
+    kind: Literal["assistant", "rag", "analyst", "mission", "configured"]
     name: str | None
 
 
@@ -104,6 +105,7 @@ class Exchange(ClosedModel):
     question: str
     answer: PastAnswer
     page_site: str | None = None  # spec 042: of the page shared with this question; untrusted
+    mission: MissionView | None = None  # spec 033: what it prepared, without its offer
 
 
 class ExchangePage(ClosedModel):

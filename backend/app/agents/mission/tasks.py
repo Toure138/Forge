@@ -7,7 +7,7 @@ it serves again, all of them must still be readable, or it is left out whole.
 """
 
 import re
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Final
@@ -190,7 +190,7 @@ async def read(work: Work) -> Outcome:
         raise NothingRead if listing.documents else AccessLost
     return Outcome(
         Handed(await _label(context, documents), notes=tuple(notes)),
-        readings=tuple(DocumentRead(d.document_id, d.reading) for d in notes),
+        readings=_readings(documents, notes),
     )
 
 
@@ -221,14 +221,9 @@ async def write(work: Work) -> Outcome:
     else:
         draft = Draft(NOT_FOUND, [])
     result = await verify(access, draft)
-    given = {document.document_id for document in found}
     return Outcome(
         Handed(await _label(context, found), text=to_keep(draft, result)),
-        readings=tuple(
-            DocumentRead(d.document_id, d.reading)
-            for d in result.documents
-            if d.document_id in given
-        ),
+        readings=_readings(found, result.documents),
         answer=result.answer,
         truncated=result.truncated,
         left_out=draft.left_out,
@@ -238,6 +233,18 @@ async def write(work: Work) -> Outcome:
 RUNNERS: Final[Mapping[str, Runner]] = MappingProxyType(
     {"search": search, "read": read, "write": write}
 )
+
+
+def _readings(
+    given: Sequence[FoundDocument], read: Iterable[DocumentNotes]
+) -> tuple[DocumentRead, ...]:
+    """How each document of `given` was read."""
+    bases = {document.document_id: document.knowledge_base_id for document in given}
+    return tuple(
+        DocumentRead(d.document_id, bases[d.document_id], d.reading)
+        for d in read
+        if d.document_id in bases
+    )
 
 
 async def _readable_texts(work: Work) -> list[tuple[str, str | None]]:

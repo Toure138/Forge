@@ -342,6 +342,8 @@ ROUTES_ADDED_BY_042: frozenset[tuple[str, str]] = frozenset(
 TABLES_ADDED_BY_030 = frozenset({"erased_organizations"})
 # Spec 031 (the support access, migration 0027).
 TABLES_ADDED_BY_031 = frozenset({"support_codes", "support_requests"})
+# Spec 033 (the Missions, migration 0028).
+TABLES_ADDED_BY_033 = frozenset({"missions"})
 ROUTES_ADDED_BY_030: frozenset[tuple[str, str]] = frozenset(
     (method, "/api/organization/deletion") for method in ("GET", "POST", "DELETE")
 )
@@ -356,6 +358,15 @@ ROUTES_ADDED_BY_031: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/support/requests"),
         ("POST", "/api/support/requests"),
         ("GET", "/api/support/requests/{request_id}/sheet/{part}"),
+    }
+)
+ROUTES_ADDED_BY_033: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/missions/preparation-costs"),
+        ("GET", "/api/missions/{mission_id}"),
+        ("POST", "/api/missions/{mission_id}/approve"),
+        ("POST", "/api/missions/{mission_id}/refuse"),
+        ("POST", "/api/missions/{mission_id}/stop"),
     }
 )
 
@@ -458,6 +469,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_042
         | ROUTES_ADDED_BY_030
         | ROUTES_ADDED_BY_031
+        | ROUTES_ADDED_BY_033
     )
     assert routes == expected_routes, (
         "the routes differ from those of the end of spec 004, 006, 009, 012, 013, 018, 020, 021 "
@@ -484,6 +496,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_042
         | TABLES_ADDED_BY_030
         | TABLES_ADDED_BY_031
+        | TABLES_ADDED_BY_033
     )
     assert names == expected_tables, (
         "the tables differ from those of the end of spec 004 and of specs 006, 007, 009, 012, "

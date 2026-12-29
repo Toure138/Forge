@@ -26,6 +26,7 @@ from app.api.routes import (
     invitations,
     knowledge_bases,
     members,
+    missions,
     organizations,
     previews,
     search,
@@ -173,7 +174,7 @@ def create_app(
                 resolver=mcp_resolver,
                 transport_factory=mcp_transport_factory,
             )
-            app.state.registry = AgentRegistry(model_factory)
+            app.state.registry = AgentRegistry(model_factory, missions=settings.missions_enabled)
             yield
         finally:
             await drive_http.aclose()
@@ -219,6 +220,7 @@ def create_app(
     app.include_router(agents.router, prefix="/api")
     app.include_router(agents.confirmation_router, prefix="/api")
     app.include_router(analyses.router, prefix="/api")
+    app.include_router(missions.router, prefix="/api")
     app.include_router(configured_agents.router, prefix="/api")
     app.include_router(agents.configured_router, prefix="/api")
     app.include_router(workflows.router, prefix="/api")

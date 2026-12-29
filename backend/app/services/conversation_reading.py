@@ -27,9 +27,16 @@ from app.schemas.conversations import (
     ShownPastAnswer,
     UnavailablePastAnswer,
 )
+from app.schemas.missions import MissionView
 from app.schemas.models import ModelRef
 from app.schemas.search import CitedSource
-from app.services import configured_agents, conversations, galleries, knowledge_bases
+from app.services import (
+    configured_agents,
+    conversations,
+    galleries,
+    knowledge_bases,
+    missions,
+)
 from app.services.answer_access import AnswerReferences, CitationRef, SourceKey, check_answers
 from app.services.answer_blocks import blocks_of
 from app.services.drive_access import CheckBounds, CheckBudget, FileAccess
@@ -113,8 +120,9 @@ class StoredExchange:
     question: str
     answer: Any | None
     references: AnswerReferences | None  # None: the answer is not shown any more
-    limits: list[AnalysisLimit]
+    limits: Sequence[AnalysisLimit]
     page_site: str | None = None  # spec 042
+    mission: MissionView | None = None  # spec 033
 
 
 def _source(reference: dict[str, Any], conversation_id: UUID) -> SourceKey:
@@ -284,6 +292,72 @@ async def _analyst_page(
     ]
 
 
+async def _mission_page(
+    db: RequestDb, ctx: OrgContext, conversation_id: UUID, before: int | None, now: datetime
+) -> list[StoredExchange]:
+    """One exchange for each message that prepared something (spec 033). The result is shown only
+    if every document read is still readable, as for an analysis."""
+    t, m, c = tables.missions, tables.conversation_messages, tables.conversations
+    position = (func.row_number().over(order_by=(t.c.created_at, t.c.id)) - 1).label("position")
+    ranked = select(t, position).where(t.c.conversation_id == conversation_id).subquery()
+    statement = (
+        select(
+            ranked,
+            c.c.model_id,
+            m.c.id.label("answer_id"),
+            m.c.content,
+            m.c.outcome,
+            m.c.citations,
+        )
+        .select_from(ranked.join(c, c.c.id == ranked.c.conversation_id))
+        .outerjoin(
+            m,
+            and_(
+                ranked.c.status == "completed",
+                m.c.id == ranked.c.message_id,
+                m.c.conversation_id == conversation_id,
+                m.c.role == "assistant",
+                m.c.discarded.is_(False),
+            ),
+        )
+        .order_by(ranked.c.position.desc())
+        .limit(PAGE_SIZE + 1)
+    )
+    if before is not None:
+        statement = statement.where(ranked.c.position < before)
+    rows = (await db.connection.execute(statement)).all()
+    recorded = await conversations.knowledge_bases_of(db, conversation_id)
+    readable = await knowledge_bases.readable_now(db, ctx, recorded)
+    names = {base.knowledge_base_id: base.name for base in readable}
+    stored = []
+    for row in rows:
+        answer = None if row.answer_id is None else _Answer(row)
+        read = tuple(
+            SourceKey(UUID(one["knowledge_base_id"]), UUID(one["document_id"]))
+            for one in row.readings
+            if one["reading"] != "unread"
+        )
+        stored.append(
+            StoredExchange(
+                row.position,
+                row.request,
+                answer,
+                None if answer is None else _references(row.citations, conversation_id, read),
+                row.limits,
+                mission=missions.view(missions.from_row(row), names, now=now),
+            )
+        )
+    return stored
+
+
+class _Answer:
+    """The answer of a Mission, as `_checked_page` reads those of the other agents."""
+
+    def __init__(self, row: Any) -> None:
+        self.id, self.content = row.answer_id, row.content
+        self.outcome, self.citations = row.outcome, row.citations
+
+
 async def checked_history(
     db: RequestDb,
     ctx: OrgContext,
@@ -352,7 +426,7 @@ async def _checked_page(
                 text=turn.answer.content,
                 outcome=turn.answer.outcome,
                 message_id=turn.answer.id,
-                limits=turn.limits,
+                limits=list(turn.limits),
                 citations=[
                     CitedSource.model_validate(citation.model_dump(exclude={"text"}))
                     for citation in citations
@@ -369,6 +443,7 @@ async def _checked_page(
                 question=turn.question,
                 answer=answer,
                 page_site=turn.page_site,
+                mission=turn.mission,
             )
         )
     return ExchangePage(exchanges=list(reversed(result)), has_older=len(stored) > PAGE_SIZE)
@@ -395,10 +470,15 @@ async def _exchanges(
     ctx: OrgContext,
     row: Any,
     before: int | None,
+    now: datetime,
     settings: Settings,
     registry: AgentRegistry,
     access: FileAccess,
 ) -> ExchangePage:
+    if row.agent_name == missions.AGENT_NAME:
+        return await _checked_page(
+            db, ctx, await _mission_page(db, ctx, row.id, before, now), access
+        )
     if row.agent_name == "assistant":
         turns = await read_assistant(
             settings, registry, ctx.organization_id, ctx.principal.user_id, row.id
@@ -501,7 +581,7 @@ async def open_history(
         )
     entry = conversations._entry(row, await conversations._agent_names(db, ctx, [row]))
     model, bases, continuation = await _header(db, ctx, row, catalog, registry, choose)
-    page = await _exchanges(db, ctx, row, None, settings, registry, access)
+    page = await _exchanges(db, ctx, row, None, now, settings, registry, access)
     return ConversationView(
         **entry.model_dump(),
         configured_agent_id=row.configured_agent_id if continuation.possible else None,
@@ -524,4 +604,4 @@ async def older_exchanges(
     access: FileAccess,
 ) -> ExchangePage:
     row = await _history_row(db, ctx, conversation_id, now, settings.conversation_retention_days)
-    return await _exchanges(db, ctx, row, before, settings, registry, access)
+    return await _exchanges(db, ctx, row, before, now, settings, registry, access)

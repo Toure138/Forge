@@ -91,7 +91,8 @@ of the person who asks. The journals name the agent by its id.
 
 Spec 012, the Analyst (`AgentSpec.requires_approval`; ADR-0014): `stream` only prepares a plan, with
 the checks of `rag` and a model of known price; its events are in `api/analysis_runs.py`, and the
-approval in `routes/analyses.py`. `invoke` is a 422 `agent_requires_approval`.
+approval in `routes/analyses.py`. `invoke` is a 422 `agent_requires_approval`. The same for the
+Missions (spec 033): `api/mission_runs.py`, `routes/missions.py`.
 
 Spec 018, the graph of the workflows (`AgentSpec.listed`): here, only its usable models can be asked
 for. It is not in the list, and `invoke` and `stream` answer as for an unknown agent.
@@ -133,6 +134,7 @@ from app.agents.assistant.external import ExternalTools, ExternalUsage, reserved
 from app.agents.assistant.graph import INSTRUCTIONS_BYTES
 from app.agents.blocks.write import AccessLost
 from app.agents.checkpoints import conversation_checkpointer, kept_messages
+from app.agents.mission.cost import first_call_bytes as first_mission_call_bytes
 from app.agents.proposal import agent as proposal
 from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext, RunClosed
 from app.agents.rag.graph import NAME as RAG_NAME
@@ -141,8 +143,7 @@ from app.agents.rag.prompts import answer_bytes
 from app.agents.registry import AgentRegistry, AgentSpec
 from app.agents.workflow import graph as workflow
 from app.agents.workflow.context import Held
-from app.api import analysis_runs
-from app.api.analysis_runs import AnalystRun
+from app.api import analysis_runs, mission_runs
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.api.events import (
     AGENT_ERROR_MESSAGE,
@@ -156,6 +157,7 @@ from app.api.events import (
     spending_refusal,
     sse,
 )
+from app.api.plan_runs import PlanRun
 from app.api.usable_models import usable_models
 from app.api.workflow_streams import NOTHING_HELD, Segment
 from app.core.aio import whatever_happens
@@ -200,6 +202,7 @@ from app.schemas.answer_blocks import AnswerBlock, GalleryBlock
 from app.schemas.audit import AuditDetailValue
 from app.schemas.configured_agents import ConfiguredRunRequest
 from app.schemas.copilot import CopilotAccess, CopilotAsk, CopilotFinal, CopilotScope
+from app.schemas.missions import MissionOffer, MissionView
 from app.schemas.models import UsableModels
 from app.schemas.search import CitedSource, SearchQuery
 from app.schemas.spending import SpendingLimit, SpendingRefusal
@@ -220,6 +223,7 @@ from app.services import (
     drive_access,
     galleries,
     knowledge_bases,
+    missions,
     model_gateway,
     organizations,
     search,
@@ -234,6 +238,7 @@ from app.services.conversations import NO_FILES, ConversationFiles
 from app.services.document_access import PREPARATION, BasesNow, plugged_bases
 from app.services.drive_access import CheckBudget, DriveScope, FileAccess, Retrieval
 from app.services.mail_access import MailUnavailable, mail_level_now
+from app.services.missions import Mission
 from app.services.model_gateway import (
     ModelRefusal,
     RagRunUsage,
@@ -1669,7 +1674,7 @@ async def _stream_plan(
                 await analyses.abandon_pending(
                     tx, thread_id, catalog=state.catalog, now=clock.now()
                 )
-            run = await _analyst_run(tx, ctx, request, decided, thread_id, asked.scope)
+            run = await _plan_run(tx, ctx, request, name, decided, thread_id, asked.scope)
             run = replace(run, preparation_budget=budget)
             size = first_call_bytes(asked.question, history)
             account = await _open_account(
@@ -1681,10 +1686,21 @@ async def _stream_plan(
 
 async def approved_run(
     db: RequestDb, ctx: OrgContext, clock: Clock, request: Request, plan: Analysis
-) -> AnalystRun:
+) -> PlanRun:
     """What the approval of `plan` starts (`routes/analyses.py`), its bases and its model checked
     now as for the next message of a RAG conversation: a refusal is journaled, then raised."""
-    agent, catalog = RunAgent(analyses.AGENT_NAME), request.app.state.catalog
+    return await _approved(db, ctx, clock, request, analyses.AGENT_NAME, plan)
+
+
+async def _approved(
+    db: RequestDb,
+    ctx: OrgContext,
+    clock: Clock,
+    request: Request,
+    name: str,
+    plan: Analysis | Mission,
+) -> PlanRun:
+    agent, catalog = RunAgent(name), request.app.state.catalog
     scope = await _conversation_scope(
         db,
         ctx,
@@ -1706,7 +1722,7 @@ async def approved_run(
         conversation_model_id=plan.model_id,
         confidential=scope.confidential,
     )
-    return await _analyst_run(db, ctx, request, decided, plan.conversation_id, scope)
+    return await _plan_run(db, ctx, request, name, decided, plan.conversation_id, scope)
 
 
 async def pay_analysis(
@@ -1714,20 +1730,33 @@ async def pay_analysis(
     ctx: OrgContext,
     clock: Clock,
     request: Request,
-    run: AnalystRun,
+    run: PlanRun,
     plan: Analysis,
 ) -> PrepaidAccount:
-    """What pays for the whole analysis of `plan` (spec 013, FR-14): the most it can still cost,
-    set aside under its own identifier as the last step of its approval, `db`, after every right.
-    A limit reached, or an account that cannot be used, undoes the approval: the plan still
-    waits."""
-    agent, state = RunAgent(analyses.AGENT_NAME), request.app.state
-    amount = analysis_runs.left_to_pay(plan, state.settings)
+    """What pays for the whole analysis of `plan`, its preparation already counted."""
+    amount = analysis_runs.left_to_pay(plan, request.app.state.settings)
+    return await _pay_approved(db, ctx, clock, request, analyses.AGENT_NAME, run, plan.id, amount)
+
+
+async def _pay_approved(
+    db: RequestDb,
+    ctx: OrgContext,
+    clock: Clock,
+    request: Request,
+    name: str,
+    run: PlanRun,
+    plan_id: UUID,
+    amount: int,
+) -> PrepaidAccount:
+    """What pays for an approved run (spec 013, FR-14): the most it can still cost, set aside under
+    the identifier of its plan as the last step of its approval, `db`, after every right. A limit
+    reached, or an account that cannot be used, undoes the approval: the plan still waits."""
+    agent, state = RunAgent(name), request.app.state
     with _opening(ctx, agent, "stream", run.entry):
         try:
             await spending.reserve(
                 db,
-                plan.id,
+                plan_id,
                 amount,
                 caps=spending.Caps.from_settings(state.settings),
                 now=clock.now(),
@@ -1739,19 +1768,20 @@ async def pay_analysis(
             )
             error = spending_limit_reached(told)
             await _refuse_run(db, error, run.entry.id, state.catalog, clock, agent, "stream")
-    return PrepaidAccount(plan.id, amount)
+    return PrepaidAccount(plan_id, amount)
 
 
-async def _analyst_run(
+async def _plan_run(
     db: RequestDb,
     ctx: OrgContext,
     request: Request,
+    name: str,
     decided: Decided,
     thread_id: UUID,
     scope: KnowledgeBaseScope,
-) -> AnalystRun:
+) -> PlanRun:
     bases, entry = scope.knowledge_base_ids, decided.entry
-    return AnalystRun(
+    return PlanRun(
         state=request.app.state,
         ctx=ctx,
         entry=entry,
@@ -1760,16 +1790,20 @@ async def _analyst_run(
         knowledge_base_ids=bases,
         partial_access=scope.partial_access,
         drive_may_be_missing=await search.mounted(db, ctx.principal.user_id, bases),
-        still_permitted=partial(_still_permitted, request, ctx, bases, entry),
+        still_permitted=partial(_still_permitted, request, ctx, name, bases, entry),
     )
 
 
 async def _still_permitted(
-    request: Request, ctx: OrgContext, knowledge_base_ids: Sequence[UUID], entry: ModelEntry
+    request: Request,
+    ctx: OrgContext,
+    name: str,
+    knowledge_base_ids: Sequence[UUID],
+    entry: ModelEntry,
 ) -> bool:
-    """Whether `entry` may still be given the bases of a run of the Analyst, asked before each call
-    to it (FR-15, FR-18): the person's permission, the bases they can read, their levels and the
-    rules, all read again. `AccessLost` when they can read none."""
+    """Whether `entry` may still be given the bases of a run of the agent `name`, asked before each
+    call to it (FR-15, FR-18): the person's permission, the bases they can read, their levels and
+    the rules, all read again. `AccessLost` when they can read none."""
 
     async def bases(db: RequestDb) -> Sequence[UUID]:
         return knowledge_base_ids
@@ -1777,7 +1811,7 @@ async def _still_permitted(
     async with organization_transaction(
         request.app.state.engine, ctx.principal, ctx.organization_id
     ) as tx:
-        return await _may_receive(tx, request, ctx, analyses.AGENT_NAME, "agents:use", bases, entry)
+        return await _may_receive(tx, request, ctx, name, "agents:use", bases, entry)
 
 
 async def _may_receive(
@@ -1809,6 +1843,120 @@ async def _may_receive(
         requires_known_price=spec.requires_known_price,
     )
     return isinstance(decision, ModelEntry)
+
+
+# --- the Missions (spec 033): their streams are in `api/mission_runs.py` ---
+
+
+async def _stream_mission(
+    body: RunRequest, ctx: OrgContext, db: RequestDb, clock: Clock, request: Request
+) -> EventSourceResponse:
+    """The preparation of a plan, every refusal coming first, as for `rag`. What waits in the
+    conversation goes on waiting until something else is prepared."""
+    name = missions.AGENT_NAME
+    asked = await _ask(name, body, ctx, db, clock, request, "stream")
+    assert asked.scope is not None  # `uses_knowledge_bases`
+    agent, decided, scope = RunAgent(name), asked.decided, asked.scope
+    thread_id, question = asked.thread_id, asked.question
+    preparation = missions.Preparation(question, question)
+    if thread_id is not None:
+        preparation = await missions.next_preparation(db, thread_id, question, now=clock.now())
+    readable = await knowledge_bases.readable_now(db, ctx, scope.knowledge_base_ids)
+    with _opening(ctx, agent, "stream", decided.entry):
+        if thread_id is None:
+            thread_id = await conversations.create(
+                db,
+                name,
+                decided.entry.id,
+                clock.now(),
+                knowledge_base_ids=scope.knowledge_base_ids,
+                question=question,
+            )
+        run = await _plan_run(db, ctx, request, name, decided, thread_id, scope)
+        account = await _open_account(
+            db,
+            ctx,
+            clock,
+            request,
+            "stream",
+            agent,
+            decided,
+            first_mission_call_bytes(),
+            answer=False,
+        )
+        await conversations.touch(db, thread_id, clock.now())
+
+    async def shown(tx: RequestDb, mission: Mission) -> MissionView:
+        return await mission_view(tx, ctx, clock, request, mission)
+
+    bases = [(base.knowledge_base_id, base.name) for base in readable]
+    return mission_runs.preparation(run, preparation, bases, shown, account)
+
+
+async def mission_view(
+    db: RequestDb, ctx: OrgContext, clock: Clock, request: Request, mission: Mission
+) -> MissionView:
+    """`mission` as its person sees it now, with what an approval would agree to. Without an offer
+    when it cannot be approved any more: an expired plan, no base left, a model refused."""
+    state, now, offer = request.app.state, clock.now(), None
+    recorded = await conversations.knowledge_bases_of(db, mission.conversation_id)
+    readable = await knowledge_bases.readable_now(db, ctx, recorded)
+    if mission.status == "pending" and mission.expires_at > now and readable:
+        decided = await _choice(
+            db,
+            request,
+            missions.AGENT_NAME,
+            requested_model_id=None,
+            conversation_model_id=mission.model_id,
+            agent_default_model_id=None,
+            confidential=knowledge_bases.confidential_scope(readable),
+        )
+        if not isinstance(decided, ModelRefusal):
+            offer = missions.offer(mission, readable, decided.entry, state.settings)
+    names = {base.knowledge_base_id: base.name for base in readable}
+    return missions.view(mission, names, now=now, offer=offer)
+
+
+async def approved_mission(
+    db: RequestDb, ctx: OrgContext, clock: Clock, request: Request, mission: Mission
+) -> tuple[PlanRun, MissionOffer]:
+    """What the approval of `mission` starts (`routes/missions.py`), on the bases of its plan alone,
+    and what it agrees to: a refusal is journaled, then raised."""
+    name, state = missions.AGENT_NAME, request.app.state
+    run = await _approved(db, ctx, clock, request, name, mission)
+    readable = await knowledge_bases.readable_now(db, ctx, missions.bases_of(mission.plan))
+    offer = missions.offer(mission, readable, run.entry, state.settings)
+    if offer is None:
+        await _refuse_run(
+            db,
+            no_readable_knowledge_base(),
+            run.entry.id,
+            state.catalog,
+            clock,
+            RunAgent(name),
+            "stream",
+        )
+    used = [base.id for base in offer.knowledge_bases]
+    return replace(
+        run,
+        knowledge_base_ids=used,
+        still_permitted=partial(_still_permitted, request, ctx, name, used, run.entry),
+    ), offer
+
+
+async def pay_mission(
+    db: RequestDb,
+    ctx: OrgContext,
+    clock: Clock,
+    request: Request,
+    run: PlanRun,
+    mission: Mission,
+) -> PrepaidAccount:
+    """What pays for the whole run of `mission`: the most that its offer announced."""
+    limits = missions.limits_of(mission, run.entry, request.app.state.settings)
+    return await _pay_approved(
+        db, ctx, clock, request, missions.AGENT_NAME, run, mission.id, limits.cost_micros
+    )
 
 
 # --- the workflows (spec 018): their routes are in `routes/workflows.py` ---
@@ -2461,6 +2609,8 @@ async def stream(
     request: Request,
 ) -> EventSourceResponse:
     if _spoken_to(request, name).requires_approval:
+        if name == missions.AGENT_NAME:
+            return await _stream_mission(body, ctx, db, clock, request)
         return await _stream_plan(name, body, ctx, db, clock, request)
     # Database work done here, before the response: the generator below never touches `db` (the
     # usage log is written by a transaction of its own, after the run).

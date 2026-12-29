@@ -15,7 +15,7 @@ from tests.missions.results import Conditions, NotComparable, Record, Sheet, Sum
 DATASET = missions.load()
 MEASURED = DATASET.of_part("measured")
 DECIDED = [mission.id for mission in MEASURED if mission.family != "trap"]
-LABELS = {name: mode.label for name, mode in MODES.items()} | {"graph": "Missions"}
+LABELS = {name: mode.label for name, mode in MODES.items()}
 CONDITIONS = Conditions(
     1, "missions", "measured", "google_genai:x", {"k": "8"}, "equal", 0.2, 600, "rules"
 )

@@ -104,6 +104,8 @@ WRITES = {
     "analysis_documents": Writes(
         "reading = 'unread'", can_update=True, can_delete=False, columns_only=True
     ),
+    # Spec 033 (migration 0028): the same for a Mission.
+    "missions": Writes("status = 'refused'", can_update=True, can_delete=False, columns_only=True),
     # Spec 013 (migration 0012): a counter moves, a reservation is settled; nothing is deleted.
     "person_spending": Writes(
         "used_micros = 0", can_update=True, can_delete=False, columns_only=True
@@ -521,6 +523,10 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("analysis_documents", "app"): Access(
         "reading = 'unread'", can_insert=True, can_delete=False, owner_only=True
     ),
+    # Spec 033 (migration 0028, AC-10): a Mission is its person's only.
+    ("missions", "app"): Access(
+        "status = 'refused'", can_insert=True, can_delete=False, owner_only=True
+    ),
     # Spec 013 (migration 0012, AC-17): forge_app only. The spending of a person is read by her
     # organization (its total is a sum; what each person may see is the code's filter), written
     # by her only; her reservations are hers only.
@@ -830,6 +836,14 @@ ANALYSIS_FIXED_VALUES: tuple[tuple[str, str, object], ...] = (
     ("analysis_documents", "position", 7),
     ("analysis_documents", "planned_characters", 1_800_000),
     ("analysis_documents", "total_characters", 1_800_000),
+    # Spec 033 (FR-24).
+    ("missions", "request", "Une autre demande"),
+    ("missions", "full_request", "Une autre demande"),
+    ("missions", "asked", True),
+    ("missions", "plan", "{}"),
+    ("missions", "expires_at", datetime(2030, 1, 1, tzinfo=UTC)),
+    ("missions", "conversation_id", uuid.uuid4()),
+    ("missions", "user_id", uuid.uuid4()),
 )
 
 

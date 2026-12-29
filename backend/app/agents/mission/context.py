@@ -53,11 +53,16 @@ async def _ignore(states: Sequence[TaskState]) -> None:
     return None
 
 
+def _forget(readings: Sequence["DocumentRead"], limits: Sequence[MissionLimit]) -> None:
+    return None
+
+
 @dataclass(frozen=True)
 class Executing:
     """`plan`: the one that was approved. `levels`: the level of each base now, by identifier.
     `allowed`: whether the person still has a permission. `record`: told of the state of the tasks
-    each time one changes."""
+    each time one changes. `note`: of what each task read and the limits it reached, for the usage
+    log, whatever comes of the Mission."""
 
     meter: Meter
     plan: MissionPlan
@@ -67,6 +72,7 @@ class Executing:
     levels: Callable[[], Awaitable[Mapping[UUID, str]]]
     allowed: Callable[[OrganizationPermission], Awaitable[bool]]
     record: Callable[[Sequence[TaskState]], Awaitable[None]] = _ignore
+    note: Callable[[Sequence["DocumentRead"], Sequence[MissionLimit]], None] = _forget
 
 
 @dataclass(frozen=True)
@@ -83,6 +89,7 @@ class Handed:
 @dataclass(frozen=True)
 class DocumentRead:
     document_id: UUID
+    knowledge_base_id: UUID
     reading: DocumentReading
 
 

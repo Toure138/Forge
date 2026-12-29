@@ -24,6 +24,7 @@ only its output leaves the run.
 
 from collections.abc import Mapping, Sequence
 from typing import Any, Final, Literal, TypedDict
+from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -155,7 +156,9 @@ def build(
             _announce(runtime, MissionProgress(task=index, state=to))
 
         def on_limits(reached: Sequence[AnalysisLimit]) -> None:
-            limits.extend(_NAMED[limit] for limit in reached if limit in _NAMED)
+            named = [_NAMED[limit] for limit in reached if limit in _NAMED]
+            limits.extend(named)
+            context.note((), named)
 
         def on_read(read: int, total: int) -> None:
             _announce(
@@ -201,6 +204,7 @@ def build(
                     label, outcome.handed.found, outcome.handed.notes, outcome.handed.text
                 )
                 readings.extend(outcome.readings)
+                context.note(outcome.readings, ())
                 truncated = truncated or outcome.truncated
                 partial = partial or outcome.left_out
                 answer = outcome.answer if last else None
@@ -291,19 +295,19 @@ async def _last_text(
 def _done(state: Mapping[str, Any], answer: VerifiedAnswer, label: Label) -> Done:
     """« Incomplete »: a limit, a text that was cut or left out, a task not done, a document that a
     task « Lire » did not read whole, or one that gave nothing."""
-    best: dict[Any, DocumentReading] = {}
+    best: dict[UUID, DocumentRead] = {}
     for one in state["readings"]:
-        known = best.get(one.document_id, "unread")
-        best[one.document_id] = max(known, one.reading, key=_RANK.index)
+        known = best.get(one.document_id, one)
+        best[one.document_id] = max(known, one, key=lambda read: _RANK.index(read.reading))
     read = {d.document_id for h in state["handed"].values() for d in h.notes}
     missing = any(
-        reading == "unread" or (reading == "partial" and document in read)
-        for document, reading in best.items()
+        one.reading == "unread" or (one.reading == "partial" and one.document_id in read)
+        for one in best.values()
     )
     return Done(
         answer=answer,
         states=tuple(state["states"]),
-        readings=tuple(DocumentRead(document, reading) for document, reading in best.items()),
+        readings=tuple(best.values()),
         limits=tuple(state["limits"]),
         truncated=state["truncated"],
         incomplete=bool(state["limits"])

@@ -188,6 +188,10 @@ def test_agent_routes_declare_agents_use() -> None:
     assert set(analyses) == {"approve_analysis", "refuse_analysis", "stop_analysis"}
     for name, route in analyses.items():
         assert declared_permissions(route.dependant) == {"agents:use"}, name
+    of_missions = {r.name: r for r in agent_routes.values() if r.path.startswith("/api/missions")}
+    assert len(of_missions) == 5
+    for name, route in of_missions.items():
+        assert declared_permissions(route.dependant) == {"agents:use"}, name
     citation = agent_routes["open_citation"]
     assert (set(citation.methods), citation.path) == (
         {"GET"},
@@ -896,6 +900,10 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/analyses/{analysis_id}/approve"),
         ("POST", "/api/analyses/{analysis_id}/refuse"),
         ("POST", "/api/analyses/{analysis_id}/stop"),
+        # spec 033: the same for a Mission; the body names the offer that was shown
+        ("POST", "/api/missions/{mission_id}/approve"),
+        ("POST", "/api/missions/{mission_id}/refuse"),
+        ("POST", "/api/missions/{mission_id}/stop"),
         # spec 013: amounts only, never the catalog nor its prices
         ("PUT", "/api/organization/spending/limits"),
         ("PUT", "/api/organization/members/{user_id}/spending-limit"),

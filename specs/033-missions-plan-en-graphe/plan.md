@@ -76,7 +76,7 @@ Un échec : la recherche est essayée deux fois (`_twice`), chaque appel au mod�
 
 ## P5. Données (migration 0028)
 
-Une table, `missions` : personne, organisation, conversation, `request`, `full_request`, `plan` (jsonb : compréhension, questions, tâches, non possible), `status`, `task_states`, `readings` (identifiants et façon de lire), `limits`, `spent_micros`, `max_cost_micros`, dates, `message_id`, `label`. RLS forcé, politique « organisation ET auteur », comme `analyses`. `forge_app` : `SELECT`, `INSERT`, `UPDATE` des seules colonnes d'état. Pas de `DELETE`. Un index unique : une exécution au travail par personne ; un autre : un plan en attente par conversation. Elle disparaît avec sa conversation, donc avec l'organisation (030).
+Une table, `missions` : personne, organisation, conversation, `request`, `full_request`, `plan` (jsonb : compréhension, questions, tâches, non possible), `asked` (une question a déjà été posée), `status`, `task_states`, `readings` (identifiants et façon de lire), `limits`, dates, `message_id`, `label`. Aucun coût : le maximum se recalcule, le dépensé est dans le compte (013) et dans le journal. RLS forcé, politique « organisation ET auteur », comme `analyses`. `forge_app` : `SELECT`, `INSERT`, `UPDATE` des seules colonnes d'état. Pas de `DELETE`. Un index unique : une exécution au travail par personne ; un autre : un plan en attente par conversation. Elle disparaît avec sa conversation, donc avec l'organisation (030).
 
 `person_runs.at_work` regarde une table de plus. Le verrou de la personne reste pris en premier.
 
@@ -86,7 +86,7 @@ Aucune permission nouvelle : `agents:use`, exigée par toutes ces routes, est d�
 
 Préparation : `metadata`, `notice`, `step` (`prepare`), puis `mission` (la même forme que `GET /missions/{id}` ; son `status` dit s'il s'agit de questions, d'un plan, d'une demande simple ou impossible) ou `error`, puis `done`.
 Exécution : `metadata`, `notice`, `step` (`task`, `state`, documents lus), `final` ou `error`, `done`.
-`analysis_runs._Stream` devient `PlanStream`, avec le nom de l'agent en paramètre ; `mission_runs.py` en hérite.
+`analysis_runs._Stream` devient `plan_runs.PlanStream`, avec le nom de l'agent en attribut ; `analysis_runs.py` et `mission_runs.py` en héritent.
 
 Historique : `Exchange.mission` (compréhension, tâches et états, questions, statut). Un plan encore en attente se retrouve en rouvrant la conversation.
 

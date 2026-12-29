@@ -72,14 +72,14 @@ def test_every_agent_receives_a_metered_model(name: str, monkeypatch: pytest.Mon
     monkeypatch.setitem(AGENTS, name, spec)
     # The assistant is built apart, with its external tools (spec 024).
     monkeypatch.setattr(assistant, "build", lambda model, *_: given.append(model))
-    registry, account = AgentRegistry(FakeModels()), FakeAccount()
+    registry, account = AgentRegistry(FakeModels(), missions=True), FakeAccount()
     registry.get(name, GEMINI, account)
     with pytest.raises(ValueError, match="needs an account"):
         registry.get(name, GEMINI, None)
     (model,) = given
     assert isinstance(model, MeteredModel)
     assert model._account is account
-    assert model._retries == (0 if name in ("analyst", "workflow", "workflow-proposal") else 2)
+    assert model._retries == (0 if name not in ("assistant", "rag") else 2)
     assert model.max_output_tokens == 16_000
 
 
@@ -132,7 +132,7 @@ def test_assistant_compiled_without_checkpointer() -> None:
     registry = AgentRegistry(FakeModels())
     for entry in (CLAUDE, GEMINI):
         assert registry.get("assistant", entry, FakeAccount()).checkpointer is None
-    assert list(inspect.signature(AgentRegistry).parameters) == ["models"]
+    assert list(inspect.signature(AgentRegistry).parameters) == ["models", "missions"]
     assert "InMemorySaver" not in inspect.getsource(registry_module)
 
 
@@ -190,7 +190,10 @@ def test_analyst_is_bounded_and_needs_an_approval() -> None:
     assert analyst.required_capabilities == frozenset({"tools"})
     assert analyst.requires_known_price is True
     assert analyst.max_output_tokens == OUTPUT_TOKENS
-    assert [spec.name for spec in AGENTS.values() if spec.requires_approval] == ["analyst"]
+    assert [spec.name for spec in AGENTS.values() if spec.requires_approval] == [
+        "analyst",
+        "mission",
+    ]
 
 
 @pytest.mark.parametrize("call", ["invoke", "stream"])

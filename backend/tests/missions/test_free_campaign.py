@@ -57,7 +57,7 @@ def test_every_mode_carries_out_its_missions(kb_world: World, tmp_path: Path) ->
         free_stage(kb_world, DATASET, tmp_path) as stage,
     ):
         summary = carry_out(stage, DATASET, sheet, sheet.wanted(), reports=reports, details=details)
-    assert summary.complete and len(summary.records) == 12
+    assert summary.complete and len(summary.records) == 15
     done = _by_key(summary.records)
 
     assert done["M06", "alone"].reason == "out_of_capacity"
@@ -73,6 +73,7 @@ def test_every_mode_carries_out_its_missions(kb_world: World, tmp_path: Path) ->
     assert done["M01", "question"].searches == 1
     assert done["M01", "witness"].searches == 1 and done["M01", "witness"].calls == 2
     assert 1 <= done["M01", "analyst"].readings <= 3 and done["M01", "analyst"].calls >= 4
+    assert done["M01", "graph"].calls >= 3 and done["M01", "graph"].readings >= 1
     assert done["M01", "alone"].readings == len(DATASET.texts(["Fournisseurs"]))
 
     # What is kept in the repository, and the logs, hold no text; the detail holds everything.
@@ -84,7 +85,7 @@ def test_every_mode_carries_out_its_missions(kb_world: World, tmp_path: Path) ->
     assert "Quel est le préavis" in detail and "Information relevée" in detail
 
 
-def test_the_limit_is_the_same_for_the_four_modes(kb_world: World, tmp_path: Path) -> None:
+def test_the_limit_is_the_same_for_every_mode(kb_world: World, tmp_path: Path) -> None:
     """AC-6: an expensive model, then a slow one; the next mission always goes on."""
     now = [0.0]
     slow = [0.0]
@@ -107,19 +108,19 @@ def test_the_limit_is_the_same_for_the_four_modes(kb_world: World, tmp_path: Pat
 
         nothing = played("nothing", 0.000001)
         assert {(r.calls, r.stopped, r.grade) for r in nothing} == {(0, "cost", "failure")}
-        assert models.calls == [] and len(nothing) == 8
+        assert models.calls == [] and len(nothing) == 10
 
         once = _by_key(played("once", call))
         for mission in ("M01", "M02"):
             assert {once[mission, mode].calls for mode in ("alone", "question")} == {1}
-            for mode in ("analyst", "witness"):
+            for mode in ("analyst", "witness", "graph"):
                 record = once[mission, mode]
                 assert (record.calls, record.stopped, record.grade) == (1, "cost", "failure")
 
         slow[0] = 600
         late = _by_key(played("late", 100 * call))
         for mission in ("M01", "M02"):
-            for mode in ("analyst", "witness"):
+            for mode in ("analyst", "witness", "graph"):
                 record = late[mission, mode]
                 assert (record.calls, record.stopped) == (1, "time")
             assert late[mission, "alone"].stopped is None

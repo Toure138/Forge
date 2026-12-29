@@ -9,7 +9,7 @@
 | AC-3 | `test_free_campaign.py::test_every_mode_carries_out_its_missions` | Prouvé |
 | AC-4 | `tests/evaluations/test_surface.py` (routes et tables figées, aucune référence depuis `app/`, les migrations ou l'interface) | Prouvé |
 | AC-5 | `test_results.py::test_a_mode_added_later_is_compared_without_playing_the_others_again` | Prouvé |
-| AC-6 | `test_meter.py`, `test_free_campaign.py::test_the_limit_is_the_same_for_the_four_modes`, `::test_every_mode_carries_out_its_missions` (hors capacité) | Prouvé |
+| AC-6 | `test_meter.py`, `test_free_campaign.py::test_the_limit_is_the_same_for_every_mode`, `::test_every_mode_carries_out_its_missions` (hors capacité) | Prouvé |
 | AC-7 | `test_grading.py::test_every_answer_gets_the_expected_grade` (26 réponses écrites d'avance) | Prouvé |
 | AC-8 | `test_results.py::test_a_person_decides_what_the_rules_could_not` | Prouvé |
 | AC-9 | `test_witness.py::test_a_forbidden_document_answers_as_an_absent_one`, `::test_a_right_lost_between_two_readings_ends_them` | Prouvé |

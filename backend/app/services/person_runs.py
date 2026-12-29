@@ -1,9 +1,9 @@
-"""One run at work at a time for a person in an organization, an analysis of the Analyst or a run
-of a workflow (spec 018, FR-14; plan « Une exécution au travail à la fois »).
+"""One run at work at a time for a person in an organization: an analysis of the Analyst, a Mission
+or a run of a workflow (spec 018, FR-14; spec 033; plan « Une exécution au travail à la fois »).
 
-`services/analyses` and `services/workflow_runs` both start here: the same lock, then the same look
-at the two tables. This module imports neither of them. Every query names the person and the
-organization explicitly, with RLS underneath.
+`services/analyses`, `services/missions` and `services/workflow_runs` all start here: the same lock,
+then the same look at the three tables. This module imports none of them. Every query names the
+person and the organization explicitly, with RLS underneath.
 
 A run whose lease is over was cut by a crash of the server: whatever starts next ends it, and logs
 its end. If nothing does, the worker ends the run of a workflow (`ingestion/workflow_expiry`, spec
@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from typing import Final, Literal
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy import Table, and_, func, or_, select, text, update
 
 from app.core.errors import ApiError
 from app.core.llm import Catalog
@@ -33,6 +33,7 @@ from app.schemas.workflows import (
 from app.services import audit, model_gateway, spending
 
 ANALYST: Final = "analyst"
+MISSION: Final = "mission"
 # How long a run counts as working without a sign of life: longer than one call to the model (5
 # minutes at most), before which it is extended. After a crash of the server, the person may start
 # another one once it is over.
@@ -43,7 +44,7 @@ LAST_STREAM: Final = timedelta(minutes=30) + LEASE
 APPROVAL_LIFETIME: Final = timedelta(hours=24)  # FR-18 of the 018
 MAX_WAITING_RUNS: Final = 3
 
-Work = Literal["analysis", "workflow"]
+Work = Literal["analysis", "mission", "workflow"]
 
 # The outcome of a run in the audit log: done, or ended as its person answered; or not completed.
 RUN_OUTCOMES: Final[dict[WorkflowRunStatus, AuditOutcome]] = {
@@ -93,8 +94,10 @@ async def lock(db: RequestDb, user_id: UUID | None = None) -> None:
 async def at_work(db: RequestDb, *, catalog: Catalog, now: datetime) -> Work | None:
     """What is at work for the current person, once the runs that a crash cut are ended and logged.
     The caller holds the lock."""
-    if await _analysis_at_work(db, catalog=catalog, now=now):
+    if await _approved_at_work(db, tables.analyses, ANALYST, "analysis", catalog, now):
         return "analysis"
+    if await _approved_at_work(db, tables.missions, MISSION, "mission", catalog, now):
+        return "mission"
     if await workflow_at_work(db, catalog=catalog, now=now):
         return "workflow"
     return None
@@ -198,13 +201,20 @@ async def journal_run(db: RequestDb, run: EndedRun, *, catalog: Catalog, now: da
 # --- what is at work ---
 
 
-async def _analysis_at_work(db: RequestDb, *, catalog: Catalog, now: datetime) -> bool:
-    """Whether an analysis is at work (spec 012, FR-13). One whose lease is over ends here. So is
-    logged here the end of one that was stopped after its stream had died, but only once no stream
-    can be open: until then, the end is left to the stream, which alone knows what was used
-    (`analyses.close`)."""
+async def _approved_at_work(
+    db: RequestDb,
+    a: Table,
+    agent: str,
+    stage: Literal["analysis", "mission"],
+    catalog: Catalog,
+    now: datetime,
+) -> bool:
+    """Whether a run of `agent`, whose plan was approved, is at work in its table `a` (spec 012,
+    FR-13). One whose lease is over ends here. So is logged here the end of one that was stopped
+    after its stream had died, but only once no stream can be open: until then, the end is left to
+    the stream, which alone knows what was used (`close` of its service)."""
     organization_id, user_id = owner(db)
-    a, c = tables.analyses, tables.conversations
+    c = tables.conversations
     of_the_conversation = and_(
         c.c.organization_id == a.c.organization_id,
         c.c.user_id == a.c.user_id,
@@ -232,13 +242,13 @@ async def _analysis_at_work(db: RequestDb, *, catalog: Catalog, now: datetime) -
             .values(status="interrupted", lease_expires_at=None, finished_at=now)
         )
         entry = catalog.require(other.model_id)
-        details = model_gateway.run_details(entry, "stream", "interrupted") | {"stage": "analysis"}
+        details = model_gateway.run_details(entry, "stream", "interrupted") | {"stage": stage}
         # What it set aside stays counted (spec 013, FR-15).
         cost = await spending.counted_micros(db, other.id)
         if cost is not None:
             details["cost_micros"] = cost
         await model_gateway.journal_run(
-            db, agent=ANALYST, result="interrupted", details=details, now=now
+            db, agent=agent, result="interrupted", details=details, now=now
         )
     return False
 

@@ -18,15 +18,15 @@
 
 ## Phase 3 — Données et API
 
-- [ ] **T009** — Migration 0028, `db/tables.py`, `test_isolation.py`, `test_db_roles.py`. **P5. AC-10.**
-- [ ] **T010** — `MISSIONS_ENABLED`, agent caché. **P5. AC-2.**
-- [ ] **T011** — `services/missions.py`, `person_runs.at_work`. `test_missions.py`. **P3, P5. AC-5, AC-6.**
-- [ ] **T012** — `PlanStream` commun, `mission_runs.py`, préparation dans `routes/agents.py`. `test_mission_plan.py`. **P6. AC-3, AC-4, AC-5.**
-- [ ] **T013** — `routes/missions.py` : relire, approuver, refuser, arrêter, coût de préparation. `test_mission_runs.py`. **P3, P6. AC-5 à AC-9.**
-- [ ] **T014** — Droits, Drive, confidentialité, autre organisation. `test_mission_rights.py`, dans `SECURITY`. **AC-2, AC-10, AC-12.**
-- [ ] **T015** — Journaux et effacement. `test_mission_logs.py`, dans `SECURITY`. **P6. AC-14.**
-- [ ] **T016** — Historique : exchanges, titre, liste, plan en attente. **P6. FR-25.**
-- [ ] **T017** — Banc : mode « Missions », `free_reply`. **P8. AC-15.**
+- [x] **T009** — Migration 0028, `db/tables.py`, `test_isolation.py`, `test_db_roles.py`. **P5. AC-10.**
+- [x] **T010** — `MISSIONS_ENABLED`, agent caché. **P5. AC-2.**
+- [x] **T011** — `services/missions.py`, `person_runs.at_work`. `test_missions.py`. **P3, P5. AC-5, AC-6.**
+- [x] **T012** — `PlanStream` commun, `mission_runs.py`, préparation dans `routes/agents.py`. `test_mission_plan.py`. **P6. AC-3, AC-4, AC-5.**
+- [x] **T013** — `routes/missions.py` : relire, approuver, refuser, arrêter, coût de préparation. `test_mission_runs.py`. **P3, P6. AC-5 à AC-9.**
+- [x] **T014** — Droits, Drive, confidentialité, autre organisation. `test_mission_rights.py`, dans `SECURITY`. **AC-2, AC-10, AC-12.**
+- [x] **T015** — Journaux et effacement. `test_mission_logs.py`, dans `SECURITY`. **P6. AC-14.**
+- [x] **T016** — Historique : exchanges, titre, liste, plan en attente. **P6. FR-25.**
+- [x] **T017** — Banc : mode « Missions », `free_reply`. **P8. AC-15.**
 
 ## Phase 4 — Interface
 
@@ -45,3 +45,4 @@
 - **2026-12-29, phase 1.** Registre, étiquettes et blocs communs écrits. Les tests des workflows passent sans changement. `test_blocks_alone.py`, qui fige la liste des fonctions des blocs, a reçu les trois nouvelles. `write_from` a son propre fichier de tests, `test_blocks_write_from.py`.
 - **Rattrapage de la 030** : les contrôles « rien dans les journaux » lisent maintenant `erased_organizations` avec son propriétaire ; ils échouaient depuis cette table.
 - **2026-12-29, phase 2.** L'agent est écrit : `mission/{plan,prompts,context,cost,tasks,graph}.py`. Un seul événement `mission` remplace les quatre prévus. Un texte écarté parce qu'il doit quelque chose à un document perdu rend le résultat « incomplet », sans dire pourquoi.
+- **2026-12-29** — Phase 3. `plan_runs.py` porte ce que l'Analyste et les Missions partagent : paiement, fin, journal. `services/missions.py` est prouvé par les tests de l'API, sans fichier de service à part. Un plan que le modèle ne sait pas faire après deux essais n'est pas enregistré : l'erreur `mission_not_planned` dit pourquoi, et le plan qui attendait attend toujours. L'historique montre un échange par message, avec le plan tel qu'il était. Le banc a un cinquième mode, « Missions » ; la mesure de départ garde ses quatre modes. Deux gardes laissées rouges par la 031 sont corrigées (inventaire des routes, nom `decide`).

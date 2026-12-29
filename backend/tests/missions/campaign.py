@@ -21,13 +21,15 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from fastapi import FastAPI
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
 from app.agents.analyst.prompts import SELECT_PROMPT, UNDERSTAND_PROMPT
+from app.agents.mission.prompts import PREPARE_PROMPT
 from app.agents.rag.citations import candidates, short_id
 from app.core.config import DATA_DIR, Settings
 from app.core.llm import PLATFORM_CATALOG, Catalog, ModelEntry
-from tests.conftest import BACKEND_DIR
+from tests.conftest import BACKEND_DIR, create_test_app
 from tests.evaluations import dataset as evaluations
 from tests.evaluations.campaign import (
     ForgeEvalBackend,
@@ -41,6 +43,7 @@ from tests.evaluations.campaign import (
 )
 from tests.evaluations.capture import AllowlistGuard, CampaignRecorder, RecordingEmbedder
 from tests.evaluations.chain import (
+    SPENDING_CAPS,
     IndexCache,
     build_campaign_world,
     campaign_environment,
@@ -66,7 +69,7 @@ from tests.fakes.models import FakeModels, Reply
 from tests.missions import grading, missions, results, witness
 from tests.missions.meter import LIMITS, Budget, Limit, Meter, metered
 from tests.missions.missions import DATASET, READERS, Dataset, Part
-from tests.missions.modes import MODES, Named, Place, Treated
+from tests.missions.modes import MODES, STARTING, Named, Place, Treated
 from tests.missions.results import Conditions, Record, Sheet, Summary
 
 REAL_LEVEL: Final = 3
@@ -330,13 +333,25 @@ def describe(
 
 
 def free_reply(messages: list[BaseMessage]) -> Reply:
-    """What a fake model answers to each prompt of the four modes: it searches with the request,
-    chooses the first documents, and cites what it received."""
+    """What a fake model answers to each prompt of the modes: it plans the smallest
+    Mission, searches with the request, chooses the first documents, and cites what it received."""
     system = messages[0].text
     asked = next(m.text for m in messages if isinstance(m, HumanMessage))
     request = asked.partition("<request>\n")[2].partition("\n</request>")[0] or asked
     if system == UNDERSTAND_PROMPT:
         return _calls("ProposeSearches", understanding=request, searches=[request[:200]])
+    if system == PREPARE_PROMPT:
+        return _calls(
+            "PrepareMission",
+            outcome="plan",
+            goal="But",
+            deliverable="Un texte",
+            tasks=[
+                _task("t1", "search", request[:200]),
+                _task("t2", "read", request[:200], "t1"),
+                _task("t3", "write", request[:200], "t2"),
+            ],
+        )
     if system == SELECT_PROMPT:
         return _calls("ChooseDocuments", documents=re.findall(r'number="(d\d+)"', asked)[:3])
     if system == witness.SYSTEM_PROMPT and not isinstance(messages[-1], ToolMessage):
@@ -347,6 +362,11 @@ def free_reply(messages: list[BaseMessage]) -> Reply:
     if not found:
         return "[NOT_FOUND] Rien ne répond à la demande."
     return "\n".join(f"- Information relevée [{passage}]" for passage in [*found][:5])
+
+
+def _task(id: str, capability: str, instructions: str, *after: str) -> dict[str, Any]:
+    asked = {"name": id, "capability": capability, "instructions": instructions}
+    return {"id": id, **asked, "expected": "Un rendu", "after": list(after)}
 
 
 def _calls(name: str, **arguments: Any) -> AIMessage:
@@ -378,7 +398,21 @@ def free_stage(
     meter = Meter(cap) if clock is None else Meter(cap, clock)
     recorded = RecordedModels(metered(models or free_models(), meter), CampaignRecorder())
     embedder = RecordingEmbedder(FakeEmbedder(), IndexCache(folder / "cache"))
-    with level1_personas(world, spec.world, models=recorded, embedder=embedder) as personas:
+
+    def app(models: Any, embedder: Any) -> FastAPI:
+        return create_test_app(
+            world.clock,
+            world.fake_google,
+            models=models,
+            store=world.store,
+            embedder=embedder,
+            missions_enabled=True,
+            **SPENDING_CAPS,
+        )
+
+    with level1_personas(
+        world, spec.world, models=recorded, embedder=embedder, build_app=app
+    ) as personas:
         clients = {key: persona.client for key, persona in personas.items()}
         built = build_campaign_world(spec.world, clients, models=[entry])
         bases = knowledge_bases(world, spec.world, built.bases)
@@ -426,7 +460,7 @@ def plan(
     *,
     part: Part,
     day: date,
-    modes: Sequence[str] = tuple(MODES),
+    modes: Sequence[str] = STARTING,
     budget: Budget = "equal",
     model: str = DEFAULT_MODEL,
     cap_usd: float = DEFAULT_CAP_USD,
@@ -645,7 +679,7 @@ def assemble(
         ):
             settings = campaign_settings(
                 REAL_LEVEL, base, urls=urls, originals=folder, service=child.address
-            )
+            ).model_copy(update={"missions_enabled": True})
             api, worker = phase_a_embedders(
                 settings, cache, service=True, count_tokens=providers.count_tokens(settings)
             )

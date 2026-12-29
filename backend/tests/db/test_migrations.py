@@ -113,6 +113,8 @@ EXPECTED_TABLES = {
     # Spec 031 (migration 0027).
     "support_codes",
     "support_requests",
+    # Spec 033 (migration 0028).
+    "missions",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -133,7 +135,9 @@ TABLES_ADDED_BY_0025 = {"copilot_links", "copilot_forbidden_sites"}
 # What every downgrade before 0026 takes away beside its own: add here the tables of a migration
 # to come.
 TABLES_ADDED_BY_0027 = {"support_codes", "support_requests"}
-TABLES_ADDED_SINCE_0026 = {"erased_organizations"} | TABLES_ADDED_BY_0027
+TABLES_ADDED_BY_0028 = {"missions"}
+TABLES_ADDED_SINCE_0027 = TABLES_ADDED_BY_0027 | TABLES_ADDED_BY_0028
+TABLES_ADDED_SINCE_0026 = {"erased_organizations"} | TABLES_ADDED_SINCE_0027
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -258,6 +262,7 @@ def base_row(table: str) -> dict[str, Any]:
                 "configured_agent_drafts",
                 "analyses",
                 "analysis_documents",
+                "missions",
                 "person_spending",
                 "spending_reservations",
                 "workflows",
@@ -3834,7 +3839,7 @@ def test_0027_downgrade_and_upgrade(migrated_db, pg_owner, pg_app, two_orgs):
     with connect_test_database("TEST_DATABASE_WORKER_URL") as worker:
         try:
             alembic_command.downgrade(migrated_db, "0026")
-            assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0027) | {
+            assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_SINCE_0027) | {
                 "alembic_version"
             }
             left = pg_owner.execute(
@@ -3869,3 +3874,66 @@ def test_support_constraints(migrated_db, pg_owner):
         {"decided_at": NOW, "decided_by": uuid.uuid4()},
     ):
         assert requests.rejects(errors.CheckViolation, bad), bad
+
+
+# --- Spec 033: migration 0028 (the Missions) ---------------------------------------------------
+
+
+def test_mission_constraints(migrated_db, pg_owner):
+    """The closed lists and the bounds; one running Mission per person and organization, one that
+    waits per conversation."""
+    missions = TempTable(pg_owner, "missions")
+    running = {"status": "running", "lease_expires_at": NOW}
+    for good in (
+        *({"status": s} for s in ("asking", "simple", "impossible", "refused", "abandoned")),
+        *({"status": s} for s in ("completed", "interrupted", "failed")),
+        running,
+        {"request": "é" * 2000, "full_request": "é" * 8000},
+        {"task_states": ["waiting", "running", "done", "failed", "skipped"]},
+        {"limits": ["documents", "volume", "duration", "cost"], "label": "private_confidential"},
+    ):
+        assert not missions.rejects(Exception, good), good
+    for bad in (
+        {"status": "approved"},
+        {"status": "running"},
+        {"status": "completed", "lease_expires_at": NOW},
+        {"request": ""},
+        {"request": "x" * 2001},
+        {"full_request": "x" * 8001},
+        {"task_states": ["waiting"] * 9},
+        {"task_states": ["approved"]},
+        {"plan": Jsonb([])},
+        {"readings": Jsonb({})},
+        {"limits": ["searches"]},
+        {"label": "secret"},
+    ):
+        assert missions.rejects(errors.CheckViolation, bad), bad
+    mine = {"organization_id": uuid.uuid4(), "user_id": uuid.uuid4()}
+    assert missions.rejects(
+        errors.UniqueViolation, mine | running, mine | running | {"id": uuid.uuid4()}
+    )
+    waiting = mine | {"conversation_id": uuid.uuid4()}
+    second = waiting | {"id": uuid.uuid4(), "status": "asking"}
+    assert missions.rejects(errors.UniqueViolation, waiting, second)
+    assert not missions.rejects(Exception, waiting, mine | running, second | {"status": "refused"})
+
+
+def test_0028_downgrade_and_upgrade(migrated_db, pg_owner):
+    """The table goes, and the support sheet names the agents it knew."""
+    named = (
+        "SELECT position('mission' in pg_get_functiondef(p.oid)) > 0 FROM pg_proc AS p"
+        " WHERE p.proname = 'app_read_support_sheet'"
+    )
+    assert pg_owner.execute(named).fetchone() == (True,)
+    pg_owner.rollback()
+    try:
+        alembic_command.downgrade(migrated_db, "0027")
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0028) | {
+            "alembic_version"
+        }
+        assert pg_owner.execute(named).fetchone() == (False,)
+    finally:
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+    assert pg_owner.execute(named).fetchone() == (True,)
+    pg_owner.rollback()

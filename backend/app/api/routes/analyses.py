@@ -24,8 +24,8 @@ from fastapi import APIRouter, Request, status
 from sse_starlette.sse import EventSourceResponse
 
 from app.api import analysis_runs
-from app.api.analysis_runs import AnalystRun
 from app.api.dependencies import CatalogDep, ClockDep
+from app.api.plan_runs import PlanRun
 from app.api.routes.agents import AgentsUse, approved_run, pay_analysis
 from app.db.context import RequestDbDep
 from app.schemas.analyses import ApproveRequest
@@ -45,7 +45,7 @@ async def approve_analysis(
     catalog: CatalogDep,
     request: Request,
 ) -> EventSourceResponse:
-    runs: list[AnalystRun] = []
+    runs: list[PlanRun] = []
 
     async def still_permitted(plan: Analysis) -> None:
         runs.append(await approved_run(db, ctx, clock, request, plan))

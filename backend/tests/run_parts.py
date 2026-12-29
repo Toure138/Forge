@@ -118,6 +118,8 @@ SECURITY: Final = (
     "services/test_search_attachments.py",
     "api/test_analyst_logs.py",
     "api/test_analyst_rights.py",
+    "api/test_mission_logs.py",
+    "api/test_mission_rights.py",
     "api/test_answer_blocks.py",
     "api/test_configured_agent_access.py",
     "api/test_configured_agent_guests.py",

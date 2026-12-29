@@ -153,6 +153,24 @@ ANALYSIS_STATUS_VALUES = (
 ANALYSIS_LIMIT_VALUES = ("documents", "volume", "searches", "duration", "cost")
 ANALYSIS_READING_VALUES = ("planned", "removed", "full", "partial", "unread")
 
+# Missions (spec 033, migration 0028): mirrors of the literals of `app/schemas/missions.py`, and of
+# the labels of `app/agents/capabilities/labels.py`.
+MISSION_WAITING_VALUES = ("asking", "pending")
+MISSION_STATUS_VALUES = (
+    *MISSION_WAITING_VALUES,
+    "simple",
+    "impossible",
+    "refused",
+    "abandoned",
+    "running",
+    "completed",
+    "interrupted",
+    "failed",
+)
+MISSION_TASK_STATE_VALUES = ("waiting", "running", "done", "failed", "skipped")
+MISSION_LIMIT_VALUES = ("documents", "volume", "duration", "cost")
+MISSION_LABEL_VALUES = ("public", "private_standard", "private_confidential")
+
 # Workflows (spec 018, migration 0013): mirrors of the literals of `app/schemas/workflows.py`.
 WORKFLOW_BLOCK_VALUES = ("ask", "search", "read", "write", "approve")
 WORKFLOW_RUN_ACTIVE_VALUES = ("running", "waiting")
@@ -1407,6 +1425,65 @@ analysis_documents = Table(
         "position >= 0 AND planned_characters >= 0 AND total_characters >= 0", name="counters"
     ),
     CheckConstraint(_in("reading", ANALYSIS_READING_VALUES), name="reading"),
+)
+
+# One request to the Missions (spec 033, migration 0028). forge_app may change its state only, never
+# what was asked nor the plan shown. Neither a note nor a text of a task is ever stored.
+missions = Table(
+    "missions",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("conversation_id", Uuid, nullable=False, index=True),
+    Column("request", Text, nullable=False),  # this message
+    Column("full_request", Text, nullable=False),  # with those it answers or corrects
+    Column("asked", Boolean, nullable=False),  # a question was asked, here or before it
+    Column("plan", JSONB, nullable=False),  # `schemas.missions.MissionPlan`
+    Column("status", Text, nullable=False),
+    Column("task_states", ARRAY(Text), nullable=False),
+    Column("readings", JSONB, nullable=False),  # of the documents, by identifier
+    Column("limits", ARRAY(Text), nullable=False),
+    Column("label", Text),  # of the result
+    _ts("created_at"),
+    _ts("expires_at"),
+    _ts("lease_expires_at", nullable=True),  # set while running, and only then
+    _ts("finished_at", nullable=True),
+    Column("message_id", Uuid),  # the recorded answer; no foreign key
+    _conversation_fk(),
+    CheckConstraint(
+        "char_length(request) BETWEEN 1 AND 2000 AND char_length(full_request) BETWEEN 1 AND 8000",
+        name="requests",
+    ),
+    CheckConstraint(
+        "jsonb_typeof(plan) = 'object' AND pg_column_size(plan) <= 100000", name="plan"
+    ),
+    CheckConstraint(_in("status", MISSION_STATUS_VALUES), name="status"),
+    CheckConstraint("(lease_expires_at IS NOT NULL) = (status = 'running')", name="lease"),
+    CheckConstraint(
+        "cardinality(task_states) <= 8 AND task_states <@ "
+        f"ARRAY[{', '.join(repr(v) for v in MISSION_TASK_STATE_VALUES)}]::text[]",
+        name="task_states",
+    ),
+    CheckConstraint("jsonb_typeof(readings) = 'array'", name="readings"),
+    CheckConstraint(
+        f"limits <@ ARRAY[{', '.join(repr(v) for v in MISSION_LIMIT_VALUES)}]::text[]",
+        name="limits",
+    ),
+    CheckConstraint(f"label IS NULL OR {_in('label', MISSION_LABEL_VALUES)}", name="label"),
+    Index(
+        "uq_missions_running",
+        "organization_id",
+        "user_id",
+        unique=True,
+        postgresql_where=text("status = 'running'"),
+    ),
+    Index(
+        "uq_missions_waiting",
+        "conversation_id",
+        unique=True,
+        postgresql_where=text(_in("status", MISSION_WAITING_VALUES)),
+    ),
 )
 
 # --- Spending (spec 013, migration 0012) ------------------------------------------------------

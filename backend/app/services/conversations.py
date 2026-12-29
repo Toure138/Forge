@@ -111,7 +111,7 @@ def readable(ctx: OrgContext, now: datetime, retention_days: int) -> ColumnEleme
     """`visible`, and the trials of the author (spec 015): what a citation may be opened from."""
     kinds: list[str] = []
     if "agents:use" in ctx.permissions:
-        kinds.extend(("assistant", "rag", "analyst"))
+        kinds.extend(("assistant", "rag", "analyst", "mission"))
     if "configured_agents:use" in ctx.permissions:
         kinds.append(tables.CONFIGURED_AGENT_NAME)
     return and_(
@@ -121,11 +121,12 @@ def readable(ctx: OrgContext, now: datetime, retention_days: int) -> ColumnEleme
 
 def has_question() -> ColumnElement[bool]:
     """The conversation has a stored exchange or plan, rather than only an empty row."""
-    c, m, a, p = (
+    c, m, a, p, t = (
         tables.conversations,
         tables.conversation_messages,
         tables.analyses,
         tables.checkpoints,
+        tables.missions,
     )
     return or_(
         and_(
@@ -138,6 +139,9 @@ def has_question() -> ColumnElement[bool]:
         ),
         and_(
             c.c.agent_name == "analyst", exists(select(a.c.id).where(a.c.conversation_id == c.c.id))
+        ),
+        and_(
+            c.c.agent_name == "mission", exists(select(t.c.id).where(t.c.conversation_id == c.c.id))
         ),
         and_(
             c.c.agent_name == "assistant",

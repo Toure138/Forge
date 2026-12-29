@@ -562,14 +562,18 @@ def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
     return details
 
 
+RunStage = Literal["preparation", "analysis", "mission"]
+
+
 @dataclass(frozen=True)
 class AnalysisRunUsage:
-    """What the usage log keeps of a run of the Analyst (spec 012, FR-24), whatever its end:
-    identifiers, counts and names of limits. The tokens are None when a call did not tell them.
-    `cost_micros` is what the account of the run counts (spec 013). Of an analysis (None for a
-    preparation): the limits reached, the documents read; and, once completed, its citations."""
+    """What the usage log keeps of a run of the Analyst (spec 012, FR-24) or of a Mission (spec
+    033, FR-29), whatever its end: identifiers, counts and names of limits. The tokens are None when
+    a call did not tell them. `cost_micros` is what the account of the run counts (spec 013). Of an
+    approved run (None for a preparation): the limits reached, the documents read; and, once
+    completed, its citations. `tasks`: of a Mission that has a plan."""
 
-    stage: Literal["preparation", "analysis"]
+    stage: RunStage
     knowledge_base_ids: Sequence[UUID]
     model_calls: int
     input_tokens: int | None
@@ -578,6 +582,18 @@ class AnalysisRunUsage:
     limits: Sequence[str] | None = None
     document_ids: Sequence[UUID] | None = None
     citations: tuple[int, int] | None = None  # kept, removed
+    tasks: "TasksUsage | None" = None
+
+
+@dataclass(frozen=True)
+class TasksUsage:
+    """The tasks of a Mission: the capabilities used, the number of tasks and of their links, and,
+    of a run, how many failed or were not done."""
+
+    capabilities: Sequence[str]
+    tasks: int
+    dependencies: int
+    failed: int | None = None
 
 
 def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]:
@@ -595,6 +611,12 @@ def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]
         details["document_ids"] = AUDIT_ID_SEPARATOR.join(map(str, usage.document_ids))
     if usage.citations is not None:
         details["citations_kept"], details["citations_removed"] = usage.citations
+    if usage.tasks is not None:
+        details["capabilities"] = AUDIT_ID_SEPARATOR.join(usage.tasks.capabilities)
+        details["tasks"] = usage.tasks.tasks
+        details["dependencies"] = usage.tasks.dependencies
+        if usage.tasks.failed is not None:
+            details["tasks_failed"] = usage.tasks.failed
     return details
 
 

@@ -162,7 +162,7 @@ async def open_accesses(
 Decision = Literal["accept", "refuse", "stop"]
 
 
-async def decide(
+async def answer_request(
     db: RequestDb, request_id: UUID, decision: Decision, *, now: datetime, operators: Set[str]
 ) -> None:
     """Accept or refuse what waits, stop what is open; 409 when somebody, or time, was faster. The

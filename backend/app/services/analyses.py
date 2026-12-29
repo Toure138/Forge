@@ -384,11 +384,12 @@ async def approve(
 
 
 async def _require_none_at_work(db: RequestDb, *, catalog: Catalog, now: datetime) -> None:
-    """FR-13, and spec 018, FR-14: neither another analysis nor a run of a workflow at work."""
+    """FR-13, and spec 018, FR-14: neither another analysis, nor a Mission, nor a run of a workflow
+    at work."""
     match await person_runs.at_work(db, catalog=catalog, now=now):
         case "analysis":
             raise analysis_already_running()
-        case "workflow":
+        case "workflow" | "mission":
             raise person_runs.run_in_progress()
 
 

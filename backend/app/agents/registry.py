@@ -32,6 +32,7 @@ from app.agents.analyst import graph as analyst
 from app.agents.assistant import graph as assistant
 from app.agents.assistant.external import ExternalTools
 from app.agents.blocks.limits import OUTPUT_TOKENS
+from app.agents.mission import graph as mission
 from app.agents.proposal import agent as proposal
 from app.agents.rag import graph as rag
 from app.agents.workflow import graph as workflow
@@ -63,7 +64,7 @@ class AgentSpec:
     # Spec 013: whether it calls its model several times at once (sub-agents). A spending limit
     # then ends the run once the calls under way are over (`RunAccount`, `parallel`).
     parallel_calls: bool = False
-    # Spec 012: a run only prepares a plan, that the person then approves (`api/analysis_runs.py`):
+    # Spec 012: a run only prepares a plan, that the person then approves (`api/plan_runs.py`):
     # there is no full answer to give at once (`invoke`).
     requires_approval: bool = False
     # Specs 018 and 021: whether people talk to it. The graph of the workflows and the proposals are
@@ -108,6 +109,19 @@ AGENTS: dict[str, AgentSpec] = {
         retries=0,
         requires_approval=True,
     ),
+    # Spec 033: unknown unless `MISSIONS_ENABLED`.
+    mission.NAME: AgentSpec(
+        mission.NAME,
+        mission.DESCRIPTION,
+        mission.build,
+        mission.REQUIRED_CAPABILITIES,
+        uses_knowledge_bases=True,
+        persistence="messages",
+        max_output_tokens=OUTPUT_TOKENS,
+        requires_known_price=True,
+        retries=0,
+        requires_approval=True,
+    ),
     workflow.NAME: AgentSpec(
         workflow.NAME,
         workflow.DESCRIPTION,
@@ -138,10 +152,12 @@ AGENTS: dict[str, AgentSpec] = {
 
 class AgentRegistry:
     """Builds the client of each model once per (model id, output cap), lazily, and each agent once
-    per run. The clients stay here: none is given out without an account around it."""
+    per run. The clients stay here: none is given out without an account around it. `missions`:
+    whether the agent of the Missions exists here (spec 033)."""
 
-    def __init__(self, models: ModelFactory):
+    def __init__(self, models: ModelFactory, *, missions: bool = False):
         self._model_factory = models
+        self._agents = {n: spec for n, spec in AGENTS.items() if missions or n != mission.NAME}
         self._clients: dict[tuple[str, int], BaseChatModel] = {}
 
     @property
@@ -150,11 +166,11 @@ class AgentRegistry:
 
     def list(self) -> list[AgentSpec]:
         """The agents to show."""
-        return [spec for spec in AGENTS.values() if spec.listed]
+        return [spec for spec in self._agents.values() if spec.listed]
 
     def spec(self, name: str) -> AgentSpec | None:
         """The spec of agent `name`, None for an unknown agent (nothing is built)."""
-        return AGENTS.get(name)
+        return self._agents.get(name)
 
     def get(
         self,
@@ -168,7 +184,7 @@ class AgentRegistry:
         """The graph of agent `name`, compiled for one run on the model of `entry`, whose calls are
         paid by `account`; without any checkpointer. KeyError: unknown agent. ValueError: a paid
         model without an account."""
-        spec = AGENTS[name]
+        spec = self._agents[name]
         capped = spec.capped(entry)
         model = MeteredModel(self._model_client(capped), capped, account, retries=spec.retries)
         if external is not None and name != assistant.NAME:

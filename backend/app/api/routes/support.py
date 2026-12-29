@@ -91,7 +91,7 @@ async def replace_support_code(
 async def accept_support_request(
     request_id: UUID, _: Owner, operators: OperatorsDep, db: RequestDbDep, clock: ClockDep
 ) -> Response:
-    await support.decide(db, request_id, "accept", now=clock.now(), operators=operators)
+    await support.answer_request(db, request_id, "accept", now=clock.now(), operators=operators)
     return Response(status_code=204)
 
 
@@ -104,7 +104,7 @@ async def accept_support_request(
 async def refuse_support_request(
     request_id: UUID, _: Owner, operators: OperatorsDep, db: RequestDbDep, clock: ClockDep
 ) -> Response:
-    await support.decide(db, request_id, "refuse", now=clock.now(), operators=operators)
+    await support.answer_request(db, request_id, "refuse", now=clock.now(), operators=operators)
     return Response(status_code=204)
 
 
@@ -117,7 +117,7 @@ async def refuse_support_request(
 async def stop_support_access(
     request_id: UUID, _: Owner, operators: OperatorsDep, db: RequestDbDep, clock: ClockDep
 ) -> Response:
-    await support.decide(db, request_id, "stop", now=clock.now(), operators=operators)
+    await support.answer_request(db, request_id, "stop", now=clock.now(), operators=operators)
     return Response(status_code=204)
 
 

@@ -1,10 +1,10 @@
-"""The four ways to carry out a mission (spec 032, FR-6 to FR-9; plan P4).
+"""The ways to carry out a mission (spec 032, FR-6 to FR-9; plan P4; spec 033, plan P8).
 
 A mode is a function of a `Place` (a person, their browser, their bases, the model) and of a
 request; `MODES` names them: adding one touches neither the missions nor the results of the others
-(FR-8). « Question » and « Analyst » go through the routes of Forge, as the interface does. The
-single model and the witness read by `DocumentAccess`, and their citations are checked by the same
-functions as those of Forge.
+(FR-8). « Question », « Analyst » and « Missions » go through the routes of Forge, as the interface
+does. The single model and the witness read by `DocumentAccess`, and their citations are checked by
+the same functions as those of Forge.
 """
 
 import asyncio
@@ -120,6 +120,36 @@ def analyst(place: Place, request: str) -> Treated:
     return _treated(place, final, read)
 
 
+# What the bench answers to questions, once: the missions of the dataset say all that they can.
+NO_ANSWER: Final = "Fais au mieux avec ce que tu as, et dis ce que tu supposes."
+
+
+def graph(place: Place, request: str) -> Treated:
+    """A Mission (spec 033): its plan is approved as it is, by the person of the mission. A simple
+    request goes to « Question », as the interface proposes."""
+    stream = "/api/agents/mission/stream"
+    events = _stream(place, stream, _asked(place, request))
+    made = _event(events, "mission")
+    if made is not None and made["status"] == "asking":
+        thread = (_event(events, "metadata") or {})["thread_id"]
+        events = _stream(place, stream, {"message": NO_ANSWER, "thread_id": thread})
+        made = _event(events, "mission")
+    if made is None:
+        return _treated(place, None)
+    if made["status"] == "simple":
+        return question(place, request)
+    if made["offer"] is None:  # nothing that Forge can do
+        shown = "\n".join(made["not_possible"])
+        return Treated(Reply(raw=place.meter.written, shown=shown, found_nothing=True))
+    agreed = {"offer": made["offer"]["fingerprint"]}
+    events = _stream(place, f"/api/missions/{made['mission_id']}/approve", agreed)
+    final = _event(events, "final")
+    if final is None:
+        return _treated(place, None)
+    read = sum(document["reading"] != "unread" for document in final["readings"])
+    return _treated(place, final, read)
+
+
 # --- through the access to the documents ---
 
 
@@ -212,4 +242,7 @@ MODES: Final[dict[str, Named]] = {
     "question": Named("Question", question),
     "analyst": Named("Analyste", analyst),
     "witness": Named("Témoin", alone_witness),
+    "graph": Named("Missions", graph),
 }
+# Those of the starting measure of the spec 032: a later mode is asked for by its name.
+STARTING: Final = ("alone", "question", "analyst", "witness")
