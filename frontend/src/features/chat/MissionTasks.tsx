@@ -44,8 +44,12 @@ export function MissionTasks({ label, tasks, states }: Props) {
                 <>
                   <p className="wrap-anywhere text-pretty">{task.expected}</p>
                   <details className="text-sm">
-                    <summary className="w-fit cursor-pointer py-1 underline">
-                      Consigne<span className="sr-only"> de la tâche {place + 1}</span>
+                    {/* Not `sr-only`: out of the flow, it would make the whole page scroll. */}
+                    <summary
+                      aria-label={`Consigne de la tâche ${place + 1}`}
+                      className="w-fit cursor-pointer py-1 underline"
+                    >
+                      Consigne
                     </summary>
                     <p className="wrap-anywhere whitespace-pre-wrap">{task.instructions}</p>
                   </details>

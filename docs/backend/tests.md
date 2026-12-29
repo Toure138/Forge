@@ -47,6 +47,11 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Contenu** : `test_analyst_logs.py` cherche un mot inventé par sorte de texte dans toutes les tables et tous les journaux. Complète-le pour tout nouveau texte ou toute nouvelle trace.
 - **Routes** : une nouvelle route rejoint aussi la liste de `tests/db/test_db_roles.py` (`ROUTES_ADDED_BY_012`).
 
+## Tests des Missions (spec 033)
+- **Aides** : `tests/api/missions.py` (`MissionWorker`, modèle qui prépare, lit et rédige ; `ask`, `plan_of`, `approve`) ; `tests/agents/missions.py` pour le graphe, sans API.
+- **Contenu et droits** : `test_mission_logs.py` et `test_mission_rights.py`, dans `SECURITY`. Un nouveau texte d'une Mission rejoint le premier.
+- **Deux Missions au même instant** n'ont pas d'ordre : avance l'horloge entre deux messages.
+
 ## Tests des workflows (specs 018, 019 et 020)
 - **Aides** : `tests/api/workflow.py` pour les tests d'API ; `tests/agents/bench.py` pour les étapes, sans API.
 - **Partage** (sous `tests/api/`) : `test_workflow_sharing.py` (partager, lancer, ce que voit chacun), `test_workflow_withdrawal.py` (perte de l'accès), `test_workflow_administration.py` (gestion), `test_workflow_departures.py` (départ et retour), `test_workflow_crashes.py` (arrêt du serveur).

@@ -17,6 +17,13 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
   - Limites de dépense (spec 013) : `Meter.call` laisse passer `SpendingError`, sans le compter ni le rejouer. La préparation a un `RunAccount` (une réserve par appel) ; l'analyse, un `PrepaidAccount`, réservé à l'accord sous l'identifiant de l'analyse et réglé avec la fin. Pendant l'analyse, `Meter` lit sa dépense dans ce compte : il s'arrête donc avant lui, et garde de quoi rédiger.
   - Un agent qui lance plusieurs appels à la fois déclare `AgentSpec.parallel_calls` : après un refus, son compte n'accepte plus aucun appel et laisse finir ceux qui sont partis.
   - Changer un texte de `agents/blocks/prompts.py` ou `agents/analyst/prompts.py` impose de changer sa version (`READ_`, `WRITE_`, `UNDERSTAND_`, `SELECT_PROMPT_VERSION`).
+- **Missions** (spec 033, ADR-0026) :
+  - Une nouvelle capacité se déclare dans `agents/capabilities/registry.py`, avec tout ce que `Declaration` exige ; `sends_out` n'a pas de valeur par défaut. Elle rejoint aussi `MissionCapability`, la contrainte de `missions`, `lib/api.ts` et `lib/missions.ts` (`test_mission_schemas.py` compare les trois premiers).
+  - Un plan ne se répare jamais : `checked` rend un plan entier ou la liste de ses défauts (`MissionProblem`, liste fermée, sans texte du modèle).
+  - Le contexte porte ce qu'un modèle ne choisit pas : bases, modèle, limites, étiquettes. Rien de tout cela ne vient du plan sans être contrôlé.
+  - Les flux de l'Analyste et des Missions partagent `api/plan_runs.py` (paiement, fin unique, journal). Un défaut corrigé là l'est pour les deux.
+  - Un nouvel agent de ce genre rejoint `services/person_runs.py` : une seule exécution au travail par personne.
+  - Changer un texte de `agents/mission/prompts.py` impose de changer sa version.
 - **Workflows** (specs 018 et 020, ADR-0013 et ADR-0016) :
   - L'agent `workflow` a `listed=False` : absent de `/agents`, et `invoke` ou `stream` y répondent comme pour un agent inconnu. Il ne se lance que par `routes/workflows.py` et `routes/workflow_runs.py` ; ses flux sont dans `api/workflow_streams.py`.
   - Une nouvelle étape réutilise `agents/blocks/` : tout appel passe par `Meter.call`, toute lecture par `DocumentAccess`. Jamais de copie d'un bloc.

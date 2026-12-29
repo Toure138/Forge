@@ -218,7 +218,8 @@ function Running({ state: { mission, states, read, stopping }, onStop }: {
   onStop: () => void
 }) {
   const { tasks } = mission
-  const at = states.indexOf('running')
+  // Between two tasks, the next one: the words announced do not go back and forth.
+  const at = states.findIndex((state) => state === 'waiting' || state === 'running')
   const over = states.filter((state) => state !== 'waiting' && state !== 'running').length
   const place = `${over} ${over > 1 ? 'tâches terminées' : 'tâche terminée'} sur ${tasks.length}`
   return (
