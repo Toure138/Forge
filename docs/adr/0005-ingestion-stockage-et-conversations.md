@@ -103,3 +103,7 @@ Sources : Journal de `specs/004-bases-de-connaissances/tasks.md` (T001, T002, T0
 checkpointer aux conversations (organisation, personne, id) par une colonne générée et une
 cascade. Les anciennes lignes orphelines sont supprimées lors de la migration ; le checkpointer
 ne peut plus écrire dans une conversation supprimée.
+
+**Amendement des décisions 1 à 3 (ADR-0022, spec 017).** Un document appartient à une base ou à une
+conversation, jamais aux deux. Les fichiers joints passent par la même file (avant les bases), le même
+processus de lecture (200 pages et 10 minutes au plus) et le même dossier d'originaux.

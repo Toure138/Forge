@@ -58,3 +58,9 @@ Contrainte forte : le poste de développement est sous Windows.
 app_expire_conversations(timestamptz, integer), exécutable par forge_worker, et
 app_delete_member_conversations(uuid), exécutable par forge_app. Propriétaire forge_expiry NOLOGIN,
 search_path figé et aucun droit de lire le titre ou le contenu.
+
+**Amendement ADR-0022 (017).** La liste fermée accueille app_organization_attachment_bytes(),
+exécutable par forge_app : le volume total des fichiers joints de l'organisation active, un seul
+nombre. app_claim_ingestion_job prend les fichiers joints avant les bases, et
+app_expire_conversations(timestamptz, timestamptz, integer) supprime aussi les conversations restées
+sans question. Propriétaires inchangés, search_path figé.

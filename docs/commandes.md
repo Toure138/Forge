@@ -50,6 +50,10 @@ pnpm dev | pnpm test | pnpm lint | pnpm build
 pnpm add <pkg>                    # jamais npm ou yarn
 ```
 
+## Fichiers joints
+
+Spec 017. Le worker et le service d'embeddings doivent tourner : sinon un fichier joint reste « En attente ». Limites, à régler dans `.env` (voir `.env.example`), sans dépasser celles de la plateforme : `ATTACHMENT_MAX_FILE_BYTES` (20 Mo), `ATTACHMENT_MAX_PER_CONVERSATION` (10), `ATTACHMENT_PERSONAL_QUOTA_BYTES` (1 Go), `ATTACHMENT_READ_MAX_PAGES` (200), `ATTACHMENT_READ_TIMEOUT_SECONDS` (600).
+
 ## Essai réel de l'envoi vers Google
 
 Spec 022, AC-16. Il crée deux fichiers (un Doc et un Sheet) dans le Drive d'un **compte Google de test**, à partir d'un résultat fictif. Il ne se lance **jamais sans l'accord de l'utilisateur pour ce lancement** : ni `pytest`, ni `check.ps1`, ni `pytest -m live` seul ne le démarrent (il faut `RUN_LIVE=1` **et** `RUN_EXPORT_TRIAL=1`). Il ne conditionne pas la clôture de la spec (Q9). Aucun modèle n'est appelé, rien n'est payé.

@@ -1,6 +1,6 @@
 # Tâches : spec 017 — Fichiers joints à une discussion, privés, supprimés avec elle, cités comme les autres documents
 
-**État** : phase 6 terminée (21/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
+**État** : phase 7 en cours (22/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
 
 **Règles communes**
 
@@ -130,7 +130,7 @@
 
 ## Phase 7 — Documentation et clôture
 
-- [ ] **T022** `docs` — ADR-0022 accepté (écrit avec le plan) ; `architecture.md` (routes, colonnes, politiques, fonctions, protocole SSE, worker, feuille de route) ; `conventions.md` (règle : une lecture de `documents` ou `chunks` hors d'une base doit dire pourquoi elle peut voir les fichiers joints de la personne ; fichiers joints jamais dans un journal d'administration) ; ADR-0002 (note sous le quatrième amendement), ADR-0003 (liste fermée), ADR-0005 (décisions 1 à 3), ADR-0021 (point 3) ; `docs/backend/base-de-donnees.md` ; `docs/frontend/bases-de-connaissances.md` ; `docs/commandes.md` (limites des fichiers joints, le worker doit tourner) ; `backend/CLAUDE.md` et `frontend/CLAUDE.md` (puces « Fichiers joints »).
+- [x] **T022** `docs` — ADR-0022 accepté (écrit avec le plan) ; `architecture.md` (routes, colonnes, politiques, fonctions, protocole SSE, worker, feuille de route) ; `conventions.md` (règle : une lecture de `documents` ou `chunks` hors d'une base doit dire pourquoi elle peut voir les fichiers joints de la personne ; fichiers joints jamais dans un journal d'administration) ; ADR-0002 (note sous le quatrième amendement), ADR-0003 (liste fermée), ADR-0005 (décisions 1 à 3), ADR-0021 (point 3) ; `docs/backend/base-de-donnees.md` ; `docs/frontend/bases-de-connaissances.md` ; `docs/commandes.md` (limites des fichiers joints, le worker doit tourner) ; `backend/CLAUDE.md` et `frontend/CLAUDE.md` (puces « Fichiers joints »).
   - **Preuve** — relecture ; pas de test.
 - [ ] **T023** `docs` — Parcours au navigateur avec les faux modèles et le vrai lecteur local (1 280 et 360 px, clavier seul : joindre deux fichiers, choisir les niveaux, suivre l'état, poser une question avant et après « prêt », ouvrir une source, télécharger l'original, supprimer, supprimer la conversation ; temps de lecture d'un texte de 20 pages ; captures), Journal.
   - **AC-19.**

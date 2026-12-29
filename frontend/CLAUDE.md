@@ -57,3 +57,5 @@ pnpm add <pkg>                             # jamais npm ni yarn
 
 - **Historique (014)** : recherche dans le titre envoyée en corps JSON ; réponse masquée sans
   contenu ; reprise avec l'identifiant fixé par le serveur. Toujours du texte React.
+- **Fichiers joints (017)** : niveau jamais présélectionné, rien n'est envoyé avant « Joindre » ;
+  refus par `messageFor` avec `purpose: 'attachment'` ; noms en texte React.

@@ -50,3 +50,7 @@ Faits vérifiés le 26 décembre 2026 dans le code et les paquets installés (`b
   - une montée de version de `langgraph-checkpoint-postgres` qui changerait ses tables ou ses écritures (le test de comparaison le signale) ;
   - la durée d'une suppression de conversation longue (cascade sur les points de sauvegarde, index sur la clé) ;
   - le worker doit rester allumé pour que l'expiration ait lieu (spec, H5) ; sinon les conversations expirées sont seulement cachées.
+
+**Amendement du point 3 (ADR-0022, spec 017).** app_expire_conversations reçoit aussi l'heure
+courante et supprime les conversations créées par un fichier joint et restées sans question 24 heures
+après le dernier. Le worker l'appelle toutes les heures.

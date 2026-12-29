@@ -77,3 +77,5 @@ uv add <pkg>                                    # jamais pip install ; uv.lock e
 
 - **Historique (014)** : auteur seul ; mémoire supprimée par cascade ; droits courants de tous
   les documents à la relecture ; titres calculés sans modèle. Aucun titre ni recherche dans les journaux.
+- **Fichiers joints (017)** : visibles par leur auteur seul, cherchés seulement par `search.AttachedTo`.
+  Une lecture de `documents` ou `chunks` hors d'une base justifie ce qu'elle en voit. Jamais dans l'audit ni l'usage.

@@ -569,3 +569,7 @@ Intégrés à `docs/constitution.md` le 2026-11-24 :
 **Amendement de D15 (ADR-0021, spec 014).** La mémoire d'une conversation appartient exclusivement
 à son auteur. Elle devient supprimable, expire et disparaît au départ de la personne ; le
 checkpointer est rattaché à la conversation par une clé composite en cascade.
+
+**Note (ADR-0022, spec 017).** Les fichiers joints annoncés par le quatrième amendement sont des
+documents rattachés à une conversation, privés pour leur auteur jusque dans la base, et supprimés
+avec elle.

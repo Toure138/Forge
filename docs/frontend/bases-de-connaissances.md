@@ -52,3 +52,12 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 Le contrat de relecture distingue les réponses montrées, masquées, arrêtées et absentes. Une
 réponse masquée ne porte aucun texte ni citation. La relecture à venir affichera les échanges
 par pages et vérifiera leurs droits actuels ; la recherche en corps JSON porte sur le titre seul.
+
+## Fichiers joints (017)
+
+- **Panneau** (`Attachments`) au-dessus du champ de message, pour `rag` et les agents configurés ; dépôt par glisser sur toute la discussion. `useAttachments` garde les fichiers choisis et ceux de la conversation, relus toutes les 3 s tant qu'un n'est pas lu.
+- **Rien ne part avant « Joindre »**, et le niveau n'est jamais présélectionné. Tant qu'un fichier choisi attend, « Envoyer » est fermé : la question partirait sans lui.
+- **Nouvelle conversation** : les modèles proposés suivent le niveau (`confidential_attachment`) ; `useChat.begin` prend la conversation créée par le premier fichier.
+- **Aucune requête inutile** : la liste n'est lue qu'après un premier fichier, ou pour une conversation rouverte.
+- **Messages** : `messageFor(code, { purpose: 'attachment' })`, pour qu'un doublon parle de la discussion, jamais d'une base.
+- **Sources** : `placeOf` écrit « Fichier joint » ou « Base : … ». L'original d'un fichier joint s'offre à son auteur, même Invité.

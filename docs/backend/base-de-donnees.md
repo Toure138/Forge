@@ -46,3 +46,10 @@ ont discarded, seul champ de conversation_messages modifiable. Les clés des che
 conversation_id et référencent (organization_id, user_id, id) avec ON DELETE CASCADE.
 forge_expiry reçoit SELECT restreint aux identifiants, date et adhésion, DELETE sur conversations ;
 les fonctions à droits définis ne rendent que le nombre supprimé. Aucun titre ni mémoire lisible.
+
+## Fichiers joints (0022, 017)
+
+- `documents` et `chunks` : `knowledge_base_id` **ou** `conversation_id` (`CHECK`). Politique de `forge_app` : une ligne de base se voit comme avant, une ligne de conversation seulement par son auteur.
+- `fk_chunks_attachments` (organisation, personne, conversation, document) supprime les passages avec le fichier : `test_attachment_deletion.py` échoue sans elle.
+- `forge_expiry` ne lit de `documents` que l'organisation, la conversation et la taille.
+- `conversations.unasked_until` : posé par le premier fichier, repoussé par les suivants, effacé par la première question.
