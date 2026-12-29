@@ -374,6 +374,7 @@ class _Preparation(_Stream):
         account: RunAccount,
     ) -> None:
         state = run.state
+
         async def still_permitted() -> bool:
             async with organization_transaction(
                 state.engine, run.ctx.principal, run.ctx.organization_id

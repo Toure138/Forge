@@ -19,9 +19,7 @@ def test_expiry_counts_only_due_conversations(two_orgs, pg_app, pg_worker):
     for expected in (1, 1, 0):
         assert pg_worker.execute(
             "SELECT app_expire_conversations(%s, %s, 1)", (NOW, NOW)
-        ).fetchone() == (
-            expected,
-        )
+        ).fetchone() == (expected,)
         pg_worker.commit()
     set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
     assert pg_app.execute("SELECT id FROM conversations").fetchall() == [(newer["id"],)]

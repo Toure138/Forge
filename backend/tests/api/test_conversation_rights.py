@@ -96,13 +96,14 @@ def test_same_person_only_sees_active_organization(world):
     assert acme.get(f"{HISTORY}/{globex_thread}").status_code == 404
     assert "Globex question" not in str(world.audit(world.acme))
 
+
 def test_administrator_cannot_read_private_title_or_count(world):
     thread = seed_rag(world, 1)
     secret = "PRIVATE_TITLE_90145"
     owner = world.client_as(world.carole, world.acme)
-    assert owner.put(
-        f"/api/conversations/{thread}/title", json={"title": secret}
-    ).status_code == 200
+    assert (
+        owner.put(f"/api/conversations/{thread}/title", json={"title": secret}).status_code == 200
+    )
     admin = world.client_as(world.alice, world.acme)
     history = admin.post("/api/conversations/list", json={})
     assert history.status_code == 200

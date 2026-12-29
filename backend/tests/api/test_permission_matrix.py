@@ -704,6 +704,7 @@ def test_tool_server_permission_in_active_organization(
     assert response.status_code == 200
     assert ("tool_servers:manage" in response.json()["permissions"]) is allowed
 
+
 @pytest.mark.parametrize("role", ["owner", "admin", "member", "guest"])
 def test_conversation_permission_in_active_organization(
     clean_db: None, module_clock: FakeClock, browser: TestClient, role: str

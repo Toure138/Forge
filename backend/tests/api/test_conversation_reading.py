@@ -274,7 +274,10 @@ def test_configured_resume_id_only_while_agent_is_accessible(kb_world):
     world = kb_world
     agent = world.agent(world.alice, [world.contrats], shared_with=[world.carole])
     thread = seed_rag(
-        world, 1, agent_name="configured", configured_agent_id=agent.id,
+        world,
+        1,
+        agent_name="configured",
+        configured_agent_id=agent.id,
         bases=(world.contrats,),
     )
     client = world.client_as(world.carole, world.acme)
@@ -284,7 +287,8 @@ def test_configured_resume_id_only_while_agent_is_accessible(kb_world):
     world.execute(
         world.acme,
         "DELETE FROM configured_agent_shares WHERE agent_id = %s AND user_id = %s",
-        agent.id, world.carole.id,
+        agent.id,
+        world.carole.id,
     )
     view = client.get(f"/api/conversations/{thread}").json()
     assert view["continuation"] == {"possible": False, "reason": "agent_unavailable"}

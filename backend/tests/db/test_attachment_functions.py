@@ -22,10 +22,19 @@ def test_organization_attachment_bytes(two_orgs: TwoOrgs, pg_app: psycopg.Connec
         (two_orgs.globex, two_orgs.gina, two_orgs.globex_conversation, 456),
     ):
         set_context(pg_app, org=org, user=person)
-        insert(pg_app, "documents", org_row(
-            "documents", org, person, knowledge_base_id=None, conversation_id=conversation,
-            attachment_level="standard", size_bytes=size,
-        ))
+        insert(
+            pg_app,
+            "documents",
+            org_row(
+                "documents",
+                org,
+                person,
+                knowledge_base_id=None,
+                conversation_id=conversation,
+                attachment_level="standard",
+                size_bytes=size,
+            ),
+        )
         pg_app.commit()
     for org, person, expected in (
         (two_orgs.acme, two_orgs.alice, 133),
@@ -49,14 +58,24 @@ def test_attachment_volume_role_cannot_read_private_fields(pg_owner: psycopg.Con
 
 
 def test_expire_unasked_conversations(
-    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection,
+    two_orgs: TwoOrgs,
+    pg_app: psycopg.Connection,
+    pg_worker: psycopg.Connection,
 ) -> None:
     for org, user in ((two_orgs.acme, two_orgs.alice), (two_orgs.globex, two_orgs.gina)):
         set_context(pg_app, org=org, user=user)
-        insert(pg_app, "conversations", org_row(
-            "conversations", org, user, agent_name="rag", last_message_at=NOW,
-            unasked_until=NOW,
-        ))
+        insert(
+            pg_app,
+            "conversations",
+            org_row(
+                "conversations",
+                org,
+                user,
+                agent_name="rag",
+                last_message_at=NOW,
+                unasked_until=NOW,
+            ),
+        )
         pg_app.commit()
     assert pg_worker.execute(
         "SELECT app_expire_conversations(%s, %s, %s)", (NOW - timedelta(days=365), NOW, 500)
@@ -65,14 +84,28 @@ def test_expire_unasked_conversations(
 
 
 def test_attachment_job_has_priority(
-    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection,
+    two_orgs: TwoOrgs,
+    pg_app: psycopg.Connection,
+    pg_worker: psycopg.Connection,
 ) -> None:
     set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
-    doc = org_row("documents", two_orgs.acme, two_orgs.alice, knowledge_base_id=None,
-                  conversation_id=two_orgs.acme_conversation, attachment_level="standard")
+    doc = org_row(
+        "documents",
+        two_orgs.acme,
+        two_orgs.alice,
+        knowledge_base_id=None,
+        conversation_id=two_orgs.acme_conversation,
+        attachment_level="standard",
+    )
     insert(pg_app, "documents", doc)
-    job = org_row("ingestion_jobs", two_orgs.acme, two_orgs.alice, document_id=doc["id"],
-                  created_at=NOW + timedelta(seconds=1), for_attachment=True)
+    job = org_row(
+        "ingestion_jobs",
+        two_orgs.acme,
+        two_orgs.alice,
+        document_id=doc["id"],
+        created_at=NOW + timedelta(seconds=1),
+        for_attachment=True,
+    )
     insert(pg_app, "ingestion_jobs", job)
     pg_app.commit()
     claimed = pg_worker.execute(

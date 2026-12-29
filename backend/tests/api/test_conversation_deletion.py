@@ -75,9 +75,12 @@ def test_delete_removes_pending_analysis(world):
     assert marker not in after
     assert str(analysis["id"]) not in after
     assert str(conversation["id"]) not in after
-    assert client.post(
-        f"/api/analyses/{analysis['id']}/approve", json={"document_ids": [str(uuid4())]}
-    ).status_code == 404
+    assert (
+        client.post(
+            f"/api/analyses/{analysis['id']}/approve", json={"document_ids": [str(uuid4())]}
+        ).status_code
+        == 404
+    )
 
 
 def test_delete_removes_configured_agent_messages(world):

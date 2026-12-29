@@ -1811,8 +1811,16 @@ async def _fail_invoke(
         ctx, request, run.thread_id
     ):
         await _record_run(
-            ctx, request, clock, agent, run, "invoke", "stopped", rag=rag,
-            calls=calls, reason="conversation_deleted",
+            ctx,
+            request,
+            clock,
+            agent,
+            run,
+            "invoke",
+            "stopped",
+            rag=rag,
+            calls=calls,
+            reason="conversation_deleted",
         )
         return ApiError(404, "conversation_deleted", "Conversation deleted.")
     category = _report_failure(ctx, agent, "invoke", run.entry, exc)
@@ -1839,6 +1847,7 @@ async def _graph_for_run(
     end (`conversation_checkpointer`).
     Entered inside the error handling: a graph that cannot be built, or a database that refuses
     the connection, is an agent error like any other."""
+
     async def alive() -> None:
         if conversation_id is not None:
             await _ensure_run_alive(ctx, request, conversation_id)
@@ -2127,7 +2136,12 @@ def _assistant_response(
                     )
                 async with (
                     _graph_for_run(
-                        request, ctx, agent.name, run.entry, run.account, external,
+                        request,
+                        ctx,
+                        agent.name,
+                        run.entry,
+                        run.account,
+                        external,
                         conversation_id=run.thread_id,
                     ) as graph,
                     aclosing(
@@ -2475,7 +2489,15 @@ def _rag_response(
         finally:
             usage = end.rag or _rag_scope(rag)
             await _record_run(
-                ctx, request, clock, agent, run, "stream", end.result, end.category, usage,
+                ctx,
+                request,
+                clock,
+                agent,
+                run,
+                "stream",
+                end.result,
+                end.category,
+                usage,
                 reason=end.reason,
             )
 

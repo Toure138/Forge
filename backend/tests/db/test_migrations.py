@@ -985,6 +985,8 @@ def test_hnsw_cosine_index_exists(
         """
     ).fetchall()
     assert sorted((name, am, columns) for name, am, columns, _ in indexes) == [
+        # Spec 017 (migration 0022): the passages of the files of a conversation.
+        ("ix_chunks_conversation", "btree", ["organization_id", "conversation_id"]),
         ("ix_chunks_embedding", "hnsw", ["embedding"]),
         (
             "ix_chunks_organization_id_knowledge_base_id",
@@ -1510,6 +1512,10 @@ def test_drive_document_constraints(
         """
     ).fetchall()
     assert sorted(unique_indexes) == [
+        # Spec 017 (migration 0022): one name and one content per conversation, apart from bases.
+        ("uq_documents_attachment", None),
+        ("uq_documents_conversation_name_key", "(conversation_id IS NOT NULL)"),
+        ("uq_documents_conversation_sha256", "(conversation_id IS NOT NULL)"),
         ("uq_documents_drive_item_id", None),
         ("uq_documents_knowledge_base_id_name_key", "(drive_item_id IS NULL)"),
         ("uq_documents_knowledge_base_id_sha256", "(drive_item_id IS NULL)"),
@@ -2104,8 +2110,15 @@ def test_0010_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0020
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "conversations")
-        assert set(before) - set(columns) == {"configured_agent_id"}
-        assert len(indexes - table_indexes(pg_owner, "public", "conversations")) == 1
+        # With 0010, what the later migrations added goes too: 0020, 0021, then 0022.
+        assert set(before) - set(columns) == {
+            "configured_agent_id",
+            *("tool_server_id", "had_tool_server"),
+            *("title", "title_key", "last_message_at"),
+            "unasked_until",
+        }
+        # The index of the agent's conversations, and the two of the history (0021).
+        assert len(indexes - table_indexes(pg_owner, "public", "conversations")) == 3
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
         assert pg_app.execute(
             "SELECT agent_name FROM conversations WHERE id = %s", (conversation,)
@@ -3473,8 +3486,14 @@ def test_0022_attachments_and_downgrade(migrated_db, pg_owner, pg_app, two_orgs)
     set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
     conversation = org_row("conversations", two_orgs.acme, two_orgs.alice, agent_name="rag")
     insert(pg_app, "conversations", conversation)
-    item = org_row("documents", two_orgs.acme, two_orgs.alice, knowledge_base_id=None,
-                   conversation_id=conversation["id"], attachment_level="confidential")
+    item = org_row(
+        "documents",
+        two_orgs.acme,
+        two_orgs.alice,
+        knowledge_base_id=None,
+        conversation_id=conversation["id"],
+        attachment_level="confidential",
+    )
     insert(pg_app, "documents", item)
     pg_app.commit()
     pg_owner.rollback()
@@ -3484,9 +3503,10 @@ def test_0022_attachments_and_downgrade(migrated_db, pg_owner, pg_app, two_orgs)
         assert "conversation_id" not in table_columns(pg_owner, "public", "chunks")
         pg_owner.rollback()
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
-        assert pg_app.execute(
-            "SELECT id FROM documents WHERE id = %s", (item["id"],)
-        ).fetchone() is None
+        assert (
+            pg_app.execute("SELECT id FROM documents WHERE id = %s", (item["id"],)).fetchone()
+            is None
+        )
         assert pg_app.execute(
             "SELECT id FROM documents WHERE knowledge_base_id IS NOT NULL"
         ).fetchall()

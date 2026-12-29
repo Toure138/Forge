@@ -29,10 +29,14 @@ async def shown(db: RequestDb, citations: Sequence[Citation]) -> list[CitedSourc
     if citations:
         try:
             async with db.connection.begin_nested():
-                names = await _names(db, {
-                    citation.knowledge_base_id for citation in citations
-                    if citation.knowledge_base_id is not None
-                })
+                names = await _names(
+                    db,
+                    {
+                        citation.knowledge_base_id
+                        for citation in citations
+                        if citation.knowledge_base_id is not None
+                    },
+                )
         except Exception as error:
             _log(db.organization_id, db.user_id, error)
     return _with_names(citations, names)
@@ -87,8 +91,11 @@ def _with_names(citations: Sequence[Citation], names: dict[UUID, str]) -> list[C
             document_name=citation.document_name,
             knowledge_base_id=citation.knowledge_base_id,
             attachment=citation.attachment,
-            knowledge_base_name=(names.get(citation.knowledge_base_id)
-                                 if citation.knowledge_base_id is not None else None),
+            knowledge_base_name=(
+                names.get(citation.knowledge_base_id)
+                if citation.knowledge_base_id is not None
+                else None
+            ),
             address=citation.address,
             drive_path=citation.drive_path,
         )

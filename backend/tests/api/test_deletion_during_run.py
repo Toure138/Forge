@@ -34,17 +34,23 @@ def test_delete_while_invoke_is_answering(world: World) -> None:
         release=threading.Event(),
     )
     app = create_test_app(
-        world.clock, world.fake_google, models=lambda _entry: model  # type: ignore[arg-type]
+        world.clock,
+        world.fake_google,
+        models=lambda _entry: model,  # type: ignore[arg-type]
     )
     thread_id = add_conversation(world, world.acme, world.carole, "assistant")
     other_tab = world.client_as(world.carole, world.acme)
     replies = []
     with client_for(app) as client:
         act_as(client, world.carole, world.acme)
-        task = threading.Thread(target=lambda: replies.append(client.post(
-            "/api/agents/assistant/invoke",
-            json={"message": "Wait for the answer", "thread_id": str(thread_id)},
-        )))
+        task = threading.Thread(
+            target=lambda: replies.append(
+                client.post(
+                    "/api/agents/assistant/invoke",
+                    json={"message": "Wait for the answer", "thread_id": str(thread_id)},
+                )
+            )
+        )
         task.start()
         try:
             assert model.entered.wait(timeout=WAIT_SECONDS)
@@ -69,7 +75,8 @@ async def test_delete_while_assistant_model_is_answering(world: World, with_tool
             content="",
             tool_calls=[{"name": "get_current_time", "args": {}, "id": "call_1"}],
         )
-        if with_tool else AIMessage(content="Late answer")
+        if with_tool
+        else AIMessage(content="Late answer")
     )
     model = HangingModel(
         model_id=DEFAULT_MODEL_ID,
@@ -78,20 +85,23 @@ async def test_delete_while_assistant_model_is_answering(world: World, with_tool
         release=threading.Event(),
     )
     app = create_test_app(
-        world.clock, world.fake_google, models=lambda _entry: model  # type: ignore[arg-type]
+        world.clock,
+        world.fake_google,
+        models=lambda _entry: model,  # type: ignore[arg-type]
     )
     thread_id = add_conversation(world, world.acme, world.carole, "assistant")
-    page = Page(app, world, "/api/agents/assistant/stream", {
-        "message": "Wait for the answer", "thread_id": str(thread_id)
-    })
+    page = Page(
+        app,
+        world,
+        "/api/agents/assistant/stream",
+        {"message": "Wait for the answer", "thread_id": str(thread_id)},
+    )
     other_tab = world.client_as(world.carole, world.acme)
     async with app.router.lifespan_context(app):
         task = asyncio.create_task(page.read())
         try:
             assert await asyncio.to_thread(model.entered.wait, WAIT_SECONDS), page.text
-            deleted = await asyncio.to_thread(
-                other_tab.delete, f"/api/conversations/{thread_id}"
-            )
+            deleted = await asyncio.to_thread(other_tab.delete, f"/api/conversations/{thread_id}")
             assert deleted.status_code == 204
         finally:
             model.release.set()
@@ -101,10 +111,13 @@ async def test_delete_while_assistant_model_is_answering(world: World, with_tool
     assert "event: final" not in page.text
     assert len(model._calls) == 1
     assert str(thread_id) not in str(_rows(world))
-    assert other_tab.post(
-        "/api/agents/assistant/invoke",
-        json={"message": "Another tab", "thread_id": str(thread_id)},
-    ).status_code == 404
+    assert (
+        other_tab.post(
+            "/api/agents/assistant/invoke",
+            json={"message": "Another tab", "thread_id": str(thread_id)},
+        ).status_code
+        == 404
+    )
     runs = [entry for entry in world.audit(world.acme) if entry["action"] == "agent.run"]
     assert runs[-1]["details"]["result"] == "stopped"
     assert runs[-1]["details"]["reason"] == "conversation_deleted"
@@ -121,21 +134,26 @@ async def test_delete_while_rag_model_is_answering(kb_world: World) -> None:
         release=threading.Event(),
     )
     app = create_test_app(
-        world.clock, world.fake_google, models=lambda _entry: model  # type: ignore[arg-type]
+        world.clock,
+        world.fake_google,
+        models=lambda _entry: model,  # type: ignore[arg-type]
     )
-    page = Page(app, world, "/api/agents/rag/stream", {
-        "message": "Summarize the contract",
-        "knowledge_base_ids": [str(world.contrats.id)],
-    })
+    page = Page(
+        app,
+        world,
+        "/api/agents/rag/stream",
+        {
+            "message": "Summarize the contract",
+            "knowledge_base_ids": [str(world.contrats.id)],
+        },
+    )
     other_tab = world.client_as(world.carole, world.acme)
     async with app.router.lifespan_context(app):
         task = asyncio.create_task(page.read())
         try:
             assert await asyncio.to_thread(model.entered.wait, WAIT_SECONDS), page.text
             thread_id = data_of(page.events, "metadata")["thread_id"]
-            deleted = await asyncio.to_thread(
-                other_tab.delete, f"/api/conversations/{thread_id}"
-            )
+            deleted = await asyncio.to_thread(other_tab.delete, f"/api/conversations/{thread_id}")
             assert deleted.status_code == 204
         finally:
             model.release.set()
@@ -157,19 +175,22 @@ async def test_delete_during_analyst_preparation(analyst_desk: World) -> None:
     blocked = Blocked(choose_all)
     models = FakeModels(default=Worker(select=blocked), usage=(1_000, 100))
     app = create_test_app(world.clock, world.fake_google, models=models, embedder=world.embedder)
-    page = Page(app, world, "/api/agents/analyst/stream", {
-        "message": "Summarize the contract",
-        "knowledge_base_ids": [str(world.contrats.id)],
-    })
+    page = Page(
+        app,
+        world,
+        "/api/agents/analyst/stream",
+        {
+            "message": "Summarize the contract",
+            "knowledge_base_ids": [str(world.contrats.id)],
+        },
+    )
     other_tab = world.client_as(world.carole, world.acme)
     async with app.router.lifespan_context(app):
         task = asyncio.create_task(page.read())
         try:
             await blocked.reached()
             thread_id = data_of(page.events, "metadata")["thread_id"]
-            deleted = await asyncio.to_thread(
-                other_tab.delete, f"/api/conversations/{thread_id}"
-            )
+            deleted = await asyncio.to_thread(other_tab.delete, f"/api/conversations/{thread_id}")
             assert deleted.status_code == 204
         finally:
             blocked.release.set()
@@ -199,9 +220,7 @@ async def test_delete_during_analyst_analysis(analyst_desk: World) -> None:
         task = asyncio.create_task(page.read())
         try:
             await blocked.reached()
-            deleted = await asyncio.to_thread(
-                other_tab.delete, f"/api/conversations/{thread_id}"
-            )
+            deleted = await asyncio.to_thread(other_tab.delete, f"/api/conversations/{thread_id}")
             assert deleted.status_code == 204
         finally:
             blocked.release.set()

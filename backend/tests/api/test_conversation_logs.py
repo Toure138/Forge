@@ -12,16 +12,13 @@ def test_history_management_does_not_log_private_text(world, caplog):
     title = marker + "_title"
     before = len(world.audit(world.acme))
     with caplog.at_level(logging.DEBUG):
-        assert client.put(
-            f"/api/conversations/{thread}/title", json={"title": title}
-        ).status_code == 200
-        assert client.post(
-            "/api/conversations/list", json={"words": title}
-        ).status_code == 200
-        assert client.get(f"/api/conversations/{thread}").status_code == 200
-        invalid = client.put(
-            f"/api/conversations/{thread}/title", json={"title": marker + "\n"}
+        assert (
+            client.put(f"/api/conversations/{thread}/title", json={"title": title}).status_code
+            == 200
         )
+        assert client.post("/api/conversations/list", json={"words": title}).status_code == 200
+        assert client.get(f"/api/conversations/{thread}").status_code == 200
+        invalid = client.put(f"/api/conversations/{thread}/title", json={"title": marker + "\n"})
         assert invalid.status_code == 422
         assert marker not in invalid.text
         assert client.delete(f"/api/conversations/{thread}").status_code == 204

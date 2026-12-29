@@ -14,9 +14,15 @@ from app.schemas.search import CitedSource
 
 def attachment(**changes: object) -> Attachment:
     values = {
-        "id": uuid4(), "name": "Proposal.pdf", "media_type": "pdf", "size_bytes": 42,
-        "level": "standard", "status": "pending", "error_reason": None,
-        "page_count": None, "created_at": datetime.now(UTC),
+        "id": uuid4(),
+        "name": "Proposal.pdf",
+        "media_type": "pdf",
+        "size_bytes": 42,
+        "level": "standard",
+        "status": "pending",
+        "error_reason": None,
+        "page_count": None,
+        "created_at": datetime.now(UTC),
     }
     return Attachment.model_validate(values | changes)
 
@@ -25,9 +31,14 @@ def test_attachment_and_added_contract() -> None:
     item = attachment()
     page = AttachmentList(attachments=[item], volume={"used_bytes": 42, "limit_bytes": 100})
     added = AttachmentAdded(
-        conversation={"id": uuid4(), "model": {
-            "id": "anthropic:claude-test", "display_name": "Test", "provider": "anthropic"
-        }},
+        conversation={
+            "id": uuid4(),
+            "model": {
+                "id": "anthropic:claude-test",
+                "display_name": "Test",
+                "provider": "anthropic",
+            },
+        },
         attachment=item,
     )
     assert page.attachments == [added.attachment]
@@ -51,16 +62,23 @@ def test_attachment_level_status_and_volume_are_closed() -> None:
 
 def test_citation_attachment_has_no_knowledge_base() -> None:
     values = {
-        "n": 1, "chunk_id": uuid4(), "document_id": uuid4(), "document_name": "Proposal.pdf",
-        "address": {"location_kind": "page", "page_start": 1, "page_end": 1,
-                    "heading_path": []},
+        "n": 1,
+        "chunk_id": uuid4(),
+        "document_id": uuid4(),
+        "document_name": "Proposal.pdf",
+        "address": {"location_kind": "page", "page_start": 1, "page_end": 1, "heading_path": []},
         "drive_path": None,
     }
     base = uuid4()
     assert not CitedSource.model_validate(values | {"knowledge_base_id": base}).attachment
-    cited = CitedSource.model_validate(values | {
-        "knowledge_base_id": None, "knowledge_base_name": None, "attachment": True,
-    })
+    cited = CitedSource.model_validate(
+        values
+        | {
+            "knowledge_base_id": None,
+            "knowledge_base_name": None,
+            "attachment": True,
+        }
+    )
     assert cited.attachment and cited.knowledge_base_id is None
     for changes in (
         {"knowledge_base_id": base, "attachment": True},
@@ -73,11 +91,13 @@ def test_citation_attachment_has_no_knowledge_base() -> None:
 
 def test_attachment_notice_and_quota_error() -> None:
     assert AttachmentsNotReady(count=2).model_dump() == {
-        "code": "attachments_not_ready", "count": 2,
+        "code": "attachments_not_ready",
+        "count": 2,
     }
     with pytest.raises(ValidationError):
         AttachmentsNotReady(count=0)
-    error = ErrorBody(code="attachment_quota_full", message="Quota reached.",
-                      used_bytes=20, limit_bytes=20)
+    error = ErrorBody(
+        code="attachment_quota_full", message="Quota reached.", used_bytes=20, limit_bytes=20
+    )
     assert error.model_dump(exclude_none=True)["used_bytes"] == 20
     assert error.model_dump(exclude_none=True)["limit_bytes"] == 20

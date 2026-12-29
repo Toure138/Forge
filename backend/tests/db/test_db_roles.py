@@ -768,7 +768,12 @@ SELF_READER_FUNCTION = (
 # The whitelist (each one justified in its spec's plan).
 SECURITY_DEFINER_WHITELIST = {
     "app_organization_attachment_bytes": (
-        "forge_expiry", FROZEN_SEARCH_PATH, "s", False, True, False,
+        "forge_expiry",
+        FROZEN_SEARCH_PATH,
+        "s",
+        False,
+        True,
+        False,
     ),
     "app_expire_conversations": ("forge_expiry", FROZEN_SEARCH_PATH, "v", False, False, True),
     "app_delete_member_conversations": (

@@ -58,10 +58,14 @@ def upgrade() -> None:
             WHERE conversation_id IS NOT NULL
     """)
     for table, owner in (("documents", "uploaded_by"), ("chunks", "user_id")):
-        condition = ("organization_id = app_current_org() AND "
-                     f"(conversation_id IS NULL OR {owner} = app_current_user())")
-        op.execute(f"ALTER POLICY app_org_isolation ON {table} USING ({condition}) "
-                   f"WITH CHECK ({condition})")
+        condition = (
+            "organization_id = app_current_org() AND "
+            f"(conversation_id IS NULL OR {owner} = app_current_user())"
+        )
+        op.execute(
+            f"ALTER POLICY app_org_isolation ON {table} USING ({condition}) "
+            f"WITH CHECK ({condition})"
+        )
     op.execute("ALTER TABLE conversations ADD COLUMN unasked_until timestamptz")
     op.execute("GRANT UPDATE (unasked_until) ON conversations TO forge_app")
     op.execute(
@@ -72,8 +76,10 @@ def upgrade() -> None:
     op.execute(
         "GRANT SELECT (organization_id, conversation_id, size_bytes) ON documents TO forge_expiry"
     )
-    op.execute("CREATE POLICY attachment_volume_read ON documents FOR SELECT TO forge_expiry "
-               "USING (organization_id = app_current_org() AND conversation_id IS NOT NULL)")
+    op.execute(
+        "CREATE POLICY attachment_volume_read ON documents FOR SELECT TO forge_expiry "
+        "USING (organization_id = app_current_org() AND conversation_id IS NOT NULL)"
+    )
     op.execute("GRANT CREATE ON SCHEMA public TO forge_expiry")
     op.execute("""
         CREATE FUNCTION app_organization_attachment_bytes() RETURNS bigint
@@ -90,8 +96,11 @@ def upgrade() -> None:
 
 
 def _claim_priority(*, attachments: bool) -> None:
-    priority = ("CASE WHEN f.kind = 'context' THEN 2 WHEN f.for_attachment THEN 0 ELSE 1 END"
-                if attachments else "CASE WHEN f.kind = 'content' THEN 0 ELSE 1 END")
+    priority = (
+        "CASE WHEN f.kind = 'context' THEN 2 WHEN f.for_attachment THEN 0 ELSE 1 END"
+        if attachments
+        else "CASE WHEN f.kind = 'content' THEN 0 ELSE 1 END"
+    )
     op.execute("GRANT CREATE ON SCHEMA public TO forge_dispatcher")
     op.execute("SET ROLE forge_dispatcher")
     op.execute(f"""
@@ -120,8 +129,11 @@ def _replace_expiry(*, attachments: bool) -> None:
     signature = "timestamptz, timestamptz, integer" if attachments else "timestamptz, integer"
     previous = "timestamptz, integer" if attachments else "timestamptz, timestamptz, integer"
     now_arg = "p_now timestamptz, " if attachments else ""
-    expired = ("(last_message_at <= p_cutoff OR unasked_until <= p_now)"
-               if attachments else "last_message_at <= p_cutoff")
+    expired = (
+        "(last_message_at <= p_cutoff OR unasked_until <= p_now)"
+        if attachments
+        else "last_message_at <= p_cutoff"
+    )
     if attachments:
         op.execute("GRANT SELECT (unasked_until) ON conversations TO forge_expiry")
     op.execute("SET ROLE forge_expiry")
@@ -164,17 +176,23 @@ def downgrade() -> None:
     op.execute("DELETE FROM documents WHERE conversation_id IS NOT NULL")
     op.execute("ALTER TABLE documents FORCE ROW LEVEL SECURITY")
     for table in ("documents", "chunks"):
-        op.execute(f"ALTER POLICY app_org_isolation ON {table} "
-                   "USING (organization_id = app_current_org()) "
-                   "WITH CHECK (organization_id = app_current_org())")
-    op.execute("ALTER TABLE chunks DROP CONSTRAINT fk_chunks_attachments, "
-               "DROP CONSTRAINT ck_chunks_base_or_conversation, "
-               "DROP CONSTRAINT ck_chunks_attachment, "
-               "DROP COLUMN conversation_id, DROP COLUMN user_id, "
-               "ALTER COLUMN knowledge_base_id SET NOT NULL")
-    op.execute("ALTER TABLE documents DROP CONSTRAINT fk_documents_conversations, "
-               "DROP CONSTRAINT uq_documents_attachment, DROP CONSTRAINT ck_documents_attachment, "
-               "DROP CONSTRAINT ck_documents_base_or_conversation, DROP COLUMN conversation_id, "
-               "DROP COLUMN attachment_level, ALTER COLUMN knowledge_base_id SET NOT NULL")
+        op.execute(
+            f"ALTER POLICY app_org_isolation ON {table} "
+            "USING (organization_id = app_current_org()) "
+            "WITH CHECK (organization_id = app_current_org())"
+        )
+    op.execute(
+        "ALTER TABLE chunks DROP CONSTRAINT fk_chunks_attachments, "
+        "DROP CONSTRAINT ck_chunks_base_or_conversation, "
+        "DROP CONSTRAINT ck_chunks_attachment, "
+        "DROP COLUMN conversation_id, DROP COLUMN user_id, "
+        "ALTER COLUMN knowledge_base_id SET NOT NULL"
+    )
+    op.execute(
+        "ALTER TABLE documents DROP CONSTRAINT fk_documents_conversations, "
+        "DROP CONSTRAINT uq_documents_attachment, DROP CONSTRAINT ck_documents_attachment, "
+        "DROP CONSTRAINT ck_documents_base_or_conversation, DROP COLUMN conversation_id, "
+        "DROP COLUMN attachment_level, ALTER COLUMN knowledge_base_id SET NOT NULL"
+    )
     op.execute("ALTER TABLE conversations DROP COLUMN unasked_until")
     op.execute("ALTER TABLE ingestion_jobs DROP COLUMN for_attachment")

@@ -481,15 +481,18 @@ documents = Table(
     # document's organization (jobs), and its base too (chunks).
     UniqueConstraint("organization_id", "id"),
     UniqueConstraint("organization_id", "knowledge_base_id", "id"),
-    UniqueConstraint("organization_id", "uploaded_by", "conversation_id", "id",
-                     name="uq_documents_attachment"),
+    UniqueConstraint(
+        "organization_id", "uploaded_by", "conversation_id", "id", name="uq_documents_attachment"
+    ),
     ForeignKeyConstraint(
         ["organization_id", "uploaded_by", "conversation_id"],
         ["conversations.organization_id", "conversations.user_id", "conversations.id"],
-        ondelete="CASCADE", name="fk_documents_conversations",
+        ondelete="CASCADE",
+        name="fk_documents_conversations",
     ),
-    CheckConstraint("(knowledge_base_id IS NULL) <> (conversation_id IS NULL)",
-                    name="base_or_conversation"),
+    CheckConstraint(
+        "(knowledge_base_id IS NULL) <> (conversation_id IS NULL)", name="base_or_conversation"
+    ),
     CheckConstraint(
         "(conversation_id IS NULL) = (attachment_level IS NULL) "
         "AND attachment_level IN ('standard', 'confidential') "
@@ -527,12 +530,26 @@ documents = Table(
     CheckConstraint("page_count IS NULL OR page_count >= 0", name="page_count"),
 )
 # Attachment names and content are unique only within their conversation.
-Index("uq_documents_conversation_name_key", documents.c.conversation_id, documents.c.name_key,
-      unique=True, postgresql_where=documents.c.conversation_id.is_not(None))
-Index("uq_documents_conversation_sha256", documents.c.conversation_id, documents.c.sha256,
-      unique=True, postgresql_where=documents.c.conversation_id.is_not(None))
-Index("ix_documents_attachments", documents.c.organization_id, documents.c.uploaded_by,
-      postgresql_where=documents.c.conversation_id.is_not(None))
+Index(
+    "uq_documents_conversation_name_key",
+    documents.c.conversation_id,
+    documents.c.name_key,
+    unique=True,
+    postgresql_where=documents.c.conversation_id.is_not(None),
+)
+Index(
+    "uq_documents_conversation_sha256",
+    documents.c.conversation_id,
+    documents.c.sha256,
+    unique=True,
+    postgresql_where=documents.c.conversation_id.is_not(None),
+)
+Index(
+    "ix_documents_attachments",
+    documents.c.organization_id,
+    documents.c.uploaded_by,
+    postgresql_where=documents.c.conversation_id.is_not(None),
+)
 # The documents of a base, newest first (pagination `before`).
 Index(
     "ix_documents_knowledge_base_id_created_at_id",
@@ -621,16 +638,27 @@ chunks = Table(
     # written before 0008 and not yet backfilled.
     Column("search_vector", TSVECTOR),
     UniqueConstraint("document_id", "ordinal"),
-    CheckConstraint("(knowledge_base_id IS NULL) <> (conversation_id IS NULL)",
-                    name="base_or_conversation"),
+    CheckConstraint(
+        "(knowledge_base_id IS NULL) <> (conversation_id IS NULL)", name="base_or_conversation"
+    ),
     CheckConstraint("(conversation_id IS NULL) = (user_id IS NULL)", name="attachment"),
     ForeignKeyConstraint(
         ["organization_id", "user_id", "conversation_id", "document_id"],
-        ["documents.organization_id", "documents.uploaded_by", "documents.conversation_id",
-         "documents.id"], ondelete="CASCADE", name="fk_chunks_attachments",
+        [
+            "documents.organization_id",
+            "documents.uploaded_by",
+            "documents.conversation_id",
+            "documents.id",
+        ],
+        ondelete="CASCADE",
+        name="fk_chunks_attachments",
     ),
-    Index("ix_chunks_conversation", "organization_id", "conversation_id",
-          postgresql_where=text("conversation_id IS NOT NULL")),
+    Index(
+        "ix_chunks_conversation",
+        "organization_id",
+        "conversation_id",
+        postgresql_where=text("conversation_id IS NOT NULL"),
+    ),
     # In its document's base and organization (the search filters on the passage's base).
     ForeignKeyConstraint(
         ["organization_id", "knowledge_base_id", "document_id"],

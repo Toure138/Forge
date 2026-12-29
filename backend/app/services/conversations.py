@@ -232,8 +232,11 @@ async def require_alive(db: RequestDb, conversation_id: UUID) -> None:
     found = (
         await db.connection.execute(
             select(c.c.id)
-            .where(c.c.id == conversation_id, c.c.organization_id == organization_id,
-                   c.c.user_id == user_id)
+            .where(
+                c.c.id == conversation_id,
+                c.c.organization_id == organization_id,
+                c.c.user_id == user_id,
+            )
             .with_for_update(key_share=True)
         )
     ).scalar_one_or_none()

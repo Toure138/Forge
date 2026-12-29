@@ -70,7 +70,7 @@ def test_plain_preferred_headers_first_and_attachments_ignored() -> None:
 
 def test_html_only_text_and_unknown_charset() -> None:
     html = (
-        b'<head>HEAD<script>HIDDEN-SCRIPT</script></head><div>Visible</div>'
+        b"<head>HEAD<script>HIDDEN-SCRIPT</script></head><div>Visible</div>"
         b'<script>SCRIPT</script><style>STYLE</style><span style="display:none">Hidden text</span>'
         b'<img src="https://evil.example/pixel"/>'
         b'<a href="https://evil.example/link">Link text</a>'
