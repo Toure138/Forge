@@ -101,6 +101,7 @@ DOCUMENT_ERROR_REASON_VALUES = (
 # Passages (spec 004): where a passage is in its document (mirror of `schemas/search.py`,
 # `LocationKind`, T012), and the dimension of the vectors (bge-m3, plan P9).
 LOCATION_KIND_VALUES = ("page", "slide", "sheet", "none")
+PREVIEW_KIND_VALUES = ("page", "thumbnail")  # spec 028 (migration 0023)
 EMBEDDING_DIMENSION = 1024
 # RAG conversation messages (spec 004): mirror of `schemas/agents.py` (`RagResult.outcome`, T012).
 MESSAGE_ROLE_VALUES = ("user", "assistant")
@@ -477,6 +478,10 @@ documents = Table(
     # Spec 011: the policy of the vectors currently published, separate from the next refresh.
     Column("embedding_input_policy", Text, nullable=False, server_default=text("'raw-v1'")),
     Column("embedding_context_stale", Boolean, nullable=False, server_default=text("false")),
+    # Spec 028 (migration 0023): what its previews weigh, and when they were last made, whatever
+    # came out of it (None: never tried).
+    Column("preview_bytes", BigInteger, nullable=False, server_default=text("0")),
+    _ts("previews_made_at", nullable=True),
     # Targets of the composite foreign keys: a row that points at a document carries the
     # document's organization (jobs), and its base too (chunks).
     UniqueConstraint("organization_id", "id"),
@@ -528,6 +533,10 @@ documents = Table(
     CheckConstraint("size_bytes >= 0", name="size_bytes"),
     CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256"),
     CheckConstraint("page_count IS NULL OR page_count >= 0", name="page_count"),
+    CheckConstraint(
+        "preview_bytes >= 0 AND (drive_item_id IS NULL OR preview_bytes = 0)",
+        name="preview_bytes",
+    ),
 )
 # Attachment names and content are unique only within their conversation.
 Index(
@@ -600,7 +609,7 @@ ingestion_jobs = Table(
     CheckConstraint("attempts >= 0", name="attempts"),
     CheckConstraint("(lease_token IS NULL) = (lease_expires_at IS NULL)", name="lease"),
     CheckConstraint("deferrals >= 0", name="deferrals"),
-    CheckConstraint("kind IN ('content', 'context')", name="kind"),
+    CheckConstraint("kind IN ('content', 'context', 'previews')", name="kind"),
     # Jobs never reserved, oldest first (an expired lease is found by the same query); a
     # deferred job is skipped until `available_at`.
     Index(
@@ -614,6 +623,45 @@ ingestion_jobs = Table(
 
 # Passages of the indexed documents (plan P9), written by the worker only (all at once), read by
 # the search. Deleting a document or a base deletes them (CASCADE).
+# Spec 028 (migration 0023, ADR-0023): JPEGs made again by the reading child, never the original
+# nor its metadata. Read by whoever may read the document (policy), deleted with it.
+document_previews = Table(
+    "document_previews",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("document_id", Uuid, nullable=False),
+    Column("page", Integer, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("media_type", Text, nullable=False),
+    Column("width", Integer, nullable=False),
+    Column("height", Integer, nullable=False),
+    Column("content", LargeBinary, nullable=False),
+    Column(
+        "size_bytes", Integer, Computed("octet_length(content)", persisted=True), nullable=False
+    ),
+    _ts("created_at"),
+    UniqueConstraint(
+        "organization_id", "document_id", "kind", "page", name="uq_document_previews_page"
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "document_id"],
+        ["documents.organization_id", "documents.id"],
+        ondelete="CASCADE",
+        name="fk_document_previews_documents",
+    ),
+    CheckConstraint("page >= 1", name="page"),
+    CheckConstraint(_in("kind", PREVIEW_KIND_VALUES), name="kind"),
+    CheckConstraint("media_type = 'image/jpeg'", name="media_type"),
+    CheckConstraint("octet_length(content) BETWEEN 4 AND 1048576", name="size"),
+    CheckConstraint("substring(content FROM 1 FOR 3) = '\\xffd8ff'::bytea", name="jpeg"),
+    CheckConstraint(
+        "width >= 1 AND height >= 1 "
+        "AND greatest(width, height) <= CASE kind WHEN 'page' THEN 1600 ELSE 320 END",
+        name="dimensions",
+    ),
+)
+
 chunks = Table(
     "chunks",
     metadata,

@@ -22,6 +22,7 @@ from pydantic import (
 )
 
 from app.schemas.drive import DriveNotice
+from app.schemas.previews import SourcePreview
 
 # Where a passage is: a page (PDF, images), a slide (PPTX), a sheet (XLSX), or nothing (DOCX,
 # text formats, HTML: no pages).
@@ -140,9 +141,13 @@ class CitationView(BaseModel):
 
     status: CitationStatus
     citation: Citation | None
+    # Spec 028 (FR-11): only for a person who may download the original, and never for Drive.
+    preview: SourcePreview | None = None
 
     @model_validator(mode="after")
     def _citation_only_when_available(self) -> Self:
         if (self.status == "available") != (self.citation is not None):
             raise ValueError("citation is given for the status 'available', and only for it")
+        if self.citation is None and self.preview is not None:
+            raise ValueError("no preview without its passage")
         return self

@@ -30,7 +30,7 @@ from pydantic import (
 
 from app.schemas.agents import RagOutcome
 from app.schemas.analyses import DocumentReading
-from app.schemas.answer_blocks import AnswerBlocks
+from app.schemas.answer_blocks import AnswerCharts
 from app.schemas.configured_agents import ConfiguredAgentScope, ConfiguredAgentShare
 from app.schemas.drive import DriveNotice
 from app.schemas.invitations import UserRef
@@ -468,7 +468,7 @@ class WorkflowApproval(BaseModel):
     spent_usd: float = Field(ge=0)
     reserved_usd: float = Field(ge=0)  # set aside until the answer, or the deadline (FR-19)
     may_stop_early: bool  # the budget may not be enough to read everything
-    blocks: AnswerBlocks = []  # spec 027 (FR-1): made again each time
+    blocks: AnswerCharts = []  # spec 027 (FR-1): made again each time
 
     @model_validator(mode="after")
     def _a_list_or_a_text(self) -> Self:
@@ -571,7 +571,7 @@ class WorkflowFinal(BaseModel):
     truncated: bool  # the text itself was cut
     failed_step: int | None = Field(ge=0)
     cost_usd: float = Field(ge=0)  # of the whole run
-    blocks: AnswerBlocks = []  # spec 027 (FR-1)
+    blocks: AnswerCharts = []  # spec 027 (FR-1)
     # Spec 022 (plan P1): Forge's seal of this result, for this run, person and organization; null
     # when sending to Google is unavailable on this installation. Never logged.
     seal: str | None = Field(default=None, max_length=128)

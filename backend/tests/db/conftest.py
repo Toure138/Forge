@@ -84,6 +84,9 @@ ORG_TABLES: dict[str, str] = {
     # Written by the worker only (forge_app: SELECT): inserted as forge_worker by `two_orgs`;
     # the generic tests of `forge_app` (which insert) skip it, `test_new_tables_leak` covers it.
     "chunks": "organization_id",
+    # Spec 028 (migration 0023): the previews of a document, written by the worker only, like its
+    # passages; read by whoever may read the document.
+    "document_previews": "organization_id",
     # Migration 0005: a conversation's bases and RAG messages, and the checkpoints of `assistant`
     # (owner only, like `conversations`).
     "conversation_knowledge_bases": "organization_id",
@@ -138,6 +141,7 @@ PERSONAL_TABLES = (
 APP_GENERIC_EXCLUDED = {
     "ingestion_jobs",
     "chunks",
+    "document_previews",
     "drive_items",
     *CHECKPOINT_TABLES,
     "search_backfill",
@@ -157,6 +161,10 @@ def thread_key(org: uuid.UUID, user: uuid.UUID, conversation: uuid.UUID) -> str:
 # Dimension of `chunks.embedding` (bge-m3, plan P9).
 EMBEDDING_DIMENSION = 1024
 EMBEDDING_MODEL = "fake-embedder@1"
+
+
+# What the table accepts as a JPEG: its first bytes (a real one is made in `tests/ingestion`).
+FAKE_JPEG = b"\xff\xd8\xff\xe0fake\xff\xd9"
 
 
 def vector_literal(hot: int = 0, dimension: int = EMBEDDING_DIMENSION) -> str:
@@ -334,6 +342,18 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "token_count": 9,
             "embedding": vector_literal(),
             "embedding_model": EMBEDDING_MODEL,
+            "created_at": NOW,
+        },
+        "document_previews": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "document_id": uuid.uuid4(),  # a real document: pass `document_id=`
+            "page": 1,
+            "kind": "page",
+            "media_type": "image/jpeg",
+            "width": 1600,
+            "height": 1200,
+            "content": FAKE_JPEG,
             "created_at": NOW,
         },
         # Spec 006 (migration 0006).
@@ -745,7 +765,7 @@ class TwoOrgs:
 
 # Organization tables written by forge_worker only (forge_app may not INSERT there), and the one
 # filled by the migration only (spec 007).
-WORKER_WRITTEN_TABLES = {"chunks", "drive_items"}
+WORKER_WRITTEN_TABLES = {"chunks", "document_previews", "drive_items"}
 MIGRATION_FILLED_TABLES = {"search_backfill"}
 
 
@@ -836,6 +856,8 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
             )
             chunks[org] = chunk["id"]
             insert_chunk(worker, chunk)
+            preview = org_row("document_previews", org, owner, document_id=documents[org])
+            insert(worker, "document_previews", preview)
             item = org_row("drive_items", org, owner, mount_id=mounts[org])
             items[org] = item["id"]
             insert(worker, "drive_items", item)

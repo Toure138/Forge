@@ -59,6 +59,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   attachment_quota_full: 'Votre espace de stockage de fichiers joints est plein.',
   conversation_closed: 'Cette conversation ne peut plus recevoir de fichiers.',
   attachment_not_found: 'Ce fichier joint est introuvable.',
+  preview_not_found: "Cette image n'est pas disponible.",
   conversation_not_found: 'Cette conversation est introuvable. Commencez-en une nouvelle.',
   // Also an agent deleted, no longer shared, or of another organization: never which (spec 009).
   agent_not_found: "Cet agent n'est plus disponible.",

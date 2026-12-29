@@ -199,6 +199,7 @@ TABLES_ADDED_BY_022 = frozenset({"drive_export_connections", "result_exports"})
 TABLES_ADDED_BY_023 = frozenset({"gmail_connections"})
 # Spec 024 (external MCP servers): the evaluation uses none of them.
 TABLES_ADDED_BY_024 = frozenset({"tool_servers", "tool_server_tools", "tool_confirmations"})
+TABLES_ADDED_BY_028 = frozenset({"document_previews"})
 ROUTES_ADDED_BY_018: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/api/workflows"),
@@ -413,10 +414,11 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_022
         | TABLES_ADDED_BY_023
         | TABLES_ADDED_BY_024
+        | TABLES_ADDED_BY_028
     )
     assert names == expected_tables, (
         "the tables differ from those of the end of spec 004 and of specs 006, 007, 009, 012, "
-        "013, 018, 020, 022, 023 and 024 (FR-47, AC-45): "
+        "013, 018, 020, 022, 023, 024 and 028 (FR-47, AC-45): "
         f"added {sorted(names - expected_tables)}, "
         f"removed {sorted(expected_tables - names)}"
     )

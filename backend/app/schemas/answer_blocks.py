@@ -1,4 +1,5 @@
-"""What the server adds beside a verified answer (spec 027, plan P5; FR-1, FR-22).
+"""What the server adds beside a verified answer (spec 027, plan P5; FR-1, FR-22), and the gallery
+of its cited images, after the charts (spec 028, plan P10).
 
 One block per table of the answer, at most: where the table is, the cells whose number was found in
 their sources, and the views they allow. It holds no name, no header, no passage and no address: the
@@ -11,9 +12,11 @@ interface takes the names from its own table, and draws only if both agree cell 
 from collections.abc import Sequence
 from datetime import date
 from itertools import pairwise
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Any, Final, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+
+from app.schemas.previews import PreviewRef
 
 MAX_BLOCKS: Final = 10
 MAX_ROWS: Final = 30
@@ -21,6 +24,7 @@ MAX_SERIES: Final = 4
 MAX_COLUMNS: Final = 20
 MAX_INDICATORS: Final = 6
 MAX_NUMBER_LENGTH: Final = 60
+MAX_GALLERY_ITEMS: Final = 8
 
 View = Literal["curve", "bars", "indicators"]
 Index = Annotated[int, Field(ge=0)]
@@ -134,7 +138,47 @@ class AnswerBlock(_Strict):
             raise ValueError("indicators are for one column and a few rows")
 
 
-AnswerBlocks = Annotated[list[AnswerBlock], Field(max_length=MAX_BLOCKS)]
+class GalleryItem(_Strict):
+    n: int = Field(ge=1)  # the first source that cites this image
+    image: PreviewRef
+
+    @model_validator(mode="after")
+    def _thumbnail(self) -> Self:
+        if not self.image.is_thumbnail():
+            raise ValueError("a gallery shows thumbnails")
+        return self
+
+
+class GalleryBlock(_Strict):
+    """The images that the answer cites, once each, in the order of their first source."""
+
+    version: Literal[1] = 1
+    id: Literal["gallery"] = "gallery"
+    kind: Literal["gallery"] = "gallery"
+    items: list[GalleryItem] = Field(min_length=1, max_length=MAX_GALLERY_ITEMS)
+    more: int = Field(default=0, ge=0)  # the others are among the sources
+
+    @model_validator(mode="after")
+    def _in_order(self) -> Self:
+        if not _ascending([item.n for item in self.items]):
+            raise ValueError("sources go up, without repeats")
+        return self
+
+
+def _charts_then_gallery(blocks: "list[AnswerBlock | GalleryBlock]") -> list[Any]:
+    if any(isinstance(block, GalleryBlock) for block in blocks[:-1]):
+        raise ValueError("one gallery at most, after the charts")
+    if sum(isinstance(block, AnswerBlock) for block in blocks) > MAX_BLOCKS:
+        raise ValueError("too many blocks")
+    return blocks
+
+
+# A workflow has no gallery (spec 028, FR-16).
+AnswerCharts = Annotated[list[AnswerBlock], Field(max_length=MAX_BLOCKS)]
+AnswerBlocks = Annotated[
+    list[Annotated[AnswerBlock | GalleryBlock, Field(discriminator="kind")]],
+    AfterValidator(_charts_then_gallery),
+]
 
 
 def _ascending(places: Sequence[int]) -> bool:

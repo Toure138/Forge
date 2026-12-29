@@ -346,6 +346,29 @@ def test_attachment_limits() -> None:
             Settings(_env_file=None, **{base: ATTACHMENT_LIMITS[field] - 1})
 
 
+def test_preview_limits() -> None:
+    """Spec 028, FR-6: the operator lowers a limit of the previews, never raises it."""
+    limits = {
+        "preview_page_max_side": 1_600,
+        "preview_thumbnail_max_side": 320,
+        "preview_max_bytes": 1_048_576,
+        "preview_document_max_bytes": 104_857_600,
+        "preview_max_source_pixels": 100_000_000,
+        "preview_timeout_seconds": 120,
+    }
+    settings = Settings(_env_file=None)
+    for field, expected in limits.items():
+        assert getattr(settings, field) == expected
+        assert env_example_values(field.upper()) == [str(expected)]
+        assert getattr(Settings(_env_file=None, **{field: expected - 1}), field) == expected - 1
+        for value in (0, -1):
+            with pytest.raises(ValidationError, match=field):
+                Settings(_env_file=None, **{field: value})
+        with pytest.raises(ValidationError, match=field) as refused:
+            Settings(_env_file=None, **{field: expected + 7})
+        assert str(expected + 7) not in refused.value.errors()[0]["msg"]
+
+
 def test_platform_limit_override_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """AC-25: the operator sets a limit in the environment (`.env`)."""
     monkeypatch.setenv("UPLOAD_MAX_FILE_BYTES", "2048")

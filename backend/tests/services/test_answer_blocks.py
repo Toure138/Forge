@@ -3,11 +3,11 @@
 import logging
 import re
 import time
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from app.schemas.agents import RagFinal, RagResult
 from app.schemas.analyses import AnalysisFinal
@@ -135,10 +135,14 @@ def test_schema_refuses_what_is_not_coherent(changes: dict[str, Any]) -> None:
 
 def test_every_answer_may_carry_ten_blocks() -> None:
     """FR-1, FR-22: none by default, ten at most."""
+    ten = [AnswerBlock.model_validate(sent()).model_dump(mode="json")] * 10
     for schema in (RagResult, RagFinal, AnalysisFinal, WorkflowFinal, WorkflowApproval):
         field = schema.model_fields["blocks"]
         assert field.get_default(call_default_factory=True) == []
-        assert [getattr(limit, "max_length", None) for limit in field.metadata] == [10]
+        blocks: TypeAdapter[Any] = TypeAdapter(Annotated[field.annotation, *field.metadata])
+        assert len(blocks.validate_python(ten)) == 10
+        with pytest.raises(ValidationError):
+            blocks.validate_python([*ten, ten[0]])
 
 
 # --- the blocks of an answer ---

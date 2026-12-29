@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.documents import DocumentErrorReason, DocumentStatus, MediaType
 from app.schemas.models import ModelRef
+from app.schemas.previews import AttachmentPreview
 
 AttachmentLevel = Literal["standard", "confidential"]
 
@@ -22,6 +23,7 @@ class Attachment(BaseModel):
     error_reason: DocumentErrorReason | None
     page_count: int | None = Field(ge=0)
     created_at: datetime
+    preview: AttachmentPreview | None = None  # a ready image (spec 028, FR-15)
 
     @model_validator(mode="after")
     def _reason_only_in_error(self) -> Self:

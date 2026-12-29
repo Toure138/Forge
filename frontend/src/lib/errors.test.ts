@@ -41,6 +41,10 @@ it('provides messages for attachment refusals', () => {
   }
 })
 
+it('an image that cannot be seen says nothing of its document (spec 028)', () => {
+  expect(messageFor('preview_not_found')).toBe("Cette image n'est pas disponible.")
+})
+
 it('a duplicate attachment names the file of the discussion, never a base (spec 017, AC-5)', () => {
   const name = 'Offre <b>Globex</b>.pdf'
   const caught = (code: string) =>

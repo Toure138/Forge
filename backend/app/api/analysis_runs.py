@@ -524,7 +524,7 @@ class _Analysis(_Stream):
             limits=result.limits,
             incomplete=result.incomplete,
             truncated=result.truncated,
-            blocks=blocks_of(answer.answer, answer.citations, answer.outcome, result.truncated),
+            blocks=[*blocks_of(answer.answer, answer.citations, answer.outcome, result.truncated)],
         )
         return sse("final", final.model_dump(mode="json"))
 

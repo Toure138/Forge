@@ -1,6 +1,6 @@
 # Tâches : spec 028 — Images et pages de PDF montrées par Forge, à partir de ses propres aperçus
 
-**État** : aucune tâche faite. 27 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0023](../../docs/adr/0023-apercus-servis-par-forge.md)
+**État** : phase 1 faite (T001 à T004). 27 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0023](../../docs/adr/0023-apercus-servis-par-forge.md)
 
 **Règles communes**
 
@@ -13,23 +13,23 @@
 
 ## Phase 1 — Fondations
 
-- [ ] **T001** `backend` — Migration `0023_document_previews` : table, colonnes, politiques.
+- [x] **T001** `backend` — Migration `0023_document_previews` : table, colonnes, politiques.
   - **Contenu** — Plan P1 : `document_previews` (colonnes, CHECK de taille, de JPEG et de dimensions, clé en cascade vers `documents`, unique par page et genre, `STORAGE EXTERNAL`, RLS forcée, `app_org_isolation` de `forge_app` avec l'`EXISTS` sur `documents`, `worker_org_isolation`, droits) ; `documents.preview_bytes`, `previews_made_at` et leurs CHECK ; `ck_ingestion_jobs_kind` avec `previews`. Descente : travaux `previews` supprimés, table et colonnes retirées.
   - **Tests** — (S) `tests/db/test_preview_rows.py` (Globex ne lit rien d'Acme ; Alice et une autre personne d'Acme ne lisent aucun aperçu du fichier joint de Carole, Carole oui ; un aperçu de base se lit comme son document ; `forge_app` n'insère, ne modifie ni ne supprime ; worker sous Globex : rien ; un contenu qui n'est pas un JPEG, de plus de 1 Mio ou trop grand pour son genre est refusé ; un document Drive avec `preview_bytes` refusé ; supprimer le document emporte ses aperçus) ; `tests/db/test_isolation.py` ; `test_db_roles.py` ; `tests/db/test_migrations.py::test_0023_previews_and_downgrade`.
   - **Fichiers** — `migrations/versions/0023_document_previews.py`, `app/db/tables.py`.
   - **Garde** — politique de `document_previews` rendue à l'organisation seule.
   - **FR-9, FR-18, FR-23. AC-5, AC-15.**
-- [ ] **T002** `backend` — Les deux fonctions redéfinies.
+- [x] **T002** `backend` — Les deux fonctions redéfinies.
   - **Contenu** — `app_claim_ingestion_job` (même signature : fichiers joints, documents, contexte, puis aperçus) ; `app_organization_attachment_bytes()` (somme `size_bytes + preview_bytes`) et `SELECT (preview_bytes)` pour `forge_expiry` ; liste blanche des fonctions `SECURITY DEFINER` relue ; descente vers les définitions de 0022.
   - **Tests** — (S) `tests/db/test_preview_functions.py` (réservation : un travail `previews` passe après 500 documents en attente, un fichier joint et une reprise de contexte ; somme : aperçus des fichiers joints de l'organisation active comptés, Globex exclu ; `forge_expiry` ne lit ni nom ni contenu) ; `test_db_roles.py` ; `test_migrations.py` (descente).
   - **Fichiers** — `migrations/versions/0023_document_previews.py`.
   - **FR-8, FR-10. AC-4, AC-6, AC-15.**
-- [ ] **T003** `backend` [P] — Limites et Pillow directe.
+- [x] **T003** `backend` [P] — Limites et Pillow directe.
   - **Contenu** — `uv add "pillow>=13.0.0"` (version déjà verrouillée : rien n'est téléchargé ; noter au Journal la sortie de `uv`) ; réglages de P2 avec leur validateur ; `.env.example` (lignes commentées).
   - **Tests** — `tests/test_config.py::test_preview_limits` (valeurs par défaut ; une valeur plus basse acceptée ; une valeur plus haute refusée sans la valeur dans le message).
   - **Fichiers** — `backend/pyproject.toml`, `backend/uv.lock`, `app/core/config.py`, `.env.example`.
   - **FR-6. AC-3.**
-- [ ] **T004** `backend` — Le contrat, des deux côtés.
+- [x] **T004** `backend` — Le contrat, des deux côtés.
   - **Contenu** — `PreviewRef`, `SourcePreview`, `GalleryItem`, `GalleryBlock`, `AttachmentPreview` ; `AnswerBlocks` discriminée par `kind` ; `CitationView.preview` ; `Attachment.preview` ; code `preview_not_found` ; `lib/api.ts` (types, `fetchPreview` avec `cache` dans `RequestOptions`) ; `lib/errors.ts`.
   - **Tests** — `tests/test_preview_schemas.py` (`image` présent si et seulement si `available` ; galerie de 1 à 8 entrées, `more` positif, aucun champ de nom ni d'adresse ; au plus une galerie, en dernier ; dix graphiques et une galerie acceptés ; onze graphiques refusés) ; `lib/api.test.ts` « aperçu : adresse fixe et identifiant seul ; identifiant en forme d'adresse : aucune requête ; réponse d'un autre type refusée » ; `lib/errors.test.ts`.
   - **Fichiers** — `schemas/previews.py`, `schemas/answer_blocks.py`, `schemas/search.py`, `schemas/attachments.py`, `schemas/errors.py`, `lib/api.ts`, `lib/errors.ts`.
@@ -180,3 +180,5 @@
 | AC-10 | T017 | | |
 
 ## Journal
+
+- **2026-12-29, phase 1 (T001 à T004)**. Garde de T001 vue rouge : politique rendue à l'organisation seule → `test_read_like_its_document` échoue ; migration restaurée, même empreinte sha256 (`66c6c695…`). `uv add "pillow>=13.0.0"` : « Resolved 210 packages, Checked 170 packages », rien téléchargé, deux lignes de `uv.lock`. Contrat : `AnswerBlocks` (graphiques puis une galerie) pour `rag`, l'Analyste et l'historique ; `AnswerCharts` (graphiques seuls) pour les workflows, qui ne peuvent donc pas porter de galerie (FR-16). `schemas/errors.py` inchangé : le code est une chaîne libre, posée par le service (T012).

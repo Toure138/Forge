@@ -444,6 +444,9 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     # Passages: read by the API (search), written and replaced by the worker only.
     ("chunks", "app"): Access(None, can_insert=False, can_delete=False),
     ("chunks", "worker"): Access(None, can_insert=True, can_delete=True),
+    # Spec 028 (migration 0023): the previews, like the passages.
+    ("document_previews", "app"): Access(None, can_insert=False, can_delete=False),
+    ("document_previews", "worker"): Access(None, can_insert=True, can_delete=True),
     # Migration 0005 (forge_app only; the worker has nothing there).
     ("conversation_knowledge_bases", "app"): Access(
         None, can_insert=True, can_delete=False, owner_only=True

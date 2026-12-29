@@ -1,7 +1,7 @@
 import { memo, useMemo, useState } from 'react'
-import type { AnswerBlock as GivenBlock } from '../../lib/api'
+import type { AnswerBlock as TableBlock, GivenBlock } from '../../lib/api'
 import type { CitationMarkers } from '../chat/AnswerText'
-import { AnswerBlocks } from './answerBlocks'
+import { AnswerBlocks, isOfATable } from './answerBlocks'
 import { BlockBoundary } from './BlockBoundary'
 import { BlockView, Paragraph } from './blocks'
 import { growingAnswer } from './growingAnswer'
@@ -19,7 +19,7 @@ interface Props extends CitationMarkers {
 }
 
 const NONE: readonly number[] = []
-const NO_BLOCKS: readonly GivenBlock[] = []
+const NO_BLOCKS: readonly TableBlock[] = []
 
 /**
  * An answer put in form, the same way everywhere (spec 025, FR-1): the text is read as a tree, and
@@ -34,6 +34,9 @@ export function Answer({
   onCite: whenFinished,
 }: Props) {
   const onCite = inProgress ? undefined : whenFinished
+  // A chart opens its sources (FR-8): without that, as in a draft, there is none.
+  const canOpen = onCite !== undefined
+  const drawn = useMemo(() => (canOpen ? given.filter(isOfATable) : NO_BLOCKS), [canOpen, given])
   const opened = useMemo(() => ({ openNumber, onCite }), [openNumber, onCite])
   // It only remembers what it has read: the same text always gives the same blocks.
   const [readGrowing] = useState(growingAnswer)
@@ -45,8 +48,7 @@ export function Answer({
     <InProgress value={inProgress}>
       <OpenedSource value={opened}>
         <div className="space-y-4 break-words">
-          {/* A chart opens its sources (FR-8): without that, as in a draft, there is none. */}
-          <AnswerBlocks value={onCite === undefined ? NO_BLOCKS : given}>
+          <AnswerBlocks value={drawn}>
             {blocks.map((block, i) => (
               <SameBlock key={i} {...block} />
             ))}

@@ -414,7 +414,36 @@ export interface InvalidBlock {
   state: 'invalid'
   line: number
 }
+/** What goes with a table of the answer. */
 export type AnswerBlock = ChartBlock | InvalidBlock
+
+/** Mirror of `PreviewRef` (`app/schemas/previews.py`; spec 028): never an address nor a name. */
+export interface PreviewRef {
+  id: string
+  width: number
+  height: number
+}
+/** « Voir la page » of a source; `image` exactly when `available`. */
+export type SourcePreview = { page: number; label: 'page' | 'image' } & (
+  | { status: 'available'; image: PreviewRef }
+  | { status: 'unavailable'; image: null }
+)
+/** An attached image: its thumbnail, and what « Agrandir » shows. */
+export interface AttachmentPreview {
+  thumbnail: PreviewRef
+  page: PreviewRef
+}
+/** Mirror of `GalleryBlock`: the images that the answer cites, with the number of a source. */
+export interface GalleryBlock {
+  version: 1
+  id: 'gallery'
+  kind: 'gallery'
+  items: { n: number; image: PreviewRef }[]
+  /** The images that are only among the sources. */
+  more: number
+}
+/** Mirror of `AnswerBlocks`: the charts, then at most one gallery. */
+export type GivenBlock = AnswerBlock | GalleryBlock
 /** The result of a RAG run: outcome, verified citations, partial access, the answer's message. */
 export interface RagResult {
   outcome: RagOutcome
@@ -428,7 +457,7 @@ export interface RagResult {
   searched_question: string | null
   /** Spec 013 (FR-13): cut, its maximum length being reached. */
   truncated: boolean
-  blocks: AnswerBlock[]
+  blocks: GivenBlock[]
 }
 export interface RunResponse {
   thread_id: string
@@ -612,8 +641,8 @@ export type CitationStatus = 'available' | 'document_deleted' | 'access_removed'
  * who is not a member of the base gets the common error 403 `not_a_knowledge_base_member` instead
  * (FR-13, decision of 2026-12-09). */
 export type CitationView =
-  | { status: 'available'; citation: Citation }
-  | { status: 'document_deleted' | 'access_removed'; citation: null }
+  | { status: 'available'; citation: Citation; preview?: SourcePreview | null }
+  | { status: 'document_deleted' | 'access_removed'; citation: null; preview?: null }
 
 /** `app/schemas/result_exports.py` (spec 022): sending the result of a run to Google. */
 export type ResultExportKind = 'document' | 'spreadsheet'
@@ -1001,7 +1030,7 @@ export interface RagFinal {
   searched_question: string | null
   /** Spec 013 (FR-13): cut, its maximum length being reached. */
   truncated: boolean
-  blocks: AnswerBlock[]
+  blocks: GivenBlock[]
 }
 
 /** SSE events of `POST /api/agents/{name}/stream` (docs/architecture.md). */
@@ -1104,7 +1133,7 @@ export interface AnalysisFinal {
   incomplete: boolean
   /** The text itself was cut. */
   truncated: boolean
-  blocks: AnswerBlock[]
+  blocks: GivenBlock[]
 }
 type MetadataEvent = Extract<StreamEvent, { type: 'metadata' }>
 type NoticeEvent = Extract<StreamEvent, { type: 'notice' }>
@@ -1410,7 +1439,7 @@ export interface WorkflowApproval {
   reserved_usd: number
   /** The budget may not be enough to read everything. */
   may_stop_early: boolean
-  blocks: AnswerBlock[]
+  blocks: GivenBlock[]
 }
 /** `GET /api/workflow-runs/{id}`, and `data` of the SSE `approval` event. */
 export interface WorkflowRun {
@@ -1463,7 +1492,7 @@ export interface WorkflowFinal {
   failed_step: number | null
   /** Of the whole run. */
   cost_usd: number
-  blocks: AnswerBlock[]
+  blocks: GivenBlock[]
   /**
    * Spec 022 (plan P1): Forge's seal of this result, sent back as is with a sending to Google;
    * `null` when sending is unavailable on this installation.
@@ -1626,6 +1655,7 @@ interface RequestOptions {
   /** An array is repeated (`?k=a&k=b`); `undefined` is left out. */
   query?: Record<string, string | number | readonly string[] | undefined>
   signal?: AbortSignal
+  cache?: RequestCache
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -1735,6 +1765,7 @@ async function request(path: string, options: RequestOptions = {}): Promise<Resp
       body: options.file ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
       credentials: 'same-origin',
       signal: options.signal,
+      cache: options.cache,
     })
   } catch (error) {
     if (isAbort(error)) throw error
@@ -2100,17 +2131,42 @@ function toChartBlock(value: Record<string, unknown>, line: number): ChartBlock 
   }
 }
 
+const MAX_GALLERY_ITEMS = 8
+const THUMBNAIL_MAX_SIDE = 320
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+function toGalleryItem(value: unknown): GalleryBlock['items'][number] | null {
+  if (!isObject(value) || !isCount(value.n, 1) || !isObject(value.image)) return null
+  const { id: previewId, width, height } = value.image
+  if (typeof previewId !== 'string' || !UUID.test(previewId)) return null
+  if (!isCount(width, 1) || !isCount(height, 1)) return null
+  if (Math.max(width, height) > THUMBNAIL_MAX_SIDE) return null
+  return { n: value.n, image: { id: previewId, width, height } }
+}
+
+function toGallery(value: Record<string, unknown>): GalleryBlock | null {
+  const items = toList(value.items, toGalleryItem)
+  if (value.version !== 1 || items === null || !isCount(value.more)) return null
+  if (items.length < 1 || items.length > MAX_GALLERY_ITEMS) return null
+  return { version: 1, id: 'gallery', kind: 'gallery', items, more: value.more }
+}
+
 /**
  * The blocks of an answer. Never null: one that is malformed must not take the answer with it
  * (FR-21). It stays as invalid if its line is known, to say so there. Whether a block goes with its
- * table is checked by `answer/chartOf.ts`.
+ * table is checked by `answer/chartOf.ts`. A gallery that cannot be read is left out.
  */
-function toAnswerBlocks(value: unknown): AnswerBlock[] {
+function toAnswerBlocks(value: unknown): GivenBlock[] {
   if (!Array.isArray(value)) return []
-  return value.slice(0, MAX_BLOCKS).flatMap((block: unknown): AnswerBlock[] => {
+  const isGallery = (block: unknown) => isObject(block) && block.kind === 'gallery'
+  const last: unknown = value.at(-1)
+  const gallery = isObject(last) && isGallery(last) ? toGallery(last) : null
+  const charts = value.filter((block) => !isGallery(block)).slice(0, MAX_BLOCKS)
+  const drawn = charts.flatMap((block: unknown): AnswerBlock[] => {
     if (!isObject(block) || !isCount(block.line, 1)) return []
     return [toChartBlock(block, block.line) ?? { state: 'invalid', line: block.line }]
   })
+  return gallery === null ? drawn : [...drawn, gallery]
 }
 
 /** Mirror of `RagFinal`: a single malformed citation makes the whole event malformed. */
@@ -3695,7 +3751,7 @@ export type ConversationContinuation =
   | { possible: false; reason: 'model_unavailable' | 'agent_unavailable' }
 export type PastAnswer =
   | { status: 'shown'; text: string; outcome: RagOutcome | null; citations: CitedSource[];
-      message_id: string | null; blocks: AnswerBlock[]; limits: AnalysisLimit[] }
+      message_id: string | null; blocks: GivenBlock[]; limits: AnalysisLimit[] }
   | { status: 'hidden' | 'stopped' | 'none' }
 export interface HistoryExchange {
   position: number
@@ -3748,6 +3804,8 @@ export interface Attachment {
   error_reason: DocumentErrorReason | null
   page_count: number | null
   created_at: string
+  /** Spec 028: a ready image. */
+  preview?: AttachmentPreview | null
 }
 export interface AttachmentVolume { used_bytes: number; limit_bytes: number }
 export interface AttachmentList { attachments: Attachment[]; volume: AttachmentVolume }
@@ -3783,4 +3841,22 @@ export function deleteAttachment(orgId: string, conversationId: string, attachme
 export async function downloadAttachment(orgId: string, conversationId: string, attachmentId: string): Promise<Blob> {
   const response = await request(`/conversations/${id(conversationId)}/attachments/${id(attachmentId)}/original`, { orgId })
   return response.blob()
+}
+
+// --- Previews (spec 028) ---------------------------------------------------------------------
+
+/**
+ * An image made by Forge, as a `Blob`. Its address is built here from the id alone, never taken
+ * from an answer; nothing is kept, so the rights are read again each time (FR-20, FR-22).
+ */
+export async function fetchPreview(
+  orgId: string,
+  previewId: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  const refused = (status: number) => new ApiError(status, 'preview_not_found', 'No such preview.')
+  if (!UUID.test(previewId)) throw refused(404)
+  const res = await request(`/previews/${id(previewId)}`, { orgId, signal, cache: 'no-store' })
+  if (res.headers.get('Content-Type') !== 'image/jpeg') throw refused(res.status)
+  return res.blob()
 }

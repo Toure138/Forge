@@ -314,7 +314,7 @@ async def _checked_page(
                     CitedSource.model_validate(citation.model_dump(exclude={"text"}))
                     for citation in citations
                 ],
-                blocks=blocks_of(turn.answer.content, citations, turn.answer.outcome, False),
+                blocks=[*blocks_of(turn.answer.content, citations, turn.answer.outcome, False)],
             )
         result.append(Exchange(position=turn.position, question=turn.question, answer=answer))
     return ExchangePage(exchanges=list(reversed(result)), has_older=len(stored) > PAGE_SIZE)

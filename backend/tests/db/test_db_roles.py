@@ -28,6 +28,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_012,
     ROUTES_ADDED_BY_013,
     ROUTES_ADDED_BY_014,
+    ROUTES_ADDED_BY_017,
     ROUTES_ADDED_BY_018,
     ROUTES_ADDED_BY_020,
     ROUTES_ADDED_BY_021,
@@ -261,6 +262,8 @@ APP_PRIVILEGES = {
     "ingestion_jobs": {"INSERT"},
     # Passages are read by the search; deleting a document deletes them by CASCADE.
     "chunks": {"SELECT"},
+    # Spec 028 (migration 0023): served by the API, made by the worker, deleted by CASCADE.
+    "document_previews": {"SELECT"},
     # Migration 0005: the memory of a RAG conversation is appended, never rewritten; the
     # checkpointer upserts and deletes its own rows.
     "conversation_knowledge_bases": {"SELECT", "INSERT"},
@@ -431,6 +434,7 @@ WORKER_PRIVILEGES: dict[str, set[str]] = {
     "documents": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "ingestion_jobs": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "chunks": {"SELECT", "INSERT", "DELETE"},  # a document's passages, replaced all at once
+    "document_previews": {"SELECT", "INSERT", "DELETE"},  # replaced all at once too (spec 028)
     "audit_events": {"INSERT"},  # `document.rejected_dangerous`, entry without actor
     # Spec 006: schedule, lease, state and holder of a mount, its purge (never a creation); the
     # mirror of its folder.
@@ -490,7 +494,10 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
         ("conversations", col, "SELECT")
         for col in ("id", "organization_id", "user_id", "last_message_at", "unasked_until")
     }
-    | {("documents", col, "SELECT") for col in ("organization_id", "conversation_id", "size_bytes")}
+    | {
+        ("documents", col, "SELECT")
+        for col in ("organization_id", "conversation_id", "size_bytes", "preview_bytes")
+    }
     | {("memberships", col, "SELECT") for col in ("organization_id", "user_id")},
     "forge_worker": {
         ("drive_connections", "status", "UPDATE"),
@@ -1034,6 +1041,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_023
         | ROUTES_ADDED_BY_024
         | ROUTES_ADDED_BY_014
+        | ROUTES_ADDED_BY_017
     )
     api_sources = [
         path

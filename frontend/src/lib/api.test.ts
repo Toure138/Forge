@@ -81,6 +81,7 @@ import {
   deleteWorkflow,
   disconnectDrive,
   downloadOriginal,
+  fetchPreview,
   exportResult,
   getActiveOrganization,
   getConfiguredAgent,
@@ -1140,6 +1141,36 @@ describe('api client: knowledge bases (spec 004)', () => {
       }
     })
 
+    it('une galerie après les graphiques (spec 028)', async () => {
+      const image = { id: MSG, width: 320, height: 200 }
+      const gallery = {
+        version: 1,
+        id: 'gallery',
+        kind: 'gallery',
+        items: [{ n: 2, image }],
+        more: 1,
+      }
+      const charts = Array.from({ length: 11 }, (_, i) => ({ ...block, line: i + 1 }))
+      expect(await read({ blocks: [...charts, { ...gallery, name: 'plan.png' }] })).toEqual(
+        everywhere([...charts.slice(0, 10), gallery]),
+      )
+      const refused = [
+        { items: [] },
+        { items: Array.from({ length: 9 }, () => gallery.items[0]) },
+        { items: [{ n: 0, image }] },
+        { items: [{ n: 1, image: { ...image, id: '../../autre' } }] },
+        { items: [{ n: 1, image: { ...image, width: 321 } }] },
+        { more: -1 },
+        { version: 2 },
+      ]
+      for (const change of refused) {
+        const sent = { blocks: [block, { ...gallery, ...change }] }
+        expect(await read(sent), JSON.stringify(change)).toEqual(everywhere([block]))
+      }
+      // Never anywhere but at the end.
+      expect(await read({ blocks: [gallery, block] })).toEqual(everywhere([block]))
+    })
+
     it('dix blocs au plus', async () => {
       const blocks = Array.from({ length: 12 }, (_, i) => ({ ...block, line: i + 1 }))
       expect(await read({ blocks })).toEqual(everywhere(blocks.slice(0, 10)))
@@ -2070,4 +2101,28 @@ it('history: list search is sent in the body, read, rename and delete', async ()
   expect(list.body).toEqual({words: 'private search', after: null})
   expect(callsTo(spy, 'GET /api/conversations/conversation/exchanges')[0].query.get('before')).toBe('3')
   expect(callsTo(spy, 'PUT /api/conversations/conversation/title')[0].body).toEqual({title: 'New title'})
+})
+
+describe('api client: previews (spec 028)', () => {
+  const jpeg = (type = 'image/jpeg') =>
+    new Response(new Uint8Array([0xff, 0xd8, 0xff]), { headers: { 'Content-Type': type } })
+
+  it('aperçu : adresse fixe et identifiant seul, sans copie', async () => {
+    const spy = mockFetch({ [`GET /api/previews/${DOC}`]: () => jpeg() })
+    const blob = await fetchPreview(ORG, DOC)
+    expect(blob.size).toBe(3)
+    const [url, init] = spy.mock.calls[0]
+    expect(url).toBe(`/api/previews/${DOC}`)
+    expect(init?.cache).toBe('no-store')
+    expect(new Headers(init?.headers).get('X-Organization-Id')).toBe(ORG)
+  })
+
+  it('identifiant en forme d’adresse : aucune requête ; autre type : refusé', async () => {
+    const spy = mockFetch({ [`GET /api/previews/${DOC}`]: () => jpeg('text/html') })
+    for (const forged of ['https://a.example/x.jpg', `../documents/${DOC}`, `${DOC}/..`, '']) {
+      await expect(fetchPreview(ORG, forged)).rejects.toMatchObject({ code: 'preview_not_found' })
+    }
+    expect(spy).not.toHaveBeenCalled()
+    await expect(fetchPreview(ORG, DOC)).rejects.toMatchObject({ code: 'preview_not_found' })
+  })
 })

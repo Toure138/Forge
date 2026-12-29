@@ -107,6 +107,14 @@ class Settings(BaseSettings):
     attachment_personal_quota_bytes: int = Field(default=1_073_741_824, gt=0)  # 1 GiB
     attachment_read_max_pages: int = Field(default=200, gt=0)
     attachment_read_timeout_seconds: int = Field(default=600, gt=0)
+    # Previews of the pages and of the images (spec 028, FR-6). Each default is also the maximum:
+    # the operator can only lower them.
+    preview_page_max_side: int = Field(default=1_600, gt=0)
+    preview_thumbnail_max_side: int = Field(default=320, gt=0)
+    preview_max_bytes: int = Field(default=1_048_576, gt=0)  # 1 MiB
+    preview_document_max_bytes: int = Field(default=104_857_600, gt=0)  # 100 MiB
+    preview_max_source_pixels: int = Field(default=100_000_000, gt=0)
+    preview_timeout_seconds: int = Field(default=120, gt=0)
     # Ingestion worker.
     ingestion_max_attempts: int = Field(default=3, gt=0)
     ingestion_lease_seconds: int = Field(default=120, gt=0)
@@ -284,6 +292,13 @@ class Settings(BaseSettings):
         for attachment, platform in limits:
             if getattr(self, attachment) > getattr(self, platform):
                 raise ValueError(f"{attachment} must not exceed {platform}")
+        return self
+
+    @model_validator(mode="after")
+    def _preview_limits_only_lowered(self) -> Self:
+        for name, field in type(self).model_fields.items():
+            if name.startswith("preview_") and getattr(self, name) > field.default:
+                raise ValueError(f"{name} can only be lowered")
         return self
 
     @model_validator(mode="after")

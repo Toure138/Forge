@@ -60,6 +60,8 @@ EXPECTED_TABLES = {
     "documents",
     "ingestion_jobs",
     "chunks",
+    # Spec 028 (migration 0023).
+    "document_previews",
     # Spec 004 (migration 0005).
     "conversation_knowledge_bases",
     "conversation_messages",
@@ -113,6 +115,7 @@ TABLES_ADDED_BY_0017 = {"workflow_shares"}
 TABLES_ADDED_BY_0018 = {"drive_export_connections", "result_exports"}
 TABLES_ADDED_BY_0019 = {"gmail_connections"}
 TABLES_ADDED_BY_0020 = {"tool_servers", "tool_server_tools", "tool_confirmations"}
+TABLES_ADDED_BY_0023 = {"document_previews"}
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -1613,6 +1616,7 @@ def test_0006_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0018
             - TABLES_ADDED_BY_0019
             - TABLES_ADDED_BY_0020
+            - TABLES_ADDED_BY_0023
         ) | {"alembic_version"}
         assert function_source(pg_owner, "app_claim_drive_mount") is None
         old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
@@ -1693,6 +1697,7 @@ def test_0007_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0018
             - TABLES_ADDED_BY_0019
             - TABLES_ADDED_BY_0020
+            - TABLES_ADDED_BY_0023
         ) | {"alembic_version"}
         pg_owner.rollback()
     finally:
@@ -2108,6 +2113,7 @@ def test_0010_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0018
             - TABLES_ADDED_BY_0019
             - TABLES_ADDED_BY_0020
+            - TABLES_ADDED_BY_0023
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "conversations")
         # With 0010, what the later migrations added goes too: 0020, 0021, then 0022.
@@ -2277,6 +2283,7 @@ def test_0011_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0018
             - TABLES_ADDED_BY_0019
             - TABLES_ADDED_BY_0020
+            - TABLES_ADDED_BY_0023
         ) | {"alembic_version"}
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
         assert pg_app.execute(
@@ -2365,6 +2372,7 @@ def test_0012_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0018
             - TABLES_ADDED_BY_0019
             - TABLES_ADDED_BY_0020
+            - TABLES_ADDED_BY_0023
         ) | {"alembic_version"}
         removed = {
             table: columns - set(table_columns(pg_owner, "public", table))
@@ -2796,6 +2804,7 @@ def test_0013_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0018
             - TABLES_ADDED_BY_0019
             - TABLES_ADDED_BY_0020
+            - TABLES_ADDED_BY_0023
         ) | {"alembic_version"}
         for name in functions:
             assert function_source(pg_owner, name) is None
@@ -3214,7 +3223,11 @@ def test_0018_downgrade_and_upgrade(
     try:
         alembic_command.downgrade(migrated_db, "0017")
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0018 - TABLES_ADDED_BY_0019 - TABLES_ADDED_BY_0020
+            EXPECTED_TABLES
+            - TABLES_ADDED_BY_0018
+            - TABLES_ADDED_BY_0019
+            - TABLES_ADDED_BY_0020
+            - TABLES_ADDED_BY_0023
         ) | {"alembic_version"}
         pg_owner.rollback()
         set_context(pg_app, user=alice)
@@ -3360,7 +3373,7 @@ def test_0019_downgrade_and_upgrade(
     try:
         alembic_command.downgrade(migrated_db, "0018")
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0019 - TABLES_ADDED_BY_0020
+            EXPECTED_TABLES - TABLES_ADDED_BY_0019 - TABLES_ADDED_BY_0020 - TABLES_ADDED_BY_0023
         ) | {"alembic_version"}
         pg_owner.rollback()
         latest = schema()
@@ -3515,3 +3528,37 @@ def test_0022_attachments_and_downgrade(migrated_db, pg_owner, pg_app, two_orgs)
         pg_app.rollback()
         pg_owner.rollback()
         alembic_command.upgrade(migrated_db, "head")
+
+
+def test_0023_previews_and_downgrade(migrated_db, pg_owner, pg_app, pg_worker, two_orgs):
+    """Spec 028: the previews, their count and their jobs go; the documents stay."""
+    set_context(pg_worker, org=two_orgs.acme)
+    # One job per document: that of Acme becomes a job of previews.
+    pg_worker.execute("UPDATE ingestion_jobs SET kind = 'previews'")
+    pg_worker.commit()
+    pg_owner.rollback()
+    try:
+        alembic_command.downgrade(migrated_db, "0022")
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0023) | {
+            "alembic_version"
+        }
+        columns = table_columns(pg_owner, "public", "documents")
+        assert not {"preview_bytes", "previews_made_at"} & set(columns)
+        pg_owner.rollback()
+        for org, jobs in ((two_orgs.acme, 0), (two_orgs.globex, 1)):
+            set_context(pg_worker, org=org)
+            assert pg_worker.execute("SELECT count(*) FROM documents").fetchone() == (1,)
+            assert pg_worker.execute("SELECT count(*) FROM ingestion_jobs").fetchone() == (jobs,)
+            pg_worker.rollback()
+        set_context(pg_worker, org=two_orgs.globex)
+        with pytest.raises(errors.CheckViolation):
+            pg_worker.execute("UPDATE ingestion_jobs SET kind = 'previews'")
+        pg_worker.rollback()
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        assert pg_app.execute("SELECT app_organization_attachment_bytes()").fetchone() == (0,)
+    finally:
+        pg_worker.rollback()
+        pg_app.rollback()
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")
+    assert public_tables(pg_owner) == EXPECTED_TABLES | {"alembic_version"}

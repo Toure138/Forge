@@ -193,7 +193,7 @@ from app.schemas.agents import (
     RunRequest,
     RunResponse,
 )
-from app.schemas.answer_blocks import AnswerBlock
+from app.schemas.answer_blocks import AnswerBlock, GalleryBlock
 from app.schemas.audit import AuditDetailValue
 from app.schemas.configured_agents import ConfiguredRunRequest
 from app.schemas.models import UsableModels
@@ -2086,10 +2086,10 @@ async def _append_exchange(
         return message_id, await shown_sources.shown(tx, state["citations"])
 
 
-def _blocks(state: dict[str, Any]) -> list[AnswerBlock]:
+def _blocks(state: dict[str, Any]) -> list[AnswerBlock | GalleryBlock]:
     """The charts of a verified answer (spec 027), from the passages it cites: never kept."""
     truncated = state.get("truncated", False)
-    return blocks_of(state["answer"], state["citations"], state["outcome"], truncated)
+    return [*blocks_of(state["answer"], state["citations"], state["outcome"], truncated)]
 
 
 async def _invoke_rag(
