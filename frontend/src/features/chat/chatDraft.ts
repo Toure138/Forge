@@ -1,0 +1,60 @@
+import { createContext } from 'react'
+
+/** An agent of the list, for « @ »: its name is untrusted, React text only. */
+export interface AgentChoice {
+  key: string
+  name: string
+  /** Whose it is, or null for one of Forge. */
+  note: string | null
+}
+
+/** Where the focus goes once another agent is shown: the message field, or « Ajouter ». */
+export type Arrival = 'field' | 'add'
+
+/**
+ * What stays when the agent changes (spec 016, FR-7, FR-9), since each agent has its own
+ * conversation: what is typed, and the files chosen from the assistant, which takes none. Never
+ * written anywhere else than here.
+ */
+export function createDraftMemory() {
+  let text = ''
+  let files: readonly File[] = []
+  let arrival: Arrival | null = null
+  return {
+    text: () => text,
+    keepText: (value: string) => {
+      text = value
+    },
+    giveFiles: (value: readonly File[]) => {
+      files = value
+    },
+    /** Once: they are then those of the conversation that took them. */
+    takeFiles: () => {
+      const given = files
+      files = []
+      return given
+    },
+    arriveAt: (value: Arrival | null) => {
+      arrival = value
+    },
+    takeArrival: () => {
+      const asked = arrival
+      arrival = null
+      return asked
+    },
+  }
+}
+
+export interface ChatDraft {
+  memory: ReturnType<typeof createDraftMemory>
+  agents: readonly AgentChoice[]
+  /** The agent shown now. */
+  current: string
+  choose: (key: string, arrival: Arrival) => void
+}
+
+/** Null where the agent cannot change: a conversation opened again. */
+export const ChatDraftContext = createContext<ChatDraft | null>(null)
+
+/** Told once, when the server has started a conversation (the list of the recent ones). */
+export const ConversationStartedContext = createContext<() => void>(() => {})

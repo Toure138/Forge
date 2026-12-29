@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 import { agentOwnerLine, builtinAgentLabel, configuredAgentLabel } from '../../lib/agents'
 import {
   ANALYST_AGENT,
@@ -8,11 +8,13 @@ import {
 } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { FacedSelect } from '../layout/FacedSelect'
+import { BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import { AnalystConversation } from './AnalystConversation'
-import { Attachments } from './Attachments'
-import { BasesAndModel } from './BasesAndModel'
+import { AttachFile, Attachments } from './Attachments'
+import { BasesChoice, ModelChoice } from './BasesAndModel'
 import { ChatFrame, NoSharedAgent, Notice } from './ChatFrame'
+import { type AgentChoice, type Arrival, ChatDraftContext, createDraftMemory } from './chatDraft'
 import { ConfiguredConversation } from './ConfiguredConversation'
 import { ConversationLayout } from './ConversationLayout'
 import { HistoryConversation } from './HistoryConversation'
@@ -69,6 +71,8 @@ type Choice =
   | { kind: 'configured'; key: string; agent: ConfiguredAgentSummary }
   | { kind: 'builtin'; key: string; agent: AgentInfo }
 
+const TITLE = 'Que voulez-vous savoir ?'
+
 /** The agents of Forge that answer from my bases: chosen for each conversation, then cited. */
 const READS_BASES: readonly string[] = [RAG_AGENT, ANALYST_AGENT]
 
@@ -96,12 +100,26 @@ function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
     .filter((agent) => canUseBases || !READS_BASES.includes(agent.name))
     .map((agent) => ({ kind: 'builtin', key: agent.name, agent }))
   const choices = [...shared, ...own]
+  const hasDocuments = own.some((c) => c.key === RAG_AGENT)
   // `assistant` is the default of spec 000.
   const current =
     choices.find((c) => c.key === selected) ??
     own.find((c) => c.key === 'assistant') ??
     choices.at(0)
   const currentKey = current?.key
+
+  // Changing agent keeps what is typed, however it is done (spec 016, FR-9).
+  const [memory] = useState(createDraftMemory)
+  const change = (key: string, arrival: Arrival | null) => {
+    memory.arriveAt(arrival)
+    setSelected(key)
+  }
+  const draft = {
+    memory,
+    agents: choices.map(choiceOf),
+    current: currentKey ?? '',
+    choose: change,
+  }
 
   // The agent shown left the list: its conversation is gone, with the button that had the focus.
   const shownKey = useRef(currentKey)
@@ -152,7 +170,7 @@ function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
           ref={selectRef}
           aria-label="Agent"
           value={current.key}
-          onChange={(e) => setSelected(e.target.value)}
+          onChange={(e) => change(e.target.value, null)}
           className="-ml-2 w-fit max-w-[calc(100%+0.5rem)] hover:bg-control"
           face={<AgentFace choice={current} />}
         >
@@ -161,6 +179,7 @@ function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
         </FacedSelect>
       }
     >
+      <ChatDraftContext value={draft}>
       {/* Another agent: another conversation (the thread id is per agent on the server). */}
       {current.kind === 'configured' ? (
         <ConfiguredConversation
@@ -181,8 +200,14 @@ function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
           canAttach={canAttach}
         />
       ) : (
-        <Conversation key={current.key} orgId={orgId} agent={current.key} />
+        <Conversation
+          key={current.key}
+          orgId={orgId}
+          agent={current.key}
+          toDocuments={current.key === 'assistant' && hasDocuments ? { canAttach } : null}
+        />
       )}
+      </ChatDraftContext>
     </ChatFrame>
   )
 }
@@ -217,7 +242,23 @@ function AgentFace({ choice }: { choice: Choice }) {
   )
 }
 
-function Conversation({ orgId, agent }: { orgId: string; agent: string }) {
+/** An agent, as « @ » names it. */
+function choiceOf(choice: Choice): AgentChoice {
+  return choice.kind === 'configured'
+    ? { key: choice.key, name: choice.agent.name, note: agentOwnerLine(choice.agent) }
+    : { key: choice.key, name: builtinAgentLabel(choice.key), note: null }
+}
+
+/** `toDocuments`: « Documents » is in the list, and takes over once a base or a file is wanted. */
+function Conversation({
+  orgId,
+  agent,
+  toDocuments,
+}: {
+  orgId: string
+  agent: string
+  toDocuments: { canAttach: boolean } | null
+}) {
   const chat = useChat(orgId, { kind: 'builtin', name: agent })
   const tools = useToolServerChoices(orgId, agent === 'assistant')
   const usable = useUsableModels(orgId, { kind: 'builtin', name: agent }, undefined, tools.selected?.id)
@@ -239,17 +280,35 @@ function Conversation({ orgId, agent }: { orgId: string; agent: string }) {
     <ConversationLayout
       orgId={orgId}
       chat={chat}
-      title={`Envoyez un message à l'agent « ${builtinAgentLabel(agent)} ».`}
-      setup={
-        <>
+      title={TITLE}
+      add={
+        (toDocuments !== null || tools.servers.length > 0) && (
+          <>
+            {toDocuments !== null && <ToDocuments canAttach={toDocuments.canAttach} />}
+            <ToolServerPicker
+              servers={tools.servers}
+              selected={tools.selected}
+              onSelect={tools.select}
+              disabled={chat.isStreaming}
+            />
+          </>
+        )
+      }
+      chosen={
+        tools.selected === null
+          ? []
+          : [
+              `Serveur externe : ${tools.selected.name} (${tools.selected.host})`,
+              'Vos messages peuvent lui être envoyés.',
+            ]
+      }
+      modelChoice={
         <ModelPicker
           state={usable.state}
           selected={usable.selected}
           onSelect={usable.select}
           disabled={chat.isStreaming}
         />
-        <ToolServerPicker servers={tools.servers} selected={tools.selected} onSelect={tools.select} disabled={chat.isStreaming} />
-        </>
       }
       scope={started && tools.selected && <p className="break-all">Serveur externe : {tools.selected.name} ({tools.selected.host})</p>}
       canSend={canSend}
@@ -257,6 +316,27 @@ function Conversation({ orgId, agent }: { orgId: string; agent: string }) {
       onSend={(text) => chat.send(text, started ? undefined : { modelId: usable.selected ?? undefined, toolServerId: tools.selected?.id })}
       onNew={onNew}
     />
+  )
+}
+
+/** From the assistant, which reads neither a base nor a file (spec 016, FR-7). */
+function ToDocuments({ canAttach }: { canAttach: boolean }) {
+  const draft = useContext(ChatDraftContext)
+  if (draft === null) return null
+  return (
+    <div className="flex flex-wrap gap-2">
+      <button type="button" onClick={() => draft.choose(RAG_AGENT, 'add')} className={BUTTON}>
+        Mes bases
+      </button>
+      {canAttach && (
+        <AttachFile
+          onChoose={(files) => {
+            draft.memory.giveFiles(files)
+            draft.choose(RAG_AGENT, 'add')
+          }}
+        />
+      )}
+    </div>
   )
 }
 
@@ -278,6 +358,14 @@ function RagConversation({
   const chat = useChat(orgId, { kind: 'builtin', name: agent })
   const files = useAttachments(orgId, chat.conversationId, chat.begin)
   const choice = useBasesAndModel(orgId, agent, files.confidential)
+  const memory = useContext(ChatDraftContext)?.memory
+  const { choose } = files
+
+  // Those chosen from the assistant: they wait for their level here.
+  useEffect(() => {
+    const given = memory?.takeFiles() ?? []
+    if (given.length > 0) choose(given)
+  }, [memory, choose])
 
   if (chat.forbidden) return <NoSharedAgent />
 
@@ -293,8 +381,12 @@ function RagConversation({
     <ConversationLayout
       orgId={orgId}
       chat={chat}
-      title={`Envoyez un message à l'agent « ${builtinAgentLabel(agent)} ».`}
-      setup={<BasesAndModel choice={choice} disabled={chat.isStreaming || files.isSending} />}
+      title="Que cherchez-vous dans vos documents ?"
+      add={<BasesChoice choice={choice} disabled={chat.isStreaming || files.isSending} />}
+      needsChoice
+      chosen={choice.summary}
+      modelChoice={<ModelChoice choice={choice} disabled={chat.isStreaming || files.isSending} />}
+      attach={canAttach && <AttachFile onChoose={files.choose} />}
       scope={
         started && (
           <p className="break-all">

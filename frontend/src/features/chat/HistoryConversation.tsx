@@ -3,7 +3,7 @@ import type { ConversationView } from '../../lib/api'
 import { agentName } from '../../lib/agents'
 import { modelRefLabel } from '../../lib/models'
 import { AnalystConversation } from './AnalystConversation'
-import { Attachments } from './Attachments'
+import { AttachFile, Attachments } from './Attachments'
 import { ConversationLayout } from './ConversationLayout'
 import { useChat } from './useChat'
 import { ChatFrame } from './ChatFrame'
@@ -98,6 +98,6 @@ function ResumeChat({ orgId, view, past, canDownload, canAttach, onNew }: {
   return <ConversationLayout orgId={orgId} chat={chat} past={past}
     attachments={hasFiles && <Attachments files={files} canAdd={canAdd} hasStarted onNew={onNew} />}
     onDropFiles={canAdd ? files.choose : undefined}
-    title="Conversation" setup={null} canSend={isOpen && !files.hasWaiting}
+    title="Conversation" attach={canAdd && <AttachFile onChoose={files.choose} />} canSend={isOpen && !files.hasWaiting}
     canDownload={canDownload} onSend={chat.send} onNew={onNew} />
 }

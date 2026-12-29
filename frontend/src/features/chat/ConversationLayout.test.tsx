@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { openAdd } from '../../test/composer'
 import { type AnswerBlock, setCsrfToken } from '../../lib/api'
 import { CITATION, MESSAGE, PLAN, THREAD, controlledStream, ev } from '../../test/analysis'
 import { CHARTED, CHARTED_BLOCKS, expectChart } from '../../test/answer'
@@ -40,7 +41,6 @@ function Discussion({ agent }: { agent: Agent }) {
       orgId="org-acme"
       chat={chat}
       title="Une question ?"
-      setup={null}
       canSend
       canDownload={false}
       offersTable={agent === 'rag'}
@@ -222,7 +222,8 @@ describe('« Répondre avec un tableau » (spec 027, AC-8)', () => {
     const answer = sse(metadata + FINAL + DONE)
     const bodies = open('rag', [answer, answer, refusedByLimit(), answer, refusedByLimit()])
     const table = () => screen.getByRole('button', { name: 'Répondre avec un tableau' })
-    const isOn = (on: boolean) => {
+    const isOn = async (on: boolean) => {
+      await openAdd()
       expect(table()).toHaveAttribute('aria-pressed', String(on))
       // A sign, not the colour alone.
       expect(table().querySelectorAll('svg')).toHaveLength(on ? 1 : 0)
@@ -233,25 +234,25 @@ describe('« Répondre avec un tableau » (spec 027, AC-8)', () => {
       expect(bodies()).toHaveLength(sent + 1)
       await screen.findByRole('button', { name: 'Envoyer' })
     }
-    isOn(false)
+    await isOn(false)
     await userEvent.click(table())
-    isOn(true)
+    await isOn(true)
     expect(bodies()).toEqual([])
     await userEvent.type(field(), 'Un{Enter}')
     // At once, without waiting for the answer.
-    isOn(false)
+    await isOn(false)
     await screen.findByText(/Trois mois/)
     await ask('Deux')
-    isOn(false)
+    await isOn(false)
 
     // Never asked: the question comes back as it was.
     await userEvent.click(table())
     await ask('Trois')
     expect(await screen.findByRole('alert')).toBeInTheDocument()
     expect(field()).toHaveValue('Trois')
-    isOn(true)
+    await isOn(true)
     await ask('')
-    isOn(false)
+    await isOn(false)
     expect(bodies()).toEqual([
       { message: 'Un', as_table: true },
       { message: 'Deux', thread_id: THREAD },
@@ -261,11 +262,11 @@ describe('« Répondre avec un tableau » (spec 027, AC-8)', () => {
     // A question refused without it comes back without it.
     await ask('Quatre')
     await screen.findByRole('alert')
-    isOn(false)
+    await isOn(false)
 
     await userEvent.click(table())
     await userEvent.click(screen.getByRole('button', { name: 'Nouveau' }))
-    isOn(false)
+    await isOn(false)
   })
 })
 

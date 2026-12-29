@@ -29,6 +29,7 @@ import {
   expectFormed,
 } from '../../test/answer'
 import { ADD_RAG, added, attachment, listed, pdf } from '../../test/attachments'
+import { openAdd } from '../../test/composer'
 import { type Handler, apiError, calls, callsTo, json, mockFetch, sse } from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
@@ -510,6 +511,7 @@ function ragBackend(routes: Record<string, Handler | Handler[]>) {
   })
 }
 
+const basesOffered = () => screen.queryByRole('group', { name: 'Bases de la conversation' })
 const basesGroup = () => screen.getByRole('group', { name: 'Bases de la conversation' })
 
 async function openRag(openMyDrive: (() => void) | null = null) {
@@ -1081,6 +1083,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     for (const name of names) {
       await userEvent.selectOptions(picker, name)
       expect(screen.getByLabelText('Message')).toBeInTheDocument()
+      await openAdd()
       offered[name] = screen.queryByRole('button', { name: /tableau/ }) !== null
     }
     expect(offered).toEqual({ assistant: false, rag: true, analyst: false })
@@ -1145,7 +1148,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
     expect(screen.queryByText(/Le préavis est de 3 mois/)).not.toBeInTheDocument()
     expect(screen.queryByText('Bases : RH')).not.toBeInTheDocument()
-    expect(screen.getByText("Envoyez un message à l'agent « Assistant ».")).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Que voulez-vous savoir ?' })).toBeInTheDocument()
     expect(callsTo(spy, RAG_STREAM)).toHaveLength(1)
   })
 
@@ -1551,10 +1554,15 @@ it('assistant: selects an external server, reloads models and announces unavaila
       tool_server: {id: server.id, name: server.name, host: server.host}}) + notice + notice + DONE),
   })
   render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
+  await openAdd()
   const picker = await screen.findByLabelText('Serveur externe')
   expect(picker).toHaveValue('')
   await userEvent.selectOptions(picker, server.id)
   await vi.waitFor(() => expect(callsTo(spy, MODELS).at(-1)?.query.get('tool_server_id')).toBe(server.id))
+  // Closed, it still says where the messages may go (spec 016, FR-4).
+  await userEvent.click(screen.getByRole('button', { name: 'Ajouter' }))
+  expect(screen.getByText('Serveur externe : Tickets (tools.example.com)')).toBeVisible()
+  expect(screen.getByText('Vos messages peuvent lui être envoyés.')).toBeVisible()
   await send('Search')
   expect(await screen.findByText(/Les outils externes sont indisponibles pour cette conversation/)).toBeVisible()
   expect(screen.queryByLabelText('Serveur externe')).not.toBeInTheDocument()
@@ -1630,6 +1638,7 @@ describe('ChatPanel — fichiers joints (spec 017)', () => {
     await vi.waitFor(() => expect(join).toHaveAttribute('aria-disabled', 'false'))
     await userEvent.click(join)
     await screen.findByRole('list', { name: 'Fichiers joints' })
+    await openAdd()
     await userEvent.upload(screen.getByLabelText('Joindre un fichier'), pdf('Secret.pdf'))
     await userEvent.click(screen.getByRole('radio', { name: 'Confidentiel' }))
     await userEvent.click(screen.getByRole('button', { name: 'Joindre ce fichier' }))
@@ -1645,7 +1654,6 @@ describe('ChatPanel — fichiers joints (spec 017)', () => {
     render(<ChatPanel orgId={ORG} permissions={CAROLE} />)
     const field = await screen.findByLabelText('Message')
     const dataTransfer = { files: [pdf('Déposé.pdf')], types: ['Files'] }
-    expect(screen.queryByLabelText('Joindre un fichier')).toBeNull()
     fireEvent.drop(field, { dataTransfer })
     expect(screen.queryByText('Déposé.pdf')).toBeNull()
 
@@ -1661,5 +1669,107 @@ describe('ChatPanel — fichiers joints (spec 017)', () => {
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'rag')
     await screen.findByRole('group', { name: 'Bases de la conversation' })
     expect(screen.queryByLabelText('Joindre un fichier')).toBeNull()
+  })
+})
+
+describe('une question, et le reste à la demande (spec 016)', () => {
+  const CAROLE: Permission[] = [...ALICE, 'configured_agents:use', 'attachments:add']
+  const agentShown = () => screen.getByRole('combobox', { name: 'Agent' })
+  const field = () => screen.getByLabelText('Message')
+  const agents = () => screen.queryAllByRole('option', { hidden: false }).filter((o) => o.tagName === 'LI')
+
+  async function open(permissions: Permission[] = CAROLE) {
+    const spy = ragBackend({
+      'GET /api/configured-agents': json([AGENT_JURIDIQUE]),
+      [`GET /api/configured-agents/${AGENT_JURIDIQUE.id}/models`]: json(USABLE_DEFAULT_ONLY),
+    })
+    render(<ChatPanel orgId={ORG} permissions={permissions} />)
+    await screen.findByLabelText('Message')
+    return spy
+  }
+
+  it('l’assistant : une question, le champ et le modèle ; le focus reste au champ (AC-1)', async () => {
+    chatBackend({ [STREAM]: answer('Bonjour') })
+    render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
+    expect(await screen.findByRole('heading', { name: 'Que voulez-vous savoir ?' })).toBeVisible()
+    expect(await screen.findByText(OPUS_MODEL.display_name)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Ajouter' })).toBeNull()
+    expect(basesOffered()).toBeNull()
+
+    const before = field()
+    await userEvent.type(before, 'Salut{Enter}')
+    await screen.findByText('Bonjour')
+    expect(field()).toBe(before)
+    expect(before).toHaveFocus()
+  })
+
+  it('« Mes bases » passe à « Documents » avec le texte (AC-4)', async () => {
+    await open()
+    await userEvent.type(field(), 'Que dit le contrat')
+    await openAdd()
+    await userEvent.click(screen.getByRole('button', { name: 'Mes bases' }))
+    expect(agentShown()).toHaveValue('rag')
+    expect(field()).toHaveValue('Que dit le contrat')
+    expect(await screen.findByRole('group', { name: 'Bases de la conversation' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Ajouter' })).toHaveFocus()
+
+    // Whatever the way: the select keeps it too.
+    await userEvent.selectOptions(agentShown(), 'assistant')
+    expect(field()).toHaveValue('Que dit le contrat')
+  })
+
+  it('un fichier joint depuis l’assistant attend son niveau dans « Documents » (AC-4)', async () => {
+    await open()
+    await openAdd()
+    await userEvent.upload(screen.getByLabelText('Joindre un fichier'), pdf())
+    expect(agentShown()).toHaveValue('rag')
+    expect(screen.getByRole('group', { name: 'Niveau de Offre.pdf' })).toBeVisible()
+    expect(screen.getAllByRole('list', { name: 'Fichiers à joindre' })).toHaveLength(1)
+  })
+
+  it.each([
+    ['sans la permission de joindre', ALICE, ['Mes bases']],
+    ['sans les bases', MEMBER, null],
+  ] as const)('l’assistant, %s (AC-2)', async (_, permissions, offered) => {
+    await open([...permissions])
+    if (offered === null) {
+      expect(screen.queryByRole('button', { name: 'Ajouter' })).toBeNull()
+      return
+    }
+    await openAdd()
+    expect(screen.getByRole('button', { name: offered[0] })).toBeVisible()
+    expect(screen.queryByLabelText('Joindre un fichier')).toBeNull()
+  })
+
+  it('« @juri » puis Entrée change d’agent, sans envoyer (AC-5)', async () => {
+    const spy = await open()
+    await userEvent.type(field(), 'Que dit @juri')
+    expect(agents().map((o) => o.textContent)).toEqual([expect.stringMatching(/^Juridique/)])
+    expect(field()).toHaveAttribute('aria-activedescendant', agents()[0].id)
+    await userEvent.keyboard('{Enter}')
+    expect(agentShown()).toHaveValue(AGENT_JURIDIQUE.id)
+    expect(field()).toHaveValue('Que dit ')
+    expect(field()).toHaveFocus()
+    expect(spy.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+  })
+
+  it('« @ » : flèches et Tab ; Échap ferme ; une adresse ne propose rien (AC-5)', async () => {
+    await open()
+    await userEvent.type(field(), '@')
+    expect(agents()).toHaveLength(3)
+    await userEvent.keyboard('{ArrowUp}{Tab}')
+    expect(agentShown()).toHaveValue('rag')
+    expect(field()).toHaveValue('')
+
+    await userEvent.type(field(), '@as')
+    expect(agents()).toHaveLength(1)
+    await userEvent.keyboard('{Escape}')
+    expect(agents()).toHaveLength(0)
+    await userEvent.type(field(), 's')
+    expect(agents()).toHaveLength(0)
+
+    await userEvent.clear(field())
+    await userEvent.type(field(), 'carole@as @analyste')
+    expect(agents()).toHaveLength(0)
   })
 })

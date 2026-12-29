@@ -5,7 +5,6 @@ import { formatBytes } from '../../lib/format'
 import { ACCEPT_ATTRIBUTE, LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { useLeaveGuard } from '../../lib/leaveGuard'
 import { BUTTON, DANGER_BUTTON, DARK_BUTTON } from '../agents/styles'
-import { Icon } from '../layout/Icon'
 import { EnlargeButton } from '../previews/PreviewDialog'
 import { PreviewImage } from '../previews/PreviewImage'
 import { sourceLabel } from '../previews/previewLabel'
@@ -62,6 +61,7 @@ export function Attachments({
     !isBusy &&
     waiting.every((f) => f.level !== null) &&
     (hasStarted || start !== null)
+  const isBare = chosen.length === 0 && attached.length === 0 && files.error === null
   const restart = ({ file }: ChosenFile) => {
     onNew()
     files.choose([file])
@@ -78,7 +78,7 @@ export function Attachments({
         // Without a next target, the element may have been removed: see above.
         if (e.relatedTarget !== null) hasFocus.current = false
       }}
-      className="mb-2 max-h-[40dvh] space-y-2 overflow-y-auto rounded-lg outline-none"
+      className={`max-h-[40dvh] space-y-2 overflow-y-auto rounded-lg outline-none ${isBare ? '' : 'mb-2'}`}
     >
       <p role="status" className="sr-only">
         {files.announcement}
@@ -137,39 +137,40 @@ export function Attachments({
           </p>
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
-        {canAdd && (
-          <label
-            className={`${BUTTON} relative has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink`}
-          >
-            <Icon name="add" />
-            Joindre un fichier
-            <input
-              type="file"
-              multiple
-              accept={ACCEPT_ATTRIBUTE}
-              className="sr-only"
-              onChange={(e) => {
-                const input = e.currentTarget
-                if (input.files !== null) files.choose(Array.from(input.files))
-                input.value = ''
-              }}
-            />
-          </label>
-        )}
-        {attached.length > 0 && (
-          <button
-            type="button"
-            aria-expanded={isOpen}
-            aria-controls={isOpen ? listId : undefined}
-            onClick={() => setIsOpen(!isOpen)}
-            className={BUTTON}
-          >
-            {`Fichiers joints (${attached.length})`}
-          </button>
-        )}
-      </div>
+      {attached.length > 0 && (
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          aria-controls={isOpen ? listId : undefined}
+          onClick={() => setIsOpen(!isOpen)}
+          className={BUTTON}
+        >
+          {`Fichiers joints (${attached.length})`}
+        </button>
+      )}
     </div>
+  )
+}
+
+/** « Joindre un fichier », in « Ajouter » (spec 016): the files chosen are then listed above. */
+export function AttachFile({ onChoose }: { onChoose: (files: File[]) => void }) {
+  return (
+    <label
+      className={`${BUTTON} relative has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink`}
+    >
+      Joindre un fichier
+      <input
+        type="file"
+        multiple
+        accept={ACCEPT_ATTRIBUTE}
+        className="sr-only"
+        onChange={(e) => {
+          const input = e.currentTarget
+          if (input.files !== null) onChoose(Array.from(input.files))
+          input.value = ''
+        }}
+      />
+    </label>
   )
 }
 

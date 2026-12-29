@@ -50,10 +50,10 @@ export function ModelPicker({
   disabled = false,
 }: Props) {
   if (state.status === 'needs_bases') {
-    return <p className="text-muted">{NEEDS_BASES}</p>
+    return <p className="text-sm text-muted">{NEEDS_BASES}</p>
   }
   if (state.status === 'loading') {
-    return <p className="text-muted">Chargement des modèles…</p>
+    return <p className="text-sm text-muted">Chargement des modèles…</p>
   }
   if (state.status === 'error') {
     return (
@@ -75,7 +75,7 @@ export function ModelPicker({
   const model = state.models.find((m) => m.id === selected)
 
   return (
-    <div className="space-y-3">
+    <div className="flex flex-wrap items-center gap-x-3 text-sm">
       {state.models.length === 1 && !mustChoose ? (
         <p>
           <span className="text-muted">Modèle : </span>
@@ -85,7 +85,7 @@ export function ModelPicker({
         <div className="relative w-fit max-w-full">
           <select
             aria-label="Modèle"
-            className="min-h-11 w-full cursor-pointer appearance-none truncate rounded-lg border border-edge bg-field pr-10 pl-3 font-medium disabled:cursor-default disabled:opacity-60"
+            className="-ml-2 min-h-11 w-full cursor-pointer appearance-none truncate rounded-lg bg-transparent pr-8 pl-2 font-medium hover:bg-control disabled:cursor-default disabled:opacity-60"
             value={selected ?? ''}
             disabled={disabled}
             onChange={(e) => e.target.value !== '' && onSelect(e.target.value)}
@@ -103,17 +103,17 @@ export function ModelPicker({
           </select>
           <Icon
             name="down"
-            className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2"
+            className="pointer-events-none absolute top-1/2 right-4 size-4 -translate-y-1/2"
           />
         </div>
       )}
       {model === undefined ? (
-        <p className="text-warn">{mustChoose ? NO_AGENT_DEFAULT : NO_DEFAULT}</p>
+        <p className="basis-full text-warn">{mustChoose ? NO_AGENT_DEFAULT : NO_DEFAULT}</p>
       ) : (
         <ModelDetails model={model} />
       )}
       {state.notPermittedForConfidential.length > 0 && (
-        <ul aria-label="Modèles non permis pour ces bases" className="text-sm text-muted">
+        <ul aria-label="Modèles non permis pour ces bases" className="basis-full text-muted">
           {state.notPermittedForConfidential.map((m) => (
             <li key={m.id}>{notPermittedSentence(m)}</li>
           ))}

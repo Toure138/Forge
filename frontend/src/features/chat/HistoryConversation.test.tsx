@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { openAdd } from '../../test/composer'
 import { listAttachments, readConversation, readOlderExchanges, streamConfiguredAgent, type ConversationView } from '../../lib/api'
 import { PLAN } from '../../test/analysis'
 import { attachment, listed } from '../../test/attachments'
@@ -96,14 +97,16 @@ it.each([
   render(<HistoryConversation orgId="org" conversationId="conv" canDownload canAttach={canAttach} onNew={vi.fn()} />)
   expect(await screen.findByRole('list', { name: 'Fichiers joints' })).toHaveTextContent('Offre.pdf')
   expect(screen.getByRole('button', { name: 'Supprimer Offre.pdf' })).toBeInTheDocument()
+  if (offered) await openAdd()
   expect(screen.queryAllByLabelText('Joindre un fichier')).toHaveLength(offered ? 1 : 0)
+  expect(screen.queryAllByRole('button', { name: 'Ajouter' })).toHaveLength(offered ? 1 : 0)
   expect(listAttachments).toHaveBeenCalledExactlyOnceWith('org', 'conv')
 })
 
 it("rien à lire ni à joindre avec l'assistant", async () => {
   render(<HistoryConversation orgId="org" conversationId="conv" canDownload canAttach onNew={vi.fn()} />)
   await screen.findByText('Seconde question')
-  expect(screen.queryByLabelText('Joindre un fichier')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Ajouter' })).toBeNull()
   expect(listAttachments).not.toHaveBeenCalled()
 })
 

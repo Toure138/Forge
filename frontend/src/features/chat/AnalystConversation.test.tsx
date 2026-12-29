@@ -134,7 +134,7 @@ afterEach(() => {
 describe('Analyste : demande et plan', () => {
   it('les bases et le modèle, le plan, puis les seuls documents gardés', async () => {
     const { spy } = await open({ [PREPARE]: planned(), [APPROVE]: analyzed() })
-    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Analyste')
+    expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Que voulez-vous comparer ou résumer ?')
     expect(callsTo(spy, MODELS)[0].query.getAll('knowledge_base_ids')).toEqual([KB_CONTRATS.id])
     await send()
 

@@ -1,5 +1,4 @@
 import { type ReactNode, useMemo, useState } from 'react'
-import { builtinAgentLabel } from '../../lib/agents'
 import { ANALYST_AGENT, type ConversationView, type AnalysisFinal } from '../../lib/api'
 import {
   DRIVE_MAY_BE_MISSING,
@@ -10,7 +9,8 @@ import {
 } from '../../lib/errors'
 import { AnalysisProgress } from './AnalysisProgress'
 import { AnalysisResult } from './AnalysisResult'
-import { BasesAndModel } from './BasesAndModel'
+import { MoreAbout } from '../layout/MoreAbout'
+import { BasesChoice, ModelChoice } from './BasesAndModel'
 import { NoSharedAgent } from './ChatFrame'
 import { ConversationFrame, RequestTitle } from './ConversationFrame'
 import { PlanCard } from './PlanCard'
@@ -20,9 +20,6 @@ import { useArrival } from './useArrival'
 import { useBasesAndModel } from './useBasesAndModel'
 import { OpenedAnswerContext } from './useCitationViewer'
 import { useFollowEnd } from './useFollowEnd'
-
-const LEAD =
-  "Demandez une synthèse ou une comparaison de vos documents. L'Analyste propose d'abord un plan : vous voyez les documents à lire et le coût maximal, puis vous décidez."
 
 /**
  * A conversation with the Analyst (spec 012): each request gives a plan to approve, then a result.
@@ -45,9 +42,21 @@ export function AnalystConversation({ orgId, initial, past, onNewConversation }:
 
   return (
     <ConversationFrame
-      title={`Envoyez un message à l'agent « ${builtinAgentLabel(ANALYST_AGENT)} ».`}
-      lead={LEAD}
-      setup={<BasesAndModel choice={choice} disabled={isBusy} />}
+      title="Que voulez-vous comparer ou résumer ?"
+      add={
+        <>
+          <BasesChoice choice={choice} disabled={isBusy} />
+          <MoreAbout about="l'Analyste" label="Comment ça marche">
+            <p>
+              L'Analyste propose d'abord un plan : vous voyez les documents à lire et le coût
+              maximal, puis vous décidez.
+            </p>
+          </MoreAbout>
+        </>
+      }
+      needsChoice
+      chosen={choice.summary}
+      modelChoice={<ModelChoice choice={choice} disabled={isBusy} />}
       scope={!initial && started && <p className="break-all">Bases : {choice.names.join(', ')}</p>}
       canSend={(started || choice.canStart) && refusal?.code !== 'conversation_not_found' && refusal?.code !== 'conversation_deleted'}
       onSend={(text) => analysis.send(text, initial ? undefined : choice.start)}

@@ -224,18 +224,22 @@ describe('clavier (AC-19)', () => {
 
     await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'Quels loyers ?')
     await userEvent.tab()
-    on('Répondre avec un tableau')
+    on('Ajouter')
+    await press(' ')
+    await tabTo('Répondre avec un tableau')
     pressed(false)
     await press(' ')
     on('Répondre avec un tableau')
     pressed(true)
+    await userEvent.keyboard('{Escape}')
+    on('Ajouter')
     await userEvent.tab()
     on('Envoyer')
     await press()
     on('Message')
     expect(callsTo(spy, route)[0].body).toEqual({ message: 'Quels loyers ?', as_table: true })
     await screen.findByRole('table')
-    expect(screen.getByRole('button', { name: 'Répondre avec un tableau', pressed: false })).toBeVisible()
+    expect(screen.queryByText('Réponse avec un tableau')).toBeNull()
 
     act(() => screen.getByRole('button', { name: 'Nouveau' }).focus())
     await tabTo('Voir en graphique, tableau 1')
@@ -303,7 +307,6 @@ function Discussion({ agent = 'assistant' }: { agent?: keyof typeof TARGETS }) {
       orgId="org-acme"
       chat={chat}
       title="Une question ?"
-      setup={null}
       canSend
       canDownload={false}
       offersTable={agent === 'rag'}

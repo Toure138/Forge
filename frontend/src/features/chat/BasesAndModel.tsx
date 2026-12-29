@@ -7,24 +7,27 @@ interface Props {
   disabled: boolean
 }
 
-/** The choices of `useBasesAndModel`, before the first message of a conversation. */
-export function BasesAndModel({ choice, disabled }: Props) {
-  const { bases, chosen, choose, usable } = choice
+/** The bases of `useBasesAndModel`, before the first message of a conversation. */
+export function BasesChoice({ choice, disabled }: Props) {
   return (
-    <>
-      <KnowledgeBasePicker
-        state={bases}
-        selected={chosen}
-        onChange={choose}
-        disabled={disabled}
-        optional={choice.hasFile}
-      />
-      <ModelPicker
-        state={usable.state}
-        selected={usable.selected}
-        onSelect={usable.select}
-        disabled={disabled}
-      />
-    </>
+    <KnowledgeBasePicker
+      state={choice.bases}
+      selected={choice.chosen}
+      onChange={choice.choose}
+      disabled={disabled}
+      optional={choice.hasFile}
+    />
+  )
+}
+
+/** Then the model, among those usable for these bases. */
+export function ModelChoice({ choice: { usable }, disabled }: Props) {
+  return (
+    <ModelPicker
+      state={usable.state}
+      selected={usable.selected}
+      onSelect={usable.select}
+      disabled={disabled}
+    />
   )
 }

@@ -8,7 +8,7 @@ import { ADD, LIST, added, attachment, listed, pdf } from '../../test/attachment
 import { type Handler, apiError, callsTo, json, jsonResponse, mockFetch, noContent } from '../../test/fetch'
 import { HOSTILE_NAME } from '../../test/fixtures'
 import { jpeg, previewRef, previewRoute, stubObjectUrls } from '../../test/previews'
-import { Attachments } from './Attachments'
+import { AttachFile, Attachments } from './Attachments'
 import { useAttachments } from './useAttachments'
 
 const DELETE = `DELETE /api/conversations/${THREAD}/attachments/file-offre`
@@ -17,7 +17,12 @@ const nothing = () => {}
 
 function Panel({ canAdd }: { canAdd: boolean }) {
   const files = useAttachments('org-acme', THREAD, nothing, true)
-  return <Attachments files={files} canAdd={canAdd} hasStarted onNew={onNew} />
+  return (
+    <>
+      <Attachments files={files} canAdd={canAdd} hasStarted onNew={onNew} />
+      <AttachFile onChoose={files.choose} />
+    </>
+  )
 }
 
 function show(routes: Record<string, Handler | Handler[]>, canAdd = true) {
@@ -203,9 +208,8 @@ describe('Attachments (spec 017)', () => {
     expect(onNew).toHaveBeenCalledOnce()
   })
 
-  it('Invité, ou conversation close : la liste et « Supprimer », rien à joindre (FR-26)', async () => {
+  it('Invité, ou conversation close : la liste et « Supprimer » (FR-26)', async () => {
     show({ [LIST]: json(listed(attachment())) }, false)
     expect(await screen.findByRole('button', { name: 'Supprimer Offre.pdf' })).toBeInTheDocument()
-    expect(screen.queryByLabelText('Joindre un fichier')).toBeNull()
   })
 })

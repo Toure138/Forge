@@ -2,14 +2,14 @@
 
 ## Phase 1 — Le champ de message
 
-- [ ] **T001** `frontend` — `Composer` : champ de plusieurs lignes, Entrée et Maj + Entrée, au centre puis en bas. **Tests** : `Composer.test.tsx`, `ConversationLayout.test.tsx`. **AC-1, AC-3.**
-- [ ] **T002** `frontend` — « Ajouter » : bases, fichier, serveur, tableau ; choix visibles une fois fermé ; ouvert pour un agent qui exige des bases. **Tests** : `Composer.test.tsx`, `ChatPanel.test.tsx`, `ConfiguredConversation.test.tsx`, `AnalystConversation.test.tsx`. **AC-2.**
-- [ ] **T003** `frontend` — Modèle sur une ligne, titres courts, phrases d'aide retirées. **Tests** : `ModelPicker.test.tsx`. **AC-1.**
+- [x] **T001** `frontend` — `Composer` : champ de plusieurs lignes, Entrée et Maj + Entrée, au centre puis en bas. **Tests** : `Composer.test.tsx`, `ConversationLayout.test.tsx`. **AC-1, AC-3.**
+- [x] **T002** `frontend` — « Ajouter » : bases, fichier, serveur, tableau ; choix visibles une fois fermé ; ouvert pour un agent qui exige des bases. **Tests** : `Composer.test.tsx`, `ChatPanel.test.tsx`, `ConfiguredConversation.test.tsx`, `AnalystConversation.test.tsx`. **AC-2.**
+- [x] **T003** `frontend` — Modèle sur une ligne, titres courts, phrases d'aide retirées. **Tests** : `ModelPicker.test.tsx`. **AC-1.**
 
 ## Phase 2 — Changer d'agent
 
-- [ ] **T004** `frontend` — `chatDraft` : texte et fichiers gardés ; « Mes bases » et « Joindre un fichier » depuis l'assistant. **Tests** : `ChatPanel.test.tsx`. **AC-4.**
-- [ ] **T005** `frontend` — « @ ». **Tests** : `mention.test.ts`, `ChatPanel.test.tsx`. **AC-5.**
+- [x] **T004** `frontend` — `chatDraft` : texte et fichiers gardés ; « Mes bases » et « Joindre un fichier » depuis l'assistant. **Tests** : `ChatPanel.test.tsx`. **AC-4.**
+- [x] **T005** `frontend` — « @ ». **Tests** : `mention.test.ts`, `ChatPanel.test.tsx`. **AC-5.**
 
 ## Phase 3 — Conversations récentes
 

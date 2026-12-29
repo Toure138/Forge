@@ -1,7 +1,7 @@
 ---
 id: "016"
 title: Une interface plus simple, d'un même style partout
-status: ready   # draft → planned → ready → in-progress → review → done
+status: in-progress   # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---

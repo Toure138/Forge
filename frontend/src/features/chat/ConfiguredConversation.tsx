@@ -5,7 +5,7 @@ import {
   agentConversationTitle,
 } from '../../lib/agents'
 import { agentPartialAccessMessage } from '../../lib/errors'
-import { Attachments } from './Attachments'
+import { AttachFile, Attachments } from './Attachments'
 import { NoSharedAgent, Notice } from './ChatFrame'
 import { ConversationLayout } from './ConversationLayout'
 import { ModelPicker } from './ModelPicker'
@@ -14,9 +14,6 @@ import { useChat } from './useChat'
 import { canStartConversation, useUsableModels } from './useUsableModels'
 
 const NO_READABLE_BASE = 'no_readable_agent_knowledge_base'
-/** When its owner described nothing. */
-const DEFAULT_LEAD =
-  "La réponse renvoie aux passages exacts. Si l'information n'est pas dans les documents, l'agent le dit."
 
 interface Props {
   orgId: string
@@ -77,8 +74,8 @@ function OpenConversation({ orgId, agent, canDownload, canAttach, onReload }: Pr
       orgId={orgId}
       chat={chat}
       title={agentConversationTitle(agent.name)}
-      lead={agent.description === '' ? DEFAULT_LEAD : agent.description}
-      setup={
+      lead={agent.description === '' ? undefined : agent.description}
+      modelChoice={
         <ModelPicker
           state={usable.state}
           selected={usable.selected}
@@ -111,6 +108,7 @@ function OpenConversation({ orgId, agent, canDownload, canAttach, onReload }: Pr
           onNew={onNew}
         />
       }
+      attach={canAttach && !gone && <AttachFile onChoose={files.choose} />}
       onDropFiles={canAttach && !gone ? files.choose : undefined}
       canDownload={canDownload}
       offersTable

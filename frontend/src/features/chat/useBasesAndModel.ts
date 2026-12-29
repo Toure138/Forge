@@ -24,6 +24,10 @@ export function useBasesAndModel(orgId: string, agent: string, confidentialFile?
     modelId: usable.selected ?? undefined,
     knowledgeBaseIds: chosen,
   }
+  const names =
+    bases.state.status === 'ready'
+      ? bases.state.bases.filter((b) => chosen.includes(b.id)).map((b) => b.name)
+      : []
   return {
     bases: bases.state,
     chosen,
@@ -35,10 +39,9 @@ export function useBasesAndModel(orgId: string, agent: string, confidentialFile?
     canStartWithFile: hasModel,
     hasFile: confidentialFile !== undefined,
     /** The names of the chosen bases, in the order of my bases (plain text). */
-    names:
-      bases.state.status === 'ready'
-        ? bases.state.bases.filter((b) => chosen.includes(b.id)).map((b) => b.name)
-        : [],
+    names,
+    /** The same, for the message field. */
+    summary: names.length === 0 ? [] : [`Bases : ${names.join(', ')}`],
     reset: () => {
       setChosen([])
       usable.reload()

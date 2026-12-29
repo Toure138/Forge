@@ -8,6 +8,7 @@ import {
   type UsableModels,
   setCsrfToken,
 } from '../../lib/api'
+import { openAdd } from '../../test/composer'
 import { ANSWER_CUT, messageFor } from '../../lib/errors'
 import { FIVE_SOURCES, THREAD as THREAD_OF_FILES } from '../../test/analysis'
 import {
@@ -318,7 +319,8 @@ describe('discussion avec un agent configuré', () => {
       [STREAM]: [answered(), answered()],
     })
     render(<ChatPanel orgId={ORG} permissions={GUEST_PERMISSIONS} />)
-    await userEvent.click(await screen.findByRole('button', { name: 'Répondre avec un tableau' }))
+    await openAdd()
+    await userEvent.click(screen.getByRole('button', { name: 'Répondre avec un tableau' }))
     await send('Quels loyers ?')
     await screen.findByText(/Trois mois/)
     await send('Et ensuite ?')
@@ -439,7 +441,8 @@ describe('fichiers joints (spec 017, FR-3)', () => {
       [`GET /api/conversations/${THREAD_OF_FILES}/attachments`]: json(listed(attachment())),
     })
     await openAgent()
-    await userEvent.upload(await screen.findByLabelText('Joindre un fichier'), pdf())
+    await openAdd()
+    await userEvent.upload(screen.getByLabelText('Joindre un fichier'), pdf())
     await userEvent.click(screen.getByRole('radio', { name: 'Standard' }))
     const join = screen.getByRole('button', { name: 'Joindre ce fichier' })
     await vi.waitFor(() => expect(join).toHaveAttribute('aria-disabled', 'false'))
@@ -452,7 +455,7 @@ describe('fichiers joints (spec 017, FR-3)', () => {
   it('un Invité pose des questions sans pouvoir joindre (FR-26)', async () => {
     backend([agent()])
     render(<ChatPanel orgId={ORG} permissions={GUEST_PERMISSIONS} />)
-    await screen.findByLabelText('Message')
+    await openAdd()
     expect(screen.queryByLabelText('Joindre un fichier')).toBeNull()
   })
 })
