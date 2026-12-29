@@ -37,6 +37,10 @@ their search terms to one batch of the passages written before migration 0008
 no call to Google. Once every organization is done, it remembers it until its next start: no
 passage without terms can appear again (`ck_chunks_search_vector`).
 
+Spec 028 (plan P5): once a PDF or an image is read, unless it comes from Drive, the reading child
+makes its previews, in a directory of the staging area removed whatever happens. They never fail
+the document: too long, a crash or an answer refused, and it is indexed without any.
+
 Spec 018 (FR-18, FR-19): BESIDE this loop, a task ends the runs of workflows whose approval is
 overdue (`workflow_expiry`), when the worker starts, then every five minutes of the injected clock:
 a long reading does not delay it. An error is logged and stops neither the task nor the worker. A
@@ -65,7 +69,7 @@ import logging
 import math
 import os
 import sys
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -95,6 +99,7 @@ from app.ingestion import (
     drive_fetch,
     jobs,
     local_models,
+    previews,
     search_backfill,
     workflow_expiry,
 )
@@ -104,6 +109,7 @@ from app.ingestion.drive_sync import ContentAccess, DriveSync, purge_due
 from app.ingestion.embedder import Embedder, EmbeddingUnavailable, TokenCounter, model_dir
 from app.ingestion.embedding_input import prepare_embedding_input
 from app.ingestion.embedding_service import EmbeddingClient
+from app.ingestion.previews import Preview, PreviewLimits, PreviewManifest, PreviewSkip
 from app.ingestion.reader import DocumentReader, ParsedDocument, ReadError, ReadLimits
 from app.ingestion.reader_process import (
     ReaderCrashed,
@@ -154,11 +160,25 @@ IngestionEvent = Literal[
     "workflow_expiry_error",
     "conversation_expired",
     "conversation_expiry_error",
+    # Spec 028: the previews of a document, or why it has none.
+    "previews_made",
+    "previews_none",
+]
+# Why a document has no preview at all.
+NoPreviews = Literal[
+    "time_limit",
+    "reader_crashed",
+    "invalid_output",
+    "failed",
+    "storage_full",
+    "personal_volume_full",
 ]
 
 LEASE_RENEW_SECONDS: Final = 30
 EMBEDDING_BATCH_SIZE: Final = 8
 TICK_SECONDS: Final = 0.5  # how often a running reading or batch is checked (real time)
+# Beyond the time the child gives itself to make the previews, it is killed.
+PREVIEW_KILL_GRACE: Final = timedelta(seconds=30)
 SWEEP_EVERY: Final = timedelta(minutes=10)
 # A file of the originals' folder younger than this is never swept: an upload moves its original
 # into place BEFORE its row is committed (`services/documents.py`).
@@ -177,9 +197,13 @@ def log_event(
     document_id: UUID | None = None,
     media_type: MediaType | None = None,
     attempt: int | None = None,
-    reason: DocumentErrorReason | None = None,
+    reason: DocumentErrorReason | NoPreviews | None = None,
     duration_ms: int | None = None,
     pages: int | None = None,
+    previews: int | None = None,
+    thumbnails: int | None = None,
+    preview_bytes: int | None = None,
+    skipped: Mapping[PreviewSkip, int] | None = None,
     chunks: int | None = None,
     remaining: int | None = None,
     context_omitted: int | None = None,
@@ -191,7 +215,8 @@ def log_event(
 ) -> None:
     """One `forge.ingestion` record: the event, then the given fields, `name=value`, in a fixed
     order. The fields are closed by this signature: no free text can reach the log. `stack` is
-    a list of `module:function:line` (`reader_process.stack_frames`), written comma-separated."""
+    a list of `module:function:line` (`reader_process.stack_frames`), written comma-separated;
+    `skipped`, the pages without a preview by closed reason."""
     fields = (
         ("organization_id", organization_id),
         ("document_id", document_id),
@@ -200,6 +225,10 @@ def log_event(
         ("reason", reason),
         ("duration_ms", duration_ms),
         ("pages", pages),
+        ("previews", previews),
+        ("thumbnails", thumbnails),
+        ("bytes", preview_bytes),
+        *((f"skipped_{name}", count) for name, count in sorted((skipped or {}).items())),
         ("chunks", chunks),
         ("remaining", remaining),
         ("context_omitted", context_omitted),
@@ -304,10 +333,12 @@ class Worker:
             )
             # (path, media type, limits), and `strip_annotations` for an export of Drive.
             self._read: Callable[..., ParsedDocument] = self.reader_process.read
+            self._make: Callable[..., PreviewManifest] = self.reader_process.previews
         elif runner == "inline":
             if isinstance(reader, ReaderFactory):
                 raise TypeError("the inline runner needs a DocumentReader")
             self._read = partial(checked_read, reader)
+            self._make = previews.make
         else:
             raise ValueError(f"unknown reader runner {runner!r}")
         self.engine = engine
@@ -329,6 +360,14 @@ class Worker:
         self.attachment_limits = _Limits(
             replace(self.limits.read, max_pages=settings.attachment_read_max_pages),
             timedelta(seconds=settings.attachment_read_timeout_seconds),
+        )
+        self.preview_limits = PreviewLimits(
+            page_max_side=settings.preview_page_max_side,
+            thumbnail_max_side=settings.preview_thumbnail_max_side,
+            max_bytes=settings.preview_max_bytes,
+            document_max_bytes=settings.preview_document_max_bytes,
+            max_source_pixels=settings.preview_max_source_pixels,
+            timeout_seconds=settings.preview_timeout_seconds,
         )
         # Spec 006: the only part of the worker that talks to Google, and to Google only.
         self._drive_http = httpx.AsyncClient(
@@ -719,6 +758,9 @@ class Worker:
         if not drafts:
             await self._fail(job, media_type, "no_text", source)
             return
+        made = None
+        if content is None and media_type in previews.ILLUSTRATED:
+            made = await self._make_previews(job, lease, media_type, path, parsed.page_count)
         embedded, omitted = await self._embed(lease, drafts, document_name)
         outcome = await jobs.write_result(
             self.engine,
@@ -731,13 +773,16 @@ class Worker:
             content=content,
             embedding_input_policy=self.settings.embedding_input_policy,
             expected_name=document_name,
+            previews=made,
         )
         if outcome == "name_changed":
             now = self.clock.now()
             await jobs.defer(self.engine, job, now, now=now)
             _log("embedding_name_changed", job, media_type=media_type)
             return
-        if outcome != "written":
+        if outcome == "storage_full" or outcome == "personal_volume_full":
+            _log("previews_none", job, media_type=media_type, reason=outcome)
+        elif outcome != "written":
             raise _Abandoned(outcome)
         _log(
             "indexed",
@@ -758,16 +803,94 @@ class Worker:
         read: Callable[..., ParsedDocument],
         limits: _Limits,
     ) -> ParsedDocument:
-        """Read the original, or the staged copy, at `path` (prechecks first), watched by
-        `_guarded`. A time limit or a lost job kills the reading child: it is replaced at the
-        next reading. Connections refused by the child's guard are logged by count."""
+        """Read the original, or the staged copy, at `path` (prechecks first)."""
+        return await self._in_reader(
+            job, lease, media_type, partial(read, path, media_type, limits.read), limits.timeout
+        )
+
+    async def _make_previews(
+        self,
+        job: jobs.ClaimedJob,
+        lease: _Lease,
+        media_type: MediaType,
+        path: Path,
+        page_count: int,
+    ) -> jobs.NewPreviews:
+        """Spec 028, FR-7: the previews of the document at `path`, or none: whatever happens to
+        them, the document is indexed. Only a deletion or a lost lease goes through."""
+        begun = self.clock.now()
+        limits = self.preview_limits
+        items: list[Preview] = []
+        reason: NoPreviews | None = None
+        error_class = None
+        try:
+            with self.store.previews_dir() as out_dir:
+                manifest = await self._in_reader(
+                    job,
+                    lease,
+                    media_type,
+                    partial(
+                        self._make, path, media_type, limits, out_dir, page_count=max(page_count, 1)
+                    ),
+                    timedelta(seconds=limits.timeout_seconds) + PREVIEW_KILL_GRACE,
+                )
+                items = await anyio.to_thread.run_sync(previews.collect, out_dir, manifest, limits)
+        except _Abandoned:
+            raise
+        except _DeadlineExceeded:
+            reason = "time_limit"
+        except ReaderCrashed:
+            reason = "reader_crashed"
+        except previews.InvalidPreviews:
+            reason = "invalid_output"
+        except Exception as exc:
+            reason = "failed"
+            error_class = exc.error_class if isinstance(exc, ReaderFailed) else type(exc).__name__
+        duration_ms = _milliseconds(self.clock.now() - begun)
+        if reason is not None:
+            log_event(
+                "previews_none",
+                level=logging.WARNING,
+                organization_id=job.organization_id,
+                document_id=job.document_id,
+                media_type=media_type,
+                reason=reason,
+                duration_ms=duration_ms,
+                error_class=error_class,
+            )
+        else:
+            log_event(
+                "previews_made",
+                organization_id=job.organization_id,
+                document_id=job.document_id,
+                media_type=media_type,
+                duration_ms=duration_ms,
+                pages=page_count,
+                previews=sum(item.kind == "page" for item in items),
+                thumbnails=sum(item.kind == "thumbnail" for item in items),
+                preview_bytes=sum(len(item.content) for item in items),
+                skipped=manifest.skipped,
+            )
+        return jobs.NewPreviews(
+            items,
+            organization_quota_bytes=self.settings.organization_storage_quota_bytes,
+            personal_quota_bytes=self.settings.attachment_personal_quota_bytes,
+        )
+
+    async def _in_reader(
+        self,
+        job: jobs.ClaimedJob,
+        lease: _Lease,
+        media_type: MediaType,
+        call: Callable[[], T],
+        limit: timedelta,
+    ) -> T:
+        """A request to the reading child, watched by `_guarded`. A time limit or a lost job kills
+        the child: it is replaced at the next reading. Connections refused by the child's guard are
+        logged by count."""
         blocked_before = self.reader_process.blocked_connections if self.reader_process else 0
         try:
-            return await self._guarded(
-                lease,
-                partial(read, path, media_type, limits.read),
-                limits.timeout,
-            )
+            return await self._guarded(lease, call, limit)
         except (_DeadlineExceeded, _Abandoned):
             if self.reader_process is not None:
                 await anyio.to_thread.run_sync(self.reader_process.kill)
@@ -1020,7 +1143,7 @@ def _log(
     *,
     level: int = logging.INFO,
     media_type: MediaType | None = None,
-    reason: DocumentErrorReason | None = None,
+    reason: DocumentErrorReason | NoPreviews | None = None,
     duration_ms: int | None = None,
     pages: int | None = None,
     chunks: int | None = None,

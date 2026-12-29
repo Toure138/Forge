@@ -12,10 +12,12 @@ the file later). Time decisions use the instant given by the caller (injected cl
 system's.
 """
 
+import contextlib
 import logging
 import os
+import shutil
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO, Final, Literal
@@ -35,6 +37,7 @@ DELETE_ATTEMPTS: Final = 3
 DELETE_PAUSE_SECONDS: Final = 0.2
 # An upload interrupted by a stop leaves its staging file; older than this, it is purged.
 STAGING_MAX_AGE: Final = timedelta(hours=1)
+PREVIEWS_PREFIX: Final = "previews-"
 
 
 class OriginalStore:
@@ -102,9 +105,21 @@ class OriginalStore:
                 return "deleted"
         return "locked"
 
+    @contextlib.contextmanager
+    def previews_dir(self) -> Iterator[Path]:
+        """A directory for the previews being made of one document: never served, gone after."""
+        self.staging.mkdir(parents=True, exist_ok=True)
+        path = self.staging / f"{PREVIEWS_PREFIX}{uuid4().hex}"
+        path.mkdir()
+        try:
+            yield path
+        finally:
+            shutil.rmtree(path, ignore_errors=True)
+
     def purge_staging(self, now: datetime) -> int:
         """Remove the staging files last modified more than an hour before `now` (uploads cut
-        short by a stop); returns how many were removed. Files in use are left for next time."""
+        short by a stop), and the directories of previews whose worker was stopped (spec 028);
+        returns how many were removed. Files in use are left for next time."""
         if now.utcoffset() is None:
             raise ValueError("purge_staging needs a timezone-aware instant")
         threshold = (now - STAGING_MAX_AGE).timestamp()
@@ -114,11 +129,17 @@ class OriginalStore:
         except FileNotFoundError:
             return 0
         for entry in entries:
-            if not entry.is_file(follow_symlinks=False):
+            is_file = entry.is_file(follow_symlinks=False)
+            if not is_file and not (
+                entry.name.startswith(PREVIEWS_PREFIX) and entry.is_dir(follow_symlinks=False)
+            ):
                 continue
             try:
                 if entry.stat(follow_symlinks=False).st_mtime < threshold:
-                    Path(entry.path).unlink()
+                    if is_file:
+                        Path(entry.path).unlink()
+                    else:
+                        shutil.rmtree(entry.path)
                     removed += 1
             except (FileNotFoundError, PermissionError):
                 continue

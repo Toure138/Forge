@@ -25,6 +25,9 @@ exhausts the reader costs one child, never the worker nor the API.
   the reader goes back as its class name and its stack frames (module, function, line), never its
   message (it may hold the document's content). Anything else (death, broken pipe, malformed
   answer) is `ReaderCrashed`.
+- `previews` (spec 028, plan P4): the same child makes the previews of a document in a directory
+  given by the parent, without its reader; the answer holds numbers and closed reasons, checked
+  here, and the files are checked by `previews.collect`.
 - Killing: `terminate`, then `kill` (on Windows both are `TerminateProcess`). The connection of a
   child is closed only by the thread that reads it, or when no reading is in progress: a pipe handle
   is never closed under a waiting thread (Windows reuses handle values).
@@ -47,7 +50,7 @@ import sys
 import threading
 import traceback
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from functools import lru_cache
 from multiprocessing.connection import Connection
@@ -55,8 +58,9 @@ from pathlib import Path
 from typing import Any, Final, cast, get_args
 
 from app.core.clock import Clock
-from app.ingestion import ooxml_annotations
+from app.ingestion import ooxml_annotations, previews
 from app.ingestion.archive_limits import precheck
+from app.ingestion.previews import MadePreview, PreviewKind, PreviewLimits, PreviewManifest
 from app.ingestion.reader import Block, DocumentReader, ParsedDocument, ReadError, ReadLimits
 from app.schemas.documents import MediaType
 from app.schemas.search import LocationKind
@@ -243,26 +247,88 @@ def _decode_document(value: object) -> ParsedDocument:
 def decode_reply(data: bytes) -> tuple[ParsedDocument | ReadError | ReaderFailed, int]:
     """The child's answer and its count of blocked connections. Anything but a well-formed JSON
     answer raises `ReaderCrashed` (the data is never unpickled, never trusted)."""
+
+    def answer(reply: dict[str, Any]) -> ParsedDocument | ReadError:
+        if reply["kind"] == "parsed":
+            return _decode_document(reply["document"])
+        if reply["kind"] == "read_error":
+            return ReadError(reply["reason"])  # unknown reason: ValueError
+        raise ValueError("unknown answer")
+
+    return _decode(data, answer)
+
+
+def decode_previews_reply(
+    data: bytes, limits: PreviewLimits, page_count: int
+) -> tuple[PreviewManifest | ReaderFailed, int]:
+    """The same for the previews: what is announced is within the limits, each page once."""
+
+    def answer(reply: dict[str, Any]) -> PreviewManifest:
+        if reply["kind"] != "previews":
+            raise ValueError("unknown answer")
+        return _decode_manifest(reply["manifest"], limits, page_count)
+
+    return _decode(data, answer)
+
+
+def _decode[T](data: bytes, answer: Callable[[dict[str, Any]], T]) -> tuple[T | ReaderFailed, int]:
     try:
         reply = json.loads(data.decode("utf-8"))
         if not isinstance(reply, dict):
             raise ValueError("not an object")
         blocked = _int(reply["blocked_connections"])
-        kind = reply["kind"]
-        if kind == "parsed":
-            return _decode_document(reply["document"]), blocked
-        if kind == "read_error":
-            return ReadError(reply["reason"]), blocked  # unknown reason: ValueError
-        if kind == "exception":
+        if reply["kind"] == "exception":
             error_class = _str(reply["error_class"])
             frames = reply["frames"]
             if not _CLASS_NAME.match(error_class) or not isinstance(frames, list):
                 raise ValueError("malformed exception")
             kept = [f for f in frames if isinstance(f, str) and _FRAME.match(f)]
             return ReaderFailed(error_class, kept[-MAX_FRAMES:]), blocked
-        raise ValueError("unknown answer")
+        return answer(reply), blocked
     except (ValueError, TypeError, KeyError, UnicodeDecodeError, RecursionError):
         raise ReaderCrashed() from None
+
+
+def _decode_manifest(value: object, limits: PreviewLimits, page_count: int) -> PreviewManifest:
+    if not isinstance(value, dict) or set(value) != {"previews", "skipped"}:
+        raise ValueError("malformed manifest")
+    rows, skipped = value["previews"], value["skipped"]
+    if not isinstance(rows, list) or not isinstance(skipped, dict):
+        raise ValueError("malformed manifest")
+    made = []
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 5:
+            raise ValueError("malformed preview")
+        page, kind, width, height, size = row
+        if _str(kind) not in previews.KINDS:
+            raise ValueError("unknown kind")
+        kind = cast(PreviewKind, kind)
+        side = limits.side(kind)
+        made.append(
+            MadePreview(
+                page=_int(page, low=1, high=page_count),
+                kind=kind,
+                width=_int(width, low=1, high=side),
+                height=_int(height, low=1, high=side),
+                size=_int(size, low=1, high=limits.max_bytes),
+            )
+        )
+    if len({(preview.page, preview.kind) for preview in made}) != len(made):
+        raise ValueError("the same page twice")
+    if sum(preview.size for preview in made) > limits.document_max_bytes:
+        raise ValueError("too many bytes")
+    if not set(skipped) <= previews.SKIPS:
+        raise ValueError("unknown reason")
+    return PreviewManifest(
+        tuple(made), {reason: _int(n, low=1, high=page_count) for reason, n in skipped.items()}
+    )
+
+
+def encode_manifest(manifest: PreviewManifest) -> dict[str, object]:
+    return {
+        "previews": [[p.page, p.kind, p.width, p.height, p.size] for p in manifest.previews],
+        "skipped": dict(manifest.skipped),
+    }
 
 
 # --- the child -------------------------------------------------------------------------------
@@ -301,6 +367,8 @@ def _serve_one(
 ) -> bytes:
     request = json.loads(data.decode("utf-8"))
     before = _blocked_connections
+    if request["op"] == "previews":
+        return _serve_previews(request, before)
     try:
         if load_failure is not None:
             raise load_failure
@@ -316,13 +384,34 @@ def _serve_one(
     except ReadError as error:
         reply: dict[str, object] = {"kind": "read_error", "reason": error.reason}
     except Exception as exc:  # the reader's bug, or a resource exhausted (MemoryError)
-        reply = {
-            "kind": "exception",
-            "error_class": type(exc).__name__,
-            "frames": list(stack_frames(exc)),
-        }
+        reply = _failure(exc)
     else:
         return encode_parsed(parsed, _blocked_connections - before)
+    reply["blocked_connections"] = _blocked_connections - before
+    return _dumps(reply)
+
+
+def _failure(exc: Exception) -> dict[str, object]:
+    return {
+        "kind": "exception",
+        "error_class": type(exc).__name__,
+        "frames": list(stack_frames(exc)),
+    }
+
+
+def _serve_previews(request: dict[str, Any], before: int) -> bytes:
+    """The document reader is not asked: a preview does not depend on it."""
+    try:
+        manifest = previews.make(
+            Path(request["path"]),
+            request["media_type"],
+            PreviewLimits(**request["limits"]),
+            Path(request["out_dir"]),
+            page_count=request["page_count"],
+        )
+        reply: dict[str, object] = {"kind": "previews", "manifest": encode_manifest(manifest)}
+    except Exception as exc:
+        reply = _failure(exc)
     reply["blocked_connections"] = _blocked_connections - before
     return _dumps(reply)
 
@@ -474,6 +563,7 @@ class ReaderProcess:
             raise ValueError(f"unknown media type {media_type!r}")
         request = _dumps(
             {
+                "op": "read",
                 "path": str(path),
                 "media_type": media_type,
                 "limits": {
@@ -484,6 +574,39 @@ class ReaderProcess:
                 "strip_annotations": strip_annotations,
             }
         )
+        answer = cast(ParsedDocument | ReadError, self._exchange(request, decode_reply))
+        if isinstance(answer, ReadError):
+            raise answer
+        return answer
+
+    def previews(
+        self,
+        path: Path,
+        media_type: MediaType,
+        limits: PreviewLimits,
+        out_dir: Path,
+        *,
+        page_count: int,
+    ) -> PreviewManifest:
+        """Make the previews of the file at `path` in `out_dir` (spec 028). Raises `ReaderFailed`
+        or `ReaderCrashed`, as `read`. What is announced is checked, the files are not yet."""
+        if media_type not in _MEDIA_TYPES:
+            raise ValueError(f"unknown media type {media_type!r}")
+        request = _dumps(
+            {
+                "op": "previews",
+                "path": str(path),
+                "media_type": media_type,
+                "limits": asdict(limits),
+                "out_dir": str(out_dir),
+                "page_count": page_count,
+            }
+        )
+        return self._exchange(request, lambda data: decode_previews_reply(data, limits, page_count))
+
+    def _exchange[T](
+        self, request: bytes, decode: Callable[[bytes], tuple[T | ReaderFailed, int]]
+    ) -> T:
         child = self._current_child()
         child.begin()
         try:
@@ -494,7 +617,7 @@ class ReaderProcess:
             raise
         child.end()
         try:
-            answer, blocked = decode_reply(data)
+            answer, blocked = decode(data)
         except ReaderCrashed:
             self._drop(child, graceful=False)
             raise
@@ -506,8 +629,6 @@ class ReaderProcess:
         self._served += 1
         if self._served >= self.recycle_after:
             self._drop(child, graceful=True)
-        if isinstance(answer, ReadError):
-            raise answer
         return answer
 
     def kill(self) -> None:

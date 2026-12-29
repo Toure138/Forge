@@ -32,6 +32,9 @@ Rules:
   with the version that was read: when Drive had another one meanwhile, the job stays, for a
   new pass. `refuse` deletes a document whose content an upload would refuse; `defer` gives
   a job back without consuming its attempt.
+- **Previews** (spec 028). They are replaced in the transaction that writes the passages, within
+  the storage of the organization and of the person (`_store_previews`); a document in error has
+  none.
 """
 
 from collections.abc import Mapping, Sequence
@@ -45,6 +48,7 @@ from sqlalchemy import (
     Text,
     and_,
     bindparam,
+    case,
     delete,
     func,
     insert,
@@ -61,6 +65,7 @@ from app.db.context import worker_transaction
 from app.ingestion.chunker import ChunkDraft
 from app.ingestion.drive_mirror import read_media_type
 from app.ingestion.drive_schedule import retry_delay
+from app.ingestion.previews import Preview
 from app.schemas.documents import DocumentErrorReason, MediaType
 from app.schemas.drive import DriveSkipReason
 from app.services import audit, storage
@@ -69,7 +74,9 @@ from app.services.storage import OriginalStore
 RenewOutcome = Literal["renewed", "document_deleted", "lease_lost"]
 StartOutcome = Literal["document_deleted", "exhausted", "lease_lost"]
 WriteOutcome = Literal["written", "document_deleted", "lease_lost"]
-ContentWriteOutcome = WriteOutcome | Literal["name_changed"]
+# Spec 028: why the previews of a document, written all the same, were not kept.
+NoRoom = Literal["storage_full", "personal_volume_full"]
+ContentWriteOutcome = WriteOutcome | NoRoom | Literal["name_changed"]
 FailOutcome = Literal["failed", "document_deleted", "lease_lost"]
 RefuseOutcome = Literal["refused", "changed", "document_deleted", "lease_lost"]
 JobKind = Literal["content", "context"]
@@ -88,6 +95,7 @@ _documents = tables.documents
 _jobs = tables.ingestion_jobs
 _chunks = tables.chunks
 _items = tables.drive_items
+_previews = tables.document_previews
 
 
 @dataclass(frozen=True)
@@ -124,6 +132,15 @@ class DriveContent:
     sha256: str
     size_bytes: int
     fingerprint: str | None = None  # of the export of a native file (FR-19)
+
+
+@dataclass(frozen=True)
+class NewPreviews:
+    """The previews to store, and the room they may take (spec 028, FR-8)."""
+
+    items: Sequence[Preview]
+    organization_quota_bytes: int
+    personal_quota_bytes: int
 
 
 @dataclass(frozen=True)
@@ -420,11 +437,13 @@ async def write_result(
     content: DriveContent | None = None,
     embedding_input_policy: EmbeddingInputPolicy = "raw-v1",
     expected_name: str | None = None,
+    previews: NewPreviews | None = None,
 ) -> ContentWriteOutcome:
     """Step 6, all or nothing (FR-29, AC-34): ONE transaction and one COMMIT that replace the
     document's passages, mark it `indexed` and delete its job. A document deleted meanwhile is
     left alone, and nothing is written (AC-41); so is a lease taken by another worker. Of a Drive
-    document, `content` and `media_type` are what was read."""
+    document, `content` and `media_type` are what was read. `NoRoom`: all of this is written, but
+    none of the `previews`."""
     async with worker_transaction(engine, job.organization_id) as db:
         connection = db.connection
         document = await _lock_document(connection, job)
@@ -467,6 +486,7 @@ async def write_result(
             for chunk in chunks
         ]
         await _insert_chunks(connection, rows)
+        no_room = await _store_previews(connection, job, document, previews, now)
         read: dict[str, Any] = {}
         if content is not None:
             read = {
@@ -492,7 +512,7 @@ async def write_result(
             await _end(connection, job, None, now)
         else:
             await _end(connection, job, content.source, now, fingerprint=content.fingerprint)
-        return "written"
+        return no_room or "written"
 
 
 async def fail(
@@ -732,6 +752,80 @@ async def _insert_chunks(connection: AsyncConnection, rows: Sequence[Mapping[str
         await connection.execute(insert(_chunks).values(search_vector=_SEARCH_VECTOR), rows)
 
 
+async def _store_previews(
+    connection: AsyncConnection,
+    job: ClaimedJob,
+    document: _LockedDocument,
+    previews: NewPreviews | None,
+    now: datetime,
+) -> NoRoom | None:
+    """Replace the previews of the locked document (spec 028, plan P5), or keep none of them when
+    they do not fit. Either way, they were made: the backfill does not come back to it."""
+    await _delete_previews(connection, job)
+    items = previews.items if previews is not None else ()
+    size = sum(len(item.content) for item in items)
+    no_room = None
+    if previews is not None and items:
+        no_room = await _room_for(connection, job, document, previews, size)
+    if items and no_room is None:
+        await connection.execute(
+            insert(_previews),
+            [
+                {
+                    "id": uuid4(),
+                    "organization_id": job.organization_id,
+                    "document_id": job.document_id,
+                    "page": item.page,
+                    "kind": item.kind,
+                    "media_type": "image/jpeg",
+                    "width": item.width,
+                    "height": item.height,
+                    "content": item.content,
+                    "created_at": now,
+                }
+                for item in items
+            ],
+        )
+    await connection.execute(
+        update(_documents)
+        .where(_document_filter(job))
+        .values(preview_bytes=0 if no_room is not None else size, previews_made_at=now)
+    )
+    return no_room
+
+
+async def _room_for(
+    connection: AsyncConnection,
+    job: ClaimedJob,
+    document: _LockedDocument,
+    previews: NewPreviews,
+    size: int,
+) -> NoRoom | None:
+    """FR-8: `size` more bytes, on top of the originals and of the previews of the OTHER documents
+    (those of this one were just deleted). Nothing is counted for the documents of Drive."""
+    d = _documents.c
+    old = case((d.id == job.document_id, 0), else_=d.preview_bytes)
+    used = select(func.coalesce(func.sum(d.size_bytes + old), 0)).where(
+        d.organization_id == job.organization_id, d.drive_item_id.is_(None)
+    )
+    if (await connection.execute(used)).scalar_one() + size > previews.organization_quota_bytes:
+        return "storage_full"
+    if document.conversation_id is not None:
+        personal = used.where(d.conversation_id.is_not(None), d.uploaded_by == document.uploaded_by)
+        if (await connection.execute(personal)).scalar_one() + size > previews.personal_quota_bytes:
+            return "personal_volume_full"
+    return None
+
+
+async def _delete_previews(connection: AsyncConnection, job: ClaimedJob) -> None:
+    await connection.execute(
+        delete(_previews).where(
+            _previews.c.organization_id == job.organization_id,
+            _previews.c.document_id == job.document_id,
+        )
+    )
+
+
 async def _lock_document(connection: AsyncConnection, job: ClaimedJob) -> _LockedDocument | None:
     row = (
         await connection.execute(
@@ -767,7 +861,9 @@ async def _holds_lease(connection: AsyncConnection, job: ClaimedJob) -> bool:
 async def _set_error(
     connection: AsyncConnection, job: ClaimedJob, reason: DocumentErrorReason, now: datetime
 ) -> None:
-    """The document in error, without any passage (an earlier version of a Drive document)."""
+    """The document in error, without any passage (an earlier version of a Drive document) nor
+    any preview (spec 028, FR-7)."""
+    await _delete_previews(connection, job)
     await connection.execute(
         delete(_chunks).where(
             _chunks.c.organization_id == job.organization_id,
@@ -777,7 +873,7 @@ async def _set_error(
     await connection.execute(
         update(_documents)
         .where(_document_filter(job))
-        .values(status="error", error_reason=reason, updated_at=now)
+        .values(status="error", error_reason=reason, preview_bytes=0, updated_at=now)
     )
 
 

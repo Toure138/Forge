@@ -141,7 +141,8 @@ async def receive_checked(
 async def personal_volume(db: RequestDb, settings: Settings) -> AttachmentVolume:
     d = tables.documents
     used = await db.connection.scalar(
-        select(func.coalesce(func.sum(d.c.size_bytes), 0)).where(
+        # With their previews (spec 028, FR-8).
+        select(func.coalesce(func.sum(d.c.size_bytes + d.c.preview_bytes), 0)).where(
             d.c.organization_id == db.organization_id,
             d.c.uploaded_by == db.user_id,
             d.c.conversation_id.is_not(None),

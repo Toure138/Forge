@@ -933,6 +933,9 @@ CLOSED_FIELDS = {
     "connections",
     "error_class",
     "stack",
+    "previews",
+    "thumbnails",
+    "bytes",
 }
 CLOSED_EVENTS = {
     "claimed",
@@ -946,6 +949,8 @@ CLOSED_EVENTS = {
     "timeout",
     "loop_error",
     "orphan_removed",
+    "previews_made",
+    "previews_none",
 }
 SAFE_FRAME = re.compile(r"^[A-Za-z_][\w.]*:[\w.<>]+:\d+$")
 

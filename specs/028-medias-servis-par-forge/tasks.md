@@ -39,29 +39,29 @@
 
 ## Phase 2 — Fabriquer
 
-- [ ] **T005** `backend` — Refaire une page ou une image en aperçu.
+- [x] **T005** `backend` — Refaire une page ou une image en aperçu.
   - **Contenu** — `app/ingestion/previews.py` (plan P3) : PDF par pdfium, images par Pillow au seul lecteur de leur type, contrôle des pixels dans l'en-tête, première image d'une animation, orientation, transparence, reconstruction par `Image.frombytes`, JPEG 80 puis 60, vignettes, bornes, inventaire et raisons fermées.
   - **Tests** — (S) `tests/ingestion/test_previews_maker.py` : `::test_formats` (PDF de 3 pages : 3 aperçus sans vignette ; TIFF de 2 pages : 2 et 2 ; PNG et JPEG : 1 et 1 ; DOCX refusé) ; `::test_trapped_images` (PNG suivi de HTML et d'un script ; JPEG avec position GPS, auteur, commentaire, profil ICC et orientation 6 ; PNG animé : sortie JPEG seule, sans segment EXIF, XMP, ICC ni commentaire, rien après `FF D9`, sens corrigé, une seule image) ; `::test_bounds` (en-tête PNG de 101 Mpx sur quelques octets : sauté sans décodage ; limite de poids baissée : `too_heavy` ; total : `document_limit` ; durée dépassée : `time_limit` ; image tronquée : `unreadable`, les autres pages faites).
   - **Fichiers** — `app/ingestion/previews.py`.
   - **Garde** — aperçu enregistré depuis l'image transposée, sans reconstruction (EXIF présent).
   - **FR-1, FR-2, FR-5, FR-6. AC-1, AC-2, AC-3.**
-- [ ] **T006** `backend` — L'opération `previews` de l'enfant de lecture.
+- [x] **T006** `backend` — L'opération `previews` de l'enfant de lecture.
   - **Contenu** — Plan P4 : requête et réponse JSON strictes, `ReaderProcess.previews`, `decode_previews_reply`, `previews.collect` (chemins calculés par le parent, tailles, marqueurs JPEG, pages, doublons), dossier `previews-<hex>`, purge des dossiers de plus d'une heure (`OriginalStore.purge_staging`).
   - **Tests** — (S) `tests/ingestion/test_preview_child.py` : `::test_made_offline` (vrai enfant avec le lecteur factice : aperçus d'un PNG et d'un PDF, aucune connexion ; un fabricant qui tente une connexion est bloqué et compté) ; `::test_answer_checked` (réponses malformées, page hors du document, taille annoncée fausse, fichier qui n'est pas un JPEG, chemin dans la réponse ignoré : tout est refusé) ; `::test_staging_purged` (dossier de plus d'une heure supprimé, récent gardé).
   - **Fichiers** — `app/ingestion/reader_process.py`, `app/ingestion/previews.py` (`collect`), `app/services/storage.py`.
   - **Garde** — parent qui accepte un fichier sans le contrôle JPEG.
   - **FR-4, FR-23. AC-1, AC-2, AC-5.**
-- [ ] **T007** `backend` — Les aperçus dans la lecture d'un document.
+- [x] **T007** `backend` — Les aperçus dans la lecture d'un document.
   - **Contenu** — Plan P5 : étape `_make_previews` du worker sous `_guarded` (délai, arrêt forcé, enfant remplacé), `write_result(previews=…)` (suppression des anciens, insertion, `preview_bytes`, `previews_made_at`), `fail` qui retire les aperçus, événements `previews_made` et `previews_none`.
   - **Tests** — `tests/ingestion/test_preview_ingestion.py` : `::test_only_illustrated_documents` (PDF, TIFF, PNG, JPEG déposés et joints : aperçus ; DOCX, XLSX, texte, HTML, document Drive : aucun) ; `::test_never_fails_the_document` (fabrication factice de plus de 2 minutes, enfant planté, réponse refusée : document « indexé », passages cherchables, aucun aperçu, aucune raison d'erreur nouvelle ; « no_text », « en erreur » et contenu dangereux : aucun aperçu) ; `::test_read_again_replaces` (relecture : anciens identifiants partis, nouveaux écrits).
   - **Fichiers** — `app/ingestion/worker.py`, `app/ingestion/jobs.py`.
   - **FR-4, FR-5, FR-7, FR-9. AC-1, AC-3, AC-5.**
-- [ ] **T008** `backend` — Le plafond et le volume personnel.
+- [x] **T008** `backend` — Le plafond et le volume personnel.
   - **Contenu** — Plan P5 (place vérifiée à l'écriture) et P6 (`used_storage`, volume personnel de la 017).
   - **Tests** — `test_preview_ingestion.py::test_storage_counted` (organisation proche du plafond : aperçus comptés, dépôt suivant refusé au même seuil qu'avec des originaux ; aperçus qui ne tiennent pas : document prêt sans aucun aperçu, `previews_none` `storage_full` ; fichier joint image : volume de Carole augmenté de ses aperçus, refus `personal_volume_full` si plein ; aucun dépôt refusé pour des aperçus pas encore faits).
   - **Fichiers** — `app/ingestion/jobs.py` (`_store_previews`), `app/services/documents.py`, `app/services/attachments.py`.
   - **FR-8. AC-4.**
-- [ ] **T009** `backend` — Supprimer réellement, pour chaque cause.
+- [x] **T009** `backend` — Supprimer réellement, pour chaque cause.
   - **Contenu** — Aucune suppression à coder (cascade, P1) ; vérification de chaque chemin et du dossier temporaire.
   - **Tests** — (S) `tests/api/test_preview_deletion.py` : `::test_each_cause` (suppression du document, relecture, suppression de « Chantiers », du fichier joint, de sa conversation, expiration à 366 jours, « Tout supprimer », départ de Carole : lecture sans filtre de toutes les tables d'Acme sans aucun aperçu ni `preview_bytes` restant, demande par l'ancien identifiant : 404 `preview_not_found`) ; `::test_staging_never_served` (dossier laissé par un enfant tué : aucun identifiant, purgé à une heure) ; `::test_deleted_while_read` (document supprimé pendant la fabrication : rien écrit, dossier effacé).
   - **Fichiers** — aucun, ou correctifs dans `jobs.py`, `worker.py`.
@@ -182,3 +182,4 @@
 ## Journal
 
 - **2026-12-29, phase 1 (T001 à T004)**. Garde de T001 vue rouge : politique rendue à l'organisation seule → `test_read_like_its_document` échoue ; migration restaurée, même empreinte sha256 (`66c6c695…`). `uv add "pillow>=13.0.0"` : « Resolved 210 packages, Checked 170 packages », rien téléchargé, deux lignes de `uv.lock`. Contrat : `AnswerBlocks` (graphiques puis une galerie) pour `rag`, l'Analyste et l'historique ; `AnswerCharts` (graphiques seuls) pour les workflows, qui ne peuvent donc pas porter de galerie (FR-16). `schemas/errors.py` inchangé : le code est une chaîne libre, posée par le service (T012).
+- **2026-12-29, phase 2 (T005 à T009)**. Gardes vues rouges, fichiers restaurés à l'identique : T005, image enregistrée sans reconstruire ses pixels → le **commentaire** du JPEG passe (l'EXIF annoncé par le plan est déjà écarté par Pillow, le commentaire non) ; T006, `collect` sans contrôle du début du fichier → deux tests rouges. T007 : la lecture et la fabrication partagent `Worker._in_reader` (délai, enfant tué, connexions comptées) ; `write_result` rend `storage_full` ou `personal_volume_full` quand le document est écrit sans ses aperçus. `_set_error` retire les aperçus, donc aussi quand les tentatives sont épuisées. T009 : aucun correctif ; la demande par l'ancien identifiant (404) est prouvée en T013, avec la route. Un document supprimé reste nommé par son identifiant dans le journal d'audit (004), comme avant : ses aperçus, non.

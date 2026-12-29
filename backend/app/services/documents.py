@@ -348,11 +348,11 @@ async def _lock(db: RequestDb, ctx: KbContext) -> None:
 
 
 async def used_storage(db: RequestDb, organization_id: UUID) -> int:
-    """FR-18: the bytes taken by the originals of `organization_id` (every status), filtered on
-    it explicitly, in addition to RLS (constitution X). Nothing for the documents of Drive, of
-    which no copy is kept (spec 006, FR-30)."""
+    """FR-18: the bytes taken by the originals of `organization_id` (every status) and by their
+    previews (spec 028, FR-8), filtered on it explicitly, in addition to RLS (constitution X).
+    Nothing for the documents of Drive, of which no copy is kept (spec 006, FR-30)."""
     d = tables.documents
-    used = select(func.coalesce(func.sum(d.c.size_bytes), 0)).where(
+    used = select(func.coalesce(func.sum(d.c.size_bytes + d.c.preview_bytes), 0)).where(
         d.c.organization_id == organization_id,
         d.c.drive_item_id.is_(None),
         d.c.conversation_id.is_(None),
