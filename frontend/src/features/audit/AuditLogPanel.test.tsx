@@ -306,7 +306,7 @@ const NEW_ACTION_LABELS = [
   ['agent.ownerless', 'Agent devenu sans propriétaire'],
   ['agent.deleted', 'Agent supprimé'],
   // Spec 012.
-  ['agent.plan_decided', "Plan d'analyse approuvé, refusé ou abandonné"],
+  ['agent.plan_decided', 'Plan approuvé, refusé ou abandonné'],
   // Spec 013.
   ['spending.limits_updated', 'Limites de dépense modifiées'],
   ['spending.member_limit_updated', "Limite de dépense d'une personne modifiée"],
@@ -817,6 +817,52 @@ describe('AuditLogPanel (spec 004)', () => {
     expect(
       detailLines(event(1, { action: 'member.left', details: { role: 'owner' } })),
     ).toEqual(['Rôle : Propriétaire'])
+  })
+
+  it('une Mission : de quoi elle était faite, jamais ce qu’elle disait (spec 033, AC-14)', async () => {
+    mockFetch({
+      'GET /api/organization/audit': json({
+        items: [
+          event(63, {
+            action: 'agent.run',
+            target_type: 'agent',
+            target_id: 'mission',
+            details: {
+              stage: 'mission',
+              capabilities: 'read,search,write',
+              tasks: 5,
+              dependencies: 6,
+              tasks_failed: 2,
+              limits: 'cost',
+              plan: CANARY_TEXT,
+              goal: CANARY_TEXT,
+            },
+          }),
+          event(62, {
+            action: 'agent.plan_decided',
+            target_type: 'agent',
+            target_id: 'mission',
+            details: { decision: 'approved', tasks: 5, instructions: CANARY_TEXT },
+          }),
+        ],
+        next_before_id: null,
+      }),
+    })
+    render(<AuditLogPanel orgId="org-acme" />)
+    await screen.findByRole('table', { name: "Journal d'audit" })
+    const [run, decided] = within(table()).getAllByRole('row').slice(1)
+    for (const line of [
+      'Étape : mission',
+      'Actions : Lire, Chercher, Rédiger',
+      'Tâches : 5',
+      'Dépendances : 6',
+      'Tâches non faites ou échouées : 2',
+      'Limites atteintes : coût',
+    ]) {
+      expect(run).toHaveTextContent(line)
+    }
+    expect(decided).toHaveTextContent('Décision : approuvé')
+    expect(table()).not.toHaveTextContent(CANARY_TEXT)
   })
 
   it("journal d'usage : exécution RAG et recherche directe, sans contenu", async () => {

@@ -1,0 +1,95 @@
+import type { MissionTask, MissionTaskState } from '../../lib/api'
+import { CAPABILITY_LABELS, TASK_STATE_LABELS, countTasks } from '../../lib/missions'
+
+const STATE_COLOURS: Readonly<Record<MissionTaskState, string>> = {
+  waiting: 'text-muted',
+  running: 'font-semibold',
+  done: 'text-muted',
+  failed: 'text-warn',
+  skipped: 'text-warn',
+}
+
+interface Props {
+  label: string
+  /** Written by a model: plain text only. */
+  tasks: readonly MissionTask[]
+  /** Where each one is; none while the plan waits. */
+  states?: readonly MissionTaskState[]
+}
+
+/** The tasks of a plan, in the order they run (spec 033, FR-28): each names those it waits for. */
+export function MissionTasks({ label, tasks, states }: Props) {
+  return (
+    <ol aria-label={label} className="border-t border-line">
+      {tasks.map((task, place) => {
+        const state = states?.[place]
+        return (
+          <li
+            key={place}
+            aria-current={state === 'running' ? 'step' : undefined}
+            className="flex gap-3 border-b border-line py-2.5"
+          >
+            <span className="shrink-0 font-semibold tabular-nums">{place + 1}.</span>
+            <div className="min-w-0 flex-1 space-y-0.5 leading-snug">
+              <p className="flex flex-wrap justify-between gap-x-4">
+                <span className="min-w-0 font-semibold wrap-anywhere">{task.name}</span>{' '}
+                {state !== undefined && (
+                  <span className={`shrink-0 ${STATE_COLOURS[state]}`}>
+                    {TASK_STATE_LABELS[state]}
+                  </span>
+                )}
+              </p>
+              <p className="text-sm wrap-anywhere text-muted">{factsOf(task).join(' · ')}</p>
+              {states === undefined && (
+                <>
+                  <p className="wrap-anywhere text-pretty">{task.expected}</p>
+                  <details className="text-sm">
+                    <summary className="w-fit cursor-pointer py-1 underline">
+                      Consigne<span className="sr-only"> de la tâche {place + 1}</span>
+                    </summary>
+                    <p className="wrap-anywhere whitespace-pre-wrap">{task.instructions}</p>
+                  </details>
+                </>
+              )}
+            </div>
+          </li>
+        )
+      })}
+    </ol>
+  )
+}
+
+function factsOf(task: MissionTask): string[] {
+  const facts = [CAPABILITY_LABELS[task.capability]]
+  if (task.after.length > 0) facts.push(`attend : ${task.after.map((n) => n + 1).join(', ')}`)
+  if (task.knowledge_bases.length > 0) facts.push(task.knowledge_bases.join(', '))
+  if (task.max_documents !== null) {
+    facts.push(`${task.max_documents} ${task.max_documents > 1 ? 'documents' : 'document'} au plus`)
+  }
+  if (task.recent_days !== null) facts.push(`${task.recent_days} derniers jours`)
+  return facts
+}
+
+/** The tasks of a Mission that is over, folded unless something was not done. */
+export function FoldedTasks({
+  tasks,
+  states,
+  open = false,
+}: {
+  tasks: readonly MissionTask[]
+  states: readonly MissionTaskState[]
+  open?: boolean
+}) {
+  if (tasks.length === 0) return null
+  return (
+    <details open={open} className="rounded-lg border border-line">
+      <summary className="cursor-pointer rounded-lg px-4 py-3 hover:bg-control">
+        <span className="font-semibold">Tâches : </span>
+        <span>{countTasks(states)}</span>
+      </summary>
+      <div className="px-4 pb-2">
+        <MissionTasks label="Tâches de la mission" tasks={tasks} states={states} />
+      </div>
+    </details>
+  )
+}

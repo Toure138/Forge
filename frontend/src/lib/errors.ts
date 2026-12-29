@@ -14,7 +14,7 @@
  * one is reached, when it starts again and what to do come from `spending`. Spec 018: the same for
  * the workflows; the rule that a list of steps breaks comes from `workflow`. Spec 021: the same for
  * a request for a proposal. Spec 022: the same for a sending to Google; none names a base nor a
- * document (FR-12).
+ * document (FR-12). Spec 033: the same for the Missions, and why no plan could be proposed.
  *
  * Independent of `api.ts` at run time (types only): `errorMessage` reads any value with a string
  * `code`, the name of `existingDocument` for `duplicate_content`, `reason` and
@@ -28,6 +28,7 @@ import type {
   DriveNotice,
   DriveSkipReason,
   DriveSuspensionReason,
+  MissionProblem,
   PartialAccess,
   RagOutcome,
   SpendingLimit,
@@ -170,6 +171,18 @@ const MESSAGES: Readonly<Record<string, string>> = {
   analysis_model_not_allowed:
     "L'analyse s'est arrêtée : le modèle choisi n'est plus permis pour ces documents. Aucun autre modèle n'a été utilisé.",
   analysis_stopped: "L'analyse a été arrêtée. Aucun résultat n'a été rédigé.",
+  // The Missions (spec 033): see `MISSION_PROBLEM_MESSAGES` for a plan that could not be proposed.
+  mission_not_planned:
+    "Forge n'a pas réussi à proposer un plan pour cette demande. Reformulez-la, ou coupez-la en plusieurs demandes.",
+  mission_request_too_long:
+    'Votre demande est trop longue, corrections comprises. Commencez une nouvelle conversation.',
+  mission_changed:
+    'Une base, le modèle ou un prix a changé depuis. Voici le plan à jour : vérifiez-le avant de l\'approuver.',
+  mission_access_lost:
+    "La mission s'est arrêtée : vous n'avez plus accès aux bases du plan. Aucun résultat n'a été rédigé.",
+  mission_model_not_allowed:
+    "La mission s'est arrêtée : le modèle choisi n'est plus permis pour ces documents. Aucun autre modèle n'a été utilisé.",
+  mission_stopped: "La mission a été arrêtée. Aucun résultat n'a été rédigé.",
   // Spending limits (spec 013), without their details: see `spendingMessage`.
   spending_limit_reached:
     'Une limite de dépense du mois est atteinte. Contactez un administrateur.',
@@ -183,7 +196,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
     'Une réponse manque ou est trop longue. Vérifiez vos réponses avant de lancer.',
   answers_too_long: 'Vos réponses sont trop longues. Raccourcissez la plus longue.',
   run_in_progress:
-    'Une exécution ou une analyse est déjà en cours. Attendez sa fin, ou arrêtez-la.',
+    'Une exécution, une analyse ou une mission est déjà en cours. Attendez sa fin, ou arrêtez-la.',
   too_many_waiting_runs:
     "Trois exécutions attendent déjà votre accord. Répondez à l'une d'elles d'abord.",
   approval_closed: "Cette exécution n'attend plus votre accord. Relancez le workflow si besoin.",
@@ -418,6 +431,28 @@ export const PLAN_LIMIT_MESSAGES: Readonly<Record<AnalysisLimit, string>> = {
  */
 export const NO_MATCHING_DOCUMENT =
   "Aucun document ne correspond à votre demande dans les bases choisies. Aucune lecture n'a été lancée."
+
+/**
+ * Spec 033, FR-8: why the plans that the model proposed were refused. In simple words: several of
+ * the rules say the same thing to a person.
+ */
+export const MISSION_PROBLEM_MESSAGES: Readonly<Record<MissionProblem, string>> = {
+  unreadable_answer: "Le modèle n'a pas répondu dans la forme attendue.",
+  already_asked: 'Le modèle a posé de nouvelles questions, alors que vous aviez déjà répondu.',
+  too_few_tasks: 'Le plan ne comptait pas assez de tâches.',
+  too_many_tasks: 'Le plan comptait trop de tâches.',
+  duplicate_task: 'Le plan contenait deux fois la même tâche.',
+  unknown_capability: 'Le plan demandait une action que Forge ne sait pas faire.',
+  unknown_dependency: "Une tâche attendait une tâche qui n'existe pas.",
+  cycle: "Des tâches s'attendaient l'une l'autre.",
+  wrong_input: 'Une tâche ne recevait pas ce dont elle a besoin.',
+  useless_task: 'Une tâche ne servait pas au résultat.',
+  several_results: 'Le plan menait à plusieurs résultats.',
+  no_result: 'Le plan ne menait à aucun résultat.',
+  unknown_knowledge_base: "Le plan utilisait une base que vous n'avez pas choisie.",
+  too_many_documents: 'Le plan lisait trop de documents.',
+  empty_text: 'Une tâche était incomplète.',
+}
 
 /** FR-47: « vous n'avez plus accès à N des M bases de cette conversation ». */
 export function partialAccessMessage({ readable, total }: PartialAccess): string {

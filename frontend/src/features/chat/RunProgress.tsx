@@ -11,7 +11,8 @@ interface Props {
   details: readonly string[]
   /** The documents read out of the total; null outside of a reading. */
   read: { done: number; total: number } | null
-  hint: string
+  /** What leaving this screen does, if it matters. */
+  hint?: string
   stopping: boolean
   onStop: () => void
   /** The focus comes here when it appears. */
@@ -19,7 +20,8 @@ interface Props {
 }
 
 /**
- * Something at work that can be stopped: an analysis (spec 012), or a run of a workflow (spec 018).
+ * Something at work that can be stopped: an analysis (spec 012), a run of a workflow (spec 018) or a
+ * Mission (spec 033).
  * The step and its details are announced as they change. The focus comes on the zone, not on
  * « Arrêter », which a second press of Enter would then activate.
  */
@@ -72,7 +74,7 @@ export function RunProgress({
           className="block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-control [&::-moz-progress-bar]:bg-ink [&::-webkit-progress-bar]:bg-control [&::-webkit-progress-value]:bg-ink"
         />
       )}
-      <p className="text-sm text-pretty text-muted">{hint}</p>
+      {hint !== undefined && <p className="text-sm text-pretty text-muted">{hint}</p>}
     </section>
   )
 }

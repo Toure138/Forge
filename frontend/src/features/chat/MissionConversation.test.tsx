@@ -1,0 +1,473 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  type CatalogModel,
+  type ConversationView,
+  type MissionView,
+  type Permission,
+  type UsableModels,
+  setCsrfToken,
+} from '../../lib/api'
+import { MISSION_PROBLEM_MESSAGES, messageFor } from '../../lib/errors'
+import { SIMPLE_REQUEST } from '../../lib/missions'
+import { MESSAGE, NORD, PLAN, SOURCE, THREAD, controlledStream, ev } from '../../test/analysis'
+import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
+import {
+  GEMINI_MODEL,
+  HOSTILE_NAME,
+  KB_CONTRATS,
+  MEMBER_PERMISSIONS,
+  MY_LIMIT_REACHED,
+  refusedByLimit,
+} from '../../test/fixtures'
+import {
+  APPROVE,
+  ASKING,
+  COSTS,
+  FINAL,
+  GET,
+  IMPOSSIBLE,
+  METADATA,
+  MISSION,
+  PENDING,
+  PREPARE,
+  REFUSE,
+  SIMPLE,
+  STOP,
+  TASKS,
+  done,
+  failing,
+  prepared,
+  step,
+} from '../../test/mission'
+import { ChatPanel } from './ChatPanel'
+import { HistoryConversation } from './HistoryConversation'
+
+const ORG = 'org-acme'
+const GEMINI: CatalogModel = {
+  ...GEMINI_MODEL,
+  id: PLAN.model.id,
+  display_name: PLAN.model.display_name,
+  pricing: 'per_token',
+  cost: { input_usd_per_mtok: 0.5, output_usd_per_mtok: 3 },
+}
+const USABLE: UsableModels = {
+  models: [GEMINI],
+  default_model_id: GEMINI.id,
+  confidential_scope: false,
+  not_permitted_for_confidential: [],
+}
+const REQUEST = 'Compare nos contrats'
+type Routes = Record<string, Handler | Handler[]>
+
+const ROUTES: Routes = {
+  'GET /api/configured-agents': json([]),
+  'GET /api/agents': json([
+    { name: 'assistant', description: 'General assistant' },
+    { name: 'mission', description: 'Runs a plan of tasks' },
+    { name: 'rag', description: 'Answers from your documents' },
+  ]),
+  'GET /api/tool-servers': json({ available: false, servers: [] }),
+  'GET /api/agents/assistant/models': json(USABLE),
+  'GET /api/agents/mission/models': json(USABLE),
+  'GET /api/agents/rag/models': json(USABLE),
+  'GET /api/knowledge-bases': json([KB_CONTRATS]),
+  [COSTS]: json([{ model_id: GEMINI.id, max_cost_usd: 0.02 }]),
+}
+
+/** Carole's chat, open on « Mission » with « Contrats » chosen. */
+async function open(routes: Routes, permissions: Permission[] = MEMBER_PERMISSIONS) {
+  const spy = mockFetch({ ...ROUTES, ...routes })
+  render(<ChatPanel orgId={ORG} permissions={permissions} />)
+  await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'Mission')
+  await userEvent.click(await screen.findByRole('checkbox', { name: /^Contrats/ }))
+  await screen.findByText(GEMINI.display_name)
+  return spy
+}
+
+async function send(text = REQUEST) {
+  await userEvent.type(screen.getByLabelText('Message'), text)
+  await userEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
+}
+
+const approveButton = () => screen.findByRole('button', { name: 'Approuver et lancer' })
+const plan = () => screen.queryByRole('region', { name: 'Plan à approuver' })
+const result = () => screen.findByRole('region', { name: /^Résultat/ })
+const taskLines = (list: HTMLElement) =>
+  within(list)
+    .getAllByRole('listitem')
+    .map((item) => item.textContent)
+
+beforeEach(() => {
+  setCsrfToken('csrf-carole')
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-29T12:00:00Z') })
+})
+afterEach(() => {
+  setCsrfToken(null)
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('Mission : demande et plan', () => {
+  it('le coût de la préparation avant l’envoi, puis tout ce que l’accord engage', async () => {
+    const spy = await open({ [PREPARE]: prepared(), [APPROVE]: done() })
+    expect(await screen.findByText('Préparation du plan : 0,02 $ au plus')).toBeInTheDocument()
+    await send()
+
+    expect(await screen.findByRole('heading', { name: 'Plan à approuver' })).toHaveFocus()
+    expect(callsTo(spy, PREPARE)[0].body).toEqual({
+      message: REQUEST,
+      model_id: GEMINI.id,
+      knowledge_base_ids: [KB_CONTRATS.id],
+    })
+    const card = within(screen.getByRole('region', { name: 'Plan à approuver' }))
+    for (const [term, value] of [
+      ['Objectif', 'Comparer les contrats'],
+      ['Résultat rendu', 'Un tableau'],
+      ['Contraintes', 'En français'],
+      ['Supposé', 'Les contrats en cours seulement'],
+      ['Bases', 'Contrats'],
+      ['Modèle', 'Gemini 3.8 Flash'],
+      ['Limites', '8 documents, 30 minutes'],
+      ['Coût', '1,25 $ au plus'],
+    ]) {
+      expect(card.getByText(term, { selector: 'dt' }).parentElement).toHaveTextContent(value)
+    }
+    expect(card.queryByText('Manque')).toBeNull()
+    expect(card.getByRole('list', { name: 'Forge ne sait pas encore' })).toHaveTextContent(
+      'Envoyer le tableau par courriel',
+    )
+    // FR-28: an ordered list, where each task names those it waits for.
+    const tasks = card.getByRole('list', { name: 'Tâches du plan' })
+    expect(tasks.tagName).toBe('OL')
+    const lines = taskLines(tasks)
+    expect(lines[0]).toContain('1.Trouver les contrats')
+    expect(lines[0]).toContain('Chercher · Contrats · 8 documents au plus · 90 derniers jours')
+    expect(lines[1]).toContain('Lire · attend : 1')
+    expect(lines[3]).toContain('Rédiger · attend : 2, 3')
+
+    expect(callsTo(spy, APPROVE)).toHaveLength(0)
+    await userEvent.click(await approveButton())
+    await result()
+    expect(callsTo(spy, APPROVE).map((c) => c.body)).toEqual([{ offer: 'empreinte-1' }])
+  })
+
+  it('des questions : la réponse part dans la même conversation', async () => {
+    const spy = await open({ [PREPARE]: [prepared(ASKING), prepared()] })
+    await send()
+    const questions = await screen.findByRole('list', { name: 'Questions de Forge' })
+    expect(taskLines(questions)).toEqual(ASKING.questions)
+    expect(screen.queryByRole('button', { name: 'Approuver et lancer' })).toBeNull()
+    await send('2026, tous')
+    await approveButton()
+    expect(callsTo(spy, PREPARE)[1].body).toEqual({ message: '2026, tous', thread_id: THREAD })
+    // The questions stay readable.
+    expect(questions).toBeInTheDocument()
+  })
+
+  it('une question simple : « Documents », avec le même texte', async () => {
+    await open({ [PREPARE]: prepared(SIMPLE) })
+    await send('Quel est le préavis ?')
+    expect(await screen.findByText(SIMPLE_REQUEST)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Poser la question à Documents' }))
+    expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('rag')
+    expect(screen.getByLabelText('Message')).toHaveValue('Quel est le préavis ?')
+  })
+
+  it('impossible : ce que Forge ne sait pas faire, et rien à approuver', async () => {
+    await open({ [PREPARE]: prepared(IMPOSSIBLE) })
+    await send()
+    const list = await screen.findByRole('list', { name: 'Forge ne sait pas encore' })
+    expect(list).toHaveTextContent('Chercher sur le web')
+    expect(plan()).toBeNull()
+  })
+
+  it('aucun plan possible : pourquoi, en mots simples', async () => {
+    await open({
+      [PREPARE]: failing('mission_not_planned', { problems: ['cycle', 'attaque <b>'] }),
+    })
+    await send()
+    expect(await screen.findByRole('alert')).toHaveTextContent(messageFor('mission_not_planned'))
+    expect(taskLines(screen.getByRole('list', { name: 'Pourquoi' }))).toEqual([
+      MISSION_PROBLEM_MESSAGES.cycle,
+    ])
+    expect(screen.queryByText(/Raw server message|attaque/)).toBeNull()
+  })
+
+  it('les textes du modèle ne sont jamais du HTML', async () => {
+    const hostile: MissionView = {
+      ...PENDING,
+      tasks: TASKS.map((task) => ({ ...task, name: HOSTILE_NAME, expected: HOSTILE_NAME })),
+      not_possible: [HOSTILE_NAME],
+    }
+    await open({ [PREPARE]: prepared(hostile) })
+    await send()
+    await approveButton()
+    expect(screen.getAllByText(HOSTILE_NAME).length).toBeGreaterThan(TASKS.length)
+    expect(document.querySelector('img, script, b')).toBeNull()
+  })
+
+  it('une tâche malformée : aucun plan à approuver', async () => {
+    const bad = { ...PENDING, tasks: [{ ...TASKS[0], after: [0] }, ...TASKS.slice(1)] }
+    await open({ [PREPARE]: prepared(bad) })
+    await send()
+    expect(await screen.findByRole('alert')).toHaveTextContent(messageFor('agent_error'))
+    expect(plan()).toBeNull()
+  })
+
+  it('une limite de dépense : rien ne part, et le texte revient', async () => {
+    await open({ [PREPARE]: refusedByLimit(MY_LIMIT_REACHED) })
+    await send()
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByLabelText('Message')).toHaveValue(REQUEST)
+  })
+})
+
+describe('Mission : corriger, refuser, approuver', () => {
+  it('une correction remplace le plan', async () => {
+    const other = {
+      ...PENDING,
+      mission_id: 'autre',
+      offer: PENDING.offer && { ...PENDING.offer, max_cost_usd: 0.5 },
+    }
+    await open({ [PREPARE]: [prepared(), prepared(other)] })
+    await send()
+    await approveButton()
+    await send('Sans les pénalités')
+    expect(await screen.findByText('0,50 $ au plus')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Approuver et lancer' })).toHaveLength(1)
+    expect(screen.getByText(/Ce plan a été remplacé/)).toBeInTheDocument()
+  })
+
+  it('une correction qui échoue laisse le plan à approuver', async () => {
+    const spy = await open({
+      [PREPARE]: [prepared(), failing('mission_not_planned', { problems: ['cycle'] })],
+      [APPROVE]: done(),
+    })
+    await send()
+    await approveButton()
+    await send('Autrement')
+    await screen.findByRole('list', { name: 'Pourquoi' })
+    await userEvent.click(await approveButton())
+    await result()
+    expect(callsTo(spy, APPROVE)).toHaveLength(1)
+  })
+
+  it('une correction arrêtée laisse le plan à approuver', async () => {
+    const stream = controlledStream()
+    const spy = await open({ [PREPARE]: [prepared(), stream.handler], [APPROVE]: done() })
+    await send()
+    await approveButton()
+    await send('Autrement')
+    const progress = await screen.findByRole('region', { name: 'Préparation du plan' })
+    await userEvent.click(await approveButton())
+    expect(callsTo(spy, APPROVE)).toHaveLength(0)
+    await userEvent.click(within(progress).getByRole('button', { name: 'Arrêter' }))
+    expect(await screen.findByText('La préparation du plan a été arrêtée.')).toHaveFocus()
+    await userEvent.click(await approveButton())
+    await result()
+    expect(callsTo(spy, APPROVE)).toHaveLength(1)
+  })
+
+  it('refuser : rien ne suit, et le focus est sur la suite', async () => {
+    const spy = await open({ [PREPARE]: prepared(), [REFUSE]: noContent() })
+    await send()
+    await userEvent.click(await screen.findByRole('button', { name: 'Refuser' }))
+    expect(await screen.findByText('Plan refusé.')).toHaveFocus()
+    expect(plan()).toBeNull()
+    expect(callsTo(spy, APPROVE)).toHaveLength(0)
+  })
+
+  it('un prix a changé : le plan à jour, et le nouvel accord porte sur lui (FR-13)', async () => {
+    const now = {
+      ...PENDING,
+      offer: PENDING.offer && { ...PENDING.offer, fingerprint: 'empreinte-2', max_cost_usd: 2.5 },
+    }
+    const spy = await open({
+      [PREPARE]: prepared(),
+      [APPROVE]: [apiError(409, 'mission_changed'), done()],
+      [GET]: json(now),
+    })
+    await send()
+    await userEvent.click(await approveButton())
+    expect(await screen.findByText('2,50 $ au plus')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(messageFor('mission_changed'))
+    await userEvent.click(await approveButton())
+    await result()
+    expect(callsTo(spy, APPROVE).map((c) => c.body)).toEqual([
+      { offer: 'empreinte-1' },
+      { offer: 'empreinte-2' },
+    ])
+  })
+
+  it('un plan expiré disparaît ; une autre exécution en cours le laisse', async () => {
+    await open({
+      [PREPARE]: prepared(),
+      [APPROVE]: [apiError(409, 'run_in_progress'), apiError(409, 'plan_not_pending')],
+    })
+    await send()
+    await userEvent.click(await approveButton())
+    expect(await screen.findByRole('alert')).toHaveTextContent(messageFor('run_in_progress'))
+    await userEvent.click(await approveButton())
+    await waitFor(() => expect(plan()).toBeNull())
+    expect(screen.getByRole('alert')).toHaveTextContent(messageFor('plan_not_pending'))
+  })
+})
+
+describe('Mission : suivre et arrêter', () => {
+  async function running(routes: Routes = {}) {
+    const stream = controlledStream()
+    const spy = await open({ [PREPARE]: prepared(), [APPROVE]: stream.handler, ...routes })
+    await send()
+    await userEvent.click(await approveButton())
+    act(() =>
+      stream.push(
+        METADATA +
+          step(0, 'running') +
+          step(0, 'done') +
+          step(1, 'running', { documents_read: 1, documents_total: 3 }),
+      ),
+    )
+    const progress = await screen.findByRole('region', { name: 'Mission en cours' })
+    return { spy, stream, progress }
+  }
+
+  it('chaque tâche avec son état, annoncé, puis le résultat', async () => {
+    const { stream, progress } = await running()
+    await waitFor(() => expect(progress).toHaveFocus())
+    const status = within(progress).getByRole('status')
+    await waitFor(() => expect(status).toHaveTextContent('1 document lu sur 3'))
+    expect(status).toHaveTextContent('Relever les préavis')
+    expect(status).toHaveTextContent('1 tâche terminée sur 4')
+    const states = () =>
+      taskLines(screen.getByRole('list', { name: 'Tâches de la mission' })).map((line) =>
+        line?.replace(/^.*(finie|en cours|en attente|échouée|non faite).*$/, '$1'),
+      )
+    expect(states()).toEqual(['finie', 'en cours', 'en attente', 'en attente'])
+
+    act(() => stream.push(step(1, 'failed') + step(2, 'running')))
+    await waitFor(() => expect(status).toHaveTextContent('Relever les pénalités'))
+    expect(status).not.toHaveTextContent('document')
+    expect(states()).toEqual(['finie', 'échouée', 'en cours', 'en attente'])
+    act(() => {
+      stream.push(ev('final', FINAL) + ev('done'))
+      stream.end()
+    })
+    const region = await result()
+    expect(within(region).getByRole('heading', { name: 'Résultat' })).toHaveFocus()
+    expect(within(region).getByText('4 finies')).toBeInTheDocument()
+    expect(within(region).getByText('2 lus en entier')).toBeInTheDocument()
+    expect(within(region).getByRole('button', { name: 'Ouvrir la source 1' })).toBeInTheDocument()
+  })
+
+  it('incomplet : les tâches non faites sont dites (FR-18)', async () => {
+    await open({
+      [PREPARE]: prepared(),
+      [APPROVE]: done({
+        ...FINAL,
+        states: ['done', 'failed', 'done', 'skipped'],
+        limits: ['cost'],
+        incomplete: true,
+      }),
+    })
+    await send()
+    await userEvent.click(await approveButton())
+    const region = await result()
+    expect(within(region).getByRole('heading', { name: 'Résultat incomplet' })).toHaveFocus()
+    expect(within(region).getByText('Limite atteinte : coût.')).toBeInTheDocument()
+    expect(within(region).getByText('2 finies, 1 échouée, 1 non faite')).toBeInTheDocument()
+    expect(within(region).getByRole('list', { name: 'Tâches de la mission' })).toBeVisible()
+  })
+
+  it('arrêter : la route, puis le flux', async () => {
+    const { spy, progress } = await running({ [STOP]: noContent() })
+    await userEvent.click(within(progress).getByRole('button', { name: 'Arrêter' }))
+    expect(await screen.findByText(messageFor('mission_stopped'))).toHaveFocus()
+    expect(callsTo(spy, STOP)).toHaveLength(1)
+    expect(callsTo(spy, APPROVE)[0].signal?.aborted).toBe(true)
+    expect(screen.queryByRole('region', { name: /^Résultat/ })).toBeNull()
+  })
+})
+
+describe('Mission : dans l’historique (FR-25)', () => {
+  const past = (mission: MissionView, changes = {}): ConversationView['exchanges'][number] => ({
+    position: 0,
+    question: REQUEST,
+    answer: { status: 'none' },
+    page_site: null,
+    mission: { ...mission, offer: null },
+    ...changes,
+  })
+  const reopen = (exchanges: ConversationView['exchanges'], routes: Routes = {}) => {
+    const view: ConversationView = {
+      id: THREAD,
+      title: 'Contrats',
+      agent: { kind: 'mission', name: null },
+      last_message_at: '2026-12-29T10:00:00Z',
+      model: PLAN.model,
+      configured_agent_id: null,
+      knowledge_bases: null,
+      continuation: { possible: true, reason: null },
+      exchanges,
+      has_older: false,
+    }
+    const spy = mockFetch({
+      ...ROUTES,
+      [`GET /api/conversations/${THREAD}`]: json(view),
+      ...routes,
+    })
+    render(
+      <HistoryConversation orgId={ORG} conversationId={THREAD} canDownload onNew={vi.fn()} />,
+    )
+    return spy
+  }
+
+  it('un plan en attente est repris, avec son offre du moment', async () => {
+    const spy = reopen([past(PENDING)], { [GET]: json(PENDING), [APPROVE]: done() })
+    await userEvent.click(await approveButton())
+    await result()
+    expect(screen.getAllByRole('heading', { level: 2, name: REQUEST })).toHaveLength(1)
+    expect(callsTo(spy, APPROVE)[0].body).toEqual({ offer: 'empreinte-1' })
+  })
+
+  it('un plan qui ne peut plus être approuvé se refuse encore', async () => {
+    reopen([past(PENDING)], { [GET]: json({ ...PENDING, offer: null }), [REFUSE]: noContent() })
+    expect(await screen.findByText(/ne peut plus être approuvé/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approuver et lancer' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Refuser' }))
+    expect(await screen.findByText('Plan refusé.')).toBeInTheDocument()
+  })
+
+  it('une Mission finie : ses tâches et son résultat ; les autres disent leur fin', async () => {
+    const finished: MissionView = {
+      ...PENDING,
+      status: 'completed',
+      tasks: TASKS.map((task) => ({ ...task, state: 'done' })),
+    }
+    const spy = reopen([
+      past({ ...SIMPLE, mission_id: 'm0' }, { question: 'Une question' }),
+      past({ ...PENDING, mission_id: 'm1', status: 'refused' }, { position: 1, question: 'Non' }),
+      past(finished, {
+        position: 2,
+        question: 'Oui',
+        answer: {
+          status: 'shown',
+          text: 'Trois mois [1].',
+          outcome: 'answered',
+          citations: [{ ...SOURCE, document_name: NORD.name }],
+          message_id: MESSAGE,
+          blocks: [],
+          limits: [],
+          page_sources: [],
+        },
+      }),
+    ])
+    expect(await screen.findByText('Plan refusé.')).toBeInTheDocument()
+    expect(screen.getByText(SIMPLE_REQUEST)).toBeInTheDocument()
+    expect(screen.getByText('4 finies')).toBeInTheDocument()
+    expect(screen.getByText(/Trois mois/)).toBeInTheDocument()
+    expect(screen.queryByText('Aucun résultat')).toBeNull()
+    expect(callsTo(spy, `GET /api/missions/${MISSION}`)).toHaveLength(0)
+  })
+})

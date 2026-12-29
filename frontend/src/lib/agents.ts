@@ -9,10 +9,11 @@ import type {
   HistoryEntry,
 } from './api'
 
-/** Display only: what the server gets is always the name of the agent (`rag`, `analyst`). */
+/** Display only: what the server gets is always the name of the agent (`rag`, `analyst`, `mission`). */
 const BUILTIN_LABELS: Readonly<Record<string, string>> = {
   analyst: 'Analyste',
   assistant: 'Assistant',
+  mission: 'Mission',
   rag: 'Documents',
 }
 

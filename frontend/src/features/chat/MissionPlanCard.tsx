@@ -1,0 +1,173 @@
+import { type ReactNode, useId } from 'react'
+import type { MissionUnderstanding, MissionView } from '../../lib/api'
+import { formatDeadline } from '../../lib/format'
+import { DOCUMENTS_SENTENCES, formatSpending, modelRefLabel } from '../../lib/models'
+import { BUTTON, DARK_BUTTON } from '../agents/styles'
+import { MissionTasks } from './MissionTasks'
+import { type Refusal, useRefusalMessage } from './refusal'
+import { useArrival } from './useArrival'
+
+interface Props {
+  mission: MissionView
+  busy: 'approving' | 'refusing' | 'replacing' | null
+  /** Why the last answer was refused; the plan still waits. */
+  refusal: Refusal | null
+  onApprove: () => void
+  onRefuse: () => void
+}
+
+/**
+ * The plan of a Mission (spec 033, FR-6, FR-11): what was understood, the tasks in their order, and
+ * what an approval agrees to. All of it was written by a model, except the offer: React text only.
+ * The focus comes here when it appears.
+ */
+export function MissionPlanCard({ mission, busy, refusal, onApprove, onRefuse }: Props) {
+  const titleId = useId()
+  const costId = useId()
+  const refusalMessage = useRefusalMessage()
+  const title = useArrival<HTMLHeadingElement>()
+  const { offer } = mission
+
+  return (
+    <section
+      aria-labelledby={titleId}
+      className="space-y-5 rounded-lg border border-edge p-4 split:p-5"
+    >
+      <div>
+        <h3
+          id={titleId}
+          ref={title}
+          tabIndex={-1}
+          className="scroll-my-10 text-xl leading-snug font-bold outline-none"
+        >
+          Plan à approuver
+        </h3>
+        <p className="mt-1 text-sm text-muted">
+          Valable jusqu'à {formatDeadline(mission.expires_at)}
+        </p>
+      </div>
+
+      {mission.understanding !== null && <Understood of={mission.understanding} />}
+
+      <div>
+        <h4 className="mb-2 font-semibold">Tâches</h4>
+        <MissionTasks label="Tâches du plan" tasks={mission.tasks} />
+      </div>
+
+      <NotPossible mission={mission} />
+
+      {offer !== null && (
+        <dl className="grid gap-x-6 gap-y-4 split:grid-cols-2">
+          <Fact term="Bases">
+            <dd className="wrap-anywhere">{offer.knowledge_bases.map((b) => b.name).join(', ')}</dd>
+          </Fact>
+          <Fact term="Modèle">
+            <dd className="break-words">{modelRefLabel(offer.model)}</dd>
+            <dd className="text-sm text-muted">{DOCUMENTS_SENTENCES[offer.model.provider]}</dd>
+          </Fact>
+          <Fact term="Limites">
+            <dd>
+              {offer.max_documents} {offer.max_documents > 1 ? 'documents' : 'document'},{' '}
+              {offer.max_minutes} minutes
+            </dd>
+          </Fact>
+          <Fact term="Coût">
+            <dd id={costId} className="font-semibold">
+              {formatSpending(offer.max_cost_usd)} au plus
+            </dd>
+          </Fact>
+        </dl>
+      )}
+
+      {refusal !== null && (
+        <p role="alert" className="text-pretty text-danger">
+          {refusalMessage(refusal, offer?.model.display_name)}
+        </p>
+      )}
+      {offer === null && (
+        <p className="text-warn">
+          Ce plan ne peut plus être approuvé. Refusez-le, ou écrivez une correction.
+        </p>
+      )}
+
+      {/* `aria-disabled` while the answer is sent: a disabled button would lose the focus. */}
+      <div className="flex flex-wrap gap-2">
+        {offer !== null && (
+          <button
+            type="button"
+            aria-disabled={busy !== null}
+            aria-describedby={costId}
+            onClick={() => busy === null && onApprove()}
+            className={DARK_BUTTON}
+          >
+            Approuver et lancer
+          </button>
+        )}
+        <button
+          type="button"
+          aria-disabled={busy !== null}
+          onClick={() => busy === null && onRefuse()}
+          className={BUTTON}
+        >
+          Refuser
+        </button>
+      </div>
+    </section>
+  )
+}
+
+function Fact({ term, children }: { term: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-1">
+      <dt className="font-semibold">{term}</dt>
+      {children}
+    </div>
+  )
+}
+
+/** FR-6: the parts apart, so that a wrong one is seen. */
+export function Understood({ of }: { of: MissionUnderstanding }) {
+  const parts: [string, readonly string[]][] = [
+    ['Objectif', [of.goal]],
+    ['Résultat rendu', [of.deliverable]],
+    ['Contraintes', of.constraints],
+    ['Supposé', of.assumptions],
+    ['Manque', of.missing],
+  ]
+  return (
+    <dl aria-label="Ce que Forge a compris" className="space-y-3">
+      {parts.map(
+        ([term, sentences]) =>
+          sentences.length > 0 && (
+            <Fact key={term} term={term}>
+              {sentences.map((sentence, place) => (
+                <dd key={place} className="wrap-anywhere text-pretty">
+                  {sentence}
+                </dd>
+              ))}
+            </Fact>
+          ),
+      )}
+    </dl>
+  )
+}
+
+/** FR-9: what no capability of Forge can do. */
+export function NotPossible({ mission: { not_possible: sentences } }: { mission: MissionView }) {
+  const titleId = useId()
+  if (sentences.length === 0) return null
+  return (
+    <div className="text-warn">
+      <h4 id={titleId} className="font-semibold">
+        Forge ne sait pas encore
+      </h4>
+      <ul aria-labelledby={titleId} className="mt-1 list-disc space-y-1 pl-5">
+        {sentences.map((sentence, place) => (
+          <li key={place} className="wrap-anywhere text-pretty">
+            {sentence}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}

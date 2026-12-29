@@ -1,12 +1,14 @@
-import type { ReactNode } from 'react'
-import type { ConversationView } from '../../lib/api'
+import { type ReactNode, useState } from 'react'
+import type { ConversationView, HistoryExchange } from '../../lib/api'
 import { agentName } from '../../lib/agents'
+import { isWaiting } from '../../lib/missions'
 import { modelRefLabel } from '../../lib/models'
 import { AnalystConversation } from './AnalystConversation'
 import { AttachFile, Attachments } from './Attachments'
 import { ConversationLayout } from './ConversationLayout'
 import { useChat } from './useChat'
 import { ChatFrame } from './ChatFrame'
+import { MissionConversation } from './MissionConversation'
 import { PastExchanges } from './PastExchanges'
 import { useAttachments } from './useAttachments'
 import { useConversationHistory } from './useConversationHistory'
@@ -40,6 +42,11 @@ export function HistoryConversation({ orgId, conversationId, canDownload, canAtt
         ? <AnalystConversation orgId={orgId} initial={view} onNewConversation={onNew}
             past={<PastExchanges embedded orgId={orgId} conversationId={conversationId}
               exchanges={view.exchanges} hasOlder={view.has_older} olderLoading={history.olderLoading}
+              olderError={history.olderError} onOlder={history.older} canDownload={canDownload} />} />
+        : view.agent.kind === 'mission'
+        ? <ResumeMission orgId={orgId} view={view} onNew={onNew} past={(exchanges) =>
+            <PastExchanges embedded orgId={orgId} conversationId={conversationId}
+              exchanges={exchanges} hasOlder={view.has_older} olderLoading={history.olderLoading}
               olderError={history.olderError} onOlder={history.older} canDownload={canDownload} />} />
         : <ResumeChat orgId={orgId} view={view} canDownload={canDownload} canAttach={canAttach} onNew={onNew}
             past={<PastExchanges embedded orgId={orgId} conversationId={conversationId}
@@ -78,6 +85,21 @@ function isPageOnly(view: ConversationView): boolean {
 /** Only a conversation with `rag` or a configured agent may have files (spec 017, FR-1). */
 function takesFiles(view: ConversationView): boolean {
   return view.agent.kind === 'rag' || view.agent.kind === 'configured'
+}
+
+/** Its last Mission, if it still waits, goes on where it was (spec 033): with its offer of now. */
+function ResumeMission({ orgId, view, past, onNew }: {
+  orgId: string; view: ConversationView; past: (exchanges: HistoryExchange[]) => ReactNode
+  onNew: () => void
+}) {
+  // Only that of the opening: the older pages come before it.
+  const [waiting] = useState(() => {
+    const last = view.exchanges.at(-1)
+    return last?.mission && isWaiting(last.mission)
+      ? { missionId: last.mission.mission_id, request: last.question } : null
+  })
+  return <MissionConversation orgId={orgId} initial={{ id: view.id, model: view.model, waiting }}
+    past={past(waiting === null ? view.exchanges : view.exchanges.slice(0, -1))} onNewConversation={onNew} />
 }
 
 const never = () => {}

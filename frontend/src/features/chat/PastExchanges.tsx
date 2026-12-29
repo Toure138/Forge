@@ -4,6 +4,7 @@ import { Answer } from '../answer/Answer'
 import { Gallery } from '../answer/Gallery'
 import { AnswerCopy } from '../answer/AnswerCopy'
 import { ANSWER_STOPPED, OUTCOME_MESSAGES, UNSOURCED } from '../../lib/errors'
+import { PastMission } from './PastMission'
 import { Sources } from './Sources'
 import { useCitationViewer } from './useCitationViewer'
 
@@ -60,7 +61,9 @@ export function PastExchanges({
       {exchanges.map((exchange, index) => <section key={exchange.position} className="space-y-3">
         <h2 ref={index === 0 ? firstHeading : undefined} tabIndex={-1} className="break-words font-semibold">{exchange.question}</h2>
         {exchange.page_site !== null && <p className="break-all text-sm text-muted">Page : {exchange.page_site}</p>}
-        <PastAnswerView orgId={orgId} conversationId={conversationId} answer={exchange.answer} canDownload={canDownload} />
+        {exchange.mission && <PastMission mission={exchange.mission} />}
+        {(!exchange.mission || exchange.mission.status === 'completed') &&
+          <PastAnswerView orgId={orgId} conversationId={conversationId} answer={exchange.answer} canDownload={canDownload} />}
       </section>)}
     </div>
   </div>

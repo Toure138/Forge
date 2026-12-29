@@ -1111,19 +1111,26 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
   })
 
-  it("l'Analyste : proposé avec les deux permissions, jamais à un Invité", async () => {
-    // Spec 012 (FR-1): `agents:use` and `knowledge_bases:use`, whatever the server lists.
-    const list = json([{ name: 'analyst', description: 'Reads whole documents' }])
-    const routes = { 'GET /api/agents': list, 'GET /api/configured-agents': json([]) }
+  it.each([
+    ['analyst', 'Analyste'],
+    ['mission', 'Mission'],
+  ])('%s : proposé avec les deux permissions, jamais à un Invité', async (name, label) => {
+    // Specs 012 (FR-1) and 033 (FR-4): `agents:use` and `knowledge_bases:use`, whatever is listed.
+    const list = json([{ name, description: 'Reads whole documents' }])
+    const routes = {
+      'GET /api/agents': list,
+      'GET /api/configured-agents': json([]),
+      'GET /api/missions/preparation-costs': json([]),
+    }
     const spy = ragBackend(routes)
     const { unmount } = render(<ChatPanel orgId={ORG} permissions={ALICE} />)
     await screen.findByRole('combobox', { name: 'Agent' })
-    expect(agentOptions()).toEqual(['Analyste'])
+    expect(agentOptions()).toEqual([label])
     unmount()
 
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
     expect(await screen.findByText('Aucun agent disponible.')).toBeInTheDocument()
-    expect(screen.queryByText('Analyste')).not.toBeInTheDocument()
+    expect(screen.queryByText(label)).not.toBeInTheDocument()
     cleanup()
 
     const before = callsTo(spy, 'GET /api/agents').length

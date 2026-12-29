@@ -51,6 +51,8 @@
  * Spec 012 (FR-24, AC-20), target: `analyst`. `agent.run` adds `{stage, cost_micros}` and, for the
  * stage `analysis`, `limits` (names joined by commas; an unknown one is dropped) ·
  * `agent.plan_decided {decision, model_id, provider, documents_kept, documents_removed}`.
+ * Spec 033 (FR-26), target: `mission`. The same, with `{capabilities, tasks, dependencies,
+ * tasks_failed}` for a run and `{tasks}` for a decision.
  *
  * Spec 013 (FR-22, AC-19), amounts in millionths of a dollar: `spending.limits_updated
  * {from_organization_limit_micros, to_organization_limit_micros}` and the same for `member` and
@@ -169,7 +171,7 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'agent.ownerless': 'Agent devenu sans propriétaire',
   'agent.deleted': 'Agent supprimé',
   // Spec 012 (FR-24).
-  'agent.plan_decided': "Plan d'analyse approuvé, refusé ou abandonné",
+  'agent.plan_decided': 'Plan approuvé, refusé ou abandonné',
   // Spec 013 (FR-22).
   'spending.limits_updated': 'Limites de dépense modifiées',
   'spending.member_limit_updated': "Limite de dépense d'une personne modifiée",
@@ -350,6 +352,11 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   // Spec 012: why an analysis was stopped, without any result.
   analysis_access_lost: 'plus aucun document du plan accessible à la personne',
   analysis_model_not_allowed: "modèle devenu interdit pour l'analyse",
+  // Spec 033: a Mission that got no plan, or was stopped without any result.
+  mission_not_planned: 'aucun plan possible',
+  mission_access_lost: 'bases du plan devenues inaccessibles à la personne',
+  mission_model_not_allowed: 'modèle devenu interdit pour la mission',
+  mission_changed: "plan, base, modèle ou prix changés depuis l'affichage",
   // Spec 013: a run refused, or stopped between two calls.
   spending_limit_reached: 'limite de dépense atteinte',
   // Spec 042: a question of the browser copilot refused; the site itself is never journaled.
@@ -421,10 +428,11 @@ const PROPOSAL_RESULT_LABELS: Readonly<Record<string, string>> = {
   refused: 'refusée',
 }
 
-/** Spec 012: the two runs of an analysis, and what the person decided between them. */
+/** Spec 012: the two runs of an analysis, or of a Mission (spec 033), and what the person decided between them. */
 const STAGE_LABELS: Readonly<Record<string, string>> = {
   preparation: 'préparation du plan',
   analysis: 'analyse',
+  mission: 'mission',
 }
 const DECISION_LABELS: Readonly<Record<string, string>> = {
   approved: 'approuvé',
@@ -597,6 +605,12 @@ const CONSUMPTION: Readonly<Record<string, string>> = {
 }
 
 /** The only details shown for an agent action; anything else is dropped (spec 009, AC-23). */
+/** Spec 033 (FR-26): what a Mission was made of, numbers only. */
+const TASK_COUNTERS: Readonly<Record<string, string>> = {
+  tasks: 'Tâches',
+  dependencies: 'Dépendances',
+  tasks_failed: 'Tâches non faites ou échouées',
+}
 const AGENT_KEYS: ReadonlySet<string> = new Set([
   'agent_kind',
   // Spec 015: a publication, a copy, and the version that answered.
@@ -631,6 +645,9 @@ const AGENT_KEYS: ReadonlySet<string> = new Set([
   'decision',
   'documents_kept',
   'documents_removed',
+  // The Missions (spec 033).
+  'capabilities',
+  ...Object.keys(TASK_COUNTERS),
   'limits',
   'cost_micros',
   'spending_limit',
@@ -1038,6 +1055,14 @@ export function detailLines(event: AuditEntry): string[] {
   if (planKept !== undefined) lines.push(`Documents gardés : ${text(planKept)}`)
   const planRemoved = take('documents_removed')
   if (planRemoved !== undefined) lines.push(`Documents retirés : ${text(planRemoved)}`)
+  const capabilities = take('capabilities')
+  if (capabilities !== undefined) {
+    lines.push(`Actions : ${knownNames(capabilities, BLOCK_LABELS)}`)
+  }
+  for (const [key, label] of Object.entries(TASK_COUNTERS)) {
+    const count = take(key)
+    if (count !== undefined) lines.push(`${label} : ${text(count)}`)
+  }
   const limits = take('limits')
   if (limits !== undefined) {
     lines.push(`Limites atteintes : ${knownNames(limits, ANALYSIS_LIMIT_LABELS) || 'aucune'}`)

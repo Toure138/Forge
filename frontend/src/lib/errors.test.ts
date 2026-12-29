@@ -605,7 +605,7 @@ describe('codes, raisons et résultats Drive : messages distincts sans texte tec
 })
 
 // Spec 012, plan « Contrat API » and « Événements SSE ».
-describe("codes de l'Analyste (spec 012)", () => {
+describe("codes de l'Analyste et des Missions (specs 012 et 033)", () => {
   const ANALYSIS_CODES = [
     'agent_requires_approval',
     'plan_not_pending',
@@ -614,6 +614,13 @@ describe("codes de l'Analyste (spec 012)", () => {
     'analysis_access_lost',
     'analysis_model_not_allowed',
     'analysis_stopped',
+    // Spec 033.
+    'mission_not_planned',
+    'mission_request_too_long',
+    'mission_changed',
+    'mission_access_lost',
+    'mission_model_not_allowed',
+    'mission_stopped',
   ]
 
   it('chaque code a son propre message, sans texte du serveur', () => {
@@ -652,7 +659,7 @@ describe('workflows (spec 018)', () => {
   const MESSAGES = {
     launch_changed: 'Le workflow, ses bases ou son coût ont changé. Vérifiez avant de lancer.',
     run_in_progress:
-      'Une exécution ou une analyse est déjà en cours. Attendez sa fin, ou arrêtez-la.',
+      'Une exécution, une analyse ou une mission est déjà en cours. Attendez sa fin, ou arrêtez-la.',
     too_many_waiting_runs:
       "Trois exécutions attendent déjà votre accord. Répondez à l'une d'elles d'abord.",
     approval_expired: 'Le délai de 24 heures est passé. Relancez le workflow.',

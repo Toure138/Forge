@@ -14,6 +14,7 @@ import {
   driveMounts,
 } from '../test/fixtures'
 import * as analyst from '../test/analysis'
+import * as missions from '../test/mission'
 import { RUN, RUN_RESULT, waitingRun } from '../test/workflowRun'
 import sealedCase from './workflowFinal.case.json'
 import {
@@ -63,6 +64,13 @@ import {
   type WorkflowSummary,
   addKnowledgeBaseMember,
   approveAnalysis,
+  approveMission,
+  getMission,
+  listPreparationCosts,
+  prepareMission,
+  refuseMission,
+  stopMission,
+  toMissionEvent,
   approveWorkflowRun,
   assignConfiguredAgentOwner,
   assignWorkflowOwner,
@@ -1781,6 +1789,77 @@ describe('api client: the Analyst (spec 012)', () => {
     await expect(approveAnalysis(ORG, ANALYSIS, ['doc-nord']).next()).rejects.toMatchObject({
       status: 409,
       code: 'analysis_already_running',
+    })
+  })
+})
+
+describe('api client: the Missions (spec 033)', () => {
+  const { APPROVE, COSTS, FINAL, GET, MISSION, PENDING, PREPARE, REFUSE, STOP } = missions
+
+  it('one function per route: path, body, X-Organization-Id and CSRF', async () => {
+    const spy = mockFetch({
+      [PREPARE]: missions.prepared(),
+      [APPROVE]: missions.done(),
+      [COSTS]: json([{ model_id: 'm', max_cost_usd: 0.02 }]),
+      [GET]: json(PENDING),
+      [REFUSE]: noContent(),
+      [STOP]: noContent(),
+    })
+    setCsrfToken('csrf-1')
+
+    const start = { modelId: 'm', knowledgeBaseIds: ['kb-1'] }
+    const events = await collect(prepareMission(ORG, 'Compare', start))
+    expect(events).toContainEqual({ type: 'mission', mission: PENDING })
+    // While preparing, no task is at work.
+    expect(events).toContainEqual({
+      type: 'step',
+      task: null,
+      state: 'running',
+      documents_read: null,
+      documents_total: null,
+    })
+    expect(await collect(approveMission(ORG, MISSION, 'empreinte-1'))).toContainEqual({
+      type: 'final',
+      ...FINAL,
+    })
+    expect(await listPreparationCosts(ORG)).toEqual([{ model_id: 'm', max_cost_usd: 0.02 }])
+    expect(await getMission(ORG, MISSION)).toEqual(PENDING)
+    await refuseMission(ORG, MISSION)
+    await stopMission(ORG, MISSION)
+
+    expect(callsTo(spy, PREPARE)[0].body).toEqual({
+      message: 'Compare',
+      model_id: 'm',
+      knowledge_base_ids: ['kb-1'],
+    })
+    expect(callsTo(spy, APPROVE)[0].body).toEqual({ offer: 'empreinte-1' })
+    for (const route of [PREPARE, APPROVE, REFUSE, STOP]) {
+      const [call] = callsTo(spy, route)
+      expect(call.headers.get('X-Organization-Id'), route).toBe(ORG)
+      expect(call.headers.get('X-CSRF-Token'), route).toBe('csrf-1')
+    }
+  })
+
+  it('ignores a malformed event whole, and keeps only the known problems', () => {
+    const read = (event: string, data: object) => toMissionEvent(event, JSON.stringify(data))
+    const [first, ...others] = PENDING.tasks
+    for (const bad of [
+      { ...PENDING, status: 'approved' },
+      { ...PENDING, offer: { ...PENDING.offer, max_cost_usd: '1' } },
+      { ...PENDING, offer: undefined },
+      { ...PENDING, tasks: [{ ...first, after: [1] }, ...others] },
+      { ...PENDING, tasks: [{ ...first, capability: 'send' }, ...others] },
+      { ...PENDING, questions: [1] },
+    ]) {
+      expect(read('mission', bad)).toBeNull()
+    }
+    expect(read('final', { ...FINAL, states: undefined })).toBeNull()
+    expect(read('final', { ...FINAL, limits: ['searches'] })).toBeNull()
+    expect(read('step', { task: 0, state: 'maybe' })).toBeNull()
+    expect(read('error', { code: 'unknown', problems: ['cycle', 'x'] })).toEqual({
+      type: 'error',
+      code: 'agent_error',
+      problems: ['cycle'],
     })
   })
 })

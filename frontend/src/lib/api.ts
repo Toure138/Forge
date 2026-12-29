@@ -1271,6 +1271,126 @@ export type AnalysisEvent =
     }
   | { type: 'done' }
 
+/** `app/schemas/missions.py` (spec 033). A task is designated by its position, from 0. */
+export type MissionStatus =
+  | 'asking'
+  | 'pending'
+  | 'simple'
+  | 'impossible'
+  | 'refused'
+  | 'abandoned'
+  | 'running'
+  | 'completed'
+  | 'interrupted'
+  | 'failed'
+export type MissionCapability = 'search' | 'read' | 'write'
+export type MissionTaskState = 'waiting' | 'running' | 'done' | 'failed' | 'skipped'
+export type MissionLimit = 'documents' | 'volume' | 'duration' | 'cost'
+/** Why a plan was refused twice: closed list. */
+export type MissionProblem =
+  | 'unreadable_answer'
+  | 'already_asked'
+  | 'too_few_tasks'
+  | 'too_many_tasks'
+  | 'duplicate_task'
+  | 'unknown_capability'
+  | 'unknown_dependency'
+  | 'cycle'
+  | 'wrong_input'
+  | 'useless_task'
+  | 'several_results'
+  | 'no_result'
+  | 'unknown_knowledge_base'
+  | 'too_many_documents'
+  | 'empty_text'
+export type MissionErrorCode =
+  | StreamErrorCode
+  | 'mission_not_planned'
+  | 'mission_access_lost'
+  | 'mission_model_not_allowed'
+  | 'mission_stopped'
+/** What Forge understood; written by a model: untrusted, plain text only. */
+export interface MissionUnderstanding {
+  goal: string
+  deliverable: string
+  constraints: string[]
+  assumptions: string[]
+  missing: string[]
+}
+/** `after`: the positions of the tasks whose results it receives. Every text is untrusted. */
+export interface MissionTask {
+  name: string
+  capability: MissionCapability
+  instructions: string
+  expected: string
+  after: number[]
+  knowledge_bases: string[]
+  max_documents: number | null
+  recent_days: 7 | 30 | 90 | null
+  state: MissionTaskState
+}
+/** What an approval agrees to: it names `fingerprint`, and is refused once anything changed. */
+export interface MissionOffer {
+  fingerprint: string
+  knowledge_bases: { id: string; name: string }[]
+  model: ModelRef
+  max_documents: number
+  max_minutes: number
+  max_cost_usd: number
+}
+/** `offer`: null unless the plan can be approved now, and always in the history. */
+export interface MissionView {
+  mission_id: string
+  status: MissionStatus
+  understanding: MissionUnderstanding | null
+  questions: string[]
+  tasks: MissionTask[]
+  not_possible: string[]
+  offer: MissionOffer | null
+  expires_at: string
+}
+export interface ApproveMission {
+  offer: string
+}
+/** The most a preparation can cost, for each usable model. */
+export interface PreparationCost {
+  model_id: string
+  max_cost_usd: number
+}
+/** `task`: null while preparing. The counts: while a task « Lire » works. */
+export interface MissionProgress {
+  task: number | null
+  state: MissionTaskState
+  documents_read: number | null
+  documents_total: number | null
+}
+/** `data` of the SSE `final` event of a Mission. */
+export interface MissionFinal {
+  text: string
+  outcome: RagOutcome
+  citations: CitedSource[]
+  message_id: string
+  /** Of each task of the plan, in its order. */
+  states: MissionTaskState[]
+  readings: { document_id: string; name: string; reading: DocumentReading }[]
+  limits: MissionLimit[]
+  incomplete: boolean
+  truncated: boolean
+  blocks: GivenBlock[]
+}
+/** SSE events of a Mission, while it is prepared and while it runs. */
+export type MissionEvent =
+  | MetadataEvent
+  | NoticeEvent
+  | { type: 'notice'; code: 'drive_may_be_missing' }
+  | ({ type: 'step' } & MissionProgress)
+  /** What the preparation gave: a plan, questions, or neither. */
+  | { type: 'mission'; mission: MissionView }
+  | ({ type: 'final' } & MissionFinal)
+  | { type: 'error'; code: MissionErrorCode; problems: MissionProblem[] }
+  | { type: 'error'; code: 'spending_limit_reached'; spending: SpendingRefusal | null }
+  | { type: 'done' }
+
 /** `app/schemas/workflows.py` (spec 018). A step is designated by its position, from 0. */
 export type WorkflowBlock = 'ask' | 'search' | 'read' | 'write' | 'approve'
 export type WorkflowRunStatus =
@@ -1646,6 +1766,51 @@ const ANALYSIS_ERRORS: readonly AnalysisErrorCode[] = [
   'analysis_access_lost',
   'analysis_model_not_allowed',
   'analysis_stopped',
+]
+const MISSION_STATUSES: readonly MissionStatus[] = [
+  'asking',
+  'pending',
+  'simple',
+  'impossible',
+  'refused',
+  'abandoned',
+  'running',
+  'completed',
+  'interrupted',
+  'failed',
+]
+const MISSION_CAPABILITIES: readonly MissionCapability[] = ['search', 'read', 'write']
+const MISSION_TASK_STATES: readonly MissionTaskState[] = [
+  'waiting',
+  'running',
+  'done',
+  'failed',
+  'skipped',
+]
+const MISSION_LIMITS: readonly MissionLimit[] = ['documents', 'volume', 'duration', 'cost']
+const MISSION_PROBLEMS: readonly MissionProblem[] = [
+  'unreadable_answer',
+  'already_asked',
+  'too_few_tasks',
+  'too_many_tasks',
+  'duplicate_task',
+  'unknown_capability',
+  'unknown_dependency',
+  'cycle',
+  'wrong_input',
+  'useless_task',
+  'several_results',
+  'no_result',
+  'unknown_knowledge_base',
+  'too_many_documents',
+  'empty_text',
+]
+const MISSION_ERRORS: readonly MissionErrorCode[] = [
+  ...STREAM_ERRORS,
+  'mission_not_planned',
+  'mission_access_lost',
+  'mission_model_not_allowed',
+  'mission_stopped',
 ]
 const WORKFLOW_BLOCKS: readonly WorkflowBlock[] = ['ask', 'search', 'read', 'write', 'approve']
 const WORKFLOW_LIMITS: readonly WorkflowLimit[] = ['documents', 'volume', 'duration', 'cost']
@@ -2569,6 +2734,183 @@ export function toAnalysisEvent(event: string, data: string): AnalysisEvent | nu
   }
 }
 
+const toSentence = (value: unknown) => (typeof value === 'string' ? value : null)
+
+function toMissionState(value: unknown): MissionTaskState | null {
+  return MISSION_TASK_STATES.find((known) => known === value) ?? null
+}
+
+function toMissionUnderstanding(value: unknown): MissionUnderstanding | null {
+  if (!isObject(value)) return null
+  const { goal, deliverable } = value
+  const constraints = toList(value.constraints, toSentence)
+  const assumptions = toList(value.assumptions, toSentence)
+  const missing = toList(value.missing, toSentence)
+  if (typeof goal !== 'string' || typeof deliverable !== 'string') return null
+  if (constraints === null || assumptions === null || missing === null) return null
+  return { goal, deliverable, constraints, assumptions, missing }
+}
+
+function toMissionTask(value: unknown): MissionTask | null {
+  if (!isObject(value)) return null
+  const { name, instructions, expected, max_documents, recent_days } = value
+  const capability = MISSION_CAPABILITIES.find((known) => known === value.capability)
+  const state = toMissionState(value.state)
+  const after = toList(value.after, (item) => (isCount(item) ? item : null))
+  const knowledge_bases = toList(value.knowledge_bases, toSentence)
+  if (typeof name !== 'string' || typeof instructions !== 'string') return null
+  if (typeof expected !== 'string' || capability === undefined || state === null) return null
+  if (after === null || knowledge_bases === null) return null
+  if (max_documents !== null && !isCount(max_documents, 1)) return null
+  if (recent_days !== null && recent_days !== 7 && recent_days !== 30 && recent_days !== 90) {
+    return null
+  }
+  return {
+    name,
+    capability,
+    instructions,
+    expected,
+    after,
+    knowledge_bases,
+    max_documents,
+    recent_days,
+    state,
+  }
+}
+
+function toMissionOffer(value: unknown): MissionOffer | null {
+  if (!isObject(value)) return null
+  const { fingerprint, max_documents, max_minutes, max_cost_usd } = value
+  const model = toModelRef(value.model)
+  const knowledge_bases = toList(value.knowledge_bases, (item) =>
+    isObject(item) && typeof item.id === 'string' && typeof item.name === 'string'
+      ? { id: item.id, name: item.name }
+      : null,
+  )
+  if (typeof fingerprint !== 'string' || model === null || knowledge_bases === null) return null
+  if (!isCount(max_documents, 1) || !isCount(max_minutes, 1)) return null
+  if (typeof max_cost_usd !== 'number' || max_cost_usd < 0) return null
+  return { fingerprint, knowledge_bases, model, max_documents, max_minutes, max_cost_usd }
+}
+
+/**
+ * Mirror of `MissionView`: one malformed task or an offer that cannot be read whole, and nothing
+ * can be approved. A task waits only for those before it.
+ */
+function toMissionView(payload: Record<string, unknown>): MissionView | null {
+  const { mission_id, expires_at } = payload
+  const status = MISSION_STATUSES.find((known) => known === payload.status)
+  const understanding =
+    payload.understanding === null ? null : toMissionUnderstanding(payload.understanding)
+  const questions = toList(payload.questions, toSentence)
+  const tasks = toList(payload.tasks, toMissionTask)
+  const not_possible = toList(payload.not_possible, toSentence)
+  const offer = payload.offer === null ? null : toMissionOffer(payload.offer)
+  if (typeof mission_id !== 'string' || status === undefined) return null
+  if (understanding === null && payload.understanding !== null) return null
+  if (offer === null && payload.offer !== null) return null
+  if (questions === null || tasks === null || not_possible === null) return null
+  if (tasks.some((task, place) => task.after.some((n) => n >= place))) return null
+  if (typeof expires_at !== 'string' || Number.isNaN(Date.parse(expires_at))) return null
+  return {
+    mission_id,
+    status,
+    understanding,
+    questions,
+    tasks,
+    not_possible,
+    offer,
+    expires_at,
+  }
+}
+
+function toMissionProgress(payload: Record<string, unknown>): MissionProgress | null {
+  const { task = null, documents_read: read = null, documents_total: total = null } = payload
+  const state = toMissionState(payload.state)
+  if (state === null || (task !== null && !isCount(task))) return null
+  const counted = isCount(read) && isCount(total, 1) && read <= total
+  return {
+    task,
+    state,
+    documents_read: counted ? read : null,
+    documents_total: counted ? total : null,
+  }
+}
+
+/** Mirror of `MissionFinal`: what does not say what was done is never shown as if all had been. */
+function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
+  const { text, message_id, incomplete, truncated } = payload
+  const outcome = RAG_OUTCOMES.find((known) => known === payload.outcome)
+  const citations = toList(payload.citations, toCitedSource)
+  const states = toList(payload.states, toMissionState)
+  const limits = toList(
+    payload.limits,
+    (item) => MISSION_LIMITS.find((limit) => limit === item) ?? null,
+  )
+  const readings = toList(payload.readings, (item) => {
+    const read = toDocumentReading(item)
+    return read === null || !isObject(item) || typeof item.name !== 'string'
+      ? null
+      : { ...read, name: item.name }
+  })
+  if (typeof text !== 'string' || typeof message_id !== 'string') return null
+  if (outcome === undefined || citations === null || states === null) return null
+  if (readings === null || limits === null) return null
+  if (typeof incomplete !== 'boolean' || typeof truncated !== 'boolean') return null
+  const blocks = toAnswerBlocks(payload.blocks)
+  return {
+    text,
+    outcome,
+    citations,
+    message_id,
+    states,
+    readings,
+    limits,
+    incomplete,
+    truncated,
+    blocks,
+  }
+}
+
+/** A typed event of a Mission, or `null` (unknown or malformed: ignored whole). */
+export function toMissionEvent(event: string, data: string): MissionEvent | null {
+  const payload = toPayload(data)
+  if (payload === null) return null
+  switch (event) {
+    case 'metadata':
+      return toMetadata(payload)
+    case 'notice':
+      return payload.code === 'drive_may_be_missing'
+        ? { type: 'notice', code: payload.code }
+        : toNotice(payload)
+    case 'step': {
+      const progress = toMissionProgress(payload)
+      return progress === null ? null : { type: 'step', ...progress }
+    }
+    case 'mission': {
+      const mission = toMissionView(payload)
+      return mission === null ? null : { type: 'mission', mission }
+    }
+    case 'final': {
+      const final = toMissionFinal(payload)
+      return final === null ? null : { type: 'final', ...final }
+    }
+    case 'error': {
+      if (payload.code === 'spending_limit_reached') {
+        const spending = toSpendingRefusal(payload.spending)
+        return { type: 'error', code: payload.code, spending }
+      }
+      const code = MISSION_ERRORS.find((known) => known === payload.code) ?? 'agent_error'
+      const told = Array.isArray(payload.problems) ? payload.problems : []
+      return { type: 'error', code, problems: MISSION_PROBLEMS.filter((p) => told.includes(p)) }
+    }
+    case 'done':
+      return { type: 'done' }
+    default:
+      return null
+  }
+}
+
 function toRunStep(value: unknown): WorkflowRunStep | null {
   if (!isObject(value) || typeof value.name !== 'string') return null
   const block = WORKFLOW_BLOCKS.find((known) => known === value.block)
@@ -2997,6 +3339,60 @@ export function refuseAnalysis(orgId: string, analysisId: string): Promise<void>
  */
 export function stopAnalysis(orgId: string, analysisId: string): Promise<void> {
   return requestVoid(`/analyses/${id(analysisId)}/stop`, { method: 'POST', orgId })
+}
+
+// --- The Missions (spec 033, in the active organization: `agents:use`) -----------------------
+//
+// Same refusals as the Analyst. Off on the platform: the agent is not in the list, and every route
+// answers 404 `agent_not_found`.
+
+/** The agent of Forge that proposes a plan of several tasks, then runs it once approved. */
+export const MISSION_AGENT = 'mission'
+
+/**
+ * Prepares a Mission, or answers and corrects the one that waits in the conversation: ends with a
+ * `mission` event. After an `error`, the plan that waited before still waits.
+ */
+export function prepareMission(
+  orgId: string,
+  message: string,
+  options: StreamOptions = {},
+  signal?: AbortSignal,
+): AsyncGenerator<MissionEvent> {
+  const path = `/agents/${MISSION_AGENT}/stream`
+  return streamEvents(path, orgId, runRequest(message, options), toMissionEvent, signal)
+}
+
+export function listPreparationCosts(orgId: string): Promise<PreparationCost[]> {
+  return requestJson('/missions/preparation-costs', { orgId })
+}
+
+/** As it is now, with what an approval would agree to. */
+export function getMission(orgId: string, missionId: string): Promise<MissionView> {
+  return requestJson(`/missions/${id(missionId)}`, { orgId })
+}
+
+/**
+ * Approves the offer that was shown, and yields the events of the run. 409 `mission_changed`: it is
+ * no longer the offer of the moment; 409 `plan_not_pending`: the plan can no longer be used.
+ */
+export function approveMission(
+  orgId: string,
+  missionId: string,
+  fingerprint: string,
+  signal?: AbortSignal,
+): AsyncGenerator<MissionEvent> {
+  const body: ApproveMission = { offer: fingerprint }
+  return streamEvents(`/missions/${id(missionId)}/approve`, orgId, body, toMissionEvent, signal)
+}
+
+export function refuseMission(orgId: string, missionId: string): Promise<void> {
+  return requestVoid(`/missions/${id(missionId)}/refuse`, { method: 'POST', orgId })
+}
+
+/** As `stopAnalysis`: the caller then closes the stream, which cuts the call in progress. */
+export function stopMission(orgId: string, missionId: string): Promise<void> {
+  return requestVoid(`/missions/${id(missionId)}/stop`, { method: 'POST', orgId })
 }
 
 // --- Configured agents (spec 009, in the active organization) --------------------------------
@@ -4044,7 +4440,7 @@ export interface ConversationQuery {
   after: HistoryCursor | null
 }
 export interface HistoryAgentRef {
-  kind: 'assistant' | 'rag' | 'analyst' | 'configured'
+  kind: 'assistant' | 'rag' | 'analyst' | 'mission' | 'configured'
   name: string | null
 }
 export interface ConversationEntry {
@@ -4079,6 +4475,8 @@ export interface HistoryExchange {
   answer: PastAnswer
   /** Spec 042: the site of the page shared with the question; untrusted, plain text only. */
   page_site: string | null
+  /** Spec 033: what the message prepared, without its offer (`getMission`). */
+  mission?: MissionView | null
 }
 export interface ExchangePage {
   exchanges: HistoryExchange[]
@@ -4259,7 +4657,14 @@ export interface SupportSheetFolder {
 }
 export interface SupportSheetError {
   occurred_at: string
-  agent: 'assistant' | 'rag' | 'analyst' | 'configured' | 'workflow' | 'workflow_proposal'
+  agent:
+    | 'assistant'
+    | 'rag'
+    | 'analyst'
+    | 'mission'
+    | 'configured'
+    | 'workflow'
+    | 'workflow_proposal'
   model_id: string | null
   reason: string | null
 }

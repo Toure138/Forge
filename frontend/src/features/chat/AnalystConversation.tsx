@@ -1,11 +1,9 @@
 import { type ReactNode, useMemo, useState } from 'react'
 import { ANALYST_AGENT, type ConversationView, type AnalysisFinal } from '../../lib/api'
 import {
-  DRIVE_MAY_BE_MISSING,
   NO_MATCHING_DOCUMENT,
   PLAN_LIMIT_MESSAGES,
   messageFor,
-  partialAccessMessage,
 } from '../../lib/errors'
 import { AnalysisProgress } from './AnalysisProgress'
 import { AnalysisResult } from './AnalysisResult'
@@ -15,8 +13,8 @@ import { NoSharedAgent } from './ChatFrame'
 import { ConversationFrame, RequestTitle } from './ConversationFrame'
 import { PlanCard } from './PlanCard'
 import { useRefusalMessage } from './refusal'
+import { Ending, Notices } from './TurnParts'
 import { type AnalysisTurn, useAnalysis } from './useAnalysis'
-import { useArrival } from './useArrival'
 import { useBasesAndModel } from './useBasesAndModel'
 import { OpenedAnswerContext } from './useCitationViewer'
 import { useFollowEnd } from './useFollowEnd'
@@ -76,7 +74,7 @@ export function AnalystConversation({ orgId, initial, past, onNewConversation }:
           <div key={turn.id} data-turn className="mb-9 scroll-mt-6">
             <RequestTitle text={turn.request} />
             <div className="space-y-4">
-              <Notices turn={turn} />
+              <Notices {...turn} />
               <Turn orgId={orgId} turn={turn} model={model?.display_name} analysis={analysis} />
             </div>
           </div>
@@ -88,17 +86,6 @@ export function AnalystConversation({ orgId, initial, past, onNewConversation }:
         </p>
       )}
     </ConversationFrame>
-  )
-}
-
-/** Fixed sentences: they say nothing of a document left out (FR-17). */
-function Notices({ turn: { partialAccess, driveMayBeMissing } }: { turn: AnalysisTurn }) {
-  if (partialAccess === null && !driveMayBeMissing) return null
-  return (
-    <div role="status" className="space-y-1 text-sm text-pretty text-warn">
-      {partialAccess !== null && <p>{partialAccessMessage(partialAccess)}</p>}
-      {driveMayBeMissing && <p>{DRIVE_MAY_BE_MISSING}</p>}
-    </div>
   )
 }
 
@@ -166,21 +153,6 @@ function Turn({
         </Ending>
       )
   }
-}
-
-/** How a request ended without a result. It takes the focus: the button pressed is gone. */
-function Ending({ failed = false, children }: { failed?: boolean; children: ReactNode }) {
-  const text = useArrival<HTMLParagraphElement>()
-  return (
-    <p
-      ref={text}
-      tabIndex={-1}
-      role={failed ? 'alert' : undefined}
-      className={`scroll-my-6 outline-none text-pretty ${failed ? 'text-danger' : ''}`}
-    >
-      {children}
-    </p>
-  )
 }
 
 /** FR-6: the server gives neither a plan nor a text. */

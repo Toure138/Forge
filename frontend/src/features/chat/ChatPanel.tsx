@@ -2,6 +2,7 @@ import { type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 import { agentOwnerLine, builtinAgentLabel, configuredAgentLabel } from '../../lib/agents'
 import {
   ANALYST_AGENT,
+  MISSION_AGENT,
   type AgentInfo,
   type ConfiguredAgentSummary,
   type Permission,
@@ -18,6 +19,7 @@ import { type AgentChoice, type Arrival, ChatDraftContext, createDraftMemory } f
 import { ConfiguredConversation } from './ConfiguredConversation'
 import { ConversationLayout } from './ConversationLayout'
 import { HistoryConversation } from './HistoryConversation'
+import { MissionConversation } from './MissionConversation'
 import { ToolServerPicker } from './ToolServerPicker'
 import { useToolServerChoices } from './useToolServerChoices'
 import { ModelPicker } from './ModelPicker'
@@ -42,7 +44,7 @@ interface Props {
  * shared (`configured_agents:use`, Guests included), and those of Forge (`agents:use`). A group
  * without its permission is neither shown nor asked for; without any, or when the server refuses
  * with 403, a clear message instead of an error (FR-45). The agents that read my bases (`rag` and
- * the Analyst) are offered only with `knowledge_bases:use` (T086, a permission, never a role); the
+ * the Analyst, and « Mission ») are offered only with `knowledge_bases:use` (T086, a permission, never a role); the
  * server stays the only protection.
  */
 export function ChatPanel(props: Props) {
@@ -74,7 +76,7 @@ type Choice =
 const TITLE = 'Que voulez-vous savoir ?'
 
 /** The agents of Forge that answer from my bases: chosen for each conversation, then cited. */
-const READS_BASES: readonly string[] = [RAG_AGENT, ANALYST_AGENT]
+const READS_BASES: readonly string[] = [RAG_AGENT, ANALYST_AGENT, MISSION_AGENT]
 
 function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
   const canUseBuiltin = permissions.includes('agents:use')
@@ -192,6 +194,8 @@ function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
         />
       ) : current.key === ANALYST_AGENT ? (
         <AnalystConversation key={current.key} orgId={orgId} />
+      ) : current.key === MISSION_AGENT ? (
+        <MissionConversation key={current.key} orgId={orgId} />
       ) : current.key === RAG_AGENT ? (
         <RagConversation
           key={current.key}

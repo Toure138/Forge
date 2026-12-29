@@ -30,10 +30,10 @@
 
 ## Phase 4 — Interface
 
-- [ ] **T018** — Contrat dans `lib/api.ts`, `errors.ts`, `agents.ts`, journal. **P7.**
-- [ ] **T019** — `useMission`. **P7. AC-5, AC-8.**
-- [ ] **T020** — `MissionPlanCard`, `MissionTasks`, `MissionConversation`, sélecteur d'agent. **P7. AC-2, AC-5, AC-16.**
-- [ ] **T021** — Historique : Mission passée, plan en attente repris. **P7. FR-25.**
+- [x] **T018** — Contrat dans `lib/api.ts`, `errors.ts`, `agents.ts`, journal. **P7.**
+- [x] **T019** — `useMission`. **P7. AC-5, AC-8.**
+- [x] **T020** — `MissionPlanCard`, `MissionTasks`, `MissionConversation`, sélecteur d'agent. **P7. AC-2, AC-5, AC-16.**
+- [x] **T021** — Historique : Mission passée, plan en attente repris. **P7. FR-25.**
 
 ## Phase 5 — Fin
 
@@ -46,3 +46,4 @@
 - **Rattrapage de la 030** : les contrôles « rien dans les journaux » lisent maintenant `erased_organizations` avec son propriétaire ; ils échouaient depuis cette table.
 - **2026-12-29, phase 2.** L'agent est écrit : `mission/{plan,prompts,context,cost,tasks,graph}.py`. Un seul événement `mission` remplace les quatre prévus. Un texte écarté parce qu'il doit quelque chose à un document perdu rend le résultat « incomplet », sans dire pourquoi.
 - **2026-12-29** — Phase 3. `plan_runs.py` porte ce que l'Analyste et les Missions partagent : paiement, fin, journal. `services/missions.py` est prouvé par les tests de l'API, sans fichier de service à part. Un plan que le modèle ne sait pas faire après deux essais n'est pas enregistré : l'erreur `mission_not_planned` dit pourquoi, et le plan qui attendait attend toujours. L'historique montre un échange par message, avec le plan tel qu'il était. Le banc a un cinquième mode, « Missions » ; la mesure de départ garde ses quatre modes. Deux gardes laissées rouges par la 031 sont corrigées (inventaire des routes, nom `decide`).
+- **2026-12-29** — Phase 4. L'interface reprend le cadre de l'Analyste (`TurnParts.tsx`, `AnalysisResult.tsx` partagés). Une correction qui échoue ou qu'on arrête laisse le plan précédent à approuver. Un prix changé pendant l'affichage montre le plan à jour avant tout nouvel accord. Dans l'historique, un plan en attente se reprend avec son offre du moment.

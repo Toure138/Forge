@@ -1,5 +1,5 @@
-import { useId } from 'react'
-import type { AnalysisFinal, PlannedDocument } from '../../lib/api'
+import { type ReactNode, useId } from 'react'
+import type { AnalysisFinal, MissionFinal, PlannedDocument } from '../../lib/api'
 import { OUTCOME_MESSAGES, limitsSentence } from '../../lib/errors'
 import { Answer } from '../answer/Answer'
 import { Gallery } from '../answer/Gallery'
@@ -12,18 +12,29 @@ import { useCitationViewer } from './useCitationViewer'
 interface Props {
   orgId: string
   conversationId: string
-  /** The documents approved, in the order of the plan. */
-  documents: readonly PlannedDocument[]
-  final: AnalysisFinal
+  /** Those approved, in the order of the plan, or those that a Mission found. */
+  documents: readonly Pick<PlannedDocument, 'document_id' | 'name'>[]
+  /** The name of their list. */
+  documentsLabel?: string
+  final: AnalysisFinal | MissionFinal
+  /** What else says how the result was made. */
+  children?: ReactNode
 }
 
 /**
- * The result of an analysis (spec 012, FR-9, FR-10, FR-12): first what is missing, and how each
+ * The result of an analysis (spec 012, FR-9, FR-10, FR-12) or of a Mission (spec 033): first what is missing, and how each
  * document was read, then the verified text and its citations. A document not read is said so,
  * never why: nobody can tell a failure from a right taken away. The focus comes here when it
  * appears.
  */
-export function AnalysisResult({ orgId, conversationId, documents, final }: Props) {
+export function AnalysisResult({
+  orgId,
+  conversationId,
+  documents,
+  documentsLabel = "Documents de l'analyse",
+  final,
+  children,
+}: Props) {
   const titleId = useId()
   const title = useArrival<HTMLHeadingElement>()
   const viewer = useCitationViewer(orgId, conversationId, final.message_id, final.citations)
@@ -51,7 +62,10 @@ export function AnalysisResult({ orgId, conversationId, documents, final }: Prop
         </h3>
         {final.limits.length > 0 && <p>{limitsSentence(final.limits)}</p>}
         {final.truncated && <p>Le texte ci-dessous a été coupé avant la fin.</p>}
-        <Readings label="Documents de l'analyse" documents={read} open={final.incomplete} />
+        {children}
+        {read.length > 0 && (
+          <Readings label={documentsLabel} documents={read} open={final.incomplete} />
+        )}
       </div>
 
       {text === null ? (
@@ -82,7 +96,7 @@ export function AnalysisResult({ orgId, conversationId, documents, final }: Prop
         orgId={orgId}
         sources={final.citations}
         viewer={viewer}
-        canDownload // the Analyst is offered only with `knowledge_bases:use`
+        canDownload // these agents are offered only with `knowledge_bases:use`
       />
     </section>
   )
