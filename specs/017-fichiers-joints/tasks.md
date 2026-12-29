@@ -13,7 +13,7 @@
 
 ## Phase 1 — Fondations
 
-- [ ] **T001** `backend` — Migration `0022_conversation_attachments` : colonnes, contraintes, clés et politiques.
+- [x] **T001** `backend` — Migration `0022_conversation_attachments` : colonnes, contraintes, clés et politiques.
   - **Contenu** — Plan P1 : `documents` (`knowledge_base_id` facultatif, `conversation_id`, `attachment_level`, CHECK, clé vers `conversations` en cascade, `uq_documents_attachment`, index uniques partiels par conversation, index du volume) ; `chunks` (`knowledge_base_id` facultatif, `conversation_id`, `user_id`, CHECK, `fk_chunks_attachments`, index) ; `ALTER POLICY app_org_isolation` sur `documents` et `chunks` ; `conversations.unasked_until` et `UPDATE (unasked_until)` pour `forge_app` ; `ingestion_jobs.for_attachment`. Descente : fichiers joints supprimés, tout rétabli, `FORCE` intact.
   - **Tests** — `tests/db/test_isolation.py` (Globex ne lit rien d'Acme, même sans filtre ; Alice et une autre personne d'Acme ne lisent, n'insèrent ni ne suppriment aucun document ni passage de fichier joint de Carole ; un fichier joint dans la conversation d'une autre personne, ou un passage d'un autre auteur, est refusé ; une ligne de base reste lisible comme avant) ; `test_db_roles.py` (droits de colonne de `forge_app` sur `conversations`) ; `tests/db/test_migrations.py::test_0022_attachments_and_downgrade`.
   - **Fichiers** — `migrations/versions/0022_conversation_attachments.py`, `app/db/tables.py`.
@@ -152,6 +152,8 @@
 | AC-10 | T011, T015 | | |
 
 ## Journal
+
+- T001 : migration et tables de fichiers joints, RLS personnel, cascade et retour 0021 verifies sur forge_test. Test rouge avant migration ; garde RLS documents affaiblie dans forge_test, fuite detectee, politique restauree et test vert (SHA-256 migration 3627407463a0ea0696a230a2e9c30cf1037f7ae415ebb66a123265dadf7c2f26). Suites de securite vertes apres correction de l'inventaire des six routes d'historique ; comparaison SQLAlchemy, Ruff et mypy verts.
 
 - T004 : test rouge vu avant implementation. Contrats des fichiers joints, volume, citation sans base, refus et notification SSE ; appels frontend de depot, liste, suppression et telechargement. 44 tests de schemas, 32 tests d'integration sur forge_test et 193 tests frontend verts ; Ruff, mypy, lint et typecheck verts. Routes serveur et integration UI dans les taches suivantes.
 

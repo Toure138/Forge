@@ -3467,3 +3467,31 @@ def test_0021_legacy_dates_and_downgrade(migrated_db, pg_owner, pg_app, two_orgs
         pg_app.rollback()
         pg_owner.rollback()
         alembic_command.upgrade(migrated_db, "head")
+
+
+def test_0022_attachments_and_downgrade(migrated_db, pg_owner, pg_app, two_orgs):
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    conversation = org_row("conversations", two_orgs.acme, two_orgs.alice, agent_name="rag")
+    insert(pg_app, "conversations", conversation)
+    item = org_row("documents", two_orgs.acme, two_orgs.alice, knowledge_base_id=None,
+                   conversation_id=conversation["id"], attachment_level="confidential")
+    insert(pg_app, "documents", item)
+    pg_app.commit()
+    pg_owner.rollback()
+    try:
+        alembic_command.downgrade(migrated_db, "0021")
+        assert "conversation_id" not in table_columns(pg_owner, "public", "documents")
+        assert "conversation_id" not in table_columns(pg_owner, "public", "chunks")
+        pg_owner.rollback()
+        set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+        assert pg_app.execute(
+            "SELECT id FROM documents WHERE id = %s", (item["id"],)
+        ).fetchone() is None
+        assert pg_app.execute(
+            "SELECT id FROM documents WHERE knowledge_base_id IS NOT NULL"
+        ).fetchall()
+        pg_app.rollback()
+    finally:
+        pg_app.rollback()
+        pg_owner.rollback()
+        alembic_command.upgrade(migrated_db, "head")

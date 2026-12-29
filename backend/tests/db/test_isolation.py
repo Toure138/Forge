@@ -836,6 +836,54 @@ def add_colleague(conn: psycopg.Connection, two_orgs: TwoOrgs) -> uuid.UUID:
     return bob
 
 
+def test_attachments_stay_with_their_conversation_owner(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection
+) -> None:
+    bob = add_colleague(pg_app, two_orgs)
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    conversation = org_row("conversations", two_orgs.acme, two_orgs.alice, agent_name="rag")
+    insert(pg_app, "conversations", conversation)
+    document = org_row("documents", two_orgs.acme, two_orgs.alice,
+                       knowledge_base_id=None, conversation_id=conversation["id"],
+                       attachment_level="standard")
+    insert(pg_app, "documents", document)
+    pg_app.commit()
+    with role_connection("worker") as worker:
+        set_context(worker, org=two_orgs.acme)
+        chunk = org_row("chunks", two_orgs.acme, two_orgs.alice,
+                        knowledge_base_id=None, conversation_id=conversation["id"],
+                        user_id=two_orgs.alice, document_id=document["id"])
+        insert_chunk(worker, chunk)
+        with pytest.raises(errors.ForeignKeyViolation), worker.transaction():
+            insert_chunk(worker, chunk | {"id": uuid.uuid4(), "ordinal": 1, "user_id": bob})
+    for org, person in ((two_orgs.acme, bob), (two_orgs.globex, two_orgs.gina)):
+        set_context(pg_app, org=org, user=person)
+        for table in ("documents", "chunks"):
+            assert pg_app.execute(
+                f"SELECT id FROM {table} WHERE conversation_id IS NOT NULL"
+            ).fetchall() == []
+        assert pg_app.execute(
+            "DELETE FROM documents WHERE id = %s", (document["id"],)
+        ).rowcount == 0
+        with pytest.raises(errors.InsufficientPrivilege), pg_app.transaction():
+            insert(pg_app, "documents", document | {"id": uuid.uuid4()})
+        pg_app.rollback()
+    set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
+    assert pg_app.execute(
+        "SELECT id FROM documents WHERE id = %s", (document["id"],)
+    ).fetchone() == (document["id"],)
+    assert pg_app.execute("SELECT id FROM chunks WHERE id = %s", (chunk["id"],)).fetchone()
+    with pytest.raises(errors.ForeignKeyViolation), pg_app.transaction():
+        insert(pg_app, "documents", document | {"id": uuid.uuid4(),
+               "conversation_id": two_orgs.globex_conversation})
+    pg_app.execute("DELETE FROM conversations WHERE id = %s", (conversation["id"],))
+    assert pg_app.execute(
+        "SELECT id FROM documents WHERE id = %s", (document["id"],)
+    ).fetchone() is None
+    assert pg_app.execute("SELECT id FROM chunks WHERE id = %s", (chunk["id"],)).fetchone() is None
+    pg_app.commit()
+
+
 def test_workflow_rows_stay_in_their_organization(
     two_orgs: TwoOrgs, pg_app: psycopg.Connection
 ) -> None:

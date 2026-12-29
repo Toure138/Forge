@@ -632,7 +632,28 @@ def test_knowledge_base_routes_declare_expected_permissions() -> None:
         for name, r in routes.items()
         if r.path.startswith(("/api/knowledge-bases", "/api/conversations"))
     }
-    expected = KNOWLEDGE_BASE_ROUTES | DRIVE_MOUNT_ROUTES
+    expected = KNOWLEDGE_BASE_ROUTES | DRIVE_MOUNT_ROUTES | {
+        "list_conversations": (
+            "POST", "/api/conversations/list", {"conversations:manage_own"}, False,
+        ),
+        "rename_conversation": (
+            "PUT", "/api/conversations/{conversation_id}/title",
+            {"conversations:manage_own"}, False,
+        ),
+        "delete_conversation": (
+            "DELETE", "/api/conversations/{conversation_id}", {"conversations:manage_own"}, False,
+        ),
+        "delete_conversations": (
+            "DELETE", "/api/conversations", {"conversations:manage_own"}, False,
+        ),
+        "read_conversation": (
+            "GET", "/api/conversations/{conversation_id}", {"conversations:manage_own"}, False,
+        ),
+        "read_older_exchanges": (
+            "GET", "/api/conversations/{conversation_id}/exchanges",
+            {"conversations:manage_own"}, False,
+        ),
+    }
     assert base_routes == set(expected)
     for name, (method, path, permissions, administer) in expected.items():
         route = routes[name]

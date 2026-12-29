@@ -339,6 +339,7 @@ conversations = Table(
     Column("title", Text),
     Column("title_key", Text),
     _ts("last_message_at"),
+    _ts("unasked_until", nullable=True),
     CheckConstraint("title IS NULL OR char_length(title) BETWEEN 1 AND 100", name="title_length"),
     CheckConstraint("(title IS NULL) = (title_key IS NULL)", name="title_pair"),
     Index(
@@ -453,7 +454,9 @@ documents = Table(
     metadata,
     Column("id", Uuid, primary_key=True),
     Column("organization_id", Uuid, nullable=False),
-    Column("knowledge_base_id", Uuid, nullable=False),
+    Column("knowledge_base_id", Uuid),
+    Column("conversation_id", Uuid),
+    Column("attachment_level", Text),
     # The name as given (FR-19): data, never a path; `name_key` = lower(NFC(name)), by the code.
     Column("name", Text, nullable=False),
     Column("name_key", Text, nullable=False),
@@ -478,6 +481,21 @@ documents = Table(
     # document's organization (jobs), and its base too (chunks).
     UniqueConstraint("organization_id", "id"),
     UniqueConstraint("organization_id", "knowledge_base_id", "id"),
+    UniqueConstraint("organization_id", "uploaded_by", "conversation_id", "id",
+                     name="uq_documents_attachment"),
+    ForeignKeyConstraint(
+        ["organization_id", "uploaded_by", "conversation_id"],
+        ["conversations.organization_id", "conversations.user_id", "conversations.id"],
+        ondelete="CASCADE", name="fk_documents_conversations",
+    ),
+    CheckConstraint("(knowledge_base_id IS NULL) <> (conversation_id IS NULL)",
+                    name="base_or_conversation"),
+    CheckConstraint(
+        "(conversation_id IS NULL) = (attachment_level IS NULL) "
+        "AND attachment_level IN ('standard', 'confidential') "
+        "AND (conversation_id IS NULL OR (uploaded_by IS NOT NULL AND drive_item_id IS NULL))",
+        name="attachment",
+    ),
     ForeignKeyConstraint(
         ["organization_id", "knowledge_base_id"],
         ["knowledge_bases.organization_id", "knowledge_bases.id"],
@@ -508,6 +526,13 @@ documents = Table(
     CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256"),
     CheckConstraint("page_count IS NULL OR page_count >= 0", name="page_count"),
 )
+# Attachment names and content are unique only within their conversation.
+Index("uq_documents_conversation_name_key", documents.c.conversation_id, documents.c.name_key,
+      unique=True, postgresql_where=documents.c.conversation_id.is_not(None))
+Index("uq_documents_conversation_sha256", documents.c.conversation_id, documents.c.sha256,
+      unique=True, postgresql_where=documents.c.conversation_id.is_not(None))
+Index("ix_documents_attachments", documents.c.organization_id, documents.c.uploaded_by,
+      postgresql_where=documents.c.conversation_id.is_not(None))
 # The documents of a base, newest first (pagination `before`).
 Index(
     "ix_documents_knowledge_base_id_created_at_id",
@@ -549,6 +574,7 @@ ingestion_jobs = Table(
     _ts("available_at", nullable=True),
     Column("deferrals", Integer, nullable=False, server_default=text("0")),
     Column("kind", Text, nullable=False, server_default=text("'content'")),
+    Column("for_attachment", Boolean, nullable=False, server_default=text("false")),
     ForeignKeyConstraint(
         ["organization_id", "document_id"],
         ["documents.organization_id", "documents.id"],
@@ -576,7 +602,9 @@ chunks = Table(
     metadata,
     Column("id", Uuid, primary_key=True),
     Column("organization_id", Uuid, nullable=False),
-    Column("knowledge_base_id", Uuid, nullable=False),
+    Column("knowledge_base_id", Uuid),
+    Column("conversation_id", Uuid),
+    Column("user_id", Uuid),
     Column("document_id", Uuid, nullable=False),
     Column("ordinal", Integer, nullable=False),  # 0, 1, 2… in the document
     Column("text", Text, nullable=False),  # source text for citations and embedding input
@@ -593,6 +621,16 @@ chunks = Table(
     # written before 0008 and not yet backfilled.
     Column("search_vector", TSVECTOR),
     UniqueConstraint("document_id", "ordinal"),
+    CheckConstraint("(knowledge_base_id IS NULL) <> (conversation_id IS NULL)",
+                    name="base_or_conversation"),
+    CheckConstraint("(conversation_id IS NULL) = (user_id IS NULL)", name="attachment"),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id", "conversation_id", "document_id"],
+        ["documents.organization_id", "documents.uploaded_by", "documents.conversation_id",
+         "documents.id"], ondelete="CASCADE", name="fk_chunks_attachments",
+    ),
+    Index("ix_chunks_conversation", "organization_id", "conversation_id",
+          postgresql_where=text("conversation_id IS NOT NULL")),
     # In its document's base and organization (the search filters on the passage's base).
     ForeignKeyConstraint(
         ["organization_id", "knowledge_base_id", "document_id"],

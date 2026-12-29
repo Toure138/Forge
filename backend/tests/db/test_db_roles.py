@@ -477,7 +477,7 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
             | RESULT_EXPORT_WRITES
             | TOOL_SERVER_WRITES
             | {
-                "conversations": ("title", "title_key", "last_message_at"),
+                "conversations": ("title", "title_key", "last_message_at", "unasked_until"),
                 "conversation_messages": ("discarded",),
             }
         ).items()
