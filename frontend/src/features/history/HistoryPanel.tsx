@@ -4,13 +4,19 @@ import { PageHeader } from '../layout/PageHeader'
 import { useHistory } from './useHistory'
 import { ConversationActions } from './ConversationActions'
 
-export function HistoryPanel({ orgId, onOpen }: { orgId: string; onOpen?: (id: string) => void }) {
+export function HistoryPanel({ orgId, onOpen, onChanged }: {
+  orgId: string
+  onOpen?: (id: string) => void
+  /** A conversation was renamed or deleted. */
+  onChanged?: () => void
+}) {
   const history = useHistory(orgId)
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
   const searchInput = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLUListElement>(null)
   const onDone = async (message: string) => {
+    onChanged?.()
     await history.search(history.words)
     setStatus(message)
     // Without its scroll, which would hide the message above the list.

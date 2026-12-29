@@ -13,8 +13,8 @@
 
 ## Phase 3 — Conversations récentes
 
-- [ ] **T006** `frontend` — `RecentConversations` et `useRecent`. **Tests** : `RecentConversations.test.tsx`. **AC-6, AC-7.**
-- [ ] **T007** `frontend` — Dans le menu, avec la garde de sortie et la mise à jour. **Tests** : `App.test.tsx`. **AC-6.**
+- [x] **T006** `frontend` — `RecentConversations` et `useRecent`. **Tests** : `RecentConversations.test.tsx`. **AC-6, AC-7.**
+- [x] **T007** `frontend` — Dans le menu, avec la garde de sortie et la mise à jour. **Tests** : `App.test.tsx`. **AC-6.**
 
 ## Phase 4 — Un seul style
 

@@ -570,6 +570,64 @@ describe('App', () => {
     expect(callsTo(spy, 'GET /api/agents')).toHaveLength(1)
   })
 
+  it('le menu : les conversations récentes, à jour, et la confirmation avant de quitter (spec 016, AC-6)', async () => {
+    const LIST = 'POST /api/conversations/list'
+    const entry = (id: string, title: string) => ({
+      id, title, agent: { kind: 'assistant' as const, name: null }, last_message_at: '2026-12-01T10:00:00Z',
+    })
+    let entries = [entry('un', 'Bail de Lyon'), entry('deux', 'Congés')]
+    const page = () => ({ entries, next: null, retention_days: 365, deletable_count: entries.length })
+    const past = (id: string, title: string) => json({
+      ...entry(id, title), model: OPUS_MODEL, knowledge_bases: null, has_older: false,
+      continuation: { possible: true, reason: null },
+      exchanges: [{ position: 1, question: `Question de ${title}`, answer: { status: 'stopped' } }],
+    })
+    backend([ACME], {
+      [LIST]: (call) => json(page())(call),
+      'GET /api/conversations/un': past('un', 'Bail de Lyon'),
+      'GET /api/conversations/deux': past('deux', 'Congés'),
+      'PUT /api/conversations/un/title': (call) => {
+        entries = [entry('trois', 'Bonjour'), entry('un', 'Bail 2027'), entry('deux', 'Congés')]
+        return json(entries[1])(call)
+      },
+      'POST /api/agents/assistant/stream': (call) => {
+        entries = [entry('trois', 'Bonjour'), ...entries]
+        return sse(ev('metadata', { thread_id: 'trois', model: OPUS_MODEL }) + ev('done'))(call)
+      },
+    })
+    render(<App />)
+    const menu = await screen.findByRole('list', { name: 'Conversations récentes' })
+    const titles = () => within(menu).getAllByRole('button').map((b) => b.textContent)
+
+    await userEvent.click(within(menu).getByRole('button', { name: 'Bail de Lyon' }))
+    expect(await screen.findByText('Question de Bail de Lyon')).toBeInTheDocument()
+    expect(within(menu).getByRole('button', { current: true })).toHaveTextContent('Bail de Lyon')
+    await userEvent.click(within(menu).getByRole('button', { name: 'Congés' }))
+    expect(await screen.findByText('Question de Congés')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Nouveau' }))
+    expect(within(menu).queryByRole('button', { current: true })).toBeNull()
+    await userEvent.type(await screen.findByLabelText('Message'), 'Bonjour')
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Envoyer' })).toBeEnabled())
+    await userEvent.keyboard('{Enter}')
+    await vi.waitFor(() => expect(titles()).toEqual(['Bonjour', 'Bail de Lyon', 'Congés']))
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Historique' }))
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Renommer' }))[1])
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await vi.waitFor(() => expect(titles()).toEqual(['Bonjour', 'Bail 2027', 'Congés']))
+
+    // Something would be lost: asked first, then the conversation asked for.
+    await userEvent.click(screen.getByRole('tab', { name: 'Agents' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Créer' }))
+    await userEvent.click(screen.getByRole('button', { name: /^Agent simple/ }))
+    await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
+    await userEvent.click(within(menu).getByRole('button', { name: 'Congés' }))
+    expect(screen.queryByText('Question de Congés')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /Quitter/ }))
+    expect(await screen.findByText('Question de Congés')).toBeInTheDocument()
+  })
+
   it('opens a past conversation from History in Chat', async () => {
     const spy = backend([ACME], {
       'POST /api/agents/assistant/stream': sse(
@@ -592,8 +650,7 @@ describe('App', () => {
     render(<App />)
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
     await user.click(screen.getByRole('tab', { name: 'Historique' }))
-    await screen.findByText('Une discussion')
-    await user.click(screen.getByRole('button', { name: 'Ouvrir' }))
+    await user.click(await screen.findByRole('button', { name: 'Ouvrir' }))
     expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('Une question pass\u00e9e')).toBeInTheDocument()
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Bonjour{Enter}')

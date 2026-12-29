@@ -1,6 +1,7 @@
 import {
   type KeyboardEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -16,7 +17,10 @@ import { AuthProvider } from './features/auth/AuthProvider'
 import { LoginPage } from './features/auth/LoginPage'
 import { useAuth } from './features/auth/useAuth'
 import { ChatPanel } from './features/chat/ChatPanel'
+import { ConversationChangedContext } from './features/chat/chatDraft'
 import { HistoryPanel } from './features/history/HistoryPanel'
+import { RecentConversations } from './features/history/RecentConversations'
+import { useRecent } from './features/history/useRecent'
 import { MyDrivePanel } from './features/drive/MyDrivePanel'
 import { type MyDrive, useDriveConnection } from './features/drive/useDriveConnection'
 import { useDriveResult } from './features/drive/useDriveResult'
@@ -358,10 +362,22 @@ function OrganizationShell({
   const tabs = groups.flatMap((group) => group.tabs)
   const current = tabs.some((t) => t.id === selected) ? selected : 'chat'
   /** T083: the tab asked for while leaving the current one would lose something, and what. */
-  const [pending, setPending] = useState<{ tab: TabId; reason: LeaveReason } | null>(null)
+  const [pending, setPending] = useState<{
+    tab: TabId
+    conversationId: string | null
+    reason: LeaveReason
+  } | null>(null)
   /** « Discuter » (spec 009): the agent that the chat opens with. */
   const [chatAgent, setChatAgent] = useState<string | null>(null)
   const [openedHistory, setOpenedHistory] = useState<string | null>(null)
+  const openedId = current === 'chat' ? openedHistory : null
+  const [historyVersion, setHistoryVersion] = useState(0)
+  const onConversationChanged = useCallback(() => setHistoryVersion((version) => version + 1), [])
+  const recent = useRecent(
+    organization.id,
+    organization.permissions.includes('conversations:manage_own'),
+    historyVersion,
+  )
   const guard = useLeaveGuardScope()
   // The run is over, or waits: leaving stops nothing any more.
   if (pending?.reason === 'run' && guard.reason !== 'run') setPending(null)
@@ -378,10 +394,14 @@ function OrganizationShell({
     if (document.activeElement !== tab) menu?.focusButton()
   }
 
-  const show = (id: TabId, agentId: string | null = null) => {
+  const show = (
+    id: TabId,
+    agentId: string | null = null,
+    conversationId: string | null = null,
+  ) => {
     setPending(null)
     setChatAgent(agentId)
-    setOpenedHistory(null)
+    setOpenedHistory(conversationId)
     if (id === 'drive') void drive.reload() // may have changed since: refused by Google (FR-8)
     else onDriveResultSeen()
     setSelected(id)
@@ -393,11 +413,23 @@ function OrganizationShell({
     focusTab(current)
   }
 
-  const select = (id: TabId) => {
-    if (id !== current && guard.reason !== null) {
-      setPending({ tab: id, reason: guard.reason })
+  const leaveFor = (tab: TabId, conversationId: string | null) => {
+    if (guard.reason !== null) {
+      setPending({ tab, conversationId, reason: guard.reason })
       menu?.close() // the question is asked on the screen, behind the open menu
-    } else show(id)
+    } else show(tab, null, conversationId)
+  }
+  const select = (id: TabId) => {
+    if (id !== current) leaveFor(id, null)
+    else show(id)
+  }
+  /** Even from the chat: a file on its way there would be lost (spec 016, FR-12). */
+  const openRecent = (id: string) => {
+    if (id !== openedId) leaveFor('chat', id)
+    menu?.close()
+  }
+  const leave = () => {
+    if (pending !== null) show(pending.tab, null, pending.conversationId)
   }
 
   // WAI-ARIA tabs pattern, vertical: up, down, Home and End move and select (automatic activation).
@@ -471,7 +503,17 @@ function OrganizationShell({
 
   return (
     <>
-      {menu?.sections != null && createPortal(tabList, menu.sections)}
+      {menu?.sections != null &&
+        createPortal(
+          <>
+            {/* Shown below the sections, read before them: Tab goes from a section to its content. */}
+            <div className="order-last empty:hidden">
+              <RecentConversations entries={recent} openedId={openedId} onOpen={openRecent} />
+            </div>
+            {tabList}
+          </>,
+          menu.sections,
+        )}
       {current === 'chat' && (
         // The chat has its own header: the agent and the conversation.
         <h1 tabIndex={-1} className="sr-only">
@@ -492,14 +534,14 @@ function OrganizationShell({
         (current === 'agents' ? (
           <div className="shrink-0 border-b border-line px-4 py-4 split:px-7">
             {pending.reason === 'run' ? (
-              <StopRunBox onStay={stay} onLeave={() => show(pending.tab)} />
+              <StopRunBox onStay={stay} onLeave={leave} />
             ) : (
-              <UnsavedAgentBox onStay={stay} onLeave={() => show(pending.tab)} />
+              <UnsavedAgentBox onStay={stay} onLeave={leave} />
             )}
           </div>
         ) : (
           <div className="theme-light shrink-0 bg-page px-4 pt-4 text-ink split:px-7">
-            <LeaveUploadsDialog onStay={stay} onLeave={() => show(pending.tab)} />
+            <LeaveUploadsDialog onStay={stay} onLeave={leave} />
           </div>
         ))}
       <div
@@ -518,15 +560,23 @@ function OrganizationShell({
         <LeaveGuardProvider value={guard.report}>
           <OpenMyDriveProvider value={() => select('drive')}>
             {current === 'chat' && (
-              <ChatPanel
+              <ConversationChangedContext value={onConversationChanged}>
+                <ChatPanel
+                  orgId={organization.id}
+                  permissions={organization.permissions}
+                  initialAgent={chatAgent}
+                  initialConversationId={openedHistory}
+                  onNewConversation={() => setOpenedHistory(null)}
+                />
+              </ConversationChangedContext>
+            )}
+            {current === 'history' && (
+              <HistoryPanel
                 orgId={organization.id}
-                permissions={organization.permissions}
-                initialAgent={chatAgent}
-                initialConversationId={openedHistory}
-                onNewConversation={() => setOpenedHistory(null)}
+                onOpen={(id) => show('chat', null, id)}
+                onChanged={onConversationChanged}
               />
             )}
-            {current === 'history' && <HistoryPanel orgId={organization.id} onOpen={(id) => { show('chat'); setOpenedHistory(id) }} />}
             {current === 'agents' && (
               <AgentsPanel
                 organization={organization}

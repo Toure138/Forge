@@ -86,7 +86,7 @@ export function AppFrame({ switcher, account, children }: Props) {
           </div>
           {switcher}
           <div className="order-last mt-auto border-t border-ink/25 pt-3">{account}</div>
-          <div ref={setSections} />
+          <div ref={setSections} className="flex flex-col gap-5.5" />
         </nav>
         {open && (
           <div

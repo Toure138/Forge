@@ -3,7 +3,7 @@ import type { ModelRef } from '../../lib/api'
 import { BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import { Composer, type ComposerProps } from './Composer'
-import { ConversationStartedContext } from './chatDraft'
+import { ConversationChangedContext } from './chatDraft'
 import type { FollowEnd } from './useFollowEnd'
 
 /** What the screen of an agent says around its conversation. */
@@ -58,15 +58,16 @@ export function ConversationFrame({
   const end = useRef<HTMLDivElement>(null)
   const [isOver, setIsOver] = useState(false)
   const [conversation, setConversation] = useState(0)
-  const { model } = composer
 
-  // A new conversation is in the list of the recent ones; one that was opened again already is.
-  const onStarted = useContext(ConversationStartedContext)
-  const before = useRef(model)
+  // It is then in the list of the recent ones; its first question gives it its title.
+  const onChanged = useContext(ConversationChangedContext)
+  const { model, isBusy } = composer
+  const before = useRef({ model, isBusy })
   useEffect(() => {
-    if (before.current === null && model !== null) onStarted()
-    before.current = model
-  }, [model, onStarted])
+    const was = before.current
+    before.current = { model, isBusy }
+    if (model !== null && (was.model === null || (was.isBusy && !isBusy))) onChanged()
+  }, [model, isBusy, onChanged])
 
   const onDragOver = (e: DragEvent) => {
     if (onDropFiles === undefined || !e.dataTransfer.types.includes('Files')) return

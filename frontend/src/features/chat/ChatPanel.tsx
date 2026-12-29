@@ -47,7 +47,7 @@ interface Props {
  */
 export function ChatPanel(props: Props) {
   const { permissions } = props
-  if (props.initialConversationId) return <HistoryConversation
+  if (props.initialConversationId) return <HistoryConversation key={props.initialConversationId}
     orgId={props.orgId} conversationId={props.initialConversationId}
     canDownload={permissions.includes('knowledge_bases:use')}
     canAttach={permissions.includes('attachments:add')}

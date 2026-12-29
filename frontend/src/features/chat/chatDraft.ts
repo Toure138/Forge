@@ -56,5 +56,5 @@ export interface ChatDraft {
 /** Null where the agent cannot change: a conversation opened again. */
 export const ChatDraftContext = createContext<ChatDraft | null>(null)
 
-/** Told once, when the server has started a conversation (the list of the recent ones). */
-export const ConversationStartedContext = createContext<() => void>(() => {})
+/** Told when a conversation starts, then after each answer: the recent ones have changed. */
+export const ConversationChangedContext = createContext<() => void>(() => {})
