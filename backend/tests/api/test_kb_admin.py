@@ -494,6 +494,8 @@ def test_admin_self_add_is_audited_and_visible(kb_world: World) -> None:
     assert opened.json() == {
         "status": "available",
         "citation": rag["citations"][0] | {"text": RH_PASSAGE},
+        # A PDF read before the previews (spec 028).
+        "preview": {"status": "unavailable", "page": 1, "label": "page", "image": None},
     }
 
     alice = world.client_as(world.alice, world.acme)

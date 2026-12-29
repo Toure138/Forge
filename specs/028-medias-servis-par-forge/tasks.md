@@ -117,13 +117,13 @@
 
 ## Phase 5 — Sécurité
 
-- [ ] **T017** `backend` — Nulle part ailleurs, aucune fuite.
+- [x] **T017** `backend` — Nulle part ailleurs, aucune fuite.
   - **Tests** — (S) `tests/api/test_preview_leaks.py` : `::test_nowhere_else` (assistant, résultat et texte à valider d'un workflow, source d'un workflow, liste des documents, recherche directe, envoi d'un résultat vers Google par le faux Google : aucun identifiant d'aperçu connu dans les réponses ni dans ce qui est envoyé) ; `::test_unfiltered_reads` (lecture sans filtre au nom de Globex et d'une autre personne d'Acme, par l'API et par le worker : aucun aperçu du fichier joint de Carole ni d'Acme).
   - **FR-16, FR-18. AC-10, AC-15.**
-- [ ] **T018** `backend` [P] — Le modèle ne voit rien de plus, et rien ne coûte.
+- [x] **T018** `backend` [P] — Le modèle ne voit rien de plus, et rien ne coûte.
   - **Tests** — (S) `tests/api/test_preview_model.py` : `::test_same_messages` (sources illustrées, standard et confidentielles : messages au modèle factice identiques, au caractère près, à un instantané pris avant la branche, sans image) ; `::test_written_images_stay_text` (exemple 5 et un faux bloc « galerie » écrit dans un document, une question et une réponse : aucun bloc de plus que la galerie du serveur, texte inchangé) ; `::test_same_reserve_and_cost` (même question avant et après les aperçus : même réserve, même nombre d'appels, même coût ; lecture, rattrapage et affichage ne comptent rien).
   - **FR-17, FR-27. AC-11, AC-18.**
-- [ ] **T019** `backend` [P] — Les journaux.
+- [x] **T019** `backend` [P] — Les journaux.
   - **Tests** — (S) `tests/api/test_preview_logs.py` : noms de documents et de fichiers joints, textes reconnus, questions et réponses reconnaissables, nom avec une balise et un caractère qui inverse la lecture ; pour chaque action de la spec (fabrication réussie, sautée et refusée, rattrapage et sa commande, service réussi et chaque refus, vue d'une source, galerie, liste des fichiers joints) : absents des journaux (DEBUG et journal des requêtes compris), des messages d'erreur et des traces ; adresse demandée faite d'identifiants ; journal d'audit d'Acme sans entrée pour une image vue ; refus journalisés sans nom ; entrée d'usage d'une question inchangée.
   - **FR-25, FR-26. AC-17.**
 
@@ -186,3 +186,9 @@
 - **2026-12-29, phase 3 (T010, T011)**. Le rattrapage reprend la forme de `context_refresh` (011). Un travail devenu sans objet est retiré avec l'événement existant `unchanged` ; des tentatives épuisées comptent comme « faites » : la commande ne les reprend plus.
 - **2026-12-29, phase 4 (T012 à T016)**. Gardes vues rouges puis restaurées, mêmes empreintes : réponse sans `nosniff` (T012), route sans `knowledge_bases.authorize` (T013 : Alice et Carole retirée reçoivent l'image), galerie sans `previews.viewable` (T015 : Dave reçoit une galerie). Le service est en deux modules, `previews.py` (qui peut voir quoi) et `preview_serving.py` (la route), pour ne pas importer `conversations` en boucle ; `ILLUSTRATED` et `PreviewKind` sont dans `schemas/previews.py` : l'API ne charge aucun décodeur d'images. La galerie d'une conversation relue est calculée avant les contrôles Drive, qui rendent la connexion. Un fichier joint suit sa conversation (014) : devenu Invité, son auteur garde ceux d'un agent configuré, pas ceux de « Mes documents », comme la conversation elle-même.
 - **Trouvé en route** : `test_guest_reader_is_refused_everywhere_else` était rouge depuis les specs 014, 017, 022 et 023, dont les routes manquaient à l'inventaire `OPEN_TO_GUESTS`. Les 17 routes relues une à une : la personne y agit sur ses propres conversations ou son propre compte Google ; inventaire complété, avec ses raisons. Aucun changement de droit.
+
+### Phase 5 (2026-12-29)
+
+- **T017 à T019** — `test_preview_leaks.py`, `test_preview_model.py` et `test_preview_logs.py`, ajoutés à `SECURITY`. Aucun défaut trouvé : les messages reçus par le modèle, le nombre d'appels, le coût et l'entrée du journal sont les mêmes avant et après la fabrication des aperçus (flux, agent configuré, Analyste ; standard et confidentiel).
+- **T018** — la comparaison se fait dans le même test, avant puis après les aperçus, et non avec un instantané écrit avant la branche : elle prouve la même chose sans fichier à tenir à jour.
+- **Listes fermées** — `test_kb_admin.py` (une source d'un PDF lu avant les aperçus dit « indisponible ») et `evaluations/test_surface.py` (la route de la 028). `test_kb_permission_matrix.py` relancé : vert.
