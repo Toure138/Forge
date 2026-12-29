@@ -1,10 +1,10 @@
 -- Roles and extension of spec 004 (knowledge bases, plan P16, ADR-0005), and the roles of
 -- spec 013 (spending limits, ADR-0015), spec 018 (first workflows, ADR-0016) and spec 030
--- (deletion of an organization, ADR-0025).
+-- (deletion of an organization, ADR-0025) and spec 031 (support access, ADR-0028).
 -- Run as superuser:
 --   * by the Postgres image entrypoint, once, when the data volume is empty (after 10-...);
 --   * and replayed by scripts/dev.ps1 and scripts/check.ps1 on every run, for volumes created
---     before spec 004 (or 013, 018, 030):
+--     before spec 004 (or 013, 018, 030, 031):
 --       docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 \
 --         -f /docker-entrypoint-initdb.d/20-knowledge-bases.sql
 -- Hence IDEMPOTENT: every statement can run again on a database where it already ran.
@@ -76,6 +76,15 @@ SELECT 'CREATE ROLE forge_eraser NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCR
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'forge_eraser') \gexec
 ALTER ROLE forge_eraser NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 GRANT forge_eraser TO forge_owner WITH INHERIT FALSE, SET TRUE;
+
+-- Owns the four functions of the support access (app_request_support, app_my_support_requests,
+-- app_read_support_sheet, app_end_support_accesses, migration 0027, spec 031, ADR-0028). Cannot
+-- log in, does not bypass RLS: it reads the columns of the sheet, of the organizations that
+-- accepted the current person. Must exist before migration 0027 runs, in production too.
+SELECT 'CREATE ROLE forge_support NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE'
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'forge_support') \gexec
+ALTER ROLE forge_support NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+GRANT forge_support TO forge_owner WITH INHERIT FALSE, SET TRUE;
 
 GRANT CONNECT ON DATABASE forge, forge_test TO forge_worker;
 

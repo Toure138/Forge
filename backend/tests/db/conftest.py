@@ -126,6 +126,10 @@ ORG_TABLES: dict[str, str] = {
     "result_exports": "organization_id",
     # Spec 042 (migration 0025): the sites the organization refuses to the browser copilot.
     "copilot_forbidden_sites": "organization_id",
+    # Spec 031 (migration 0027): the code of the organization, and the requests of the operators,
+    # which `app_request_support` alone writes.
+    "support_codes": "organization_id",
+    "support_requests": "organization_id",
 }
 CHECKPOINT_TABLES = ("checkpoints", "checkpoint_blobs", "checkpoint_writes")
 # Spec 006 (ADR-0007, decision 4): the « personal » tables, a third closed category besides the
@@ -150,6 +154,7 @@ APP_GENERIC_EXCLUDED = {
     "drive_items",
     *CHECKPOINT_TABLES,
     "search_backfill",
+    "support_requests",
 }
 
 
@@ -263,6 +268,20 @@ def insert_backfill_state(
             {"organization_id": org, "remaining": remaining, "completed_at": completed_at},
         )
         owner.execute("ALTER TABLE search_backfill FORCE ROW LEVEL SECURITY")
+
+
+def insert_support_request(
+    org: uuid.UUID | None, operator: uuid.UUID, **overrides: Any
+) -> uuid.UUID:
+    """A request for a support access, as its owner writes it: no login role may (spec 031)."""
+    row = org_row("support_requests", org or uuid.uuid4(), operator) | {"organization_id": org}
+    row |= overrides
+    with connect_test_database("TEST_DATABASE_OWNER_URL") as owner:
+        owner.execute("ALTER TABLE support_requests NO FORCE ROW LEVEL SECURITY")
+        insert(owner, "support_requests", row)
+        owner.execute("ALTER TABLE support_requests FORCE ROW LEVEL SECURITY")
+    request: uuid.UUID = row["id"]
+    return request
 
 
 def insert_user(conn: psycopg.Connection, name: str, email: str | None = None) -> uuid.UUID:
@@ -639,6 +658,29 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "organization_id": org,
             "site": f"{uuid.uuid4().hex[:8]}.example.com",
         },
+        # Spec 031 (migration 0027).
+        "support_codes": {
+            "organization_id": org,
+            "code": uuid.uuid4().hex.upper()[:26],
+            "created_at": NOW,
+        },
+        "support_requests": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "operator_user_id": user,
+            "operator_email": "omar@forge.test",
+            "code_hash": "c" * 64,
+            "reason": "Documents bloqués depuis lundi",
+            "hours": 24,
+            "status": "pending",
+            "created_at": NOW,
+            "expires_at": NOW + timedelta(days=7),
+            "decided_at": None,
+            "decided_by": None,
+            "ended_at": None,
+            "ended_by": None,
+            "end_reason": None,
+        },
         "checkpoint_writes": {
             "thread_id": thread,
             "checkpoint_ns": "",
@@ -809,7 +851,7 @@ class TwoOrgs:
 # Organization tables written by forge_worker only (forge_app may not INSERT there), and the one
 # filled by the migration only (spec 007).
 WORKER_WRITTEN_TABLES = {"chunks", "document_previews", "drive_items"}
-MIGRATION_FILLED_TABLES = {"search_backfill"}
+MIGRATION_FILLED_TABLES = {"search_backfill", "support_requests"}  # by the owner, below
 
 
 @pytest.fixture
@@ -907,6 +949,8 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
             worker.commit()
     for org in (acme, globex):
         insert_backfill_state(org, remaining=3)
+    insert_support_request(acme, alice)
+    insert_support_request(globex, gina)
     yield TwoOrgs(
         acme,
         globex,

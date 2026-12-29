@@ -193,6 +193,15 @@ WORKFLOW_RUN_SOURCE_VALUES = ("bases", "mail")
 # The browser copilot (spec 042, migration 0025): mirrors of the literals of
 # `app/schemas/copilot.py`. A site: a host name, never an address.
 COPILOT_ACCESS_VALUES = ("off", "standard", "confidential")
+SUPPORT_STATUS_VALUES = ("pending", "open", "refused", "ended")
+SUPPORT_END_REASON_VALUES = (
+    "stopped",
+    "expired",
+    "unanswered",
+    "became_member",
+    "organization_suspended",
+    "operator_removed",
+)
 PAGE_LEVEL_VALUES = ("standard", "confidential")
 MAX_SITE_LENGTH = 253
 
@@ -362,6 +371,63 @@ copilot_forbidden_sites = Table(
     CheckConstraint(_site("site"), name="site"),
 )
 
+# What an Owner gives to an operator of the platform, who may then ask for an access (spec 031,
+# FR-5, migration 0027). Kept as it is: an Owner reads it again, and alone it opens nothing.
+support_codes = Table(
+    "support_codes",
+    metadata,
+    Column("organization_id", Uuid, ForeignKey("organizations.id"), primary_key=True),
+    Column("code", Text, nullable=False, unique=True),
+    _ts("created_at"),
+    CheckConstraint("code ~ '^[0-9A-Z]{26}$'", name="code"),
+)
+
+# A request for a support access (spec 031), written by `app_request_support` only. Without an
+# organization when its code led nowhere: no policy of forge_app ever shows such a row.
+support_requests = Table(
+    "support_requests",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, ForeignKey("organizations.id")),
+    Column("operator_user_id", Uuid, ForeignKey("users.id"), nullable=False),
+    Column("operator_email", Text, nullable=False),
+    Column("code_hash", Text, nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("hours", Integer, nullable=False),
+    Column("status", Text, nullable=False),
+    _ts("created_at"),
+    _ts("expires_at"),  # of the request, then of the access
+    _ts("decided_at", nullable=True),
+    Column("decided_by", Uuid, ForeignKey("users.id")),
+    _ts("ended_at", nullable=True),
+    Column("ended_by", Uuid, ForeignKey("users.id")),
+    Column("end_reason", Text),
+    CheckConstraint("char_length(reason) BETWEEN 10 AND 300", name="reason_length"),
+    CheckConstraint("hours IN (1, 24, 72)", name="hours"),
+    CheckConstraint("code_hash ~ '^[0-9a-f]{64}$'", name="code_hash"),
+    CheckConstraint(
+        f"{_in('status', SUPPORT_STATUS_VALUES)} "
+        "AND (status <> 'pending' OR decided_at IS NULL) "
+        "AND (status NOT IN ('open', 'refused') OR decided_at IS NOT NULL) "
+        "AND (organization_id IS NOT NULL OR decided_at IS NULL) "
+        "AND (decided_at IS NULL) = (decided_by IS NULL) "
+        "AND (status = 'ended') = (ended_at IS NOT NULL) "
+        "AND (status = 'ended') = (end_reason IS NOT NULL)",
+        name="status",
+    ),
+    CheckConstraint(
+        f"end_reason IS NULL OR {_in('end_reason', SUPPORT_END_REASON_VALUES)}", name="end_reason"
+    ),
+    Index(
+        "uq_support_requests_live",
+        "organization_id",
+        "operator_user_id",
+        unique=True,
+        postgresql_where=text("status IN ('pending', 'open')"),
+    ),
+    Index("ix_support_requests_operator_user_id_created_at", "operator_user_id", "created_at"),
+)
+
 memberships = Table(
     "memberships",
     metadata,
@@ -496,6 +562,13 @@ audit_events = Table(
     ),
     # Newest-first pagination within an organization (`before_id`).
     Index("ix_audit_events_organization_id_id", "organization_id", "id"),
+    # The failures shown by the support sheet (spec 031, migration 0027).
+    Index(
+        "ix_audit_events_errors",
+        "organization_id",
+        "id",
+        postgresql_where=text("outcome = 'error'"),
+    ),
 )
 
 # --- Knowledge bases (spec 004, migration 0004) ----------------------------------------------

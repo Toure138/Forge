@@ -47,7 +47,12 @@ class Writes:
 
 
 WRITES = {
-    "organizations": Writes("name = 'hacked'", can_update=True, can_delete=False),
+    "organizations": Writes(
+        "name = 'hacked'",
+        can_update=True,
+        can_delete=False,
+        columns_only=True,  # spec 030
+    ),
     # A membership still used by a base membership (spec 004), or by an agent or a share (spec
     # 009; deleting the agent deletes its shares; spec 020: the same for a workflow), cannot be
     # deleted: no CASCADE.
@@ -128,6 +133,10 @@ WRITES = {
     ),
     # Spec 042 (migration 0025): a forbidden site is added or taken back, never changed.
     "copilot_forbidden_sites": Writes("site = 'hacked'", can_update=False, can_delete=True),
+    # Spec 031 (migration 0027): the code is replaced, never deleted but with its organization.
+    "support_codes": Writes(
+        "code = repeat('0', 26)", can_update=True, can_delete=False, columns_only=True
+    ),
 }
 # `ingestion_jobs` (forge_app may only INSERT there), `chunks` and `drive_items` (forge_app may
 # only SELECT) and the checkpoint tables (generated organization column): these tests skip them;
@@ -354,7 +363,7 @@ def test_model_rules_cannot_be_written_into_other_org(
     pg_app.rollback()
 
     set_context(pg_app, org=acme, user=alice)
-    with pytest.raises(errors.InsufficientPrivilege, match="row-level security"):
+    with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
         pg_app.execute(
             "UPDATE organizations SET id = %s, allowed_model_ids = %s, default_model_id = %s",
             (globex, [GPT], GPT),
@@ -541,6 +550,14 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ),
     # Spec 042 (migration 0025, AC-13): forge_app only.
     ("copilot_forbidden_sites", "app"): Access(None, can_insert=True, can_delete=True),
+    # Spec 031 (migration 0027, AC-9): what forge_support reaches is in
+    # `test_support_functions.py`.
+    ("support_codes", "app"): Access("code = repeat('0', 26)", can_insert=True, can_delete=False),
+    ("support_requests", "app"): Access(
+        "status = 'refused', decided_at = created_at, decided_by = operator_user_id",
+        can_insert=False,
+        can_delete=False,
+    ),
 }
 # Variants of a table: the same table, a row of another kind (spec 006: a Drive document).
 TABLE_VARIANTS = {"documents_drive": "documents", "ingestion_jobs_drive": "ingestion_jobs"}

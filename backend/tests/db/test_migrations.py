@@ -110,6 +110,9 @@ EXPECTED_TABLES = {
     "copilot_forbidden_sites",
     # Spec 030 (migration 0026).
     "erased_organizations",
+    # Spec 031 (migration 0027).
+    "support_codes",
+    "support_requests",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -127,7 +130,10 @@ TABLES_ADDED_BY_0020 = {"tool_servers", "tool_server_tools", "tool_confirmations
 TABLES_ADDED_BY_0023 = {"document_previews"}
 TABLES_ADDED_BY_0024 = {"configured_agent_versions", "configured_agent_drafts"}
 TABLES_ADDED_BY_0025 = {"copilot_links", "copilot_forbidden_sites"}
-TABLES_ADDED_BY_0026 = {"erased_organizations"}
+# What every downgrade before 0026 takes away beside its own: add here the tables of a migration
+# to come.
+TABLES_ADDED_BY_0027 = {"support_codes", "support_requests"}
+TABLES_ADDED_SINCE_0026 = {"erased_organizations"} | TABLES_ADDED_BY_0027
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
 
@@ -259,6 +265,7 @@ def base_row(table: str) -> dict[str, Any]:
                 "workflow_runs",
                 "workflow_shares",
                 "result_exports",
+                "support_requests",
             )
         },
         **{table: personal_row(table, user) for table in PERSONAL_TABLES},
@@ -1636,7 +1643,7 @@ def test_0006_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
-            - TABLES_ADDED_BY_0026
+            - TABLES_ADDED_SINCE_0026
         ) | {"alembic_version"}
         assert function_source(pg_owner, "app_claim_drive_mount") is None
         old_claim = function_source(pg_owner, "app_claim_ingestion_job") or ""
@@ -1720,7 +1727,7 @@ def test_0007_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
-            - TABLES_ADDED_BY_0026
+            - TABLES_ADDED_SINCE_0026
         ) | {"alembic_version"}
         pg_owner.rollback()
     finally:
@@ -2139,7 +2146,7 @@ def test_0010_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
-            - TABLES_ADDED_BY_0026
+            - TABLES_ADDED_SINCE_0026
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "conversations")
         # With 0010, what the later migrations added goes too: 0020, 0021, then 0022.
@@ -2315,7 +2322,7 @@ def test_0011_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
-            - TABLES_ADDED_BY_0026
+            - TABLES_ADDED_SINCE_0026
         ) | {"alembic_version"}
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
         assert pg_app.execute(
@@ -2407,7 +2414,7 @@ def test_0012_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
-            - TABLES_ADDED_BY_0026
+            - TABLES_ADDED_SINCE_0026
         ) | {"alembic_version"}
         removed = {
             table: columns - set(table_columns(pg_owner, "public", table))
@@ -2852,7 +2859,7 @@ def test_0013_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
-            - TABLES_ADDED_BY_0026
+            - TABLES_ADDED_SINCE_0026
         ) | {"alembic_version"}
         for name in functions:
             assert function_source(pg_owner, name) is None
@@ -3278,7 +3285,7 @@ def test_0018_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
-            - TABLES_ADDED_BY_0026
+            - TABLES_ADDED_SINCE_0026
         ) | {"alembic_version"}
         pg_owner.rollback()
         set_context(pg_app, user=alice)
@@ -3430,7 +3437,7 @@ def test_0019_downgrade_and_upgrade(
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
-            - TABLES_ADDED_BY_0026
+            - TABLES_ADDED_SINCE_0026
         ) | {"alembic_version"}
         pg_owner.rollback()
         latest = schema()
@@ -3601,7 +3608,7 @@ def test_0023_previews_and_downgrade(migrated_db, pg_owner, pg_app, pg_worker, t
             - TABLES_ADDED_BY_0023
             - TABLES_ADDED_BY_0024
             - TABLES_ADDED_BY_0025
-            - TABLES_ADDED_BY_0026
+            - TABLES_ADDED_SINCE_0026
         ) | {"alembic_version"}
         columns = table_columns(pg_owner, "public", "documents")
         assert not {"preview_bytes", "previews_made_at"} & set(columns)
@@ -3642,7 +3649,7 @@ def test_0024_agent_versions_and_downgrade(migrated_db, pg_owner, pg_app, two_or
     try:
         alembic_command.downgrade(migrated_db, "0023")
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0024 - TABLES_ADDED_BY_0025 - TABLES_ADDED_BY_0026
+            EXPECTED_TABLES - TABLES_ADDED_BY_0024 - TABLES_ADDED_BY_0025 - TABLES_ADDED_SINCE_0026
         ) | {"alembic_version"}
         pg_owner.rollback()
         set_context(pg_app, org=two_orgs.acme, user=two_orgs.alice)
@@ -3751,7 +3758,7 @@ def test_0025_downgrade_and_upgrade(migrated_db, pg_owner, pg_app, two_orgs):
     try:
         alembic_command.downgrade(migrated_db, "0024")
         assert public_tables(pg_owner) == (
-            EXPECTED_TABLES - TABLES_ADDED_BY_0025 - TABLES_ADDED_BY_0026
+            EXPECTED_TABLES - TABLES_ADDED_BY_0025 - TABLES_ADDED_SINCE_0026
         ) | {"alembic_version"}
         for table, column in (
             ("conversations", "from_copilot"),
@@ -3783,7 +3790,7 @@ def test_0026_downgrade_and_upgrade(migrated_db, pg_owner, pg_app, two_orgs):
     pg_app.commit()
     try:
         alembic_command.downgrade(migrated_db, "0025")
-        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0026) | {
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_SINCE_0026) | {
             "alembic_version"
         }
         assert "deletion_due_at" not in table_columns(pg_owner, "public", "organizations")
@@ -3818,3 +3825,47 @@ def test_deletion_constraints(migrated_db, pg_owner):
         {"deletion_started_at": later},
     ):
         assert orgs.rejects(errors.CheckViolation, bad), bad
+
+
+def test_0027_downgrade_and_upgrade(migrated_db, pg_owner, pg_app, two_orgs):
+    """The support access goes, its role keeps no right, and an organization is still erased."""
+    pg_owner.rollback()
+    due = suspend(pg_app, two_orgs.acme, two_orgs.alice)
+    with connect_test_database("TEST_DATABASE_WORKER_URL") as worker:
+        try:
+            alembic_command.downgrade(migrated_db, "0026")
+            assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0027) | {
+                "alembic_version"
+            }
+            left = pg_owner.execute(
+                "SELECT count(*) FROM pg_policy WHERE 'forge_support'::regrole = ANY (polroles)"
+            ).fetchone()
+            assert left == (0,)
+            pg_owner.rollback()
+            erased = "SELECT failure FROM app_erase_organization(%s, '{}')"
+            assert worker.execute(erased, (due,)).fetchone() == (None,)
+            worker.rollback()
+        finally:
+            worker.rollback()
+            pg_owner.rollback()
+            alembic_command.upgrade(migrated_db, "head")
+
+
+def test_support_constraints(migrated_db, pg_owner):
+    requests = TempTable(pg_owner, "support_requests")
+    opened = {"status": "open", "decided_at": NOW, "decided_by": uuid.uuid4()}
+    ended = {"status": "ended", "ended_at": NOW, "end_reason": "unanswered"}
+    for good in ({}, opened, opened | ended | {"end_reason": "stopped"}, ended):
+        assert not requests.rejects(Exception, good), good
+    assert not requests.rejects(Exception, ended | {"organization_id": None})
+    for bad in (
+        {"reason": "Trop peu"},
+        {"reason": "x" * 301},
+        {"hours": 48},
+        {"status": "open"},
+        opened | {"organization_id": None},
+        ended | {"end_reason": None},
+        ended | {"end_reason": "autre"},
+        {"decided_at": NOW, "decided_by": uuid.uuid4()},
+    ):
+        assert requests.rejects(errors.CheckViolation, bad), bad

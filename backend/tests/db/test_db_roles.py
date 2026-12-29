@@ -58,6 +58,7 @@ FORGE_ROLES = {
     "forge_spending",
     "forge_expiry",
     "forge_eraser",
+    "forge_support",
 }
 
 
@@ -329,6 +330,9 @@ APP_PRIVILEGES = {
     # Spec 042 (migration 0025): a link is claimed, used, then cut (UPDATE: columns below).
     "copilot_links": {"SELECT", "INSERT", "DELETE"},
     "copilot_forbidden_sites": {"SELECT", "INSERT", "DELETE"},
+    # Spec 031 (migration 0027): a request is written by `app_request_support` only.
+    "support_codes": {"SELECT", "INSERT"},
+    "support_requests": {"SELECT"},
 }
 # Spec 030 (migration 0026): what the API changes of an organization. Not
 # `deletion_started_at`: only the erasure writes it.
@@ -364,10 +368,62 @@ ERASER_KEYS = {
     "invitations": "id",
     "memberships": "user_id",
     "audit_events": "id",
+    "support_requests": "id",
+    "support_codes": "code",
 }
 ERASER_PRIVILEGES = {table: {"DELETE"} for table in (*ERASER_KEYS, "organizations")} | {
     "erased_organizations": {"SELECT", "INSERT", "DELETE"}
 }
+# Spec 031 (ADR-0028): what the API decides of a request, never its reason nor its duration.
+SUPPORT_WRITES = {
+    "support_codes": ("code", "created_at"),
+    "support_requests": (
+        "status",
+        "expires_at",
+        "decided_at",
+        "decided_by",
+        "ended_at",
+        "ended_by",
+        "end_reason",
+    ),
+}
+# Spec 031 (FR-9, FR-10): the columns of the sheet. Adding one here is a decision of the spec.
+SUPPORT_PRIVILEGES = {"support_requests": {"SELECT", "INSERT"}}
+SUPPORT_READS = {
+    "organizations": ("id", "name", "created_at", *ORGANIZATION_WRITES[1:10], "deletion_due_at"),
+    "memberships": ("organization_id", "user_id", "role"),
+    "knowledge_bases": ("organization_id", "id", "created_at"),
+    "documents": ("organization_id", "knowledge_base_id", "status", "error_reason"),
+    "drive_mounts": (
+        "organization_id",
+        "id",
+        "created_at",
+        "state",
+        "last_success_at",
+        "suspension_reason",
+    ),
+    "person_spending": ("organization_id", "month", "used_micros"),
+    "audit_events": (
+        "organization_id",
+        "id",
+        "occurred_at",
+        "action",
+        "target_id",
+        "outcome",
+        "details",
+    ),
+    "support_codes": ("organization_id", "code"),
+}
+SUPPORT_AUDIT = (
+    "organization_id",
+    "occurred_at",
+    "actor_user_id",
+    "action",
+    "target_type",
+    "target_id",
+    "outcome",
+    "details",
+)
 DELETION_DATES = {
     ("organizations", column, "SELECT") for column in ("id", "deletion_due_at")
 }  # the worker and the dispatcher: does this organization go on?
@@ -554,6 +610,7 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
             | WORKFLOW_WRITES
             | RESULT_EXPORT_WRITES
             | TOOL_SERVER_WRITES
+            | SUPPORT_WRITES
             | {
                 "organizations": ORGANIZATION_WRITES,
                 "configured_agent_drafts": DRAFT_WRITES,
@@ -590,6 +647,11 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
     }
     | {("organizations", column, "SELECT") for column in ("id", *ORGANIZATION_WRITES[-3:])}
     | {("organizations", "deletion_started_at", right) for right in ("SELECT", "UPDATE")},
+    "forge_support": {
+        (table, column, "SELECT") for table, columns in SUPPORT_READS.items() for column in columns
+    }
+    | {("audit_events", column, "INSERT") for column in SUPPORT_AUDIT}
+    | {("support_requests", column, "UPDATE") for column in ("status", "ended_at", "end_reason")},
     "forge_worker": DELETION_DATES
     | {
         ("drive_connections", "status", "UPDATE"),
@@ -781,6 +843,7 @@ def test_app_table_privileges_are_exactly_the_plan(
         "forge_spending": SPENDING_PRIVILEGES,
         "forge_expiry": EXPIRY_PRIVILEGES,
         "forge_eraser": ERASER_PRIVILEGES,
+        "forge_support": SUPPORT_PRIVILEGES,
     }
     for role, privileges in expected.items():
         assert table_privileges(pg_app, role) == privileges, role
@@ -891,6 +954,17 @@ SECURITY_DEFINER_WHITELIST = {
         name: ("forge_eraser", FROZEN_SEARCH_PATH, "v", False, False, True)
         for name in ("app_erase_organization", "app_finish_erasure", "app_purge_erasures")
     },
+    # Spec 031 (ADR-0028): the support access. Its owner reads the columns of the sheet, of the
+    # organizations that accepted the current person.
+    **{
+        name: ("forge_support", FROZEN_SEARCH_PATH, volatility, False, True, False)
+        for name, volatility in (
+            ("app_request_support", "v"),
+            ("app_my_support_requests", "s"),
+            ("app_read_support_sheet", "v"),
+        )
+    },
+    "app_end_support_accesses": ("forge_support", FROZEN_SEARCH_PATH, "v", False, False, True),
     "app_my_memberships": SELF_READER_FUNCTION,
     "app_my_pending_invitations": SELF_READER_FUNCTION,
     "app_my_invitation": SELF_READER_FUNCTION,

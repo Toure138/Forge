@@ -339,6 +339,8 @@ ROUTES_ADDED_BY_042: frozenset[tuple[str, str]] = frozenset(
     }
 )
 TABLES_ADDED_BY_030 = frozenset({"erased_organizations"})
+# Spec 031 (the support access, migration 0027).
+TABLES_ADDED_BY_031 = frozenset({"support_codes", "support_requests"})
 ROUTES_ADDED_BY_030: frozenset[tuple[str, str]] = frozenset(
     (method, "/api/organization/deletion") for method in ("GET", "POST", "DELETE")
 )
@@ -466,6 +468,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_015
         | TABLES_ADDED_BY_042
         | TABLES_ADDED_BY_030
+        | TABLES_ADDED_BY_031
     )
     assert names == expected_tables, (
         "the tables differ from those of the end of spec 004 and of specs 006, 007, 009, 012, "

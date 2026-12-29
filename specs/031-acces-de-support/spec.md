@@ -1,7 +1,7 @@
 ---
 id: "031"
 title: Accès de support de l'opérateur
-status: draft  # draft → planned → ready → in-progress → review → done
+status: in-progress  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---
@@ -62,7 +62,7 @@ Cette spec donne un chemin honnête : l'opérateur **demande**, un Propriétaire
   - *Réglages* : modèles permis, limites de dépense, options activées ou non ;
   - *Documents* : pour chaque base, désignée par un numéro, le nombre de documents par état et les raisons d'erreur, sous leur forme codée ;
   - *Drive* : pour chaque dossier branché, désigné par un numéro, son état, la date de la dernière synchronisation et la raison codée d'un échec ;
-  - *Erreurs* : les 100 derniers échecs des 30 derniers jours : date, type d'agent, modèle, raison codée, durée ;
+  - *Erreurs* : les 100 derniers échecs des 30 derniers jours : date, type d'agent, modèle, raison codée ;
   - *Dépense* : le total du mois.
 - **FR-10** : L'opérateur NE DOIT jamais recevoir, même vide ou masqué : une question, une réponse, un passage, un document, une instruction, un titre, un motif de workflow, une adresse ou un secret de serveur d'outils ; le nom d'une base, d'un document, d'un agent, d'un workflow, d'un dossier ou d'un membre ; l'adresse ou l'identifiant d'une personne ; une dépense par personne ; le journal d'audit.
 - **FR-11** : L'accès DOIT être en **lecture seule** : aucune modification, aucune relance, aucun appel à un modèle ni à Google (Q6). Il ne donne aucun des droits d'un membre, et ne porte que sur l'organisation qui l'a accepté.
@@ -146,3 +146,8 @@ L'utilisateur a accepté d'avance les recommandations de l'agent. Aucune questio
 | Q7 | Aucun accès d'urgence sans accord | L'exception deviendrait le chemin habituel | Un accès « bris de glace » journalisé |
 | Q8 | Propriétaire seul pour accepter ; Admin informé | C'est une décision de gouvernance, comme la suppression | Les Admins acceptent aussi |
 | Q9 | Chaque consultation journalisée | Le client doit pouvoir vérifier, pas seulement croire | Journaliser seulement l'ouverture |
+
+## Précisions du plan (2026-12-29)
+
+- La **durée** d'un échec n'est enregistrée nulle part : elle ne figure pas dans la fiche (H2).
+- FR-4 et FR-6 : une demande avec un code faux, ou chez une organisation où elle est impossible (membre, demande déjà ouverte, organisation suspendue), apparaît « En attente » dans la liste de l'opérateur, puis expire. Sinon, la liste dirait ce que la réponse cache. Une deuxième demande avec le **même code saisi**, juste ou faux, est refusée ouvertement.
