@@ -185,7 +185,10 @@ def test_download_is_cut_at_the_size_limit(drive_world: World, fake_drive: FakeD
     )
     mount = carole_mounts(world, world.drive.private_folder)
 
-    run_worker_until_idle(world, reader=NOTHING, settings={"upload_max_file_bytes": 2_000})
+    run_worker_until_idle(
+        world, reader=NOTHING,
+        settings={"upload_max_file_bytes": 2_000, "attachment_max_file_bytes": 2_000},
+    )
 
     assert items_of(world, mount)[liar.id]["skip_reason"] == "file_too_large"
     assert documents_of(world, mount) == {}

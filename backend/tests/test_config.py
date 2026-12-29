@@ -350,6 +350,8 @@ def test_platform_limit_override_from_env(monkeypatch: pytest.MonkeyPatch) -> No
     """AC-25: the operator sets a limit in the environment (`.env`)."""
     monkeypatch.setenv("UPLOAD_MAX_FILE_BYTES", "2048")
     monkeypatch.setenv("ORGANIZATION_STORAGE_QUOTA_BYTES", "4096")
+    monkeypatch.setenv("ATTACHMENT_MAX_FILE_BYTES", "2048")
+    monkeypatch.setenv("ATTACHMENT_PERSONAL_QUOTA_BYTES", "4096")
     settings = Settings(_env_file=None)
     assert settings.upload_max_file_bytes == 2048
     assert settings.organization_storage_quota_bytes == 4096

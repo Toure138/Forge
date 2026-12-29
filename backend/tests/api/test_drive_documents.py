@@ -142,7 +142,9 @@ def test_drive_documents_do_not_use_storage_quota(drive_world: World) -> None:
         list(indexed.documents.values()),
     )
     client = world.client_as(
-        world.carole, world.acme, settings={"organization_storage_quota_bytes": len(content)}
+        world.carole, world.acme,
+        settings={"organization_storage_quota_bytes": len(content),
+                  "attachment_personal_quota_bytes": len(content)},
     )
 
     assert upload(client, world.contrats, "Note.pdf", content).status_code == 201

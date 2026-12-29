@@ -351,7 +351,8 @@ def test_operator_limit_applies(kb_world: World) -> None:
     carole = world.client_as(
         world.carole,
         world.acme,
-        settings={"upload_max_file_bytes": 2_000, "upload_max_files": 3},
+        settings={"upload_max_file_bytes": 2_000, "upload_max_files": 3,
+                  "attachment_max_file_bytes": 2_000},
     )
     too_big = upload(carole, world.contrats, "a.pdf", pdf_of_size(2_001, 6))
     fits = upload(carole, world.contrats, "b.pdf", pdf_of_size(2_000, 6))
