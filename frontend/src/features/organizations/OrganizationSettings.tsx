@@ -10,6 +10,7 @@ import {
 import { errorMessage } from '../../lib/errors'
 import { ROLE_LABELS } from '../../lib/roles'
 import { ConfirmBox } from '../agents/ConfirmBox'
+import { CopilotSettings } from '../copilot/CopilotSettings'
 import { MoreAbout } from '../layout/MoreAbout'
 import { ORGANIZATION_NAME_MAX } from './CreateOrganizationForm'
 
@@ -39,6 +40,9 @@ export function OrganizationSettings({ organization, onChanged }: Props) {
       {canRename && <RenameForm organization={organization} onRenamed={onChanged} />}
       {canManageExport && <ResultExportSetting organization={organization} onSet={onChanged} />}
       {organization.permissions.includes('mail:manage') && <MailAccessSetting organization={organization} onSet={onChanged} />}
+      {organization.permissions.includes('copilot:manage') && (
+        <CopilotSettings organization={organization} onSet={onChanged} />
+      )}
       {canLeave && <LeaveSection organization={organization} onLeft={onChanged} />}
     </div>
   )

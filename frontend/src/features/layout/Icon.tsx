@@ -9,6 +9,7 @@ const ICONS = {
   models: [18, 'M3 5h12M3 9h12M3 13h12M6 3.5v3M11 7.5v3M7 11.5v3'],
   journal: [18, 'M4 2.5h10v13H4zM6.5 6h5M6.5 9h5M6.5 12h3'],
   organization: [18, 'M3 15.5V3h7v12.5M10 7h5v8.5M1.5 15.5h15M5.5 6h2M5.5 9h2M5.5 12h2'],
+  browser: [18, 'M2.5 3.5h13v11h-13zM2.5 7h13M11.5 7v7.5'],
   menu: [18, 'M3 5h12M3 9h12M3 13h12'],
   close: [16, 'M4 4l8 8M12 4l-8 8'],
   back: [16, 'M10 3L5 8l5 5'],

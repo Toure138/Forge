@@ -60,6 +60,9 @@ const INVITATION: MyInvitation = {
   expires_at: '2026-12-01T10:00:00Z',
 }
 
+/** An organization that has said nothing yet of mail nor of the copilot. */
+const SETTINGS = { result_export_enabled: true, mail_access: 'off', copilot_access: 'off' }
+
 /** A signed-in backend: `organizations` with their roles, `GET /organization` by header. */
 function backend(
   organizations: OrganizationSummary[],
@@ -69,7 +72,7 @@ function backend(
   const active = (call: FetchCall) => {
     const org = organizations.find((o) => o.id === call.headers.get('X-Organization-Id'))
     if (org === undefined) return jsonResponse({ code: 'organization_not_found', message: '' }, 404)
-    return jsonResponse({ ...org, permissions: PERMISSIONS_OF[org.role] })
+    return jsonResponse({ ...SETTINGS, ...org, permissions: PERMISSIONS_OF[org.role] })
   }
   return mockFetch({
     'GET /api/auth/session': json(SESSION),
@@ -228,6 +231,23 @@ describe('App', () => {
   })
 
   // Spec 013 (FR-17): everyone sees their own spending, Guests included.
+  // Spec 042 (FR-18): once the organization allows the copilot, and never for a Guest.
+  it.each([
+    ['member', 'standard', true],
+    ['member', 'off', false],
+    ['guest', 'standard', false],
+  ] as const)('« Mes navigateurs » : %s, copilote %s', async (role, copilot_access, isShown) => {
+    const organization = { ...ACME, role, copilot_access }
+    backend([organization], { 'GET /api/copilot/links': json([]) })
+    render(<App />)
+    await screen.findByRole('tab', { name: 'Chat' })
+    const tab = screen.queryByRole('tab', { name: 'Mes navigateurs' })
+    expect(tab !== null).toBe(isShown)
+    if (tab === null) return
+    await userEvent.click(tab)
+    expect(await screen.findByText('Aucun navigateur relié')).toBeVisible()
+  })
+
   it('« Dépenses » ouvre ma dépense, et suit spending:read_own', async () => {
     const without = PERMISSIONS_OF.member.filter((p) => p !== 'spending:read_own')
     backend([{ ...ACME, role: 'guest' }, GLOBEX], {
@@ -527,7 +547,7 @@ describe('App', () => {
 
   it('the focus goes to the title after leaving, then after joining', async () => {
     const joined: OrganizationSummary = { id: 'org-initech', name: 'Initech', role: 'member' }
-    const open = (org: OrganizationSummary) => json({ ...org, permissions: PERMISSIONS_OF[org.role] })
+    const open = (org: OrganizationSummary) => json({ ...SETTINGS, ...org, permissions: PERMISSIONS_OF[org.role] })
     backend([], {
       'GET /api/organizations': [json([ACME]), json([]), json([joined])],
       'GET /api/organization': [open(ACME), open(joined)],

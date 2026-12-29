@@ -21,6 +21,7 @@ import { ConversationChangedContext } from './features/chat/chatDraft'
 import { HistoryPanel } from './features/history/HistoryPanel'
 import { RecentConversations } from './features/history/RecentConversations'
 import { useRecent } from './features/history/useRecent'
+import { MyBrowsers } from './features/copilot/MyBrowsers'
 import { MyDrivePanel } from './features/drive/MyDrivePanel'
 import { type MyDrive, useDriveConnection } from './features/drive/useDriveConnection'
 import { useDriveResult } from './features/drive/useDriveResult'
@@ -272,6 +273,7 @@ type TabId =
   | 'agents'
   | 'knowledge-bases'
   | 'drive'
+  | 'browsers'
   | 'spending'
   | 'members'
   | 'audit'
@@ -310,6 +312,8 @@ const TAB_GROUPS: readonly { label: string; tabs: readonly Tab[] }[] = [
       },
       // Spec 006 (FR-59): my own Drive; also shown without the permission when a connection is left.
       { id: 'drive', label: 'Mon Drive', icon: 'drive', permission: 'drive:connect' },
+      // Spec 042 (FR-18): hidden while the organization has not allowed the copilot.
+      { id: 'browsers', label: 'Mes navigateurs', icon: 'browser', permission: 'copilot:use' },
       // Spec 013 (FR-17): my own spending, for everyone; those who manage the limits see them there.
       { id: 'spending', label: 'Dépenses', icon: 'spending', permission: 'spending:read_own' },
     ],
@@ -354,7 +358,8 @@ function OrganizationShell({
     tabs: group.tabs.filter(
       (t) =>
         t.permission === null ||
-        organization.permissions.includes(t.permission) ||
+        (organization.permissions.includes(t.permission) &&
+          (t.id !== 'browsers' || organization.copilot_access !== 'off')) ||
         // Kept while it is open: the last connection of a Guest may just have been disconnected.
         (t.id === 'drive' && (selected === 'drive' || hasDrive(drive))),
     ),
@@ -593,6 +598,7 @@ function OrganizationShell({
           {current === 'drive' && (
             <MyDrivePanel drive={drive} result={driveResult} onAction={onDriveResultSeen} />
           )}
+          {current === 'browsers' && <MyBrowsers />}
           {current === 'spending' && <SpendingPanel organization={organization} />}
           {current === 'members' && (
             <MembersPanel

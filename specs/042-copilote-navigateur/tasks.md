@@ -127,11 +127,11 @@
 
 ## Phase 5 — Les écrans de Forge
 
-- [ ] **T023** `frontend` [P] — « Mes navigateurs ».
+- [x] **T023** `frontend` [P] — « Mes navigateurs ».
   - **Tests** — `features/copilot/MyBrowsers.test.tsx` : relier avec confirmation, extension absente, liste, couper, limite atteinte, clavier et annonces.
   - **Fichiers** — `features/copilot/MyBrowsers.tsx`, `App.tsx`.
   - **FR-16, FR-18, FR-25. AC-11, AC-12, AC-16.**
-- [ ] **T024** `frontend` [P] — Les réglages de l'organisation.
+- [x] **T024** `frontend` [P] — Les réglages de l'organisation.
   - **Tests** — `features/copilot/CopilotSettings.test.tsx` : trois choix, sites ajoutés et retirés, absent sans permission ; aucun site visité affiché.
   - **Fichiers** — `features/copilot/CopilotSettings.tsx`, `features/organizations/OrganizationSettings.tsx`.
   - **FR-20, FR-21. AC-14.**
@@ -190,3 +190,7 @@ Notes d'implémentation, écarts au plan, décisions prises en cours de route (a
 - Le panneau prend le geste **une seule fois** : rouvert sans clic, il ne lit rien, même si Chrome garde l'accès à l'onglet (T001). Si l'onglet a changé d'adresse entre le geste et la lecture, rien n'est lu.
 - La politique de contenu interdit tout style, police ou script hors de l'extension ; les polices ne sont donc pas écrites dans les fichiers de style.
 - La clé privée de l'extension n'a pas été gardée ; seule la clé publique est dans `manifest.ts`.
+
+### T023 et T024 — 2026-12-29
+
+- L'onglet « Mes navigateurs » n'apparaît que si l'organisation permet le copilote et que la personne a `copilot:use` : pas d'écran vide pour les autres. Une personne devenue invitée coupe encore son lien depuis l'extension ; sinon il meurt après 30 jours.
