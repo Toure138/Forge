@@ -520,6 +520,8 @@ L'ordre du septième amendement ne change pas.
 
 *Onzième amendement du 2026-12-29* (recommandation de l'agent, acceptée d'avance par l'utilisateur) : la **016** simplifie l'accueil et le champ de message, montre les conversations récentes dans le menu et donne le même style, clair ou sombre, à tous les écrans. La page du document autour du passage, qu'elle devait apporter, est reportée : la 028 montre déjà la page d'un PDF ou l'image à côté du passage. À décider après usage. [Spec 016](../../specs/016-refonte-interface/spec.md)
 
+*Douzième amendement du 2026-12-29* (recommandation de l'agent, acceptée d'avance par l'utilisateur) : la **015** donne aux agents configurés un brouillon, un essai, 20 versions, une copie et des questions suggérées ([ADR-0024](0024-version-publiee-et-essai.md)). Les workflows et les agents de Forge n'en ont pas.
+
 **Pourquoi cet ordre.** La sécurité d'abord (001), parce qu'elle est très difficile à ajouter après coup. Les bases de connaissances avec dépôt (004), avant Drive (006), pour apprendre une chose à la fois. Les évaluations (005) **avant** les optimisations (007), sinon on optimise à l'aveugle.
 
 ---

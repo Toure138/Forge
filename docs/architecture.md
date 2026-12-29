@@ -199,7 +199,17 @@ Toutes les routes sont sous `/api`. **Refus par défaut** : une route sans permi
 | POST | `/configured-agents` | `configured_agents:create` | ✓ | *009* : crée un agent privé (201). Bases : 1 à `min(RAG_MAX_KNOWLEDGE_BASES, 10)`, sinon 422 `knowledge_bases_required`, toutes lisibles par le créateur, sinon la réponse de la première base illisible ; 403 `model_not_allowed` |
 | GET | `/configured-agents/administration` | `configured_agents:administer` | ✓ | *009* : tous les agents de l'organisation : nom, type, propriétaire, portée (`private`, `people`, `organization`), date. Ni description, ni instructions, ni bases |
 | GET | `/configured-agents/{agent_id}` | `agent:manage` | ✓ | *009* : la configuration entière, pour le propriétaire de l'agent ; une base qu'il ne lit plus a un nom `null` |
-| PATCH | `/configured-agents/{agent_id}` | `agent:manage` | ✓ | *009* : change les champs donnés, partage avec l'organisation compris ; valable dès le message suivant, sauf une base ajoutée, qui ne sert qu'aux nouvelles conversations ; la limite de bases ne se vérifie qu'à l'ajout |
+| PATCH | `/configured-agents/{agent_id}` | `agent:manage` | ✓ | *009*, *015* : partage avec l'organisation, ou plus, aussitôt ; tout autre champ passe par le brouillon (422) |
+| PUT | `/configured-agents/{agent_id}/draft` | `agent:manage` | ✓ | *015* : enregistre le brouillon entier avec l'état ouvert `{version, revision}` ; 409 `draft_changed` ; efface l'essai |
+| DELETE | `/configured-agents/{agent_id}/draft` | `agent:manage` | ✓ | *015* : abandonne le brouillon et son essai (204) ; 404 `draft_not_found` |
+| POST | `/configured-agents/{agent_id}/publish` | `agent:manage` | ✓ | *015* : le brouillon devient la version de tous, dès le message suivant (une base ajoutée : nouvelles conversations seulement) ; refus de la création, 409 `draft_changed` ou `nothing_to_publish` |
+| GET | `/configured-agents/{agent_id}/draft/models` | `agent:manage` | ✓ | *015* : modèles utilisables pour l'essai |
+| POST | `/configured-agents/{agent_id}/draft/stream` | `agent:manage` | ✓ | *015* : message d'essai, même corps et même flux que `/stream` ; sans `thread_id`, remplace l'essai précédent |
+| DELETE | `/configured-agents/{agent_id}/draft/trial` | `agent:manage` | ✓ | *015* : « Recommencer l'essai » (204) |
+| GET | `/configured-agents/{agent_id}/versions`, `…/versions/{number}` | `agent:manage` | ✓ | *015* : les 20 dernières versions, puis une en lecture seule ; base illisible ou supprimée sans nom ; 404 `version_not_found` |
+| DELETE | `/configured-agents/{agent_id}/versions/{number}` | `agent:manage` | ✓ | *015* : supprime une ancienne version (204) ; 409 `version_published` |
+| POST | `/configured-agents/{agent_id}/versions/{number}/restore` | `agent:manage` | ✓ | *015* : copie une version dans le brouillon ; `left_out` : nombre de bases non reprises ; 409 `draft_changed` ou `no_knowledge_base_left` |
+| POST | `/configured-agents/{agent_id}/duplicate` | `agent:manage` | ✓ | *015* : copie privée de la version publiée (201) ; `left_out`, `default_model_dropped` ; 409 `no_knowledge_base_left` |
 | DELETE | `/configured-agents/{agent_id}` | `agent:delete` | ✓ | *009* : supprime l'agent (204) ; ses conversations ne peuvent plus continuer |
 | PUT | `/configured-agents/{agent_id}/owner` | `agent:assign_owner` | ✓ | *009* : désigne le propriétaire, dont l'éventuel partage nominatif est supprimé ; 422 `person_not_eligible` |
 | POST | `/configured-agents/{agent_id}/shares` | `agent:manage` | ✓ | *009* : partage par adresse (201) ; 422 `person_not_eligible` (même réponse pour une personne inconnue ou d'une autre organisation), 409 `agent_already_shared` |
@@ -245,7 +255,7 @@ Aucune permission ne donne la lecture d'une base dont on n'est pas membre : **l'
 | Action sur un agent configuré (`agent_actions`, *009*) | Propriétaire de l'agent | Partagé nommément | Partagé avec l'organisation (`agents:use`) | `configured_agents:administer` |
 |---|:-:|:-:|:-:|:-:|
 | `agent:run` : l'interroger, avec ses propres droits sur les bases | ✅ | ✅ | ✅ | ❌ |
-| `agent:manage` : lire ses instructions, le modifier, le partager | ✅ (avec `configured_agents:create`) | ❌ | ❌ | ❌ |
+| `agent:manage` : lire ses instructions, le modifier, l'essayer, le publier, lire ses versions, le dupliquer (*015*), le partager | ✅ (avec `configured_agents:create`) | ❌ | ❌ | ❌ |
 | `agent:delete` : le supprimer | ✅ | ❌ | ❌ | ✅ |
 | `agent:assign_owner` : désigner son propriétaire | ❌ | ❌ | ❌ | ✅ |
 
@@ -378,6 +388,9 @@ Les tokens produits par les sous-agents (namespaces imbriqués) ne sont pas diff
 - **Modèle** : choix de la personne, sinon modèle de l'agent, sinon celui de l'organisation, décidé par `decide()`. Un modèle d'agent inutilisable n'est jamais remplacé en silence : 409 `agent_default_model_unavailable`.
 - **Départs** : quitter l'organisation, ou devenir Invité, retire les partages reçus et laisse ses agents sans propriétaire (`agent.unshared`, `agent.ownerless`). Un administrateur en désigne un autre ; se désigner soi-même est journalisé `agent.admin_access`.
 - **Verrous**, toujours dans cet ordre : l'adhésion de la personne, puis la ligne de l'agent.
+- **Versions** (*015*, [ADR-0024](adr/0024-version-publiee-et-essai.md)) : la ligne de l'agent **est** sa version publiée. Une modification s'enregistre dans `configured_agent_drafts`, que seul son propriétaire lit, puis se publie en une transaction. `configured_agent_versions` garde les 20 dernières.
+- **Essai** : une conversation rattachée au brouillon (`conversations.trial_agent_id`, en cascade), hors de l'historique, sans fichier ni export. Elle disparaît à chaque enregistrement, publication ou abandon, et après 24 heures sans message.
+- **Questions suggérées** : du texte montré au début d'une conversation. Aucun modèle ne les reçoit, sauf si la personne les envoie elle-même.
 
 ## Agent Analyste (spec 012, ADR-0014)
 

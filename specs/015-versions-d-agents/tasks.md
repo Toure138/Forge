@@ -39,7 +39,12 @@
 
 ## Phase 6 — Clôture
 
-- [ ] **T019** — Documentation : architecture, ADR-0024, notes des ADR et specs touchés, `docs/backend`, `docs/frontend`.
-- [ ] **T020** — Parcours dans le navigateur (clavier, 360 px, deux thèmes), `review.md`. **FR-30. AC-20.**
+- [x] **T019** — Documentation : architecture, ADR-0024, notes des ADR et specs touchés, `docs/backend`, `docs/frontend`.
+- [x] **T020** — Parcours dans le navigateur (clavier, 360 px, deux thèmes), `review.md`. **FR-30. AC-20.**
 
 ## Journal
+
+- **2026-12-29** : le modèle par défaut n'est contrôlé qu'à la publication, même inchangé. Un agent dont le modèle a été retiré par un administrateur ne peut donc plus être publié avant d'en changer (FR-8).
+- **2026-12-29** : « Publier » et « Essayer » enregistrent d'abord ce qui est saisi. L'essai répond donc avec ce qui est à l'écran.
+- **2026-12-29** : trouvé au passage, et corrigé dans les tests seulement : 17 routes de la 028 manquaient dans l'inventaire de la base, et trois permissions (014, 017, 024) dans `test_organizations.py`.
+- **2026-12-29** : le parcours au navigateur a montré un focus perdu après la suppression d'une version, sur téléphone, et un ancien message relu au retour des versions : corrigés.

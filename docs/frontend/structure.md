@@ -56,8 +56,8 @@ src/
 ├── features/spending/            useSpending, SpendingPanel : MySpending (la mienne) et, avec spending:manage, SpendingLimits
 │                                 (limites de l'organisation) + PeopleSpending (par personne et par mois, limite particulière)
 ├── features/agents/              AgentsPanel (listes, recherche et fiche), Catalogue (lignes et fiche, communes),
-│                                 AgentEditor (lecture de la configuration) + AgentForm (étapes, un seul envoi), agentDraft
-│                                 (brouillon, champs changés), DefaultModelField, AgentPreview, SharingSection (commun),
+│                                 AgentEditor (lecture de la configuration) + AgentForm (étapes : AgentFormSteps), agentDraft
+│                                 (saisie, ce qui est envoyé), AgentTrial, AgentVersions, SuggestedQuestionsField, PopMenu (spec 015), DefaultModelField, AgentPreview, SharingSection (commun),
 │                                 AgentSharing (ses appels et ses textes pour un agent),
 │                                 useAdminAgents + AdminAgentsPanel (« Gestion » : agents et workflows),
 │                                 SidePane (volet de droite, plein écran sur téléphone), ConfirmBox,

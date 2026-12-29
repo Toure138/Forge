@@ -195,8 +195,8 @@ Tous sont automatisables sans réseau, avec un modèle factice et des prix connu
 |---|---|
 | Partage d'une copie, workflow partagé présenté comme exemple | Spec 020, puis à décider après usage |
 | Exemples propres à une organisation, écrits par un administrateur | Il faudrait des droits, une gestion et une isolation de plus. Le partage (020) couvre l'essentiel du besoin |
-| Dupliquer un de ses workflows, ou celui d'un collègue | Spec 015 |
-| Prévenir une personne qu'un exemple a changé, mettre à jour sa copie | Contraire à l'indépendance (FR-10) ; versions dans la 015 |
+| Dupliquer un de ses workflows, ou celui d'un collègue | Reporté, sans date (015, Q14 : agents seulement) |
+| Prévenir une personne qu'un exemple a changé, mettre à jour sa copie | Contraire à l'indépendance (FR-10) ; versions reportées, sans date (015, Q14) |
 | Exemples pour les agents simples | Autre besoin, non demandé |
 | Documents ou base de démonstration | Chacun utilise ses bases ; la base de démonstration serait une donnée de plus à gérer |
 | Exemple « liste de toutes les échéances » | Chercher peut manquer un document (018). Une échéance oubliée coûterait cher, et le tableau semblerait complet |

@@ -1,7 +1,7 @@
 ---
 id: "015"
 title: Versions d'agents, brouillon et publication, duplication, questions suggérées
-status: ready   # draft → planned → ready → in-progress → review → done
+status: review  # draft → planned → ready → in-progress → review → done
 created: 2026-12-26
 owner: utilisateur
 ---

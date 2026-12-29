@@ -326,7 +326,14 @@ export function AgentForm({ orgId, agent, ownerName, permissions, onChanged, onC
               Essayer le brouillon
             </button>
           )}
-          <button type="button" onClick={choose(() => setView('versions'))} className={MENU_CHOICE}>
+          <button
+            type="button"
+            onClick={choose(() => {
+              setNotice(null)
+              setView('versions')
+            })}
+            className={MENU_CHOICE}
+          >
             Versions
           </button>
           <button

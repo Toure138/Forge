@@ -62,11 +62,13 @@ export function AgentRow({
               </span>
             )}
           </span>{' '}
-          <span
-            className={`block min-w-0 text-[0.9375rem] ${warn === 'detail' ? 'text-pretty text-warn' : 'truncate text-muted'}`}
-          >
-            {detail}
-          </span>
+          {detail !== '' && (
+            <span
+              className={`block min-w-0 text-[0.9375rem] ${warn === 'detail' ? 'text-pretty text-warn' : 'truncate text-muted'}`}
+            >
+              {detail}
+            </span>
+          )}
         </span>{' '}
         {side !== '' && (
           <span className={`shrink-0 text-sm ${warn === 'side' ? 'text-warn' : 'text-muted'}`}>

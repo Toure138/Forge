@@ -182,7 +182,7 @@ Tous sont automatisables sans réseau, avec un modèle factice, des prix connus,
 
 | Sujet | Où, ou pourquoi |
 |---|---|
-| Copier ou dupliquer un workflow | Spec 015 pour les siens, 019 pour les modèles de Forge. Copier un workflow reçu révélerait ses consignes |
+| Copier ou dupliquer un workflow | Reporté, sans date, pour les siens (015, Q14) ; 019 pour les modèles de Forge. Copier un workflow reçu révélerait ses consignes |
 | Partage avec un Invité, une autre organisation ou par lien public | Q10 de la 018 ; comme la 009 |
 | Coéditeurs, groupes de personnes | Comme la 009 |
 | Validation par une autre personne | Q4 de la 018 |
@@ -190,7 +190,7 @@ Tous sont automatisables sans réseau, avec un modèle factice, des prix connus,
 | Notifications, demande d'accès à une base | Comme la 009 |
 | Statistiques d'utilisation pour le propriétaire | Révélerait qui lance (FR-9) |
 | Historique des exécutions et des résultats | Spec 014 |
-| Versions, brouillon | Spec 015 |
+| Versions, brouillon | Reporté, sans date (015, Q14 : agents seulement) |
 
 ## Hypothèses
 

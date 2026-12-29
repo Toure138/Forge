@@ -53,6 +53,11 @@ export function AgentVersions(props: Props) {
     }
   }, [orgId, agent.id, reading])
 
+  // On a phone, the title is hidden until the pane is closed: the focus waits for it.
+  useEffect(() => {
+    if (notice !== '') title.current?.focus()
+  }, [notice, title])
+
   const list = versions?.status === 'ready' ? versions.value : []
   const shown = list.find((version) => version.number === chosen) ?? list.at(0)
 
@@ -118,7 +123,6 @@ export function AgentVersions(props: Props) {
               setPaneOpen(false)
               setChosen(null)
               setReading((n) => n + 1)
-              title.current?.focus()
             }}
           />
         )}

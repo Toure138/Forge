@@ -54,3 +54,6 @@ Faits vérifiés le 26 décembre 2026 dans le code et les paquets installés (`b
 **Amendement du point 3 (ADR-0022, spec 017).** app_expire_conversations reçoit aussi l'heure
 courante et supprime les conversations créées par un fichier joint et restées sans question 24 heures
 après le dernier. Le worker l'appelle toutes les heures.
+
+**Amendement du point 3 (ADR-0024, spec 015).** app_expire_conversations supprime aussi les essais
+d'un brouillon 24 heures après leur dernier message. Un essai n'entre jamais dans l'historique.

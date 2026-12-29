@@ -21,7 +21,7 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 ## Discussion avec un agent configuré (spec 009)
 
 - **Deux groupes** : « Agents partagés » (`configured_agents:use`, les miens compris) et « Agents intégrés » (`agents:use`). Un groupe sans sa permission n'est ni affiché ni demandé au serveur. La clé d'un agent configuré est son identifiant : deux agents peuvent porter le même nom.
-- **Cible** : `useChat` et `useUsableModels` reçoivent un `AgentTarget`, `{ kind: 'builtin', name }` ou `{ kind: 'configured', id }`. Aucune base n'est envoyée pour un agent configuré.
+- **Cible** : `useChat` et `useUsableModels` reçoivent un `AgentTarget`, `{ kind: 'builtin', name }`, `{ kind: 'configured', id }` ou `{ kind: 'trial', id }` (l'essai, 015). Aucune base n'est envoyée pour un agent configuré.
 - **Accès partiel** : deux nombres, jamais un nom de base. Avant le premier message, ils viennent de la liste des agents ; ensuite, du `notice` de chaque réponse.
 - **Aucune base lisible** : pas de champ de message, et la personne à contacter (`agentContactMessage`). Même explication si le serveur répond 409 `no_readable_agent_knowledge_base`.
 - **Modèle** : `default_model_id: null` ne présélectionne rien, même s'il ne reste qu'un modèle (`mustChoose`).
@@ -33,7 +33,10 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 
 - **Listes** : « Mes agents » et « Partagés avec moi » viennent de la même réponse, triée par `is_owner`. Seul un agent à moi offre « Modifier ». La recherche porte sur le nom et la description, sans accents ni casse, dans le navigateur.
 - **Liste du chat** : ouvrir un onglet démonte l'autre. Le chat relit donc ses agents quand on y revient. « Discuter » l'ouvre sur l'agent choisi (`initialAgent`).
-- **Formulaire** : trois étapes, un seul envoi, par le bouton de l'en-tête. Une modification n'envoie que les champs changés (`changesOf`) : une base ou un modèle devenus inutilisables ne bloquent pas le reste. Un refus ramène à l'étape de son champ (`FIELD_OF_CODE`).
+- **Formulaire** : trois étapes, un seul envoi, par le bouton de l'en-tête. Un refus ramène à l'étape de son champ (`FIELD_OF_CODE`).
+- **Brouillon** (spec 015) : « Enregistrer » garde un brouillon entier (`sentBy`), « Publier » et « Essayer » enregistrent d'abord ce qui est saisi. Chaque action envoie l'état ouvert (`stateOf`). `draft_changed` propose « Recharger », sans effacer la saisie avant.
+- **« Autres actions »** (`PopMenu`) : essayer, versions, dupliquer, abandonner. `AgentTrial` est un `ConversationLayout` sur la cible `trial` ; `AgentVersions`, une liste et une lecture seule.
+- **Questions suggérées** : `SuggestedQuestions`, du texte React. `Composer` les copie dans le champ sans remplacer ce que la personne a écrit.
 - **Base non accessible** : le serveur la donne sans nom ; elle reste cochée et peut être débranchée. Elle n'est jamais envoyée à `GET /agents/rag/models`, qui refuserait toute la demande.
 - **Modèle par défaut** : facultatif. Un modèle non permis pour une base confidentielle est affiché, expliqué et non sélectionnable. Le modèle déjà choisi reste affiché, même inutilisable : rien ne change sans l'accord du propriétaire.
 - **Aperçu** : les mêmes textes que le chat (`lib/agents.ts`), sans aucune requête ni modèle.

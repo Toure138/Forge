@@ -73,3 +73,10 @@ pour calculer un titre ou relire la mémoire.
 - **Ce qui sort de l'API** : un identifiant et une taille, jamais une adresse ni un nom. L'interface construit la seule adresse.
 - **Nouveau format** : il passe par le processus isolé et sort en JPEG. Jamais l'original dans une page, jamais de SVG ni d'animation.
 - **Journaux** : `previews_made` et `previews_none`, avec un motif d'une liste fermée. Aucune entrée d'audit pour une image vue.
+
+## Versions d'agents (015, ADR-0024)
+
+- **Lire un agent** : `configured_agents` est la version publiée. Un brouillon ne sert que dans un essai de son propriétaire.
+- **Lire une conversation** : `conversations.visible()`, qui ignore les essais. `readable()` les accepte ; réservé à une citation et à son image.
+- **Questions suggérées** : jamais dans `RunConfiguration`, une consigne ou un contexte. Un clic les copie dans le champ, sans envoyer.
+- **Mots de l'interface** : brouillon, publier, version, essai.

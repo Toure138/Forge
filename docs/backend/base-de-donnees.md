@@ -60,3 +60,10 @@ les fonctions à droits définis ne rendent que le nombre supprimé. Aucun titre
 - `forge_app` ne fait que lire ; `forge_worker` écrit et supprime. Personne ne modifie : une nouvelle lecture supprime puis insère.
 - `documents.preview_bytes` : la somme, tenue par le worker dans la même transaction.
 - **Retour arrière** : supprimer 0023 perd les aperçus et les travaux `previews` ; `preview_backfill` les refait.
+
+## Versions d'agents (0024, 015)
+
+- `configured_agents` et `configured_agent_knowledge_bases` : la version publiée. `configured_agent_drafts` : un brouillon par agent. `configured_agent_versions` : des copies jamais modifiées (`forge_app` n'a pas `UPDATE`), bases en `uuid[]` sans clé étrangère.
+- `conversations.trial_agent_id` : l'essai, unique par brouillon, en cascade depuis lui. La cascade passe outre le RLS : un administrateur qui supprime le brouillon d'une autre personne supprime aussi son essai.
+- `app_expire_conversations` (redéfinie, même signature) : supprime aussi les essais de plus de 24 heures.
+- **Retour arrière** : supprimer 0024 perd les brouillons, les essais, les anciennes versions et les questions suggérées ; la version publiée reste.

@@ -42,3 +42,7 @@ Le point 4 dit que seule la rédaction de la réponse reçoit les instructions. 
 La règle de sécurité ne change pas : ces textes restent une donnée non fiable, échappée dans une zone délimitée du message utilisateur, jamais dans le message système. Ils ne changent ni les étapes, ni les bases, ni les droits, ni le modèle, ni les limites, ni une validation, ni la vérification des sources. Chercher n'appelle aucun modèle et ne reçoit pas ces consignes, seulement un texte à chercher.
 
 Rien ne change pour les agents configurés de la 009.
+
+## Amendement du 2026-12-29 (ADR-0024, spec 015)
+
+Une modification ne s'applique plus en l'enregistrant : elle va dans un brouillon, que seul le propriétaire lit, puis il la publie. Seul le partage agit encore aussitôt. Les règles d'accès ne changent pas.

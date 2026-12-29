@@ -46,6 +46,7 @@ app/
 │                          file_checks (signatures, texte, noms), zip_directory, storage (OriginalStore, journal forge.storage),
 │                          search (recherche filtrée dans le SQL, still_citable, embed_question, journal forge.search),
 │                          configured_agents (spec 009 : configuration, partages, propriétaire, départs),
+│                          agent_drafts (spec 015 : brouillon, publication, versions, essai, copie),
 │                          spec 012 : analyses (plan, accord, refus, arrêt, bail, fin), document_access (DocumentAccess :
 │                          liste, recherche et lecture avec les droits de la personne),
 │                          spec 018 : workflows (configuration), workflow_runs (exécution, validation, fin),
