@@ -1,6 +1,6 @@
 # Tâches : spec 017 — Fichiers joints à une discussion, privés, supprimés avec elle, cités comme les autres documents
 
-**État** : phase 2 en cours (7/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
+**État** : phase 2 terminée (8/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
 
 **Règles communes**
 
@@ -50,7 +50,7 @@
   - **Tests** — `tests/api/test_attachment_new_conversation.py` : `::test_rag_without_base` (conversation créée avec son modèle, sans appel ni réserve, titre vide, `unasked_until` à 24 h) ; `::test_rag_without_base_or_file_refused` (premier message sans base : refus d'aujourd'hui) ; `::test_configured_agent` (bases de l'agent) ; `::test_confidential_models_offered` (`confidential_attachment=true` : seuls les modèles permis) ; refus du fichier : aucune conversation créée.
   - **Fichiers** — `app/services/attachments.py`, `app/api/routes/agents.py` (route et modèles de `rag`), `app/api/routes/configured_agents.py`, `app/services/conversations.py` (`create` sans question).
   - **FR-3, FR-19. AC-2, AC-6.**
-- [ ] **T008** `backend` — Lister, télécharger, supprimer.
+- [x] **T008** `backend` — Lister, télécharger, supprimer.
   - **Tests** — `tests/api/test_attachment_routes.py` : liste (ordre, états, raison, volume personnel) ; original toujours `attachment`, `nosniff`, `no-store` ; original détruit pour contenu dangereux : 404 ; suppression : 204, ligne, passages et original partis, volume rendu, fichier retenu laissé au balayage.
   - **Fichiers** — `app/services/attachments.py`, `app/api/routes/attachments.py`.
   - **FR-12, FR-18, FR-20, FR-22. AC-7, AC-12.**
@@ -152,6 +152,8 @@
 | AC-10 | T011, T015 | | |
 
 ## Journal
+
+- T008 : liste, original (toujours un téléchargement) et suppression, avec `conversations:manage_own`. Un original refusé pour contenu dangereux n'est jamais rendu, même si sa destruction a pris du retard.
 
 - T007 : le premier fichier crée la conversation (`rag` avec 0 à 10 bases, agent configuré), sans appel ni réserve, avec `unasked_until` à 24 h ; un fichier refusé ne crée rien. `GET …/models` accepte `confidential_attachment` : donné (vrai ou faux), aucune base n'est exigée. **Garde trouvée rouge** : `test_single_model_path.py` (décision unique du modèle), par `conversation_reading` depuis la 014 et par `attachments` depuis T006. Corrigé par la structure : les droits et la conversation sont dans `app/api/attachment_targets.py`, et la décision reste dans `routes/agents.py` (`attachment_model`, `model_chooser`), donnée aux services.
 

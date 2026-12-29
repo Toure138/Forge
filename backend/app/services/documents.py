@@ -690,19 +690,29 @@ async def original_response(
     """The original as an attachment; 404 `document_not_found` when it is not on disk (destroyed
     as dangerous content, FR-26, AC-45; or deleted meanwhile). Called once the request's
     connection is released: nothing is held while the file is sent."""
-    path = store.path_for(ctx.org.organization_id, document.id)
+    response = await original_file(store, ctx.org.organization_id, document.id, document.name)
+    if response is None:
+        raise document_not_found()
+    return response
+
+
+async def original_file(
+    store: OriginalStore, organization_id: UUID, document_id: UUID, name: str
+) -> FileResponse | None:
+    """The original, always an attachment that no browser opens; None when it is not on disk."""
+    path = store.path_for(organization_id, document_id)
     try:
         stat_result = await anyio.to_thread.run_sync(path.stat)
     except FileNotFoundError:
-        raise document_not_found() from None
+        return None
     if not S_ISREG(stat_result.st_mode):
-        raise document_not_found()
+        return None
     return FileResponse(
         path,
         stat_result=stat_result,
         media_type="application/octet-stream",
         headers={
-            "Content-Disposition": attachment_disposition(document.name),
+            "Content-Disposition": attachment_disposition(name),
             **ATTACHMENT_HEADERS,
         },
     )

@@ -648,6 +648,24 @@ def test_knowledge_base_routes_declare_expected_permissions() -> None:
                 {"attachments:add"},
                 False,
             ),
+            "list_attachments": (
+                "GET",
+                "/api/conversations/{conversation_id}/attachments",
+                {"conversations:manage_own"},
+                False,
+            ),
+            "download_attachment": (
+                "GET",
+                "/api/conversations/{conversation_id}/attachments/{attachment_id}/original",
+                {"conversations:manage_own"},
+                False,
+            ),
+            "delete_attachment": (
+                "DELETE",
+                "/api/conversations/{conversation_id}/attachments/{attachment_id}",
+                {"conversations:manage_own"},
+                False,
+            ),
             "list_conversations": (
                 "POST",
                 "/api/conversations/list",
@@ -787,6 +805,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/conversations/{conversation_id}/attachments"),
         ("POST", "/api/agents/rag/attachments"),
         ("POST", "/api/configured-agents/{agent_id}/attachments"),
+        ("DELETE", "/api/conversations/{conversation_id}/attachments/{attachment_id}"),
         ("PUT", "/api/conversations/{conversation_id}/title"),
         ("DELETE", "/api/conversations/{conversation_id}"),
         ("DELETE", "/api/conversations"),

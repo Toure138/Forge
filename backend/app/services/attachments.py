@@ -4,14 +4,15 @@ and the transaction that adds a file. The rights and the model come from
 
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Literal
 from uuid import UUID, uuid4
 
 import anyio
-from sqlalchemy import func, insert, select, update
+from fastapi.responses import FileResponse
+from sqlalchemy import ColumnElement, and_, delete, exists, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.datastructures import Headers
 from starlette.requests import ClientDisconnect
@@ -28,11 +29,12 @@ from app.schemas.attachments import (
     AttachmentAdded,
     AttachmentConversation,
     AttachmentLevel,
+    AttachmentList,
     AttachmentVolume,
 )
 from app.schemas.errors import ExistingDocument
 from app.schemas.models import ModelRef
-from app.services import conversations, documents
+from app.services import conversations, documents, storage
 from app.services.file_checks import FileCheckError, check_content, name_key
 from app.services.storage import OriginalStore
 
@@ -291,3 +293,120 @@ async def add(
     finally:
         with anyio.CancelScope(shield=True):
             await anyio.to_thread.run_sync(partial(staged.path.unlink, missing_ok=True))
+
+
+# --- list, download, delete (plan P5) ---
+
+
+def attachment_not_found() -> ApiError:
+    """Unknown, of another conversation, person or organization, or without its original: one
+    answer (FR-24)."""
+    return ApiError(404, "attachment_not_found", "Attachment not found.")
+
+
+def _of_visible(
+    ctx: OrgContext, conversation_id: UUID, now: datetime, retention_days: int
+) -> ColumnElement[bool]:
+    """The files of a conversation that its author still sees: their own (RLS says it again)."""
+    c, d = tables.conversations, tables.documents
+    return and_(
+        d.c.organization_id == ctx.organization_id,
+        d.c.uploaded_by == ctx.principal.user_id,
+        d.c.conversation_id == conversation_id,
+        exists(
+            select(c.c.id).where(
+                c.c.id == conversation_id, conversations.visible(ctx, now, retention_days)
+            )
+        ),
+    )
+
+
+async def list_attachments(
+    db: RequestDb, ctx: OrgContext, conversation_id: UUID, settings: Settings, *, now: datetime
+) -> AttachmentList:
+    """The files, the oldest first, and the person's volume over all their conversations (FR-12)."""
+    c, d = tables.conversations, tables.documents
+    retention = settings.conversation_retention_days
+    seen = select(c.c.id).where(
+        c.c.id == conversation_id, conversations.visible(ctx, now, retention)
+    )
+    if (await db.connection.execute(seen)).one_or_none() is None:
+        raise conversations.conversation_not_found()
+    rows = await db.connection.execute(
+        select(d)
+        .where(_of_visible(ctx, conversation_id, now, retention))
+        .order_by(d.c.created_at, d.c.id)
+    )
+    return AttachmentList(
+        attachments=[
+            Attachment(
+                id=row.id,
+                name=row.name,
+                media_type=row.media_type,
+                size_bytes=row.size_bytes,
+                level=row.attachment_level,
+                status=row.status,
+                error_reason=row.error_reason,
+                page_count=row.page_count,
+                created_at=row.created_at,
+            )
+            for row in rows
+        ],
+        volume=await personal_volume(db, settings),
+    )
+
+
+async def download(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    attachment_id: UUID,
+    store: OriginalStore,
+    settings: Settings,
+    *,
+    now: datetime,
+) -> FileResponse:
+    """The original (FR-18), once the request's connection is released. A file rejected as
+    dangerous is never given back, even when its destruction is late."""
+    d = tables.documents
+    name = await db.connection.scalar(
+        select(d.c.name).where(
+            _of_visible(ctx, conversation_id, now, settings.conversation_retention_days),
+            d.c.id == attachment_id,
+            d.c.error_reason.is_distinct_from("dangerous_content"),
+        )
+    )
+    if name is None:
+        raise attachment_not_found()
+    await db.release()
+    response = await documents.original_file(store, ctx.organization_id, attachment_id, name)
+    if response is None:
+        raise attachment_not_found()
+    return response
+
+
+async def remove(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    attachment_id: UUID,
+    store: OriginalStore,
+    settings: Settings,
+    *,
+    now: datetime,
+) -> None:
+    """The file, its passages and its job, at once and for good (FR-20); then its original, left
+    to the sweep of orphans when it is in use (FR-22). Not audited (FR-27)."""
+    d = tables.documents
+    deleted = await db.connection.scalar(
+        delete(d)
+        .where(
+            _of_visible(ctx, conversation_id, now, settings.conversation_retention_days),
+            d.c.id == attachment_id,
+        )
+        .returning(d.c.id)
+    )
+    if deleted is None:
+        raise attachment_not_found()
+    await db.release()
+    await storage.delete_originals(store, ctx.organization_id, [attachment_id])

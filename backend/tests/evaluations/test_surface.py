@@ -292,6 +292,9 @@ ROUTES_ADDED_BY_017 = frozenset(
         ("POST", "/api/conversations/{conversation_id}/attachments"),
         ("POST", "/api/agents/rag/attachments"),
         ("POST", "/api/configured-agents/{agent_id}/attachments"),
+        ("GET", "/api/conversations/{conversation_id}/attachments"),
+        ("GET", "/api/conversations/{conversation_id}/attachments/{attachment_id}/original"),
+        ("DELETE", "/api/conversations/{conversation_id}/attachments/{attachment_id}"),
     }
 )
 
