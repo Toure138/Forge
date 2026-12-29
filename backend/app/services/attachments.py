@@ -2,6 +2,7 @@
 and the transaction that adds a file. The rights and the model come from
 `app/api/attachment_targets.py`."""
 
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -32,14 +33,46 @@ from app.schemas.attachments import (
     AttachmentList,
     AttachmentVolume,
 )
+from app.schemas.documents import MediaType
 from app.schemas.errors import ExistingDocument
 from app.schemas.models import ModelRef
 from app.services import conversations, documents, storage
 from app.services.file_checks import FileCheckError, check_content, name_key
 from app.services.storage import OriginalStore
 
+logger = logging.getLogger("forge.attachments")
+
+AttachmentEvent = Literal["attachment_added", "attachment_refused", "attachment_deleted"]
+
 # A conversation that no question reached is deleted this long after its last file (FR-4).
 UNASKED_TTL = timedelta(hours=24)
+
+
+def log_event(
+    event: AttachmentEvent,
+    ctx: OrgContext,
+    *,
+    document_id: UUID | None = None,
+    media_type: MediaType | None = None,
+    size_bytes: int | None = None,
+    duration_ms: int | None = None,
+    code: str | None = None,
+) -> None:
+    """One `forge.attachments` record of the technical log (plan P10): identifiers, closed
+    codes, sizes and durations. The fields are closed by this signature: never a file name nor any
+    text. Nothing of an attached file goes to the organization's audit log (FR-27)."""
+    fields = (
+        ("organization_id", ctx.organization_id),
+        ("user_id", ctx.principal.user_id),
+        ("document_id", document_id),
+        ("media_type", media_type),
+        ("size_bytes", size_bytes),
+        ("duration_ms", duration_ms),
+        ("code", code),
+    )
+    given = [(name, value) for name, value in fields if value is not None]
+    message = " ".join([event, *(f"{name}=%s" for name, _ in given)])
+    logger.info(message, *(value for _, value in given))
 
 
 @dataclass(frozen=True)
@@ -409,4 +442,5 @@ async def remove(
     if deleted is None:
         raise attachment_not_found()
     await db.release()
+    log_event("attachment_deleted", ctx, document_id=attachment_id)
     await storage.delete_originals(store, ctx.organization_id, [attachment_id])

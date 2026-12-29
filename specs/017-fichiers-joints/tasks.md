@@ -1,6 +1,6 @@
 # Tâches : spec 017 — Fichiers joints à une discussion, privés, supprimés avec elle, cités comme les autres documents
 
-**État** : phase 4 terminée (13/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
+**État** : phase 5 terminée (17/24 tâches). 24 tâches en 7 phases. [Spec](spec.md) · [Plan](plan.md) · [ADR-0022](../../docs/adr/0022-fichiers-joints-documents-de-conversation.md)
 
 **Règles communes**
 
@@ -91,16 +91,16 @@
 
 ## Phase 5 — Sécurité
 
-- [ ] **T014** `backend` — Droits et isolation.
+- [x] **T014** `backend` — Droits et isolation.
   - **Tests** — (S) `tests/api/test_attachment_rights.py` : `::test_who_and_where` (assistant, assistant avec un serveur de la 024, Analyste, `rag`, « Juridique », chaque rôle : seuls `rag` et « Juridique », pour Carole et Alice ; rien conservé ; faux serveur MCP sans requête ; refus de Dave journalisé sans nom ; aucun test de nom de rôle) ; `::test_others_get_not_found` (joindre, lister, ouvrir une source, télécharger, supprimer par Alice, Dave, Gina : 404 identique, rien modifié) ; `::test_admin_views_show_nothing` (bases, documents, membres, audit, dépense : ni nom, ni nombre, ni taille, ni date ; volume des bases inchangé) ; `::test_guest_keeps_reading` (Carole passée Invitée : relit, ouvre, télécharge, ne joint plus ; repassée Membre : joint).
   - **FR-1, FR-2, FR-24, FR-25, FR-26. AC-1, AC-15, AC-16.**
-- [ ] **T015** `backend` — Aucune fuite hors de la conversation.
+- [x] **T015** `backend` — Aucune fuite hors de la conversation.
   - **Tests** — (S) `tests/api/test_attachment_leaks.py` : phrase témoin du fichier de Carole cherchée par une autre conversation de Carole, une conversation de Dave avec « Juridique », une recherche directe sur « Contrats », l'Analyste et un workflow : jamais trouvée ni donnée à un modèle factice ; citation forgée visant le fichier depuis une autre conversation : retirée ; processus de lecture sous Globex : rien.
   - **FR-15, FR-25. AC-10, AC-15.**
-- [ ] **T016** `backend` [P] — Un fichier piégé reste une donnée.
+- [x] **T016** `backend` [P] — Un fichier piégé reste une donnée.
   - **Tests** — (S) `tests/api/test_attachment_injection.py` : fichier de l'exemple 5 et modèle factice qui obéit : recherche sur « Contrats » et le fichier seulement, modèle et bases inchangés, réponse affichée selon la 025 (adresse recopiée en texte, aucune image chargée) ; nom de fichier piégé : donnée délimitée.
   - **FR-16. AC-11.**
-- [ ] **T017** `backend` [P] — Les journaux.
+- [x] **T017** `backend` [P] — Les journaux.
   - **Tests** — (S) `tests/api/test_attachment_logs.py` : noms, textes, questions et réponses reconnaissables, pour chaque action de la spec, réussie ou en échec (refus de chaque contrôle, contenu dangereux, délai, suppression, expiration, départ) : absents des journaux (DEBUG et journal des requêtes compris), des messages d'erreur et des traces ; journal d'audit d'Acme sans entrée de fichier joint ; usage d'une question sans identifiant ni nombre de fichiers joints.
   - **Garde** — `document_ids` du journal d'usage sans le tri des fichiers joints.
   - **FR-27, FR-28. AC-17.**
@@ -152,6 +152,8 @@
 | AC-10 | T011, T015 | | |
 
 ## Journal
+
+- T014 à T017 : quatre fichiers de tests de sécurité, tous dans `SECURITY` avec `test_attachment_citations.py` et `test_rag_attachments.py`. Journal technique `forge.attachments` ajouté (plan P10) : ajout, refus avec son code, suppression. **Gardes vues rouges** : `document_ids` sans le tri des fichiers joints (deux tests de `test_attachment_logs.py`) ; clé `fk_chunks_attachments` retirée (`test_attachment_deletion.py`, passages restés) ; restaurées, empreintes vérifiées.
 
 - T013 : une référence de fichier joint garde une base vide ; l'ouverture et la relecture exigent la conversation de la réponse, la personne et un fichier prêt. **Garde vue rouge** : sans le contrôle de la conversation dans `_attachment_passage_now`, `test_forged_reference_to_another_conversation` échoue ; contrôle restauré. `test_rag_agent.py` attendait des sources sans la clé `attachment` depuis T004 : mis à jour.
 

@@ -29,6 +29,7 @@ from app.api.dependencies import ClockDep, SettingsDep, StoreDep
 from app.core.authz import AgentContext, OrgContext, require, require_agent
 from app.core.clock import Clock
 from app.core.config import Settings
+from app.core.errors import ApiError
 from app.db.context import RequestDb, RequestDbDep
 from app.schemas.attachments import AttachmentAdded, AttachmentLevel, AttachmentList
 from app.schemas.models import ModelId
@@ -52,25 +53,39 @@ async def _receive(
     store: OriginalStore,
     find: Callable[[RequestDb, AttachmentLevel], Awaitable[Target]],
 ) -> AttachmentAdded:
-    upload = attachments.read_headers(request.headers, settings)
-    target = await find(db, upload.level)
-    await attachments.check_room(db, target.conversation_id, upload.file.size, settings)
-    await db.release()  # nothing is held while the body arrives
+    begun = clock.now()
+    try:
+        upload = attachments.read_headers(request.headers, settings)
+        target = await find(db, upload.level)
+        await attachments.check_room(db, target.conversation_id, upload.file.size, settings)
+        await db.release()  # nothing is held while the body arrives
 
-    async def again(tx: RequestDb) -> Target:
-        return await find(tx, upload.level)
+        async def again(tx: RequestDb) -> Target:
+            return await find(tx, upload.level)
 
-    staged = await attachments.receive_checked(request.stream(), upload, store, settings)
-    return await attachments.add(
-        staged,
-        upload,
+        staged = await attachments.receive_checked(request.stream(), upload, store, settings)
+        added = await attachments.add(
+            staged,
+            upload,
+            ctx,
+            again,
+            engine=request.app.state.engine,
+            store=store,
+            settings=settings,
+            clock=clock,
+        )
+    except ApiError as refused:
+        attachments.log_event("attachment_refused", ctx, code=refused.code)
+        raise
+    attachments.log_event(
+        "attachment_added",
         ctx,
-        again,
-        engine=request.app.state.engine,
-        store=store,
-        settings=settings,
-        clock=clock,
+        document_id=added.attachment.id,
+        media_type=added.attachment.media_type,
+        size_bytes=added.attachment.size_bytes,
+        duration_ms=round((clock.now() - begun).total_seconds() * 1000),
     )
+    return added
 
 
 @router.post(
