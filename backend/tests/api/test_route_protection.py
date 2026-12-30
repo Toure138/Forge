@@ -1097,6 +1097,8 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/copilot/ask"),
         ("POST", "/api/copilot/choice"),  # spec 040
         ("POST", "/api/copilot/citation"),
+        ("POST", "/api/copilot/actions"),  # spec 043
+        ("POST", "/api/copilot/actions/done"),
         ("PUT", "/api/organization/copilot"),
         ("PUT", "/api/organization/web"),  # spec 037
         ("PUT", "/api/organization/copilot/sites"),

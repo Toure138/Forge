@@ -339,6 +339,8 @@ ROUTES_ADDED_BY_043: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/api/organization/copilot/actions"),
         ("PUT", "/api/organization/copilot/actions"),
+        ("POST", "/api/copilot/actions"),
+        ("POST", "/api/copilot/actions/done"),
     }
 )
 ROUTES_ADDED_BY_042: frozenset[tuple[str, str]] = frozenset(

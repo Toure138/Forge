@@ -112,3 +112,38 @@ def cites_all(messages: list[BaseMessage]) -> str:
     of a follow-up), it says the same thing."""
     ids = re.findall(r'<passage id="([0-9a-f]{8})"', str(messages[-1].content))
     return " ".join(["Le plafond est de 800 euros", *(f"[{found}]" for found in ids)]) + "."
+
+
+# --- acting on a page (spec 043) ---
+
+FORM_SITE = "crm.example.com"
+ELEMENTS: Sequence[Mapping[str, Any]] = (
+    {"n": 1, "kind": "text", "label": "Raison sociale"},
+    {"n": 2, "kind": "text", "label": "Référence du contrat"},
+    {"n": 3, "kind": "long_text", "label": "Commentaire"},
+    {"n": 4, "kind": "button", "label": "Envoyer"},
+    {"n": 5, "kind": "text", "label": "Mot de passe", "blocked": True},
+)
+
+
+def form(**fields: Any) -> Mapping[str, Any]:
+    return page(site=FORM_SITE, title="Nouveau client", text="Nouveau client. Envoyer.", **fields)
+
+
+def propose(
+    browser: TestClient,
+    shared: Mapping[str, Any] | None = None,
+    *,
+    question: str = "Remplis ce formulaire pour la société Pangolin",
+    bases: Sequence[KnowledgeBase] = (),
+    **more: Any,
+) -> httpx.Response:
+    """`POST /api/copilot/actions`, as the panel of the extension does."""
+    body = {
+        "question": question,
+        "page": form() if shared is None else shared,
+        "elements": ELEMENTS,
+        "knowledge_base_ids": [str(kb.id) for kb in bases],
+        **more,
+    }
+    return browser.post("/api/copilot/actions", json=body)

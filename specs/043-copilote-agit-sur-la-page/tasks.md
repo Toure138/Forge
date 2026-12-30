@@ -8,10 +8,10 @@
 
 ## Phase 2 — Proposer
 
-- [ ] **T004** Schémas ; outil, consignes et contrôle de la proposition. Test : `agents/test_hands.py`. (P2 ; FR-4, FR-5 ; AC-2)
-- [ ] **T005** Origines et signalements. Test : le même. (FR-5, FR-16 ; AC-2)
-- [ ] **T006** Route : refus dans l'ordre, recherche, un appel, journal. Test : `test_copilot_actions.py`. (P6 ; FR-1, FR-2, FR-15 ; AC-1, AC-8)
-- [ ] **T007** Fin : nombres, historique, journal ; fuites. Tests : `test_copilot_actions_leaks.py`, inventaires, `SECURITY`. (P7 ; FR-20, FR-21 ; AC-11)
+- [x] **T004** Schémas ; outil, consignes et contrôle de la proposition. Test : `agents/test_hands.py`. (P2 ; FR-4, FR-5 ; AC-2)
+- [x] **T005** Origines et signalements. Test : le même. (FR-5, FR-16 ; AC-2)
+- [x] **T006** Route : refus dans l'ordre, recherche, un appel, journal. Test : `test_copilot_actions.py`. (P6 ; FR-1, FR-2, FR-15 ; AC-1, AC-8)
+- [x] **T007** Fin : nombres, historique, journal ; fuites. Tests : `test_copilot_actions_leaks.py`, inventaires, `SECURITY`. (P7 ; FR-20, FR-21 ; AC-11)
 
 ## Phase 3 — Les mains
 

@@ -1815,10 +1815,10 @@ async def _copilot_may_go_on(
     if refusal is not None:
         raise RunClosed(refusal.code, refusal.message)
     if run.confidential:
-        await _require_confidential(db, request, RAG_NAME, entry)
+        await require_confidential(db, request, RAG_NAME, entry)
 
 
-async def _require_confidential(
+async def require_confidential(
     db: RequestDb, request: Request, agent_name: str, entry: ModelEntry
 ) -> None:
     """`entry` may still be given something confidential, asked before each call to it."""
@@ -2679,7 +2679,7 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, run: PreparedRu
             if rag.copilot is not None:
                 await _copilot_may_go_on(tx, ctx, request, rag.copilot, entry)
             if run.confidential:
-                await _require_confidential(tx, request, RAG_NAME, entry)
+                await require_confidential(tx, request, RAG_NAME, entry)
 
     async def find(query: str | None) -> list[search.Passage]:
         nonlocal attached
@@ -2937,7 +2937,7 @@ async def _graph_for_run(
             async with organization_transaction(
                 request.app.state.engine, ctx.principal, ctx.organization_id
             ) as tx:
-                await _require_confidential(tx, request, name, entry)
+                await require_confidential(tx, request, name, entry)
 
     graph = _registry(request).get(
         name,

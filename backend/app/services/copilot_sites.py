@@ -12,6 +12,7 @@ from typing import Final
 
 from sqlalchemy import Table, delete, insert, select, update
 
+from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.copilot import CopilotActionsSetting
@@ -118,6 +119,19 @@ async def actions_setting(db: RequestDb) -> CopilotActionsSetting:
 def may_act_on(site: str, setting: CopilotActionsSetting) -> bool:
     """`site` as the browser says it, with its port: one of the list, exactly, but for `www.`."""
     return setting.enabled and site.lower().removeprefix("www.") in setting.sites
+
+
+async def refusal_to_act(db: RequestDb, site: str) -> ApiError | None:
+    """What the organization does not allow, now, on `site` (spec 043, FR-1, FR-2), the copilot
+    itself being open."""
+    setting = await actions_setting(db)
+    if not setting.enabled:
+        return ApiError(403, "copilot_actions_off", "Acting on a page is off here.")
+    if is_forbidden(site, await all_forbidden(db)):
+        return ApiError(403, "copilot_site_forbidden", "This site is forbidden to the copilot.")
+    if not may_act_on(site, setting):
+        return ApiError(403, "copilot_site_not_listed", "The copilot may not act on this site.")
+    return None
 
 
 async def change_actions(
