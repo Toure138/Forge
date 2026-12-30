@@ -1,7 +1,7 @@
 ---
 id: "029"
 title: Lire l'agenda de la personne qui lance, en lecture seule
-status: draft  # draft → planned → ready → in-progress → review → done
+status: ready  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---
@@ -40,7 +40,7 @@ Forge lit ici l'agenda Google **de la personne qui lance**, après son accord su
 - **FR-3** : Ses réglages sont :
   - la **période**, obligatoire : aujourd'hui et demain, 7 ou 30 prochains jours, 7, 30 ou 90 derniers jours ;
   - des **mots**, facultatifs, cherchés comme des mots ;
-  - le **nombre** d'événements, de 1 à 30.
+  - le **nombre** d'événements, de 1 à 20 (Q4).
 
   Aucun modèle ne les choisit ni ne les change.
 - **FR-4** : La recherche DOIT porter sur l'**agenda principal** de la personne (Q2), dans l'ordre des dates et dans son fuseau horaire. Un événement répété compte une fois par date. Un événement annulé ou qu'elle a refusé est ignoré.
@@ -112,3 +112,5 @@ Faux Google, aucun appel réel.
 | Q1 | Une source par workflow | Même règle que la 023 | Mélanger agenda et bases |
 | Q2 | L'agenda principal seulement | Les agendas partagés contiennent ceux des autres | Tous les agendas |
 | Q3 | Un événement privé retiré par défaut | La personne l'a elle-même marqué ainsi | Le traiter comme les autres |
+| Q4 | 20 événements au plus, et non 30 (2026-12-30) | Une exécution, toutes sources, lit 20 éléments au plus : lecture, coût et limites de l'opérateur en dépendent | Une limite à part pour l'agenda |
+| Q5 | Sur une période passée, les événements gardés sont les **plus récents** ; sur une période à venir, les premiers (2026-12-30) | « Mes 90 derniers jours, 10 au plus » ne doit pas montrer il y a trois mois | Toujours les premiers |
