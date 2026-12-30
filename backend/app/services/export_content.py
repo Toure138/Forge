@@ -97,7 +97,7 @@ class ExportSpreadsheet:
 
 
 def counts_of(final: WorkflowFinal, sources: Sequence[Source] = ()) -> Counts:
-    tokens = _Read(final.text).tokens
+    tokens = ReadText(final.text).tokens
     return Counts(
         sections=sum(token.type == "heading_open" for token in tokens),
         tables=sum(token.type == "table_open" for token in tokens),
@@ -114,7 +114,7 @@ def document_of(
         | {source.n for source in sources}
         | {email.n for email in final.email_sources}
     )
-    read = _Read(final.text if with_sources else without_sources(final.text, numbers))
+    read = ReadText(final.text if with_sources else without_sources(final.text, numbers))
     body = [f"<p><strong>{INCOMPLETE}</strong></p>"] if final.incomplete else []
     body.append(read.html())
     if with_sources and sources:
@@ -135,7 +135,7 @@ def spreadsheet_of(final: WorkflowFinal) -> ExportSpreadsheet:
         final.text,
         {cited.n for cited in final.citations} | {email.n for email in final.email_sources},
     )
-    tables = _Read(text).tables()
+    tables = ReadText(text).tables()
     if len(tables) > MAX_TABS or any(len(rows) > MAX_ROWS for rows in tables):
         raise ResultTooLarge
     sheets = [_sheet(index, rows) for index, rows in enumerate(tables)]
@@ -148,7 +148,7 @@ def spreadsheet_of(final: WorkflowFinal) -> ExportSpreadsheet:
 # --- reading the text ---
 
 
-class _Read:
+class ReadText:
     """The tokens of a text whose formulas were set aside, and how to put them back."""
 
     def __init__(self, text: str) -> None:
@@ -159,7 +159,8 @@ class _Read:
         for index, zone in enumerate(formulas):
             masked += text[at : zone.start] + f"{self._mark}{index}{self._mark}"
             at = zone.end
-        self.tokens = _MARKDOWN.parse(masked + text[at:])
+        self._masked = masked + text[at:]
+        self.tokens = _MARKDOWN.parse(self._masked)
         self._placed = re.compile(f"{self._mark}([0-9]+){self._mark}") if formulas else None
 
     def text(self, written: str) -> str:
@@ -167,6 +168,13 @@ class _Read:
         if self._placed is None:
             return written
         return self._placed.sub(lambda found: self._formulas[int(found[1])], written)
+
+    def line_of(self, token: Token) -> int:
+        """The line of the text where a block starts, from 1: a formula may hold several lines."""
+        line = token.map[0] if token.map else 0
+        before = "".join(self._masked.split("\n")[:line])
+        placed = self._placed.findall(before) if self._placed is not None else []
+        return line + 1 + sum(self._formulas[int(index)].count("\n") for index in placed)
 
     def html(self) -> str:
         out: list[str] = []
@@ -227,13 +235,16 @@ class _Read:
             elif kind == "link_close":
                 opened = links.pop() if links else None
                 if opened is not None and opened.markup != "autolink":
-                    address = _MARKDOWN.normalizeLinkText(str(opened.attrGet("href") or ""))
-                    out.append(f" ({_escaped(self.text(address), markup)})")
+                    out.append(f" ({_escaped(self.text(link_address(opened)), markup)})")
             elif kind == "image":  # its alternative text, never its address
                 out.append(_escaped(self._inline(child.children or [], markup=False), markup))
             else:
                 out.append(_escaped(self.text(child.content), markup))
         return "".join(out)
+
+
+def link_address(opened: Token) -> str:
+    return str(_MARKDOWN.normalizeLinkText(str(opened.attrGet("href") or "")))
 
 
 def _absent_sign(text: str) -> str:

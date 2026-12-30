@@ -1,6 +1,6 @@
 ---
 spec: "036"
-status: ready
+status: in-progress
 created: 2026-12-30
 ---
 
@@ -10,14 +10,14 @@ created: 2026-12-30
 
 ## Phase 1 — Les fichiers, sans rien d'autre
 
-- [ ] **T001** `pyproject.toml` : déclarer `python-docx` et `python-pptx`. `content.py` : du texte aux blocs. Test : `test_content.py`. (FR-2, FR-9)
-- [ ] **T002** `names.py` : nom de fichier sûr. Test : `test_names.py`. (FR-12 ; AC-6)
-- [ ] **T003** `charts.py` : données, échelle, courbe en image. Test : `test_charts.py`. (FR-2, FR-7)
-- [ ] **T004** `word.py` : styles, listes, tableaux, dessins, sources, mentions. Test : `test_word.py`. (FR-2, FR-3, FR-8, FR-11, FR-14, FR-17 ; AC-1, AC-4, AC-10)
-- [ ] **T005** `layout.py` : largeurs, coupes, suites. Test : `test_layout.py`. (FR-5 ; AC-2)
-- [ ] **T006** `slides.py` : titre, points, tableau, dessin, sources, limite. Test : `test_slides.py`. (FR-4 à FR-8 ; AC-2 à AC-4, AC-10)
-- [ ] **T007** `check.py` : rouvrir, comparer, refuser. Test : `test_check.py`, contenus piégés. (FR-9, FR-10 ; AC-5, AC-6)
-- [ ] **T008** Durée : 30 pages et 25 diapositives. Ouverture réelle dans Word et PowerPoint. (Rapidité, compatibilité)
+- [x] **T001** `pyproject.toml` : déclarer `python-docx` et `python-pptx`. `content.py` : du texte aux blocs. Test : `test_content.py`. (FR-2, FR-9)
+- [x] **T002** `names.py` : nom de fichier sûr. Test : `test_names.py`. (FR-12 ; AC-6)
+- [x] **T003** `charts.py` : données, échelle, courbe en image. Test : `test_charts.py`. (FR-2, FR-7)
+- [x] **T004** `word.py` : styles, listes, tableaux, dessins, sources, mentions. Test : `test_word.py`. (FR-2, FR-3, FR-8, FR-11, FR-14, FR-17 ; AC-1, AC-4, AC-10)
+- [x] **T005** `layout.py` : largeurs, coupes, suites. Test : `test_layout.py`. (FR-5 ; AC-2)
+- [x] **T006** `slides.py` : titre, points, tableau, dessin, sources, limite. Test : `test_slides.py`. (FR-4 à FR-8 ; AC-2 à AC-4, AC-10)
+- [x] **T007** `check.py` : rouvrir, comparer, refuser. Test : `test_check.py`, contenus piégés. (FR-9, FR-10 ; AC-5, AC-6)
+- [x] **T008** Durée : 30 pages et 25 diapositives. Ouverture réelle dans Word et PowerPoint. (Rapidité, compatibilité)
 
 ## Phase 2 — API et droits
 
