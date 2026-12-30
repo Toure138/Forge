@@ -6,82 +6,14 @@ MIME attachments are ignored. HTML becomes text without resolving links, images 
 import base64
 from collections.abc import Iterator
 from email.message import Message
-from html.parser import HTMLParser
 from typing import Any, Final
 from uuid import UUID, uuid5
 
 from app.drive.gmail import internal_date, message_headers
+from app.drive.plain_text import MAX_PASSAGE_CHARACTERS, NO_BASE, cut, html_text, safe_text
 from app.services.search import DocumentText, Passage
 
-MAILBOX: Final = UUID(int=0)
 MAX_MAIL_CHARACTERS: Final = 60_000
-MAX_PASSAGE_CHARACTERS: Final = 2_000
-_IGNORED = frozenset({"script", "style", "head"})
-_BLOCKS = frozenset(
-    {
-        "address",
-        "article",
-        "aside",
-        "blockquote",
-        "br",
-        "div",
-        "footer",
-        "h1",
-        "h2",
-        "h3",
-        "h4",
-        "h5",
-        "h6",
-        "header",
-        "hr",
-        "li",
-        "main",
-        "ol",
-        "p",
-        "pre",
-        "section",
-        "table",
-        "td",
-        "th",
-        "tr",
-        "ul",
-    }
-)
-
-
-class _HTMLText(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.parts: list[str] = []
-        self._ignored: list[str] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in _IGNORED:
-            self._ignored.append(tag)
-        elif not self._ignored and tag in _BLOCKS:
-            self.parts.append("\n")
-
-    def handle_endtag(self, tag: str) -> None:
-        if self._ignored:
-            if self._ignored[-1] == tag:
-                self._ignored.pop()
-        elif tag in _BLOCKS:
-            self.parts.append("\n")
-
-    def handle_data(self, data: str) -> None:
-        if not self._ignored:
-            self.parts.append(data)
-
-
-def _html_text(html: str) -> str:
-    parser = _HTMLText()
-    try:
-        parser.feed(html)
-        parser.close()
-    except (ValueError, AssertionError):
-        # A broken HTML declaration cannot turn back into markup or load a resource.
-        pass
-    return "".join(parser.parts).strip()
 
 
 def _parts(payload: dict[str, Any]) -> Iterator[dict[str, Any]]:
@@ -129,31 +61,7 @@ def _body(payload: dict[str, Any]) -> str:
                 return plain
         elif kind == "text/html" and html is None:
             html = _decoded(part)
-    return _html_text(html) if html is not None else ""
-
-
-def _safe_text(value: str) -> str:
-    # The provider must receive valid Unicode, even for broken surrogate pairs or NULs.
-    return (
-        value.replace("\r\n", "\n")
-        .replace("\r", "\n")
-        .replace("\x00", "\ufffd")
-        .encode("utf-8", "replace")
-        .decode("utf-8")
-    )
-
-
-def _passages(text: str) -> Iterator[str]:
-    """Keep every character, preferring paragraph boundaries and cutting long paragraphs."""
-    start = 0
-    while start < len(text):
-        end = min(start + MAX_PASSAGE_CHARACTERS, len(text))
-        if end < len(text):
-            boundary = text.rfind("\n\n", start, end)
-            if boundary > start:
-                end = boundary + 2
-        yield text[start:end]
-        start = end
+    return html_text(html) if html is not None else ""
 
 
 def mail_text(
@@ -170,16 +78,16 @@ def mail_text(
     if max_characters <= 0 or not isinstance(payload, dict) or date is None:
         return None
     headers = message_headers(message)
-    subject = _safe_text(headers.get("subject", ""))
+    subject = safe_text(headers.get("subject", ""))
     name = subject or "(sans objet)"
-    heading = _safe_text(
+    heading = safe_text(
         f"De : {headers.get('from', '')}\nÀ : {headers.get('to', '')}\n"
         f"Cc : {headers.get('cc', '')}\nDate : {date.isoformat()}\nObjet : {subject}"
     )[:MAX_PASSAGE_CHARACTERS]
-    text = _safe_text(_body(payload))
+    text = safe_text(_body(payload))
     characters = len(heading) + len(text)
     budget = min(max_characters, MAX_MAIL_CHARACTERS)
-    chunks = [heading, *_passages(text[: MAX_MAIL_CHARACTERS - len(heading)])]
+    chunks = [heading, *cut(text[: MAX_MAIL_CHARACTERS - len(heading)])]
     passages = []
     used = 0
     for rank, chunk in enumerate(chunks):
@@ -190,7 +98,7 @@ def mail_text(
                 chunk_id=uuid5(email_id, str(rank)),
                 document_id=email_id,
                 document_name=name,
-                knowledge_base_id=MAILBOX,
+                knowledge_base_id=NO_BASE,
                 text=chunk,
                 heading_path=[],
                 page_start=None,

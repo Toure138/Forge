@@ -37,7 +37,7 @@ from app.agents.blocks.limits import Limits
 from app.agents.blocks.write import AccessLost, WrittenText
 from app.agents.workflow.context import DocumentRead, Found, Held
 from app.agents.workflow.cost import check_answers, documents_at_most, maximum_micros
-from app.agents.workflow.mail import FoundEmails
+from app.agents.workflow.personal import FoundItems
 from app.core.authz import (
     KbContext,
     OrganizationPermission,
@@ -48,6 +48,7 @@ from app.core.errors import ApiError
 from app.core.llm import Catalog, ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
+from app.schemas.calendar import CalendarLaunch
 from app.schemas.mail import MailLaunch
 from app.schemas.search import Citation
 from app.schemas.workflows import (
@@ -58,12 +59,13 @@ from app.schemas.workflows import (
     WorkflowEndedReason,
     WorkflowLimit,
     WorkflowRunStatus,
+    WorkflowSource,
     WorkflowStep,
 )
 from app.services import person_runs, spending, workflow_access
 from app.services.conversations import citation_reference
-from app.services.mail_access import MailCitation, MailUnavailable
 from app.services.person_runs import EndedRun
+from app.services.personal_access import ItemCitation, SourceUnavailable
 from app.services.spending import Rest, SpendingUnavailable
 from app.services.workflow_access import Access
 
@@ -80,7 +82,7 @@ STEPS: Final[TypeAdapter[tuple[WorkflowStep, ...]]] = TypeAdapter(tuple[Workflow
 # A wait, and one hour more than its deadline: whoever ends it may be late.
 _WAIT_LIFETIME: Final = person_runs.APPROVAL_LIFETIME + timedelta(hours=1)
 _HELD: Final = TypeAdapter(Held)
-_MAIL_CITATIONS: Final = TypeAdapter(tuple[MailCitation, ...])
+_ITEM_CITATIONS: Final = TypeAdapter(tuple[ItemCitation, ...])
 
 _runs = tables.workflow_runs
 
@@ -96,7 +98,7 @@ class Offer:
     entry: ModelEntry
     max_documents: int
     max_cost_micros: int
-    mail: MailLaunch | None = None
+    personal: MailLaunch | CalendarLaunch | None = None
 
     @property
     def reads_without_approval(self) -> bool:
@@ -117,8 +119,9 @@ class Offer:
             "model_id": self.entry.id,
             "max_cost_micros": self.max_cost_micros,
         }
-        if self.mail is not None:
-            agreed["mail_level"] = self.mail.level
+        if self.personal is not None:
+            mail = isinstance(self.personal, MailLaunch)
+            agreed["mail_level" if mail else "calendar_level"] = self.personal.level
         return hashlib.sha256(json.dumps(agreed, sort_keys=True).encode()).hexdigest()
 
 
@@ -129,7 +132,7 @@ def offer(
     entry: ModelEntry,
     limits: Limits,
     *,
-    mail: MailLaunch | None = None,
+    personal: MailLaunch | CalendarLaunch | None = None,
 ) -> Offer:
     """`readable`: at least one base. `limits`: those of the operator."""
     return Offer(
@@ -139,7 +142,7 @@ def offer(
         entry,
         documents_at_most(steps, limits),
         maximum_micros(entry, steps, limits),
-        mail,
+        personal,
     )
 
 
@@ -172,7 +175,7 @@ class NewRun:
     answers: Sequence[str]
     knowledge_base_ids: Sequence[UUID]
     max_cost_micros: int
-    source: Literal["bases", "mail"] = "bases"
+    source: WorkflowSource = "bases"
 
 
 @dataclass(frozen=True)
@@ -210,8 +213,8 @@ class Run:
     lease_expires_at: datetime | None
     deadline: datetime | None
     created_at: datetime
-    source: Literal["bases", "mail"] = "bases"
-    email_citations: tuple[MailCitation, ...] = ()
+    source: WorkflowSource = "bases"
+    item_citations: tuple[ItemCitation, ...] = ()
     emails_found: int | None = None
     emails_kept: int | None = None
 
@@ -279,8 +282,8 @@ async def look(db: RequestDb, run_id: UUID) -> Run | None:
         source=row.source,
         emails_found=row.emails_found,
         emails_kept=row.emails_kept,
-        email_citations=_MAIL_CITATIONS.validate_python(row.citations)
-        if row.source == "mail"
+        item_citations=_ITEM_CITATIONS.validate_python(row.citations)
+        if row.source != "bases"
         else (),
     )
 
@@ -401,7 +404,7 @@ async def end(
     reason: WorkflowEndedReason | None = None,
     usage: Usage | None = None,
     citations: Sequence[Citation] = (),
-    mail_citations: Sequence[MailCitation] = (),
+    item_citations: Sequence[ItemCitation] = (),
 ) -> EndedStatus | None:
     """End the person's run, at work or waiting; its answers and the text that waited are erased.
     `usage`: what it did, told by its stream; `citations`: those of the result shown, kept as
@@ -421,8 +424,8 @@ async def end(
     ended = await db.connection.execute(
         mine.where(_runs.c.status.in_(_ACTIVE)).values(
             **done,
-            citations=_MAIL_CITATIONS.dump_python(tuple(mail_citations), mode="json")
-            if mail_citations
+            citations=_ITEM_CITATIONS.dump_python(tuple(item_citations), mode="json")
+            if item_citations
             else [citation_reference(citation) for citation in citations],
             status=status,
             ended_reason=reason,
@@ -466,7 +469,7 @@ def ended_run(
         emails_read = sum(d.reading == "full" for d in readings)
         emails_partial = sum(d.reading == "partial" for d in readings)
         emails_unread = sum(d.reading == "unread" for d in readings)
-    elif run.source == "mail" and usage.model_calls == 0:
+    elif run.source != "bases" and usage.model_calls == 0:
         emails_read = emails_partial = 0
         emails_unread = run.emails_kept or 0
     return EndedRun(
@@ -525,7 +528,7 @@ async def wait(
             pending=_HELD.dump_python(held, mode="json"),
             **(
                 {"emails_found": len(held.material.emails)}
-                if isinstance(held.material, FoundEmails)
+                if isinstance(held.material, FoundItems)
                 else {}
             ),
             deadline=now + person_runs.APPROVAL_LIFETIME,
@@ -667,7 +670,7 @@ async def approve(
             status="running",
             step_index=run.usage.step_index + 1,
             approvals=run.approvals + 1,
-            **({"emails_kept": len(held.emails)} if isinstance(held.material, FoundEmails) else {}),
+            **({"emails_kept": len(held.emails)} if isinstance(held.material, FoundItems) else {}),
             pending=None,
             deadline=None,
             lease_expires_at=now + person_runs.LEASE,
@@ -688,7 +691,7 @@ async def approve(
         run,
         approvals=run.approvals + 1,
         reservation_id=rest.reservation_id,
-        emails_kept=len(held.emails) if isinstance(held.material, FoundEmails) else run.emails_kept,
+        emails_kept=len(held.emails) if isinstance(held.material, FoundItems) else run.emails_kept,
     )
     return Approved(going_on, held, rest)
 
@@ -696,14 +699,14 @@ async def approve(
 def _kept(held: Held, document_ids: Sequence[UUID] | None) -> Held:
     """`held` with the documents kept only, in the order of the list. A text has no list: naming a
     document is then an error, as is approving a list without saying what is kept."""
-    if isinstance(held.material, FoundEmails):
+    if isinstance(held.material, FoundItems):
         listed_emails = held.material.emails
         if document_ids is None or not {email.email_id for email in listed_emails}.issuperset(
             document_ids
         ):
             raise documents_not_in_list()
         kept_emails = tuple(email for email in listed_emails if email.email_id in document_ids)
-        return replace(held, material=FoundEmails(kept_emails), emails=kept_emails)
+        return replace(held, material=FoundItems(kept_emails), emails=kept_emails)
     if not isinstance(held.material, Found):
         if document_ids is not None:
             raise documents_not_in_list()
@@ -724,8 +727,8 @@ async def _lost(
             return None
     except AccessLost:
         return "access_lost", "Some of the information of this run is no longer available."
-    except MailUnavailable as unavailable:
-        return unavailable.reason, "Mail access is no longer available."
+    except SourceUnavailable as unavailable:
+        return unavailable.reason, "This source is no longer available."
     return "model_not_allowed", "The model may no longer be used for these knowledge bases."
 
 

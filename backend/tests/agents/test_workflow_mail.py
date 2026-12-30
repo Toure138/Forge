@@ -12,15 +12,16 @@ from app.agents.blocks.limits import ApprovedRun
 from app.agents.blocks.write import NothingRead
 from app.agents.workflow.context import Finished, Waiting, WorkflowContext
 from app.agents.workflow.cost import maximum_micros, writing_reserve
-from app.agents.workflow.mail import FoundEmails
+from app.agents.workflow.personal import FoundItems
 from app.auth.dependencies import Principal
 from app.core.clock import SystemClock
 from app.core.mail_refs import MailRefs
 from app.drive.gmail import GmailClient, GmailMetadata, GmailResult
 from app.schemas.workflows import ApproveStep, ReadStep, SearchStep, WriteStep
 from app.services.google_grants import GrantConnection
-from app.services.mail_access import MailAccess, MailUnavailable
+from app.services.mail_access import MailAccess
 from app.services.mail_connections import MailConnections
+from app.services.personal_access import SourceUnavailable
 from app.services.workflow_runs import _kept
 from tests.agents.bench import Bench, permitted
 from tests.agents.test_workflow_graph import run, writer
@@ -95,7 +96,7 @@ def setup(bench: Bench, *, count=2, length=100, text_approval=False):
 
 def resume(context, waiting, source, keep=None):
     held = waiting.held
-    if isinstance(held.material, FoundEmails):
+    if isinstance(held.material, FoundItems):
         selected = keep if keep is not None else [email.email_id for email in held.emails]
         held = _kept(held, selected)
     return replace(
@@ -112,7 +113,7 @@ async def test_list_before_any_model(bench):
     models = FakeModels(default=writer)
     waiting, _ = await run(models, context)
     assert isinstance(waiting, Waiting)
-    assert isinstance(waiting.held.material, FoundEmails)
+    assert isinstance(waiting.held.material, FoundItems)
     assert len(waiting.held.emails) == 2
     assert not models.received
     gmail.search.assert_awaited_once_with("access", "contrat", context.now - timedelta(days=7), 20)
@@ -158,7 +159,7 @@ async def test_search_outage_two_attempts(bench):
     context, gmail, _, _ = setup(bench)
     models = FakeModels(default=writer)
     gmail.search.return_value = GmailResult("unreachable")
-    with pytest.raises(MailUnavailable, match="mail_unreachable"):
+    with pytest.raises(SourceUnavailable, match="mail_unreachable"):
         await run(models, context)
     assert gmail.search.await_count == 2
     assert not models.received

@@ -4,7 +4,7 @@ import base64
 from datetime import UTC, datetime
 from uuid import UUID, uuid4, uuid5
 
-from app.drive.mail_text import MAILBOX, mail_text
+from app.drive.mail_text import NO_BASE, mail_text
 
 NOW = datetime(2026, 12, 26, 12, tzinfo=UTC)
 
@@ -62,7 +62,7 @@ def test_plain_preferred_headers_first_and_attachments_ignored() -> None:
     assert head.chunk_id == uuid5(email_id, "0")
     assert body.chunk_id == uuid5(email_id, "1")
     assert all(
-        p.document_id == email_id and p.knowledge_base_id == MAILBOX == UUID(int=0)
+        p.document_id == email_id and p.knowledge_base_id == NO_BASE == UUID(int=0)
         for p in document.passages
     )
     assert "gmail-secret-id" not in repr(document)

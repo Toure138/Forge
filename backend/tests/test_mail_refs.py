@@ -8,7 +8,7 @@ from cryptography.fernet import Fernet
 
 from app.core.config import Settings
 from app.core.mail_refs import MailRefs
-from app.services.mail_access import FoundEmail
+from app.services.personal_access import FoundItem
 
 KEY = Fernet.generate_key().decode()
 
@@ -31,7 +31,7 @@ def test_refs_are_opaque_and_bound() -> None:
     assert refs.open_ref(user, uuid4(), ref) is None
     assert refs.open_ref(user, run, ref[:-10]) is None
     assert refs.open_ref(user, run, "é") is None
-    found = FoundEmail(email_id, ref)
+    found = FoundItem(email_id, ref)
     assert {field.name for field in fields(found)} == {"email_id", "ref", "characters"}
     assert gmail_id not in str(asdict(found))
     assert ref not in repr(found)

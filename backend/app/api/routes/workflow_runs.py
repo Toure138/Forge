@@ -41,14 +41,17 @@ from app.api.routes.agents import workflow_may_go_on, workflow_segment
 from app.api.routes.workflows import WorkflowsUser
 from app.core.authz import OrgContext, require
 from app.core.errors import ApiError
-from app.db.context import RequestDbDep, organization_transaction
+from app.db.context import RequestDb, RequestDbDep, organization_transaction
+from app.schemas.calendar import EventPassage, EventSourceView
 from app.schemas.mail import EmailPassage, EmailSourceView
 from app.schemas.result_exports import ResultExportCheck, ResultExportDone, ResultExportRequest
 from app.schemas.result_files import ResultFileCheck, RunFileRequest
 from app.schemas.search import CitationView
 from app.schemas.workflows import ApprovalRequest, WorkflowRun
 from app.services import result_exports, result_files, shown_sources, workflow_runs
-from app.services.mail_access import MailAccess, MailUnavailable, mail_level_now
+from app.services.calendar_access import CalendarAccess
+from app.services.mail_access import MailAccess
+from app.services.personal_access import PersonalSource, SourceUnavailable, source_level_now
 from app.services.spending import PrepaidAccount
 from app.services.workflow_runs import Run
 
@@ -97,6 +100,21 @@ async def open_workflow_source(
     return CitationView(status="access_removed", citation=None)
 
 
+async def _cited_item(
+    db: RequestDb,
+    ctx: OrgContext,
+    request: Request,
+    run: Run,
+    chunk_id: UUID,
+    source: PersonalSource,
+) -> object:
+    """The access to the one item that this source cites, if the person may still read theirs."""
+    await source_level_now(db, ctx, source)
+    await db.release()
+    cited = tuple(c for c in run.item_citations if c.chunk_id == chunk_id)
+    return workflow_streams.access_of(request.app.state, ctx, replace(run, item_citations=cited))
+
+
 @router.get(
     "/{run_id}/email-sources/{n}", name="open_workflow_email_source", response_model=EmailSourceView
 )
@@ -111,12 +129,7 @@ async def open_workflow_email_source(
     if run.source != "mail":
         raise workflow_runs.not_found()
     try:
-        await mail_level_now(db, ctx)
-        await db.release()
-        selected = replace(
-            run, email_citations=tuple(c for c in run.email_citations if c.chunk_id == chunk_id)
-        )
-        access = workflow_streams.access_of(request.app.state, ctx, selected)
+        access = await _cited_item(db, ctx, request, run, chunk_id, "mail")
         assert isinstance(access, MailAccess)
         for passage in await access.passages([chunk_id]):
             emails = await access.approval_emails([passage.document_id])
@@ -131,9 +144,38 @@ async def open_workflow_email_source(
                         text=passage.text,
                     ),
                 )
-    except (MailUnavailable, AccessLost):
+    except (SourceUnavailable, AccessLost):
         pass
     return EmailSourceView(status="unavailable", source=None)
+
+
+@router.get(
+    "/{run_id}/event-sources/{n}", name="open_workflow_event_source", response_model=EventSourceView
+)
+async def open_workflow_event_source(
+    run_id: UUID,
+    n: Annotated[int, Path(ge=1)],
+    ctx: WorkflowsUser,
+    db: RequestDbDep,
+    request: Request,
+) -> EventSourceView:
+    """Spec 029 (FR-11): the event, read now. Moved, or rewritten where it was cited, it is no
+    longer available: nothing else is shown in its place."""
+    run, chunk_id = await workflow_runs.source(db, run_id, n)
+    if run.source != "calendar":
+        raise workflow_runs.not_found()
+    try:
+        access = await _cited_item(db, ctx, request, run, chunk_id, "calendar")
+        assert isinstance(access, CalendarAccess)
+        for passage in await access.passages([chunk_id]):
+            for event in await access.approval_events([passage.document_id]):
+                shown = event.model_dump(exclude={"event_id", "private"})
+                return EventSourceView(
+                    status="available", source=EventPassage(**shown, text=passage.text)
+                )
+    except (SourceUnavailable, AccessLost):
+        pass
+    return EventSourceView(status="unavailable", source=None)
 
 
 @router.post("/{run_id}/approve", name="approve_workflow_run")

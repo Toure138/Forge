@@ -5,13 +5,14 @@ All responses are untrusted; no text, ID, URL or token is logged or included in 
 """
 
 import asyncio
-import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Final, Literal
+from typing import Any, Final
 
 import httpx
+
+from app.drive.reading import ReadOutcome, ReadResult, read_json
 
 MESSAGES_URL: Final = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 GMAIL_TIMEOUT_SECONDS: Final = 7.0
@@ -21,14 +22,8 @@ _METADATA_CONCURRENCY: Final = 5
 _GMAIL_ID: Final = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _EXCLUDED_LABELS: Final = frozenset({"DRAFT", "SPAM", "TRASH"})
 
-GmailOutcome = Literal["found", "gone", "refused", "unreachable"]
-
-
-@dataclass(frozen=True)
-class GmailResult[T]:
-    outcome: GmailOutcome
-    value: T | None = field(default=None, repr=False)
-    token_refused: bool = False
+GmailOutcome = ReadOutcome
+GmailResult = ReadResult
 
 
 @dataclass(frozen=True, repr=False)
@@ -76,14 +71,6 @@ def message_headers(message: dict[str, Any]) -> dict[str, str]:
     return values
 
 
-def _status(code: int) -> GmailOutcome:
-    if code == 404:
-        return "gone"
-    if code in (401, 403):
-        return "refused"
-    return "unreachable"
-
-
 def _message_status(message: dict[str, Any], gmail_id: str) -> GmailOutcome:
     labels = message.get("labelIds", [])
     if message.get("id") != gmail_id or not isinstance(message.get("payload"), dict):
@@ -103,31 +90,9 @@ class GmailClient:
     async def _get(
         self, token: str, url: str, params: httpx.QueryParams
     ) -> GmailResult[dict[str, Any]]:
-        try:
-            async with asyncio.timeout(self._timeout):
-                async with self._http.stream(
-                    "GET",
-                    url,
-                    params=params,
-                    headers={"Authorization": f"Bearer {token}"},
-                    timeout=self._timeout,
-                    follow_redirects=False,
-                ) as response:
-                    if response.status_code != 200:
-                        return GmailResult(
-                            _status(response.status_code), token_refused=response.status_code == 401
-                        )
-                    body = bytearray()
-                    async for chunk in response.aiter_bytes(chunk_size=65_536):
-                        if len(body) + len(chunk) > MAX_MESSAGE_BYTES:
-                            return GmailResult("unreachable")
-                        body.extend(chunk)
-                    data = json.loads(body)
-        except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
-            return GmailResult("unreachable")
-        if not isinstance(data, dict):
-            return GmailResult("unreachable")
-        return GmailResult("found", data)
+        return await read_json(
+            self._http, token, url, params, seconds=self._timeout, max_bytes=MAX_MESSAGE_BYTES
+        )
 
     async def metadata(self, token: str, gmail_id: str) -> GmailResult[GmailMetadata]:
         if not is_gmail_id(gmail_id):

@@ -57,6 +57,7 @@ from app.core.security_log import (
     install_secret_redaction,
 )
 from app.db.engine import create_engine
+from app.drive.calendar import CalendarClient
 from app.drive.export import GoogleExport
 from app.drive.gmail import GmailClient
 from app.drive.log import warn_if_drive_unavailable
@@ -183,6 +184,7 @@ def create_app(
             )
             # Spec 022 (plan P5): the creations of the sending of a result, on the same client.
             app.state.gmail = GmailClient(drive_http)
+            app.state.calendar_client = CalendarClient(drive_http)  # spec 029
             app.state.google_export = GoogleExport(drive_http)
             app.state.identity_provider = GoogleOIDCProvider(settings, google_http, app.state.clock)
             app.state.tool_servers = ToolServers(

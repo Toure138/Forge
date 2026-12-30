@@ -29,6 +29,7 @@ from app.schemas.workflows import (
     WorkflowEndedReason,
     WorkflowLimit,
     WorkflowRunStatus,
+    WorkflowSource,
 )
 from app.services import audit, model_gateway, spending
 
@@ -61,6 +62,8 @@ _RIGHTS_LOST: Final[tuple[WorkflowEndedReason, ...]] = (
     "model_not_allowed",
     "mail_disabled",
     "mail_not_authorized",
+    "calendar_disabled",
+    "calendar_not_authorized",
 )
 
 
@@ -141,7 +144,7 @@ class EndedRun:
     cost_micros: int
     reason: WorkflowEndedReason | None = None
     failed_step: int | None = None  # its position, from 0
-    source: Literal["bases", "mail"] = "bases"
+    source: WorkflowSource = "bases"
     emails_found: int | None = None
     emails_kept: int | None = None
     emails_read: int | None = None
@@ -166,7 +169,7 @@ def run_entry(run: EndedRun, catalog: Catalog) -> tuple[AuditOutcome, dict[str, 
         "output_tokens": run.output_tokens,
         "cost_micros": run.cost_micros,
     }
-    if run.source == "mail":
+    if run.source != "bases":  # of emails, or of events (spec 029, plan P8)
         details.update(
             emails_found=run.emails_found or 0,
             emails_kept=run.emails_kept or 0,

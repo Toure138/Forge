@@ -31,7 +31,7 @@ before any stream is opened.
 """
 
 import hmac
-from typing import Annotated, NoReturn
+from typing import Annotated, Literal, NoReturn
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
@@ -50,6 +50,7 @@ from app.core.clock import Clock
 from app.core.errors import ApiError
 from app.db.context import RequestDb, RequestDbDep
 from app.schemas.audit import AuditDetailValue
+from app.schemas.calendar import CalendarLaunch
 from app.schemas.configured_agents import (
     ConfiguredAgentOwnerUpdate,
     ConfiguredAgentShare,
@@ -61,14 +62,17 @@ from app.schemas.workflows import (
     LaunchPreview,
     LaunchRequest,
     ReadableKnowledgeBase,
+    SearchStep,
     WorkflowAdminItem,
     WorkflowDetail,
     WorkflowInput,
     WorkflowShareAdd,
     WorkflowSharingUpdate,
+    WorkflowSource,
     WorkflowSummary,
 )
 from app.services import (
+    calendar_connections,
     knowledge_bases,
     mail_connections,
     model_gateway,
@@ -77,6 +81,7 @@ from app.services import (
     workflow_runs,
     workflows,
 )
+from app.services.google_grants import GoogleGrants, status_of
 from app.services.spending import MICROS_PER_DOLLAR, PrepaidAccount, SpendingRefused
 from app.services.workflow_runs import NewRun, Offer, Run
 from app.services.workflows import Launchable
@@ -239,6 +244,62 @@ async def _readable(db: RequestDb, ctx: OrgContext, workflow: Launchable) -> lis
     return readable
 
 
+async def _personal_level(
+    db: RequestDb, search: SearchStep, *, lock: bool = False
+) -> Literal["standard", "confidential"]:
+    """What the organization allows of the source of the person that `search` looks into."""
+    if search.mode == "mail":
+        level = await organizations.mail_access_now(db, lock=lock)
+        if level == "off":
+            raise ApiError(403, "mail_disabled", "Mail access is disabled.")
+    else:
+        level = await organizations.calendar_access_now(db, lock=lock)
+        if level == "off":
+            raise ApiError(403, "calendar_disabled", "Calendar access is disabled.")
+    return level
+
+
+async def _personal_launch(
+    db: RequestDb, request: Request, search: SearchStep, *, launching: bool
+) -> MailLaunch | CalendarLaunch:
+    """The setting and the authorization of the person who launches, whoever made the workflow."""
+    mail = search.mode == "mail"
+    level = await _personal_level(db, search, lock=launching)
+    grants: GoogleGrants = request.app.state.mail if mail else request.app.state.calendar
+    mine = mail_connections if mail else calendar_connections
+    status = status_of(await mine.read_mine(db, lock=launching)) if grants.available else "none"
+    if launching and status != "active":
+        reason = "reconnect_required" if status == "reconnect_required" else "not_authorized"
+        raise ApiError(
+            409, f"{search.mode}_{reason}", "The authorization of the person is required."
+        )
+    limit = Limits.from_settings(request.app.state.settings).documents
+    if mail:
+        return MailLaunch(
+            days=search.recent_days,
+            words=search.text,
+            question_indexes=search.question_indexes,
+            max_emails=min(search.max_documents, limit),
+            level=level,
+            authorization=status,
+        )
+    assert search.period is not None  # a rule of the block
+    return CalendarLaunch(
+        period=search.period,
+        words=search.text,
+        question_indexes=search.question_indexes,
+        max_events=min(search.max_documents, limit),
+        level=level,
+        authorization=status,
+    )
+
+
+def _source_of(search: SearchStep | None) -> WorkflowSource:
+    if search is None:
+        return "bases"
+    return "mail" if search.mode == "mail" else "calendar"
+
+
 async def _offer(
     db: RequestDb,
     ctx: OrgContext,
@@ -250,31 +311,9 @@ async def _offer(
 ) -> Offer:
     """What the person may launch now: the bases they can read, whose levels alone restrict the
     model (FR-30), then the model."""
-    mail = None
-    if (search := workflow.mail_search) is not None:
-        level = await organizations.mail_access_now(db, lock=launching)
-        if level == "off":
-            raise ApiError(403, "mail_disabled", "Mail access is disabled.")
-        status = mail_connections.status_of(await mail_connections.read_mine(db, lock=launching))
-        if not request.app.state.mail.available:
-            status = "none"
-        if launching and status != "active":
-            code = (
-                "mail_reconnect_required"
-                if status == "reconnect_required"
-                else "mail_not_authorized"
-            )
-            raise ApiError(409, code, "Mail authorization is required.")
-        mail = MailLaunch(
-            days=search.recent_days,
-            words=search.text,
-            question_indexes=search.question_indexes,
-            max_emails=min(
-                search.max_documents, Limits.from_settings(request.app.state.settings).documents
-            ),
-            level=level,
-            authorization=status,
-        )
+    personal = None
+    if (search := workflow.personal_search) is not None:
+        personal = await _personal_launch(db, request, search, launching=launching)
         readable = []
     else:
         readable = await _readable(db, ctx, workflow)
@@ -283,13 +322,13 @@ async def _offer(
         request,
         requested_model_id=model_id,
         default_model_id=workflow.default_model_id,
-        confidential=mail.level == "confidential"
-        if mail
+        confidential=personal.level == "confidential"
+        if personal
         else knowledge_bases.confidential_scope(readable),
     )
     limits = Limits.from_settings(request.app.state.settings)
     return workflow_runs.offer(
-        workflow.revision, workflow.steps, readable, decided.entry, limits, mail=mail
+        workflow.revision, workflow.steps, readable, decided.entry, limits, personal=personal
     )
 
 
@@ -306,10 +345,8 @@ async def list_workflow_models(
     read now, with a known price. Preselected: the workflow's model, else the organization's; none
     if that one is not permitted to them, and it is not named. The launch decides again."""
     workflow = await workflows.to_launch(db, launched.org, launched.workflow_id, now=clock.now())
-    if workflow.mail_search is not None:
-        level = await organizations.mail_access_now(db)
-        if level == "off":
-            raise ApiError(403, "mail_disabled", "Mail access is disabled.")
+    if (search := workflow.personal_search) is not None:
+        level = await _personal_level(db, search)
         confidential = level == "confidential"
     else:
         readable = await _readable(db, launched.org, workflow)
@@ -344,7 +381,7 @@ async def preview_launch(
     bases = offer.knowledge_bases
     drive = (
         None
-        if offer.mail
+        if offer.personal
         else await drive_scope(request.app.state, ctx, [base.knowledge_base_id for base in bases])
     )
     return LaunchPreview(
@@ -362,7 +399,8 @@ async def preview_launch(
         max_cost_usd=offer.max_cost_micros / MICROS_PER_DOLLAR,
         reads_without_approval=offer.reads_without_approval,
         drive_notice=None if drive is None else drive.notice,
-        mail=offer.mail,
+        mail=offer.personal if isinstance(offer.personal, MailLaunch) else None,
+        calendar=offer.personal if isinstance(offer.personal, CalendarLaunch) else None,
         fingerprint=offer.fingerprint,
     )
 
@@ -389,7 +427,7 @@ async def launch_workflow(
             answers=body.answers,
             knowledge_base_ids=[base.knowledge_base_id for base in offer.knowledge_bases],
             max_cost_micros=offer.max_cost_micros,
-            source="mail" if offer.mail is not None else "bases",
+            source=_source_of(workflow.personal_search),
         )
         run = await workflow_runs.create(db, new, catalog=request.app.state.catalog, now=now)
         account = await _pay(db, request, run, clock)

@@ -11,8 +11,9 @@ from app.core.clock import SystemClock
 from app.core.mail_refs import MailRefs
 from app.drive.gmail import GmailClient, GmailResult
 from app.services.google_grants import GrantConnection
-from app.services.mail_access import FoundEmail, MailAccess, MailUnavailable
+from app.services.mail_access import MailAccess
 from app.services.mail_connections import MailConnections
+from app.services.personal_access import FoundItem, SourceUnavailable
 
 
 @pytest.fixture
@@ -22,7 +23,7 @@ def access():
     keys = MailRefs(b"a" * 32, b"b" * 32)
     gmail_id = "mail-private"
     email_id = keys.email_id(run, gmail_id)
-    email = FoundEmail(email_id, keys.seal_ref(principal.user_id, run, gmail_id))
+    email = FoundItem(email_id, keys.seal_ref(principal.user_id, run, gmail_id))
     grants = MagicMock(spec=MailConnections)
     grants.available = True
     grants.current = AsyncMock(
@@ -67,7 +68,7 @@ async def test_unread(access, outcome, attempts):
 async def test_refused_requires_reconnect(access):
     source, email_id, gmail, grants = access
     gmail.message.return_value = GmailResult("refused")
-    with pytest.raises(MailUnavailable, match="mail_not_authorized"):
+    with pytest.raises(SourceUnavailable, match="mail_not_authorized"):
         await source.read(email_id, max_characters=60000)
     grants.to_be_renewed.assert_awaited_once()
 

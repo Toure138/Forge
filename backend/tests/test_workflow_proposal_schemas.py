@@ -27,10 +27,11 @@ PRECISIONS: dict[str, Any] = {"outcome": "precisions", "precisions": ["Quels doc
 IMPOSSIBLE: dict[str, Any] = {"outcome": "impossible", "reason": "Forge ne réserve pas de train."}
 
 
-def test_no_mail_in_proposal() -> None:
-    steps = [search(mode="mail", recent_days=7), approve(), read(), write()]
-    with pytest.raises(ValidationError, match="mail"):
-        FINAL.validate_python({**PROPOSAL, "steps": steps, "why": ["x", None, "x", "x"]})
+def test_no_personal_source_in_proposal() -> None:
+    for personal in (search(mode="mail", recent_days=7), search(mode="calendar", period="next_7")):
+        steps = [personal, approve(), read(), write()]
+        with pytest.raises(ValidationError, match="personal source"):
+            FINAL.validate_python({**PROPOSAL, "steps": steps, "why": ["x", None, "x", "x"]})
 
 
 def test_request_and_outcomes() -> None:

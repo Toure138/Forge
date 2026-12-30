@@ -30,7 +30,7 @@ import logging
 import math
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, aclosing, suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, Final
 from uuid import UUID
@@ -62,7 +62,7 @@ from app.agents.workflow.context import (
     WorkflowContext,
 )
 from app.agents.workflow.cost import writing_reserve
-from app.agents.workflow.mail import FoundEmails
+from app.agents.workflow.personal import FoundItems
 from app.agents.workflow.steps import show_again
 from app.api.events import (
     AGENT_ERROR_MESSAGE,
@@ -76,13 +76,13 @@ from app.api.events import (
 from app.core.authz import OrganizationSuspended, OrgContext
 from app.core.errors import ApiError
 from app.core.llm import ModelEntry, ProviderErrorCategory
-from app.core.mail_refs import MailRefs
+from app.core.mail_refs import CalendarRefs, MailRefs
 from app.core.seal import SealKey, seal
 from app.db.context import RequestDb, organization_transaction
-from app.drive.mail_text import MAX_MAIL_CHARACTERS
 from app.schemas.answer_blocks import AnswerBlock
+from app.schemas.calendar import ApprovalEvent, EventSource
 from app.schemas.mail import ApprovalEmail, EmailSource
-from app.schemas.search import CitedSource
+from app.schemas.search import Citation, CitedSource
 from app.schemas.workflows import (
     ApprovalDocument,
     ApproveStep,
@@ -101,13 +101,15 @@ from app.schemas.workflows import (
 )
 from app.services import organizations, person_runs, shown_sources, workflow_runs
 from app.services.answer_blocks import blocks_of
+from app.services.calendar_access import CalendarAccess
 from app.services.document_access import DocumentAccess, plugged_bases
-from app.services.mail_access import (
-    FoundEmail,
-    MailAccess,
-    MailCitation,
-    MailUnavailable,
-    mail_level_now,
+from app.services.mail_access import MailAccess
+from app.services.personal_access import (
+    FoundItem,
+    ItemCitation,
+    PersonalAccess,
+    SourceUnavailable,
+    source_level_now,
 )
 from app.services.search import ListedDocument
 from app.services.spending import MICROS_PER_DOLLAR, PrepaidAccount, SpendingUnavailable
@@ -124,6 +126,9 @@ MESSAGES: Final[dict[WorkflowErrorCode, str]] = {
     "mail_disabled": "Mail access is disabled.",
     "mail_not_authorized": "Mail authorization is required.",
     "mail_unreachable": "Mail is temporarily unavailable.",
+    "calendar_disabled": "Calendar access is disabled.",
+    "calendar_not_authorized": "Calendar authorization is required.",
+    "calendar_unreachable": "The calendar is temporarily unavailable.",
     "organization_suspended": "The organization is about to be deleted.",
 }
 NOTHING_HELD: Final = Held()
@@ -161,15 +166,25 @@ def shown_steps(steps: Sequence[WorkflowStep]) -> list[RunStep]:
 
 def access_of(
     state: State, ctx: OrgContext, run: Run, held: Held | None = None
-) -> DocumentAccess | MailAccess:
+) -> DocumentAccess | PersonalAccess:
     """What the person may read now of the bases of their run."""
-    if run.source == "mail":
+    if run.source != "bases":
         kept = held or run.held or NOTHING_HELD
-        emails = kept.emails or tuple(FoundEmail(c.email_id, c.ref) for c in run.email_citations)
+        items = kept.emails or tuple(FoundItem(c.email_id, c.ref) for c in run.item_citations)
+        if run.source == "calendar":
+            return CalendarAccess(
+                ctx.principal,
+                run.id,
+                items,
+                state.calendar,
+                state.calendar_client,
+                CalendarRefs.from_settings(state.settings),
+                state.clock,
+            )
         return MailAccess(
             ctx.principal,
             run.id,
-            emails,
+            items,
             state.mail,
             state.gmail,
             MailRefs.from_settings(state.settings),
@@ -193,6 +208,7 @@ class _Content:
 
     documents: Sequence[ListedDocument] = ()
     emails: Sequence[ApprovalEmail] = ()
+    events: Sequence[ApprovalEvent] = ()
     text: VerifiedAnswer | None = None
     sources: Sequence[CitedSource] = ()  # of the text
     blocks: Sequence[AnswerBlock] = ()  # of the text
@@ -202,12 +218,12 @@ async def shown_run(state: State, ctx: OrgContext, run: Run) -> WorkflowRun:
     """`run`, for its person. No connection is held: Google may be asked."""
     content = _Content()
     if run.held is not None:
-        with suppress(AccessLost, MailUnavailable):
-            if run.source == "mail":
+        with suppress(AccessLost, SourceUnavailable):
+            if run.source != "bases":
                 async with organization_transaction(
                     state.engine, ctx.principal, ctx.organization_id
                 ) as db:
-                    await mail_level_now(db, ctx)
+                    await source_level_now(db, ctx, run.source)
             content = await _read(state, ctx, run, run.held)
     return _shown(state, run, content)
 
@@ -228,11 +244,12 @@ def _shown(state: State, run: Run, content: _Content) -> WorkflowRun:
 
 async def _read(state: State, ctx: OrgContext, run: Run, held: Held) -> _Content:
     access = access_of(state, ctx, run)
-    if isinstance(held.material, FoundEmails):
+    if isinstance(held.material, FoundItems):
+        wanted = [item.email_id for item in held.material.emails]
+        if isinstance(access, CalendarAccess):
+            return _Content(events=await access.approval_events(wanted))
         assert isinstance(access, MailAccess)
-        return _Content(
-            emails=await access.approval_emails([email.email_id for email in held.material.emails])
-        )
+        return _Content(emails=await access.approval_emails(wanted))
     if isinstance(held.material, Found):
         wanted = [document.document_id for document in held.material.documents]
         found = {d.document_id: d for d in (await access.list_documents(wanted)).documents}
@@ -241,7 +258,7 @@ async def _read(state: State, ctx: OrgContext, run: Run, held: Held) -> _Content
         text = await show_again(access, held.material)
         sources = (
             []
-            if run.source == "mail"
+            if run.source != "bases"
             else await shown_sources.shown_apart(state.engine, ctx, text.citations)
         )
         return _Content(text=text, sources=sources, blocks=_blocks(text, held.truncated))
@@ -257,9 +274,11 @@ def _approval(state: State, run: Run, entry: ModelEntry, content: _Content) -> W
     step, held = run.steps[run.usage.step_index], run.held
     assert isinstance(step, ApproveStep) and held is not None and run.deadline is not None
     documents, text = content.documents, content.text
+    shown = len(content.emails) + len(content.events)
+    items = held.material.emails if isinstance(held.material, FoundItems) else ()
     return WorkflowApproval(
-        kind="emails"
-        if isinstance(held.material, FoundEmails)
+        kind=("events" if run.source == "calendar" else "emails")
+        if isinstance(held.material, FoundItems)
         else "documents"
         if isinstance(held.material, Found)
         else "text",
@@ -274,6 +293,7 @@ def _approval(state: State, run: Run, entry: ModelEntry, content: _Content) -> W
             for d in documents
         ],
         emails=list(content.emails),
+        events=list(content.events),
         text=None if text is None else text.answer,
         citations=list(content.sources),
         blocks=list(content.blocks),
@@ -283,7 +303,7 @@ def _approval(state: State, run: Run, entry: ModelEntry, content: _Content) -> W
             state,
             run,
             entry,
-            [d.characters for d in documents] or [MAX_MAIL_CHARACTERS for _ in content.emails],
+            [d.characters for d in documents] or [item.characters for item in items[:shown]],
         ),
     )
 
@@ -361,7 +381,7 @@ def _ending(exc: Exception) -> _Ending:
             return _Ending("organization_suspended", "stopped")
         case AccessLost():
             return _Ending("access_lost", reason="access_lost")
-        case MailUnavailable(reason=reason):
+        case SourceUnavailable(reason=reason):
             return _Ending(reason, reason=reason)
         case ModelNotPermitted():
             return _Ending("model_not_allowed", reason="model_not_allowed")
@@ -369,6 +389,15 @@ def _ending(exc: Exception) -> _Ending:
             return _Ending("model_unavailable", reason="model_unavailable", category=category)
         case _:
             return _Ending("agent_error", reason="agent_error")
+
+
+@dataclass
+class _Items:
+    """The sources of a result that comes from the person's own mail or calendar."""
+
+    emails: list[EmailSource] = field(default_factory=list)
+    events: list[EventSource] = field(default_factory=list)
+    citations: list[ItemCitation] = field(default_factory=list)
 
 
 class _Stream:
@@ -451,7 +480,7 @@ class _Stream:
             held=self.segment.held,
         )
 
-    def _access(self) -> DocumentAccess | MailAccess:
+    def _access(self) -> DocumentAccess | PersonalAccess:
         return access_of(self.segment.state, self.segment.ctx, self.segment.run, self.segment.held)
 
     # --- an approval ---
@@ -493,36 +522,19 @@ class _Stream:
         if outcome.failure is not None:
             self._log_failure(outcome.failure, _ending(outcome.failure))
         answer = outcome.answer
-        mail = self.segment.run.source == "mail"
-        if answer is None or mail:
+        source = self.segment.run.source
+        if answer is None or source != "bases":
             await self.meter.check()  # a right lost since then is not « nothing found »
         readings = await self._named(outcome.readings)
         citations = [] if answer is None else answer.citations
         sources = (
             []
-            if mail
+            if source != "bases"
             else await shown_sources.shown_apart(
                 self.segment.state.engine, self.segment.ctx, citations
             )
         )
-        email_sources: list[EmailSource] = []
-        mail_citations: list[MailCitation] = []
-        if mail and citations:
-            access = self._access()
-            assert isinstance(access, MailAccess)
-            metadata = {
-                email.email_id: email
-                for email in await access.approval_emails(
-                    {citation.document_id for citation in citations}
-                )
-            }
-            refs = {email.email_id: email.ref for email in self.segment.held.emails}
-            for citation in citations:
-                email_id = citation.document_id
-                if email_id not in metadata or email_id not in refs:
-                    raise AccessLost
-                email_sources.append(EmailSource(n=citation.n, **metadata[email_id].model_dump()))
-                mail_citations.append(MailCitation(citation.chunk_id, email_id, refs[email_id]))
+        items = _Items() if source == "bases" else await self._cited_items(citations)
         self._limits = outcome.limits
         status: EndedStatus = "empty" if answer is None else "completed"
         with anyio.CancelScope(shield=True):
@@ -534,8 +546,8 @@ class _Stream:
                     status,
                     now=self._now(),
                     usage=self._usage(),
-                    citations=[] if mail else citations,
-                    mail_citations=mail_citations,
+                    citations=[] if source != "bases" else citations,
+                    item_citations=items.citations,
                 )
                 if written != status:  # stopped, by its person or not, during the last step
                     raise AnalysisStopped
@@ -547,8 +559,9 @@ class _Stream:
             text="" if answer is None else answer.answer,
             outcome="no_documents" if answer is None else answer.outcome,
             citations=sources,
-            source="mail" if mail else "bases",
-            email_sources=email_sources,
+            source=source,
+            email_sources=items.emails,
+            event_sources=items.events,
             readings=readings,
             limits=list(outcome.limits),
             incomplete=outcome.incomplete,
@@ -558,6 +571,28 @@ class _Stream:
             cost_usd=self._spent / MICROS_PER_DOLLAR,
         )
         return sse("final", self._sealed(final).model_dump(mode="json"))
+
+    async def _cited_items(self, citations: Sequence[Citation]) -> "_Items":
+        """The items of the person that the result cites, shown as Google has them now."""
+        cited, access = _Items(), self._access()
+        wanted = {citation.document_id for citation in citations}
+        emails: dict[UUID, ApprovalEmail] = {}
+        events: dict[UUID, ApprovalEvent] = {}
+        if wanted and isinstance(access, MailAccess):
+            emails = {email.email_id: email for email in await access.approval_emails(wanted)}
+        elif wanted and isinstance(access, CalendarAccess):
+            events = {event.event_id: event for event in await access.approval_events(wanted)}
+        refs = {item.email_id: item.ref for item in self.segment.held.emails}
+        for citation in citations:
+            item_id = citation.document_id
+            if item_id not in refs or item_id not in (emails or events):
+                raise AccessLost
+            if item_id in emails:
+                cited.emails.append(EmailSource(n=citation.n, **emails[item_id].model_dump()))
+            else:
+                cited.events.append(EventSource(n=citation.n, **events[item_id].model_dump()))
+            cited.citations.append(ItemCitation(citation.chunk_id, item_id, refs[item_id]))
+        return cited
 
     def _sealed(self, final: WorkflowFinal) -> WorkflowFinal:
         """The result with Forge's seal, put last (spec 022, plan P1): for this run, this person
@@ -576,11 +611,14 @@ class _Stream:
         return final.model_copy(update={"seal": stamp})
 
     async def _named(self, readings: Sequence[DocumentRead]) -> list[WorkflowReading]:
-        """The names are read now: a document out of reach since then is not listed."""
+        """The names are read now: a document out of reach since then is not listed. An email or an
+        event of the person is: nothing to hide from them, and Google no longer names it."""
         if not readings:
             return []
         listing = await self._access().list_documents([d.document_id for d in readings])
         names: dict[UUID, str] = {d.document_id: d.name for d in listing.documents}
+        if self.segment.run.source != "bases":
+            names = {d.document_id: "" for d in readings} | names
         return [
             WorkflowReading(document_id=i, name=names[i], reading=d.reading)
             for d in readings

@@ -85,6 +85,7 @@ def test_preview_tells_everything_and_costs_nothing(drive_world: World) -> None:
             "knowledge_bases": [{"id": str(world.contrats.id), "name": "Contrats"}],
             "total_knowledge_bases": 1,
             "mail": None,
+            "calendar": None,
             "max_documents": documents,
             "model": GEMINI_REF,
             "max_cost_usd": maximum(GEMINI, steps),

@@ -136,6 +136,14 @@ MAIL_RULES: dict[str, tuple[list[dict[str, Any]], bool, int]] = {
     "mail_alone": ([search(mode="mail", recent_days=7), approve(), read(), write()], True, 0),
     "mail_approval": ([search(mode="mail", recent_days=7), read(), write()], False, 1),
 }
+CALENDAR_RULES = {  # spec 029
+    "calendar_alone": (
+        [search(mode="calendar", period="next_7"), approve(), read(), write()],
+        True,
+        0,
+    ),
+    "calendar_approval": ([search(mode="calendar", period="next_7"), read(), write()], False, 1),
+}
 
 
 def test_mail_search_rules() -> None:
@@ -145,7 +153,7 @@ def test_mail_search_rules() -> None:
     )
     assert broken_rule(valid.steps, valid.knowledge_base_ids) is None
     assert WorkflowInput.model_validate(valid.model_dump(mode="json")) == valid
-    for rule, (steps, has_bases, index) in MAIL_RULES.items():
+    for rule, (steps, has_bases, index) in (MAIL_RULES | CALENDAR_RULES).items():
         sent = body(steps) if has_bases else body(steps, knowledge_base_ids=[])
         workflow = WorkflowInput.model_validate(sent)
         refusal = broken_rule(workflow.steps, workflow.knowledge_base_ids)
@@ -167,7 +175,7 @@ def test_every_rule_can_be_broken() -> None:
     """The closed list has no rule that nothing breaks (nor any message never shown)."""
     marker = next(m for m in test_each_rule_names_its_step.pytestmark if m.name == "parametrize")
     broken = {expected[0] for _, expected in marker.args[1] if expected is not None}
-    assert broken | set(MAIL_RULES) == set(get_args(workflows.WorkflowRule))
+    assert broken | set(MAIL_RULES) | set(CALENDAR_RULES) == set(get_args(workflows.WorkflowRule))
 
 
 def test_sizes_and_unknown_fields_are_refused() -> None:
@@ -329,7 +337,7 @@ def test_sharing_bodies_and_the_view_of_administrators() -> None:
         with pytest.raises(ValidationError, match=error):
             schema.model_validate(sent)
 
-    facts = {"id", "name", "owner", "scope", "created_at"}
+    facts = {"id", "name", "owner", "scope", "created_at", "is_method"}
     assert set(WorkflowAdminItem.model_fields) == facts
     item: dict[str, Any] = {
         "id": str(uuid4()),
@@ -337,6 +345,7 @@ def test_sharing_bodies_and_the_view_of_administrators() -> None:
         "owner": None,  # ownerless
         "scope": "private",
         "created_at": datetime(2026, 12, 25, 9, tzinfo=UTC).isoformat(),
+        "is_method": False,
     }
     told = WorkflowAdminItem.model_validate(item | {"description": "x", "steps": []})
     assert set(told.model_dump()) == facts

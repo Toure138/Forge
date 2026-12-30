@@ -567,7 +567,7 @@ def test_every_row_of_the_matrix_is_tried() -> None:
     # 2 of spec 031, 2 of spec 029
     assert len(MATRIX) == 35
     assert all(ACTIONS[label] for label in MATRIX)
-    assert len(CASES) == len(set(CASES)) == 268  # 67 actions, 4 roles
+    assert len(CASES) == len(set(CASES)) == 276  # 69 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 

@@ -58,6 +58,7 @@ from app.schemas.configured_agents import ConfiguredAgentScope, ConfiguredAgentS
 from app.schemas.invitations import UserRef
 from app.schemas.methods import Method
 from app.schemas.workflows import (
+    PERSONAL_MODES,
     AskStep,
     MethodSummary,
     MethodUse,
@@ -399,9 +400,9 @@ class Launchable:
     knowledge_base_ids: list[UUID]
 
     @property
-    def mail_search(self) -> SearchStep | None:
+    def personal_search(self) -> SearchStep | None:
         return next(
-            (step for step in self.steps if isinstance(step, SearchStep) and step.mode == "mail"),
+            (s for s in self.steps if isinstance(s, SearchStep) and s.mode in PERSONAL_MODES),
             None,
         )
 

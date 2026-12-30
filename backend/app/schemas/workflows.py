@@ -31,6 +31,7 @@ from pydantic import (
 from app.schemas.agents import RagOutcome
 from app.schemas.analyses import DocumentReading
 from app.schemas.answer_blocks import AnswerCharts
+from app.schemas.calendar import ApprovalEvent, CalendarLaunch, CalendarPeriod, EventSource
 from app.schemas.common import MissionCapability
 from app.schemas.configured_agents import (
     ConfiguredAgentScope,
@@ -82,8 +83,14 @@ WorkflowEndedReason = Literal[
     "mail_disabled",
     "mail_not_authorized",
     "mail_unreachable",
+    "calendar_disabled",
+    "calendar_not_authorized",
+    "calendar_unreachable",
 ]
 # The limits a result names. The one on attempts is never named (FR-23).
+# Where Chercher looks: the bases, or one source of the person who launches (specs 023 and 029).
+WorkflowSource = Literal["bases", "mail", "calendar"]
+PERSONAL_MODES: Final = ("mail", "calendar")
 WorkflowLimit = Literal["documents", "volume", "duration", "cost"]
 # The rules of FR-5, in the order of its table: the interface has one message for each.
 WorkflowRule = Literal[
@@ -95,6 +102,8 @@ WorkflowRule = Literal[
     "write_last",
     "mail_alone",
     "mail_approval",
+    "calendar_alone",  # spec 029
+    "calendar_approval",
 ]
 # `code` of the SSE `error` event.
 WorkflowErrorCode = Literal[
@@ -106,6 +115,9 @@ WorkflowErrorCode = Literal[
     "mail_disabled",
     "mail_not_authorized",
     "mail_unreachable",
+    "calendar_disabled",
+    "calendar_not_authorized",
+    "calendar_unreachable",
     "organization_suspended",  # spec 030
 ]
 
@@ -168,7 +180,7 @@ class SearchStep(_Strict):
 
     block: Literal["search"]
     name: Name
-    mode: Literal["topic", "recent", "mail"]
+    mode: Literal["topic", "recent", "mail", "calendar"]
     # By topic: this text, then the short answers to these questions (their positions).
     text: Annotated[
         str,
@@ -181,6 +193,7 @@ class SearchStep(_Strict):
         AfterValidator(_distinct),
     ] = []
     recent_days: Literal[7, 30, 90] = 30  # since they were added to the base
+    period: CalendarPeriod | None = None  # in the calendar (spec 029, FR-3)
     max_documents: int = Field(ge=1, le=MAX_WORKFLOW_DOCUMENTS, strict=True)
 
     @model_validator(mode="after")
@@ -189,6 +202,8 @@ class SearchStep(_Strict):
             raise ValueError("a search by topic has a text to search")
         if self.mode == "mail" and "recent_days" not in self.model_fields_set:
             raise ValueError("a search in mail requires an explicit period")
+        if self.mode == "calendar" and self.period is None:
+            raise ValueError("a search in a calendar requires a period")
         return self
 
 
@@ -261,7 +276,7 @@ class WorkflowInput(WorkflowContent):
     @model_validator(mode="after")
     def _bases_for_document_search(self) -> Self:
         if not self.knowledge_base_ids and not any(
-            isinstance(step, SearchStep) and step.mode == "mail" for step in self.steps
+            isinstance(step, SearchStep) and step.mode in PERSONAL_MODES for step in self.steps
         ):
             raise ValueError("a search on bases requires at least one knowledge base")
         return self
@@ -306,13 +321,13 @@ def broken_rule(
     if blocks[last] != "write":
         return at("write_last", last)
     search_step = steps[search]
-    if isinstance(search_step, SearchStep) and search_step.mode == "mail":
+    if isinstance(search_step, SearchStep) and search_step.mode in PERSONAL_MODES:
+        mail = search_step.mode == "mail"
         if knowledge_base_ids:
-            return at("mail_alone", search)
-        if blocks[search + 1] != "approve":
-            return at("mail_approval", search + 1)
-        if blocks[search + 2] != "read":
-            return at("mail_approval", search + 2)
+            return at("mail_alone" if mail else "calendar_alone", search)
+        for index, block in ((search + 1, "approve"), (search + 2, "read")):
+            if blocks[index] != block:
+                return at("mail_approval" if mail else "calendar_approval", index)
     return None
 
 
@@ -455,6 +470,7 @@ class LaunchPreview(BaseModel):
     knowledge_bases: list[ReadableKnowledgeBase]
     total_knowledge_bases: int = Field(ge=0)
     mail: MailLaunch | None = None
+    calendar: CalendarLaunch | None = None  # spec 029
     max_documents: int = Field(ge=1, le=MAX_WORKFLOW_DOCUMENTS)
     model: ModelRef  # with the provider that will receive the texts
     max_cost_usd: float = Field(ge=0, le=MAX_WORKFLOW_COST_USD)
@@ -464,9 +480,9 @@ class LaunchPreview(BaseModel):
 
     @model_validator(mode="after")
     def _bases_are_counted(self) -> Self:
-        if self.mail is not None:
+        if self.mail is not None or self.calendar is not None:
             if self.knowledge_bases or self.total_knowledge_bases or self.reads_without_approval:
-                raise ValueError("mail has no bases and requires approval before reading")
+                raise ValueError("a personal source has no bases and is approved before reading")
         elif not self.knowledge_bases:
             raise ValueError("a launch on bases has at least one readable base")
         if len(self.knowledge_bases) > self.total_knowledge_bases:
@@ -503,11 +519,12 @@ class WorkflowApproval(BaseModel):
     """What waits for the person, read again with their rights of the moment. A document they can no
     longer read is absent, without a word; a text that relies on one is null (FR-28)."""
 
-    kind: Literal["documents", "text", "emails"]
+    kind: Literal["documents", "text", "emails", "events"]
     message: str  # of the step; "" if none
     deadline: datetime
     documents: list[ApprovalDocument]
     emails: list[ApprovalEmail] = []
+    events: list[ApprovalEvent] = []  # spec 029
     text: str | None
     citations: list[CitedSource]
     spent_usd: float = Field(ge=0)
@@ -523,6 +540,8 @@ class WorkflowApproval(BaseModel):
             raise ValueError("documents belong only to a document list")
         if self.kind != "emails" and self.emails:
             raise ValueError("emails belong only to an email list")
+        if self.kind != "events" and self.events:
+            raise ValueError("events belong only to a list of events")
         if self.text is None and (self.citations or self.blocks):
             raise ValueError("the sources and the blocks go with the text")
         return self
@@ -597,7 +616,7 @@ class WorkflowReading(BaseModel):
     """How a document was read, never why (FR-29)."""
 
     document_id: UUID
-    name: str
+    name: str  # "": an email or an event that Google no longer gives
     reading: DocumentReading
 
 
@@ -608,8 +627,9 @@ class WorkflowFinal(BaseModel):
     text: str
     outcome: RagOutcome
     citations: list[CitedSource]
-    source: Literal["bases", "mail"] = "bases"
+    source: WorkflowSource = "bases"
     email_sources: list[EmailSource] = []
+    event_sources: list[EventSource] = []  # spec 029
     readings: list[WorkflowReading]
     limits: list[WorkflowLimit]
     incomplete: bool
@@ -623,10 +643,12 @@ class WorkflowFinal(BaseModel):
 
     @model_validator(mode="after")
     def _a_partial_result_says_so(self) -> Self:
-        if self.source == "mail" and self.citations:
-            raise ValueError("mail results have no knowledge base citations")
-        if self.source == "bases" and self.email_sources:
+        if self.source != "bases" and self.citations:
+            raise ValueError("a personal source has no knowledge base citations")
+        if self.source != "mail" and self.email_sources:
             raise ValueError("email sources belong only to mail results")
+        if self.source != "calendar" and self.event_sources:
+            raise ValueError("event sources belong only to calendar results")
         if (self.limits or self.failed_step is not None) and not self.incomplete:
             raise ValueError("a limit or a failure makes the result incomplete")
         return self

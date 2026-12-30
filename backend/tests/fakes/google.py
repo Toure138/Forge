@@ -51,6 +51,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
 
 from app.auth.provider import code_challenge_s256
+from tests.fakes.calendar import CALENDAR_PATH, FakeCalendar
 from tests.fakes.clock import FakeClock
 from tests.fakes.gmail import GMAIL_HOST, FakeGmail
 
@@ -181,6 +182,7 @@ class FakeGoogle:
         self._offline: dict[str, OfflineGrant] = {}  # by refresh token
         self._access: dict[str, AccessTokenInfo] = {}  # by access token
         self.gmail = FakeGmail(self)
+        self.calendar = FakeCalendar(self)
 
     # --- what Google publishes ---
 
@@ -473,6 +475,8 @@ class FakeGoogle:
             raise httpx.ConnectError("fake Google is unavailable", request=request)
         if request.url.host == GMAIL_HOST:
             return self.gmail.handler(request)
+        if request.url.path.startswith(CALENDAR_PATH):
+            return self.calendar.handler(request)
         routes: dict[tuple[str, str], Callable[[httpx.Request], httpx.Response]] = {
             ("GET", DISCOVERY_URL): lambda _: httpx.Response(200, json=self.discovery_document()),
             ("GET", JWKS_URI): lambda _: httpx.Response(200, json=self.jwks()),

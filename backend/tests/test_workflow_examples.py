@@ -140,7 +140,9 @@ def test_each_example_is_valid(example: dict[str, Any]) -> None:
     """AC-8 (FR-6, FR-15): the texts and settings of the spec, to the letter. Once a base is chosen,
     the server accepts it, and keeps its steps exactly as they are: no setting is left out."""
     workflow = accepted(example)
-    assert [step.model_dump(mode="json") for step in workflow.steps] == example["steps"]
+    # `period` is a setting of the calendar only (spec 029): null elsewhere.
+    kept = [step.model_dump(mode="json", exclude_none=True) for step in workflow.steps]
+    assert kept == example["steps"]
     assert (workflow.name, workflow.description) == (example["name"], example["description"])
     agreed = examples_of_the_spec()
     assert len(agreed) == len(EXAMPLES) == len(set(IDS)) == 5

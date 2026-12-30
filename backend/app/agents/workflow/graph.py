@@ -53,13 +53,14 @@ from app.agents.workflow.context import (
     WorkflowContext,
     request_of,
 )
-from app.agents.workflow.mail import FoundEmails, find_mail
+from app.agents.workflow.personal import FoundItems, find_personal
 from app.agents.workflow.search import find, topic
 from app.agents.workflow.steps import read_step, show_again, write_step
 from app.core.llm.catalog import Capability
-from app.drive.mail_text import MAILBOX
+from app.drive.plain_text import NO_BASE
 from app.schemas.analyses import AnalysisLimit
 from app.schemas.workflows import (
+    PERSONAL_MODES,
     ApproveStep,
     AskStep,
     ReadStep,
@@ -68,8 +69,10 @@ from app.schemas.workflows import (
     WorkflowProgress,
     WriteStep,
 )
+from app.services.calendar_access import CalendarAccess
 from app.services.document_access import DocumentAccess
-from app.services.mail_access import MailAccess, MailSearchFailed, MailUnavailable
+from app.services.mail_access import MailAccess
+from app.services.personal_access import PersonalAccess, SourceSearchFailed, SourceUnavailable
 
 NAME: Final = "workflow"
 DESCRIPTION: Final = "Runs the steps of a workflow, one segment at a time."
@@ -86,7 +89,7 @@ _NAMED: Final[dict[AnalysisLimit, WorkflowLimit]] = {
 }
 
 # The run may not go on: these are not failures of a step.
-_OVER: Final = (AnalysisStopped, AccessLost, ModelNotPermitted, MailUnavailable)
+_OVER: Final = (AnalysisStopped, AccessLost, ModelNotPermitted, SourceUnavailable)
 
 
 class WorkflowGraphInput(TypedDict):
@@ -112,7 +115,7 @@ def _next(state: WorkflowState) -> Literal["step", "__end__"]:
 
 
 async def _twice[Given](
-    context: WorkflowContext, attempt: Callable[[DocumentAccess | MailAccess], Awaitable[Given]]
+    context: WorkflowContext, attempt: Callable[[DocumentAccess | PersonalAccess], Awaitable[Given]]
 ) -> Given:
     """What the search service gives, for free. The second attempt has an access of its own."""
     try:
@@ -124,16 +127,22 @@ async def _twice[Given](
 
 
 async def _search(context: WorkflowContext, step: SearchStep) -> dict[str, Any]:
-    if step.mode == "mail":
+    if step.mode in PERSONAL_MODES:
         try:
             emails = await _twice(
                 context,
-                lambda access: find_mail(
-                    cast(MailAccess, access), context.meter, step, context.answers, now=context.now
+                lambda access: find_personal(
+                    cast(MailAccess | CalendarAccess, access),
+                    context.meter,
+                    step,
+                    context.answers,
+                    now=context.now,
                 ),
             )
-        except MailSearchFailed:
-            raise MailUnavailable("mail_unreachable") from None
+        except SourceSearchFailed:
+            raise SourceUnavailable(
+                "mail_unreachable" if step.mode == "mail" else "calendar_unreachable"
+            ) from None
         if not emails.emails:
             return {"outcome": _finished(context, None, Held())}
         return {"held": Held(emails, emails=emails.emails)}
@@ -155,13 +164,13 @@ async def _read(
     (FR-23). `NothingRead`: not one document, this step failed."""
     context = runtime.context
     access, meter = context.access, context.meter
-    assert isinstance(held.material, (Found, FoundEmails))  # a rule of FR-5
+    assert isinstance(held.material, (Found, FoundItems))  # a rule of FR-5
     documents = (
         tuple(
-            FoundDocument(email.email_id, MAILBOX, email.characters, ())
+            FoundDocument(email.email_id, NO_BASE, email.characters, ())
             for email in held.material.emails
         )
-        if isinstance(held.material, FoundEmails)
+        if isinstance(held.material, FoundItems)
         else held.material.documents
     )
     request = request_of(step, context.steps, context.answers)
@@ -192,7 +201,7 @@ async def _read(
         on_read=on_read,
     )
     if all(document.reading == "unread" for document in notes):
-        if isinstance(held.material, FoundEmails):
+        if isinstance(held.material, FoundItems):
             raise NothingRead
         ids = [document.document_id for document in documents]
         listing = await context.renew_access().list_documents(ids)
@@ -211,7 +220,7 @@ async def _write(
     """The text, verified. How the documents were read is told by the first writing, which was given
     them; the next ones only know the text they take up, shown as it is if they fail."""
     request = request_of(step, context.steps, context.answers)
-    assert not isinstance(held.material, FoundEmails) or notes
+    assert not isinstance(held.material, FoundItems) or notes
     material = notes or cast(Found | WrittenText, held.material)
     try:
         draft = await write_step(model, context.access, context.meter, request, material)
@@ -312,10 +321,10 @@ def build(
                 _announce(runtime, WorkflowProgress(step_index=index, block=current.block))
                 return after | await _search(context, current)
             case ReadStep():
-                assert isinstance(held.material, (Found, FoundEmails))
+                assert isinstance(held.material, (Found, FoundItems))
                 total = (
                     len(held.material.emails)
-                    if isinstance(held.material, FoundEmails)
+                    if isinstance(held.material, FoundItems)
                     else len(held.material.documents)
                 )
                 _announce(runtime, _reading(index, 0, total))

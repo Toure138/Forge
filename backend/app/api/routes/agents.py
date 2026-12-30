@@ -243,7 +243,6 @@ from app.services.configured_agents import RunConfiguration
 from app.services.conversations import NO_FILES, ConversationFiles
 from app.services.document_access import PREPARATION, BasesNow, plugged_bases
 from app.services.drive_access import CheckBudget, DriveScope, FileAccess, Retrieval
-from app.services.mail_access import MailUnavailable, mail_level_now
 from app.services.missions import Mission
 from app.services.model_gateway import (
     ModelRefusal,
@@ -252,6 +251,7 @@ from app.services.model_gateway import (
     RunMode,
     RunResult,
 )
+from app.services.personal_access import NOT_AUTHORIZED, SourceUnavailable, source_level_now
 from app.services.spending import PrepaidAccount, RunAccount, SpendingRefused
 from app.services.tool_servers import ToolServers
 from app.services.workflow_runs import Run as WorkflowRun
@@ -2488,10 +2488,11 @@ async def workflow_may_go_on(
     plugged into the workflow, and that the person can read now (FR-28, FR-30, FR-32). `AccessLost`
     when none is left, or without `workflows:use`."""
     await organizations.require_open(db)
-    if run.source == "mail":
-        level = await mail_level_now(db, ctx)
-        if not request.app.state.mail.available:
-            raise MailUnavailable("mail_not_authorized")
+    if run.source != "bases":
+        level = await source_level_now(db, ctx, run.source)
+        state = request.app.state
+        if not (state.mail if run.source == "mail" else state.calendar).available:
+            raise SourceUnavailable(NOT_AUTHORIZED[run.source])
         spec = agent_spec(request, workflow.NAME)
         decision = model_gateway.decide(
             rules=await model_gateway.read_rules(db),

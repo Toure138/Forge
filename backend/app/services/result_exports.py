@@ -70,12 +70,14 @@ from app.schemas.result_exports import (
 from app.schemas.workflows import WorkflowFinal
 from app.services import (
     audit,
+    calendar_connections,
     drive_export_connections,
     knowledge_bases,
     mail_connections,
     organizations,
     workflow_runs,
 )
+from app.services.calendar_connections import CalendarConnections
 from app.services.document_access import DocumentAccess
 from app.services.drive_connections import DriveConnections
 from app.services.drive_export_connections import DriveExportConnections, ExportConnection
@@ -87,6 +89,7 @@ from app.services.export_content import (
     document_of,
     spreadsheet_of,
 )
+from app.services.google_grants import GoogleGrants, status_of
 from app.services.mail_connections import MailConnections
 from app.services.workflow_runs import Run
 
@@ -155,6 +158,7 @@ class Services:
     exports: DriveExportConnections
     google: GoogleExport
     mail: MailConnections | None = None
+    calendar: CalendarConnections | None = None
 
     @classmethod
     def of(cls, state: State) -> "Services":
@@ -167,6 +171,7 @@ class Services:
             exports=state.drive_export,
             google=state.google_export,
             mail=state.mail,
+            calendar=state.calendar,
         )
 
 
@@ -237,18 +242,23 @@ async def any_confidential(db: RequestDb, knowledge_base_ids: Sequence[UUID]) ->
     return (await db.connection.execute(statement)).first() is not None
 
 
-async def _mail_open(db: RequestDb) -> bool:
-    return (
-        await organizations.mail_access_now(db) == "standard"
-        and mail_connections.status_of(await mail_connections.read_mine(db)) == "active"
-    )
+async def _source_open(db: RequestDb, run: Run) -> bool:
+    """May what comes from the mail, or the calendar, of the person leave: not on the level of the
+    confidential models, nor without their authorization (spec 023, FR-26; spec 029, FR-16)."""
+    if run.source == "mail":
+        level, mine = await organizations.mail_access_now(db), await mail_connections.read_mine(db)
+    else:
+        level = await organizations.calendar_access_now(db)
+        mine = await calendar_connections.read_mine(db)
+    return level == "standard" and status_of(mine) == "active"
 
 
 async def still_readable(db: RequestDb, ctx: OrgContext, run: Run) -> bool:
-    """Whether the person can still read what the run was launched on: every base, or their mail.
+    """Whether the person can still read what the run was launched on: every base, or their
+    own source.
     What the result cites is checked apart (`source_titles`)."""
-    if run.source == "mail":
-        return await _mail_open(db)
+    if run.source != "bases":
+        return await _source_open(db, run)
     readable = await knowledge_bases.readable_now(db, ctx, run.knowledge_base_ids)
     return len(readable) == len(set(run.knowledge_base_ids))
 
@@ -256,26 +266,26 @@ async def still_readable(db: RequestDb, ctx: OrgContext, run: Run) -> bool:
 async def _block(db: RequestDb, run: Run) -> ResultExportBlock | None:
     if db.organization_id is None or not await _enabled(db, db.organization_id):
         return "result_export_disabled"
-    if run.source == "mail":
-        if not await _mail_open(db):
+    if run.source != "bases":
+        if not await _source_open(db, run):
             return "result_access_lost"
     elif await any_confidential(db, run.knowledge_base_ids):
         return "result_confidential"
     return None
 
 
-async def _mail_authorized(ctx: OrgContext, services: Services) -> bool:
-    mail = services.mail
-    if mail is None or not mail.available:
+async def _source_authorized(ctx: OrgContext, run: Run, services: Services) -> bool:
+    grants: GoogleGrants | None = services.mail if run.source == "mail" else services.calendar
+    if grants is None or not grants.available:
         return False
-    connection = await mail.current(ctx.principal)
+    connection = await grants.current(ctx.principal)
     if connection is None or connection.status != "connected":
         return False
     try:
-        refresh_token = await mail.refresh_token(ctx.principal, connection)
-        await mail.tokens.get(ctx.principal.user_id, connection.connection_id, refresh_token)
+        refresh_token = await grants.refresh_token(ctx.principal, connection)
+        await grants.tokens.get(ctx.principal.user_id, connection.connection_id, refresh_token)
     except ReconnectRequired:
-        await mail.to_be_renewed(ctx.principal, connection)
+        await grants.to_be_renewed(ctx.principal, connection)
         return False
     except (ConnectionGone, DriveError):
         return False
@@ -290,9 +300,9 @@ async def check_export(
     run = await finished_run(db, run_id)
     reason = await _block(db, run)
     connection = await drive_export_connections.read_mine(db)
-    if run.source == "mail" and reason is None:
+    if run.source != "bases" and reason is None:
         await db.release()
-        if not await _mail_authorized(ctx, services):
+        if not await _source_authorized(ctx, run, services):
             reason = "result_access_lost"
     return ResultExportCheck(
         allowed=reason is None,
@@ -321,6 +331,7 @@ def _sources_count(body: ResultExportRequest) -> int:
     return len(
         {cited.n for cited in body.result.citations}
         | {email.n for email in body.result.email_sources}
+        | {event.n for event in body.result.event_sources}
     )
 
 
@@ -364,7 +375,7 @@ async def send(
             await deny("result_too_large")
         if not sheets:
             await deny("result_has_no_table")
-    if run.source == "mail":
+    if run.source != "bases":
         block = await _block(db, run)
         if block is not None:
             await deny(block)
@@ -373,7 +384,7 @@ async def send(
             await deny("result_confidential")
         if not await still_readable(db, ctx, run):  # 7
             await deny("result_access_lost")
-    await db.release()  # Google may be asked about the cited documents or the mail grant
+    await db.release()  # Google may be asked about the cited documents or the person's grant
 
     titles = await source_titles(ctx, run, final, services)
     if titles is None:
@@ -407,13 +418,17 @@ async def source_titles(
 ) -> dict[int, str] | None:
     """{n: title of its document} of every source of the result, read now with the person's
     rights (live check of Drive included); None when one of them is out of reach or in doubt. Of a
-    run on the mail, {n: subject, sender and date}, once Google confirms the authorization."""
-    if run.source == "mail":
-        if not await _mail_authorized(ctx, services):
+    run on the mail, {n: subject, sender and date}, on the calendar, {n: title and date}, once
+    Google confirms the authorization."""
+    if run.source != "bases":
+        if not await _source_authorized(ctx, run, services):
             return None
         return {
             email.n: f"{email.subject} — {email.sender}, {email.date.isoformat()}"
             for email in final.email_sources
+        } | {
+            event.n: f"{event.title}, {event.start_date.isoformat()}"
+            for event in final.event_sources
         }
     if not final.citations:
         return {}
