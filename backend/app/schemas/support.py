@@ -111,6 +111,7 @@ class SettingsSheet(_Closed):
     result_files_enabled: bool
     mail_access: MailAccessMode
     copilot_access: CopilotAccess
+    web_enabled: bool
 
 
 class SheetBase(_Closed):

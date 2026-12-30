@@ -101,6 +101,7 @@ AuditAction = Literal[
     "organization.mail_access_changed",  # spec 023 (FR-22)
     "organization.copilot_access_changed",  # spec 042 (FR-20)
     "organization.copilot_sites_changed",  # spec 042 (FR-21): how many, never which ones
+    "organization.web_changed",  # spec 037 (FR-18): how many sites, never which ones
     "tool_server.created",
     "tool_server.updated",
     "tool_server.deleted",

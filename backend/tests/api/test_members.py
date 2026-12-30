@@ -107,6 +107,7 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "results:download",
             "results:export",
             "copilot:use",
+            "web:use",
         ]
     ),
     "admin": sorted(
@@ -138,7 +139,9 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "mail:manage",
             "results:manage_export",
             "copilot:use",
+            "web:use",
             "copilot:manage",
+            "web:manage",
             "support:read",
         ]
     ),

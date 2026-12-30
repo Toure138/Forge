@@ -18,9 +18,9 @@ created: 2026-12-30
 
 ## Phase 2 — Organisation, droits, données
 
-- [ ] **T006** Migration 0032, `tables.py`, effacement, fiche de support. Tests : `tests/db`. (FR-14, FR-17)
-- [ ] **T007** Permissions `web:use` et `web:manage`, `services/web_settings.py`, routes, journal. Test : `test_web_setting.py`, dans `SECURITY`. (FR-14 à FR-16 ; AC-10, AC-11)
-- [ ] **T008** Clé et moteur dans la configuration, `.env.example`. (FR-16 ; AC-11)
+- [x] **T006** Migration 0032, `tables.py`, effacement, fiche de support. Tests : `tests/db`. (FR-14, FR-17)
+- [x] **T007** Permissions `web:use` et `web:manage`, `services/web_settings.py`, routes, journal. Test : `test_web_setting.py`, dans `SECURITY`. (FR-14 à FR-16 ; AC-10, AC-11)
+- [x] **T008** Clé et moteur dans la configuration, `.env.example`. (FR-16 ; AC-11)
 
 ## Phase 3 — Missions
 

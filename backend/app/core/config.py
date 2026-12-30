@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = None
     google_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
+    # The search engine of the Missions (spec 037, FR-16). Without it, the web is not available.
+    web_search_api_key: SecretStr | None = None
     ollama_base_url: str | None = None
     # Optional endpoint overrides (a proxy; the tests point them at a local fake server).
     anthropic_base_url: str | None = None

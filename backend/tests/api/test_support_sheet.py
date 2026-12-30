@@ -150,6 +150,7 @@ FIELDS = {
         "result_files_enabled",
         "mail_access",
         "copilot_access",
+        "web_enabled",
     },
     "documents": {
         "part",

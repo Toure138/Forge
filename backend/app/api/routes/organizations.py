@@ -8,6 +8,8 @@ POST /organization/leave -> the user leaves it, unless last Owner (`organization
 PUT  /organization/result-export -> allow or stop the sending of results to Google (spec 022,
                                     `results:manage_export`)
 PUT  /organization/result-files -> allow or stop the files made from a result (spec 036, same)
+GET, PUT /organization/web -> whether its Missions may search the web, and which sites (spec 037,
+                              `web:manage`)
 
 GET, POST, DELETE /organization/deletion -> what would be erased, ask for it, take it back (spec
                                             030, `organization:delete`)
@@ -18,7 +20,7 @@ Routes under `/organization` act in the organization named by `X-Organization-Id
 
 from typing import Annotated
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Request, Response
 
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.auth.dependencies import Principal
@@ -37,7 +39,14 @@ from app.schemas.organizations import (
 )
 from app.schemas.result_exports import ResultExportSetting
 from app.schemas.result_files import ResultFilesSetting
-from app.services import copilot_sites, memberships, organization_deletion, organizations
+from app.schemas.web import WebSetting, WebSettings
+from app.services import (
+    copilot_sites,
+    memberships,
+    organization_deletion,
+    organizations,
+    web_settings,
+)
 
 router = APIRouter(tags=["organizations"])
 
@@ -195,6 +204,30 @@ async def set_copilot_sites(
     clock: ClockDep,
 ) -> CopilotSites:
     return CopilotSites(sites=await copilot_sites.replace(db, body.sites, now=clock.now()))
+
+
+def _web_settings(setting: WebSetting, request: Request) -> WebSettings:
+    available = request.app.state.web_engine is not None
+    return WebSettings(**setting.model_dump(), available=available)
+
+
+@router.get("/organization/web", name="get_web_settings", response_model=WebSettings)
+async def get_web_settings(
+    _: Annotated[OrgContext, require("web:manage")], db: RequestDbDep, request: Request
+) -> WebSettings:
+    return _web_settings(await web_settings.read(db), request)
+
+
+@router.put("/organization/web", name="set_web_settings", response_model=WebSettings)
+async def set_web_settings(
+    body: WebSetting,
+    _: Annotated[OrgContext, require("web:manage")],
+    db: RequestDbDep,
+    clock: ClockDep,
+    request: Request,
+) -> WebSettings:
+    """Spec 037 (FR-14)."""
+    return _web_settings(await web_settings.change(db, body, now=clock.now()), request)
 
 
 @router.post(

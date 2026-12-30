@@ -734,6 +734,20 @@ def test_copilot_settings_declare_expected_permission() -> None:
         assert declared_permissions(routes[name].dependant) == {"copilot:manage"}, name
 
 
+# Spec 037: the web, off until a manager says otherwise.
+WEB_SETTING_ROUTES = {"get_web_settings": "GET", "set_web_settings": "PUT"}
+
+
+def test_web_settings_declare_expected_permission() -> None:
+    routes = {route.name: route for route in iter_route_contexts(real_app().routes)}
+    assert {n for n, r in routes.items() if n and r.path.endswith("/web")} == set(
+        WEB_SETTING_ROUTES
+    )
+    for name, method in WEB_SETTING_ROUTES.items():
+        assert (set(routes[name].methods), routes[name].path) == ({method}, "/api/organization/web")
+        assert declared_permissions(routes[name].dependant) == {"web:manage"}, name
+
+
 # Spec 031: the side of the organization, then the side of the operator, whom no role makes.
 SUPPORT_ROUTES: dict[str, tuple[str, str, str]] = {
     "list_open_support": ("GET", "/api/organization/support", "support:read"),
@@ -980,6 +994,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/copilot/ask"),
         ("POST", "/api/copilot/citation"),
         ("PUT", "/api/organization/copilot"),
+        ("PUT", "/api/organization/web"),  # spec 037
         ("PUT", "/api/organization/copilot/sites"),
         # Spec 024: organization tool servers and a personal confirmation, never the model catalog.
         ("POST", "/api/tool-servers"),

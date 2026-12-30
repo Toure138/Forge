@@ -134,6 +134,9 @@ OrganizationPermission = Literal[
     # Spec 042 (FR-20 to FR-22): ask from the browser; set what the organization allows of it.
     "copilot:use",
     "copilot:manage",
+    # Spec 037 (FR-14, FR-15): let a Mission search the web; set what the organization allows of it.
+    "web:use",
+    "web:manage",
     # Spec 031 (FR-5, FR-7, FR-8): see that a support access is open; the code, the requests and
     # every decision about them.
     "support:read",
@@ -234,6 +237,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "tool_servers:manage",
             "copilot:use",
             "copilot:manage",
+            "web:use",
+            "web:manage",
             "support:read",
             "support:manage",
         }
@@ -268,6 +273,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "tool_servers:manage",
             "copilot:use",
             "copilot:manage",
+            "web:use",
+            "web:manage",
             "support:read",
         }
     ),
@@ -288,6 +295,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "results:export",
             "mail:connect",
             "copilot:use",
+            "web:use",
         }
     ),
     Role.GUEST: frozenset(

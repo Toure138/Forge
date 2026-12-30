@@ -42,6 +42,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_033,
     ROUTES_ADDED_BY_035,
     ROUTES_ADDED_BY_036,
+    ROUTES_ADDED_BY_037,
     ROUTES_ADDED_BY_042,
     ROUTES_AT_END_OF_004,
     route_inventory,
@@ -353,6 +354,9 @@ ORGANIZATION_WRITES = (
     "mail_access",
     "copilot_access",
     "result_files_enabled",  # spec 036 (migration 0031)
+    "web_enabled",  # spec 037 (migration 0032)
+    "web_only_listed",
+    "web_sites",
     "deletion_requested_by",
     "deletion_requested_at",
     "deletion_due_at",
@@ -396,7 +400,7 @@ SUPPORT_WRITES = {
 # Spec 031 (FR-9, FR-10): the columns of the sheet. Adding one here is a decision of the spec.
 SUPPORT_PRIVILEGES = {"support_requests": {"SELECT", "INSERT"}}
 SUPPORT_READS = {
-    "organizations": ("id", "name", "created_at", *ORGANIZATION_WRITES[1:11], "deletion_due_at"),
+    "organizations": ("id", "name", "created_at", *ORGANIZATION_WRITES[1:12], "deletion_due_at"),
     "memberships": ("organization_id", "user_id", "role"),
     "knowledge_bases": ("organization_id", "id", "created_at"),
     "documents": ("organization_id", "knowledge_base_id", "status", "error_reason"),
@@ -475,6 +479,8 @@ ANALYSIS_WRITES = {
         "findings",
         "revisions",
         "calculations",  # spec 035 (migration 0030)
+        "web",  # spec 037 (migration 0032)
+        "sending",
         "lease_expires_at",
         "finished_at",
         "message_id",
@@ -1250,6 +1256,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_033
         | ROUTES_ADDED_BY_035
         | ROUTES_ADDED_BY_036
+        | ROUTES_ADDED_BY_037
     )
     api_sources = [
         path

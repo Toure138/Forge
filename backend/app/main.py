@@ -70,6 +70,8 @@ from app.services.tool_servers import ToolServers
 from app.tool_servers.limits import ToolLimits
 from app.tool_servers.network import Resolver, resolve_host
 from app.tool_servers.secrets import SecretCipher
+from app.web.engine import BraveEngine, Engine
+from app.web.fetch import Fetcher
 
 GOOGLE_TIMEOUT = httpx.Timeout(10.0)
 
@@ -112,11 +114,14 @@ def create_app(
     mcp_transport_factory: Callable[[], httpx.AsyncBaseTransport] | None = None,
     mcp_limits: ToolLimits | None = None,
     calculator: Calculator | None = None,
+    web_engine: Engine | None = None,
+    web_fetcher: Callable[[], Fetcher] | None = None,
 ) -> FastAPI:
     """App factory. Tests pass fake `models` (a factory `ModelEntry -> BaseChatModel`), a test
     `catalog`, test `settings`, a fake `clock`, an `http_transport` that simulates Google, a
-    `store` of the originals in a temporary directory, a fake `embedder`, a `reranker` and a
-    `calculator` that works in this process (spec 035).
+    `store` of the originals in a temporary directory, a fake `embedder`, a `reranker`, a
+    `calculator` that works in this process (spec 035), and a `web_engine` and a `web_fetcher` for
+    sites that do not exist (spec 037).
     Production builds
     everything from the environment (`get_chat_model`, `PLATFORM_CATALOG`, `ORIGINALS_DIR` and
     `STAGING_DIR`, and `EmbeddingClient`: the client of the embedding service, which loads no
@@ -203,6 +208,10 @@ def create_app(
     app.state.embedder = embedder if embedder is not None else EmbeddingClient(settings)
     # One child at a time, started when something is calculated (spec 035).
     app.state.calculations = Calculations(calculator or CalculatorProcess(), settings)
+    # Without the key of a search engine, the web is not available (spec 037, FR-16).
+    key = settings.web_search_api_key
+    app.state.web_engine = web_engine or (BraveEngine(key) if key is not None else None)
+    app.state.web_fetcher = web_fetcher or Fetcher
     app.state.reranker = reranker
     if reranker is None and settings.rerank_enabled:
         app.state.reranker = RerankClient(settings)

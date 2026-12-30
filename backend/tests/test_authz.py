@@ -56,6 +56,8 @@ ORG_PERMISSIONS = {
     "attachments:add",  # spec 017: Owner, Admin and Member, never Guest
     "copilot:use",  # spec 042: Owner, Admin and Member, never Guest
     "copilot:manage",  # spec 042: Owner and Admin
+    "web:use",  # spec 037: Owner, Admin and Member, never Guest
+    "web:manage",  # spec 037: Owner and Admin
     "organization:delete",  # spec 030: the Owner alone
     "support:read",  # spec 031: Owner and Admin
     "support:manage",  # spec 031: the Owner alone
@@ -122,6 +124,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "mail:connect",
         "attachments:add",
         "copilot:use",
+        "web:use",
     },
     "admin": {
         "organization:read",
@@ -151,7 +154,9 @@ EXPECTED_ROLE_PERMISSIONS = {
         "tool_servers:manage",
         "attachments:add",
         "copilot:use",
+        "web:use",
         "copilot:manage",
+        "web:manage",
         "support:read",
     },
     "owner": ORG_PERMISSIONS,

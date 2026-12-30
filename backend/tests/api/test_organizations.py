@@ -52,6 +52,8 @@ ADMIN_PERMISSIONS = sorted(
         "results:manage_export",
         "copilot:use",  # spec 042
         "copilot:manage",
+        "web:use",  # spec 037
+        "web:manage",
         "support:read",  # spec 031
     ]
 )
@@ -72,6 +74,7 @@ MEMBER_PERMISSIONS = sorted(
         "results:download",
         "results:export",
         "copilot:use",
+        "web:use",
     ]
 )
 OWNER_PERMISSIONS = [

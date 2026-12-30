@@ -79,7 +79,7 @@ Les tâches web du plan passent avant ses recherches de documents : rien de priv
 
 ### P7. Organisation, droits, journal
 
-- Migration **0032** : `organizations.web_enabled` (faux), `web_sites_only` (faux) ; table `web_sites` (RLS forcé, effacée avec l'organisation) ; `missions.web`, `missions.sending` ; droits par colonne ; fiche de support.
+- Migration **0032** : `organizations.web_enabled` (faux), `web_only_listed` (faux), `web_sites text[]` (200 au plus, sans table à part : effacée avec l'organisation, déjà protégée par ses règles) ; `missions.web`, `missions.sending` (seulement pendant l'exécution, tenu par la base) ; droits par colonne ; fiche de support.
 - `web:use` : Propriétaire, Admin, Membre. `web:manage` : Propriétaire, Admin.
 - `GET` et `PUT /organization/web` : `enabled`, `only_listed`, `sites`, `available`.
 - `agent.run` : `web_searches`, `web_pages`, `web_agreements`, `web_refused`, coût compris dans le total. `organization.web_changed` : `enabled`, `only_listed`, `added`, `removed`. Jamais un mot, une adresse ni un site.
@@ -96,7 +96,7 @@ Les tâches web du plan passent avant ses recherches de documents : rien de priv
 | Principe | Réponse |
 |---|---|
 | III (secrets) | clé dans `.env`, `SecretStr`, jamais dans une réponse ; test avec clé témoin |
-| X, XI (isolation) | `web_sites` avec RLS ; colonnes de `missions` sous le RLS de la personne |
+| X, XI (isolation) | sites sur la ligne de l'organisation ; colonnes de `missions` sous le RLS de la personne |
 | XII (injection, sortie) | P1, P4 : adresse connue, texte montré, rien décidé par une page |
 
 ## Écarts proposés à la spec

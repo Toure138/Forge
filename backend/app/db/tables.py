@@ -352,6 +352,16 @@ organizations = Table(
     CheckConstraint(_in("copilot_access", COPILOT_ACCESS_VALUES), name="copilot_access"),
     # The files made from a result (spec 036, FR-15, migration 0031): allowed by default.
     Column("result_files_enabled", Boolean, nullable=False, server_default=text("true")),
+    # The web (spec 037, FR-14, migration 0032): off by default. The sites are refused or, with
+    # `web_only_listed`, the only ones.
+    Column("web_enabled", Boolean, nullable=False, server_default=text("false")),
+    Column("web_only_listed", Boolean, nullable=False, server_default=text("false")),
+    Column("web_sites", ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")),
+    CheckConstraint(
+        "cardinality(web_sites) <= 200 AND array_position(web_sites, NULL) IS NULL "
+        "AND array_to_string(web_sites, ' ') !~ '[^a-z0-9. -]'",
+        name="web_sites",
+    ),
     # Its deletion (spec 030, migration 0026): asked, then due fourteen days later. Suspended in
     # between. `deletion_started_at` belongs to the erasure: the API cannot write it.
     Column("deletion_requested_by", Uuid, ForeignKey("users.id"), nullable=True),
@@ -1454,6 +1464,10 @@ missions = Table(
     Column("revisions", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
     # Spec 035: what gives each calculation again (`schemas.calculations.KeptCalculation`).
     Column("calculations", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    # Spec 037 (migration 0032): what left for the web and the pages cited, with the result; and,
+    # while it runs, the answer of its person to what is about to leave, erased once read.
+    Column("web", JSONB),
+    Column("sending", JSONB),
     Column("label", Text),  # of the result
     _ts("created_at"),
     _ts("expires_at"),
@@ -1492,6 +1506,15 @@ missions = Table(
         "jsonb_typeof(calculations) = 'array' AND jsonb_array_length(calculations) <= 8 "
         "AND pg_column_size(calculations) <= 200000",
         name="calculations",
+    ),
+    CheckConstraint(
+        "web IS NULL OR (jsonb_typeof(web) = 'object' AND pg_column_size(web) <= 200000)",
+        name="web",
+    ),
+    CheckConstraint(
+        "sending IS NULL OR (status = 'running' AND jsonb_typeof(sending) = 'object' "
+        "AND pg_column_size(sending) <= 4000)",
+        name="sending",
     ),
     CheckConstraint(f"label IS NULL OR {_in('label', MISSION_LABEL_VALUES)}", name="label"),
     Index(
