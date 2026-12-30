@@ -42,6 +42,9 @@ const ASKED: MissionSending = {
   sending_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
   kind: 'search',
   texts: ['préavis Nord trois mois'],
+  emails: [],
+  events: [],
+  tool: null,
   seconds: 600,
 }
 const USE: WebUse = {
@@ -133,7 +136,7 @@ it("l'accord : le texte exact, corrigé puis envoyé au clavier, une seule fois 
   expect(told).toHaveAttribute('role', 'status')
   expect(told).toHaveFocus()
   expect(callsTo(spy, ANSWER).map(({ body }) => body)).toEqual([
-    { sending_id: ASKED.sending_id, agreed: true, words: 'durée de préavis usuelle' },
+    { sending_id: ASKED.sending_id, agreed: true, words: 'durée de préavis usuelle', kept: null },
   ])
 })
 
@@ -150,8 +153,8 @@ it('tel quel, refusé, ou sans réponse : ce qui est dit est ce qui est arrivé 
   await userEvent.click(within(pages).getByRole('button', { name: 'Ne pas ouvrir' }))
   await screen.findByText("Rien n'est parti.")
   expect(callsTo(spy, ANSWER).map(({ body }) => body)).toEqual([
-    { sending_id: ASKED.sending_id, agreed: true, words: null },
-    { sending_id: 'second', agreed: false, words: null },
+    { sending_id: ASKED.sending_id, agreed: true, words: null, kept: null },
+    { sending_id: 'second', agreed: false, words: null, kept: null },
   ])
 
   ask({ sending_id: 'third' })
@@ -235,7 +238,7 @@ it("l'historique rend les mêmes sources et les mêmes envois", async () => {
     mission: { ...WEB_PLAN, status: 'completed', offer: null, ending: 'complete' },
     answer: {
       status: 'shown', text: TEXT, outcome: 'answered', citations: [SOURCE], message_id: MESSAGE,
-      blocks: [], limits: [], page_sources: [], calculations: [], web: USE,
+      blocks: [], limits: [], page_sources: [], calculations: [], web: USE, outside: null,
     },
   }
   render(

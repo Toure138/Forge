@@ -6,9 +6,11 @@ import type {
   MissionView,
 } from '../../lib/api'
 import { formatDeadline } from '../../lib/format'
-import { CAUSE_LABELS, expectedItemLabel } from '../../lib/missions'
+import { CAUSE_LABELS, CLOSED_LABELS, expectedItemLabel } from '../../lib/missions'
 import { DOCUMENTS_SENTENCES, formatSpending, modelRefLabel } from '../../lib/models'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
+import { OpenMyDriveButton } from '../drive/OpenMyDriveButton'
+import { KIND_NAMES } from '../workflows/useExport'
 import { MissionTasks } from './MissionTasks'
 import { type Refusal, useRefusalMessage } from './refusal'
 import { useArrival } from './useArrival'
@@ -57,6 +59,9 @@ export function MissionPlanCard({ mission, busy, refusal, onApprove, onRefuse }:
 
       <Expected items={mission.expected_items} />
       {mission.slides && <p>Résultat sous forme de présentation</p>}
+      {mission.deposit !== null && (
+        <p>{KIND_NAMES[mission.deposit]} : à confirmer avec le résultat</p>
+      )}
 
       <div>
         <h4 className="mb-2 font-semibold">Tâches</h4>
@@ -215,8 +220,28 @@ export function Missing({
   )
 }
 
-/** FR-9: what no capability of Forge can do. */
-export function NotPossible({ mission: { not_possible: sentences } }: { mission: MissionView }) {
+/** FR-9: what no capability of Forge can do, and the services closed for now (spec 044, FR-2). */
+export function NotPossible({ mission: { not_possible, closed } }: { mission: MissionView }) {
+  return (
+    <>
+      <Unknown sentences={not_possible} />
+      {closed.length > 0 && (
+        <div className="space-y-2 text-warn">
+          <ul aria-label="Services non utilisés" className="space-y-1">
+            {closed.map((reason) => (
+              <li key={reason} className="text-pretty">
+                {CLOSED_LABELS[reason]}
+              </li>
+            ))}
+          </ul>
+          {closed.some((reason) => reason.endsWith('_not_authorized')) && <OpenMyDriveButton />}
+        </div>
+      )}
+    </>
+  )
+}
+
+function Unknown({ sentences }: { sentences: readonly string[] }) {
   const titleId = useId()
   if (sentences.length === 0) return null
   return (

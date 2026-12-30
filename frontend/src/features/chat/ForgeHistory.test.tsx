@@ -25,6 +25,7 @@ const SHOWN = {
   page_sources: [],
   calculations: [],
   web: null,
+  outside: null,
 }
 const VIEW: ConversationView = {
   id: THREAD,

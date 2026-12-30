@@ -8,6 +8,7 @@ import type {
   MissionTask,
   MissionTaskState,
   MissionView,
+  ServiceReason,
 } from './api'
 
 export const CAPABILITY_LABELS: Readonly<Record<MissionCapability, string>> = {
@@ -18,6 +19,9 @@ export const CAPABILITY_LABELS: Readonly<Record<MissionCapability, string>> = {
   write: 'Rédiger',
   web_search: 'Chercher sur le web',
   web_read: 'Lire des pages web',
+  mail: 'Lire mes courriels',
+  calendar: 'Lire mon agenda',
+  tool: 'Utiliser un outil externe',
 }
 
 export const TASK_STATE_LABELS: Readonly<Record<MissionTaskState, string>> = {
@@ -92,6 +96,17 @@ export const CAUSE_LABELS: Readonly<Record<MissionCause, string>> = {
   no_table: 'aucun tableau lisible',
   not_calculable: "le calcul n'a pas pu être fait",
   no_web: "rien n'a pu être lu sur le web",
+  no_service: 'un service refusé ou indisponible',
+}
+
+/** Spec 044 (FR-2): never what an administrator set, only what I may do about it. */
+export const CLOSED_LABELS: Readonly<Record<ServiceReason, string>> = {
+  mail_disabled: 'La lecture des courriels est coupée dans votre organisation.',
+  mail_not_authorized: "La lecture de vos courriels n'est pas autorisée.",
+  calendar_disabled: "La lecture de l'agenda est coupée dans votre organisation.",
+  calendar_not_authorized: "La lecture de votre agenda n'est pas autorisée.",
+  tools_unavailable: 'Les outils externes sont indisponibles.',
+  services_confidential: 'Une source confidentielle ne permet pas ces services.',
 }
 
 const FORMS: Readonly<Record<ExpectedItem['form'], string>> = {
@@ -124,6 +139,9 @@ export function allTasks(
       max_documents: null,
       recent_days: null,
       addresses: [],
+      words: null,
+      period: null,
+      tool: null,
       state: 'waiting',
     })),
   ]

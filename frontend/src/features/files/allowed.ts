@@ -9,3 +9,12 @@ export function mayDownloadFiles(
 ): boolean {
   return organization.permissions.includes('results:download') && organization.result_files_enabled
 }
+
+/** Specs 022 (FR-14) and 044 (FR-8): may I send my results to Google Docs and Sheets there. */
+export const ResultExportAllowed = createContext(false)
+
+export function mayExportResults(
+  organization: Pick<ActiveOrganization, 'permissions' | 'result_export_enabled'>,
+): boolean {
+  return organization.permissions.includes('results:export') && organization.result_export_enabled
+}

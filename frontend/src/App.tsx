@@ -55,7 +55,12 @@ import { OpenMyDriveProvider } from './lib/driveNavigation'
 import { type Destination, ForgeNavigationProvider } from './lib/forgeNavigation'
 import { SaveAsMethodProvider } from './lib/methodNavigation'
 import { errorMessage, messageFor } from './lib/errors'
-import { ResultFilesAllowed, mayDownloadFiles } from './features/files/allowed'
+import {
+  ResultExportAllowed,
+  ResultFilesAllowed,
+  mayDownloadFiles,
+  mayExportResults,
+} from './features/files/allowed'
 import { LeaveGuardProvider, type LeaveReason, useLeaveGuardScope } from './lib/leaveGuard'
 
 export default function App() {
@@ -674,6 +679,7 @@ function OrganizationShell({
         }`}
       >
         <ResultFilesAllowed value={mayDownloadFiles(organization)}>
+        <ResultExportAllowed value={mayExportResults(organization)}>
         <LeaveGuardProvider value={guard.report}>
           <OpenMyDriveProvider value={() => select('drive')}>
             {current === 'chat' && (
@@ -756,6 +762,7 @@ function OrganizationShell({
             />
           )}
         </LeaveGuardProvider>
+        </ResultExportAllowed>
         </ResultFilesAllowed>
       </div>
     </>

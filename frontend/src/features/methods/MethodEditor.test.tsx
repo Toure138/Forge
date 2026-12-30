@@ -61,6 +61,50 @@ const addMonth = async () => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('créer une méthode', () => {
+  it('courriels, agenda et outil externe : les textes seuls changent, jamais la forme (spec 044, AC-8)', async () => {
+    const [search, write] = DRAFT.tasks
+    const call = { ville: 'Lyon en mars', annee: 2026, options: { tri: null, mots: ['mars', 'urgent'] } }
+    const fetch = show({
+      [DRAFT_OF]: json({
+        ...DRAFT,
+        tasks: [
+          { ...search, capability: 'mail', knowledge_bases: [], words: 'devis mars', recent_days: 30 },
+          { ...search, capability: 'calendar', knowledge_bases: [], words: '', period: 'next_7' },
+          {
+            ...search,
+            capability: 'tool',
+            knowledge_bases: [],
+            tool: { server: `Chantiers ${HOSTILE_NAME}`, host: 'mcp.chantiers.example', name: 'list_sites', kind: 'read', calls: [JSON.stringify(call)] },
+          },
+          { ...write, after: [0, 1, 2] },
+        ],
+      }),
+      [CREATE]: json(RELANCES, 201),
+    })
+    await fill()
+    const tool = task('3. Utiliser un outil externe')
+    expect(tool.getByText('mcp.chantiers.example · Lecture')).toBeVisible()
+    expect(tool.queryByRole('textbox', { name: /annee|tri/ })).toBeNull()
+    expect(task('2. Lire mon agenda').getByText('Les 7 prochains jours')).toBeVisible()
+    expect(task('1. Lire mes courriels').getByText('30 derniers jours')).toBeVisible()
+    await addMonth()
+    expect(task('1. Lire mes courriels').getByRole('textbox', { name: /^Mots à chercher/ })).toHaveValue('devis {{mois}}')
+    expect(tool.getByRole('textbox', { name: /^options › mots › 0/ })).toHaveValue('{{mois}}')
+    const second = tool.getByRole('textbox', { name: /^options › mots › 1/ })
+    await userEvent.clear(second)
+    await userEvent.type(second, 'calme')
+    await userEvent.click(readAgain())
+    await userEvent.click(button('Créer'))
+    await screen.findByText(/^Méthode créée/)
+    const { tasks } = callsTo(fetch, CREATE)[0].body as MethodTexts
+    expect(tasks.map(({ words }) => words)).toEqual(['devis {{mois}}', '', null, null])
+    expect(tasks.map(({ calls }) => calls.map((one) => JSON.parse(one) as unknown))).toEqual([
+      [], [],
+      [{ ville: 'Lyon en {{mois}}', annee: 2026, options: { tri: null, mots: ['{{mois}}', 'calme'] } }],
+      [],
+    ])
+  })
+
   it('à la main, au clavier : chaque texte est montré, le mot est remplacé partout, aucun modèle n’est appelé (AC-2, AC-3, AC-10)', async () => {
     const fetch = show({ [CREATE]: json(RELANCES, 201) })
     await fill()
@@ -92,10 +136,12 @@ describe('créer une méthode', () => {
     expect(body.expected_items).toEqual([{ text: 'Les lettres de {{mois}}', form: 'list' }])
     // Neither what a task does, nor what it waits for, has a way out (AC-4).
     expect(Object.keys(body.tasks[0]).sort()).toEqual([
+      'calls',
       'expected',
       'instructions',
       'knowledge_base_ids',
       'name',
+      'words',
     ])
     expect(callsTo(fetch, PROPOSE)).toHaveLength(0)
   })

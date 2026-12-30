@@ -38,10 +38,10 @@ created: 2026-12-30
 
 ## Phase 5 — Écran
 
-- [ ] **T020** `lib/api.ts`, mots, erreurs, journal d'usage.
-- [ ] **T021** Plan : services, serveur et hôte, paramètres, motifs, dépôt voulu. (FR-3, FR-5)
-- [ ] **T022** Carte d'accord : liste de courriels, d'événements, d'appels. (FR-4, FR-9, FR-17 ; AC-10)
-- [ ] **T023** Résultat : sources, dépôt. (FR-8, FR-12, FR-17)
+- [x] **T020** `lib/api.ts`, mots, erreurs, journal d'usage.
+- [x] **T021** Plan : services, serveur et hôte, paramètres, motifs, dépôt voulu. (FR-3, FR-5)
+- [x] **T022** Carte d'accord : liste de courriels, d'événements, d'appels. (FR-4, FR-9, FR-17 ; AC-10)
+- [x] **T023** Résultat : sources, dépôt. (FR-8, FR-12, FR-17)
 
 ## Phase 6 — Fin
 

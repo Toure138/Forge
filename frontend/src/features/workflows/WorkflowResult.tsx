@@ -1,13 +1,14 @@
-import { useEffect, useId, useRef } from 'react'
+import { useId } from 'react'
 import {
   type ActiveOrganization,
-  type ResultExportKind,
   type WorkflowFinal,
   type WorkflowRunStep,
+  checkResultExport,
   checkRunFile,
   downloadRunFile,
+  exportResult,
 } from '../../lib/api'
-import { OUTCOME_MESSAGES, limitsSentence, messageFor } from '../../lib/errors'
+import { OUTCOME_MESSAGES, limitsSentence } from '../../lib/errors'
 import { formatSpending } from '../../lib/models'
 import { PERSONAL_SOURCES } from '../../lib/personalSources'
 import { stepTitle } from '../../lib/workflows'
@@ -18,11 +19,11 @@ import { Sources } from '../chat/Sources'
 import { useArrival } from '../chat/useArrival'
 import { useRunSourceViewer } from '../chat/useCitationViewer'
 import { ResultFiles } from '../files/ResultFiles'
-import { BUTTON } from '../agents/styles'
-import { ExportDialog } from './ExportDialog'
+import { mayExportResults } from '../files/allowed'
 import { PersonalSources } from './PersonalSources'
+import { ResultExport } from './ResultExport'
 import { personalSourcesOf, usePersonalSources } from './usePersonalSources'
-import { KIND_NAMES, TITLE_MAX, useExport } from './useExport'
+import { TITLE_MAX } from './useExport'
 
 interface Props {
   organization: ActiveOrganization
@@ -114,10 +115,12 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
                 hasSources={numbers.length > 0}
               />
               <ResultExport
-                organization={organization}
-                workflowName={workflowName}
-                runId={runId}
-                final={final}
+                allowed={mayExportResults(organization)}
+                text={text}
+                cited={numbers}
+                title={proposedTitle(workflowName)}
+                check={() => checkResultExport(orgId, runId)}
+                send={(sending) => exportResult(orgId, runId, { ...sending, result: final })}
               />
             </>
           )}
@@ -155,95 +158,4 @@ const NO_TEXT: Readonly<Record<WorkflowFinal['outcome'], string>> = {
 /** « Workflow – 26/12/2026 », within the limit (FR-3). */
 function proposedTitle(workflowName: string): string {
   return `${workflowName} – ${new Date().toLocaleDateString('fr-FR')}`.slice(0, TITLE_MAX)
-}
-
-/**
- * Sending the result to Google (spec 022, FR-1, FR-13 to FR-15): « Google Docs » always, « Google
- * Sheets » when the result has a table. Nothing without `results:export` (a Guest), nor when the
- * organization stopped sending. A result that the server says confidential keeps its buttons,
- * inactive, with the reason. The interface hides; the server decides.
- */
-function ResultExport({
-  organization,
-  workflowName,
-  runId,
-  final,
-}: {
-  organization: ActiveOrganization
-  workflowName: string
-  runId: string
-  final: WorkflowFinal
-}) {
-  const exporting = useExport(organization.id, runId, final)
-  const { dialog, blocked, content } = exporting
-  const reasonId = useId()
-  const buttons = useRef(new Map<ResultExportKind, HTMLButtonElement>())
-  const stopped = useRef<HTMLParagraphElement>(null)
-  /** The button that opened the confirmation: the focus goes back to it when it closes. */
-  const opener = useRef<ResultExportKind | null>(null)
-  const isOpen = dialog !== null
-
-  useEffect(() => {
-    if (isOpen || opener.current === null) return
-    const kind = opener.current
-    opener.current = null
-    if (blocked === 'result_export_disabled') stopped.current?.focus()
-    else buttons.current.get(kind)?.focus()
-  }, [isOpen, blocked])
-
-  const allowed =
-    organization.permissions.includes('results:export') && organization.result_export_enabled
-  if (!allowed) return null
-  if (blocked === 'result_export_disabled' || blocked === 'result_access_lost') {
-    return (
-      <p ref={stopped} tabIndex={-1} className="text-pretty text-muted outline-none">
-        {messageFor(blocked)}
-      </p>
-    )
-  }
-  const confidential = blocked === 'result_confidential'
-  const kinds: ResultExportKind[] = content.tables > 0 ? ['document', 'spreadsheet'] : ['document']
-
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap gap-x-3 gap-y-2">
-        {kinds.map((kind) => (
-          <button
-            key={kind}
-            ref={(element) => {
-              if (element === null) buttons.current.delete(kind)
-              else buttons.current.set(kind, element)
-            }}
-            type="button"
-            aria-disabled={confidential}
-            aria-describedby={confidential ? reasonId : undefined}
-            onClick={() => {
-              if (confidential) return
-              opener.current = kind
-              void exporting.open(kind)
-            }}
-            className={`${BUTTON} aria-disabled:cursor-default aria-disabled:text-muted`}
-          >
-            Envoyer vers {KIND_NAMES[kind]}
-          </button>
-        ))}
-      </div>
-      {confidential && (
-        <p id={reasonId} className="text-sm text-pretty text-muted">
-          {messageFor('result_confidential')}
-        </p>
-      )}
-      {dialog !== null && (
-        <ExportDialog
-          key={dialog.kind}
-          state={dialog}
-          content={content}
-          defaultTitle={proposedTitle(workflowName)}
-          onSend={(choice) => void exporting.send(choice)}
-          onAuthorized={exporting.authorized}
-          onClose={exporting.close}
-        />
-      )}
-    </div>
-  )
 }

@@ -195,6 +195,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   // Spec 037.
   mission_no_web:
     "Rien n'a pu être lu sur le web, et le reste ne suffit pas pour répondre.",
+  mission_no_service:
+    "La mission s'est arrêtée : vos courriels, votre agenda ou l'outil externe n'ont pas pu être utilisés, et le reste ne suffit pas.",
   sending_not_pending: "La mission n'attend plus cette réponse.",
   // Methods (spec 039). A lost right is never explained, as for a workflow.
   invalid_method: 'Cette méthode ne peut pas être enregistrée. Relisez ses textes.',
@@ -501,6 +503,9 @@ export const MISSION_PROBLEM_MESSAGES: Readonly<Record<MissionProblem, string>> 
   no_result: 'Le plan ne menait à aucun résultat.',
   unknown_knowledge_base: "Le plan utilisait une base que vous n'avez pas choisie.",
   unknown_address: "Le plan ouvrait une adresse que vous n'avez pas écrite.",
+  unknown_tool: "Le plan utilisait un outil externe qui n'est pas disponible.",
+  several_servers: 'Le plan utilisait plusieurs serveurs externes : un seul est possible.',
+  wrong_call: "Un appel à l'outil externe était mal formé.",
   too_many_documents: 'Le plan lisait trop de documents.',
   empty_text: 'Une tâche était incomplète.',
   wrong_items: "Le plan ne disait pas ce qu'il faut attendre du résultat.",

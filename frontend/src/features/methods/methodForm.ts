@@ -4,9 +4,11 @@
  * of words in the texts, and is written there `{{its name}}`.
  */
 import type {
+  CalendarPeriod,
   ExpectedItem,
   MethodDetail,
   MethodDraft,
+  MethodTask,
   MethodTexts,
   MissionCapability,
   ProposedVariable,
@@ -19,6 +21,7 @@ export const MAX = {
   description: 300,
   sentence: 300,
   taskName: 80,
+  callText: 2000,
   instructions: 1500,
   question: 200,
   variableName: 30,
@@ -29,8 +32,18 @@ export const MAX = {
   items: 8,
 } as const
 
+/** The arguments of a call to an external tool: only their texts are written here. */
+type Arguments = Record<string, unknown>
+
 export interface TaskForm {
   capability: MissionCapability
+  /** What is told, never changed. */
+  recentDays: MethodTask['recent_days']
+  period: CalendarPeriod | null
+  tool: Pick<NonNullable<MethodTask['tool']>, 'server' | 'host' | 'name' | 'kind'> | null
+  /** Of the mail and of the calendar; null for the others. */
+  words: string | null
+  calls: Arguments[]
   name: string
   instructions: string
   expected: string
@@ -56,6 +69,34 @@ export interface MethodForm {
   variables: VariableForm[]
 }
 
+const READS_MINE: readonly MissionCapability[] = ['mail', 'calendar']
+
+/** Every text in the arguments of a call, however deep, with where it is. */
+export function textsIn(value: unknown, path: readonly string[] = []): { path: string[]; text: string }[] {
+  if (typeof value === 'string') return [{ path: [...path], text: value }]
+  if (typeof value !== 'object' || value === null) return []
+  return Object.entries(value).flatMap(([key, inner]) => textsIn(inner, [...path, key]))
+}
+
+/** The same arguments, each text through `change`: neither a name nor another value moves. */
+export function changeTexts<Value>(
+  value: Value,
+  change: (text: string, path: readonly string[]) => string,
+  path: readonly string[] = [],
+): Value {
+  const changed = (inner: unknown): unknown => {
+    if (typeof inner === 'string') return change(inner, path)
+    if (Array.isArray(inner)) {
+      return inner.map((one: unknown, i) => changeTexts(one, change, [...path, String(i)]))
+    }
+    if (typeof inner !== 'object' || inner === null) return inner
+    return Object.fromEntries(
+      Object.entries(inner).map(([key, one]) => [key, changeTexts(one, change, [...path, key])]),
+    )
+  }
+  return changed(value) as Value
+}
+
 export function formOf(source: MethodDraft | MethodDetail): MethodForm {
   const { goal, deliverable, constraints, tasks, expected_items: items, variables } = source
   const { name, description } = 'name' in source ? source : { name: '', description: '' }
@@ -71,6 +112,11 @@ export function formOf(source: MethodDraft | MethodDetail): MethodForm {
       instructions: task.instructions,
       expected: task.expected,
       baseIds: task.knowledge_bases.map((base) => base.id),
+      recentDays: task.recent_days,
+      period: task.period,
+      tool: task.tool,
+      words: READS_MINE.includes(task.capability) ? (task.words ?? '') : null,
+      calls: task.tool === null ? [] : task.tool.calls.map((call) => JSON.parse(call) as Arguments),
     })),
     items,
     variables: variables.map((variable) => ({ ...variable, value: null })),
@@ -84,11 +130,13 @@ export function textsOf(form: MethodForm): MethodTexts {
     goal: form.goal.trim(),
     deliverable: form.deliverable.trim(),
     constraints: form.constraints.map((text) => text.trim()),
-    tasks: form.tasks.map(({ name, instructions, expected, baseIds }) => ({
+    tasks: form.tasks.map(({ name, instructions, expected, baseIds, words, calls }) => ({
       name: name.trim(),
       instructions: instructions.trim(),
       expected: expected.trim(),
       knowledge_base_ids: baseIds,
+      words: words === null ? null : words.trim(),
+      calls: calls.map((call) => JSON.stringify(call)),
     })),
     expected_items: form.items.map(({ text, form: shape }) => ({ text: text.trim(), form: shape })),
     variables: form.variables.map(({ name, question }) => ({ name, question: question.trim() })),
@@ -107,6 +155,8 @@ function mapTexts(form: MethodForm, change: (text: string) => string): MethodFor
       name: change(task.name),
       instructions: change(task.instructions),
       expected: change(task.expected),
+      words: task.words === null ? null : change(task.words),
+      calls: task.calls.map((call) => changeTexts(call, change)),
     })),
     items: form.items.map((item) => ({ ...item, text: change(item.text) })),
   }
@@ -182,25 +232,38 @@ export interface Mistake {
 
 const EMPTY = 'Écrivez ce texte.'
 
+/** The key of a text of a call. */
+export const callKey = (task: number, call: number, path: readonly string[]) =>
+  `task-${task}-call-${call}-${JSON.stringify(path)}`
+
 /** The first thing that the server would refuse, in the order of the screen. */
 export function mistakeIn(form: MethodForm): Mistake | null {
   if (form.name.trim() === '') return { at: 'name', message: 'Donnez un nom à cette méthode.' }
   const unasked = form.variables.findIndex(({ question }) => question.trim() === '')
   if (unasked !== -1) return { at: `variable-${unasked}`, message: 'Écrivez la question.' }
-  const texts: [string, string][] = [
+  /** `free`: it may be empty (no filter of words, or a text that a call leaves so). */
+  const texts: [at: string, text: string, free?: boolean][] = [
     ['goal', form.goal],
     ['deliverable', form.deliverable],
     ...form.constraints.map((text, i): [string, string] => [`constraint-${i}`, text]),
-    ...form.tasks.flatMap(({ name, instructions, expected }, i): [string, string][] => [
+    ...form.tasks.flatMap(({ name, instructions, expected, words, calls }, i): typeof texts => [
       [`task-${i}-name`, name],
       [`task-${i}-instructions`, instructions],
       [`task-${i}-expected`, expected],
+      ...(words === null ? [] : [[`task-${i}-words`, words, true] satisfies (typeof texts)[number]]),
+      ...calls.flatMap((call, j) =>
+        textsIn(call).map(({ path, text }): (typeof texts)[number] => [
+          callKey(i, j, path),
+          text,
+          true,
+        ]),
+      ),
     ]),
     ...form.items.map(({ text }, i): [string, string] => [`item-${i}`, text]),
   ]
   const names = new Set(form.variables.map(({ name }) => name))
-  for (const [at, text] of texts) {
-    if (text.trim() === '') return { at, message: EMPTY }
+  for (const [at, text, free] of texts) {
+    if (free !== true && text.trim() === '') return { at, message: EMPTY }
     const unknown = [...text.matchAll(/\{\{([^{}]*)\}\}/g)].find(([, name]) => !names.has(name))
     if (unknown) return { at, message: `« ${unknown[0]} » n'a pas de question.` }
   }

@@ -1,4 +1,4 @@
-import type { WebUse } from '../../lib/api'
+import type { OutsideUse, WebUse } from '../../lib/api'
 
 /** What left for the web during a Mission, word for word (spec 037, FR-9). Nothing if all stayed. */
 export function SentToWeb({ web }: { web: WebUse | null }) {
@@ -23,6 +23,19 @@ export function SentToWeb({ web }: { web: WebUse | null }) {
         )}
       </div>
     </details>
+  )
+}
+
+/** The calls of an external tool that did not leave (spec 044, FR-10). */
+export function NotCalled({ outside }: { outside: OutsideUse | null }) {
+  const count = outside?.not_sent ?? 0
+  if (count === 0) return null
+  return (
+    <p>
+      {count > 1
+        ? `${count} appels à l'outil externe n'ont pas été faits.`
+        : "1 appel à l'outil externe n'a pas été fait."}
+    </p>
   )
 }
 

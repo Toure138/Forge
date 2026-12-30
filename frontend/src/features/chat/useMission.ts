@@ -61,7 +61,7 @@ export type MissionState =
   | ({ status: 'failed'; problems: MissionProblem[] } & Refusal)
 
 /**
- * The last thing that the Mission asked to send to the web (spec 037), and what became of it:
+ * The last thing that the Mission asked (specs 037, 044: `MissionSending`), and what became of it:
  * `left` and `kept` were chosen here; `unanswered`: it went on without; `over`: it no longer waits,
  * and an answer whose confirmation was lost may have reached it.
  */
@@ -407,9 +407,15 @@ export function useMission(orgId: string, initial?: MissionStart, discussion?: D
     }
   }, [orgId, refused, show])
 
-  /** For these exact texts, once. `words`: those that leave instead of the ones of a search. */
+  /** For exactly what was shown, once. `words`: those that leave instead of the ones of a search;
+   * `kept`: the lines agreed to, of a list. */
   const answer = useCallback(
-    async (sendingId: string, agreed: boolean, words: string | null = null) => {
+    async (
+      sendingId: string,
+      agreed: boolean,
+      words: string | null = null,
+      kept: number[] | null = null,
+    ) => {
       const run = running.current
       if (run === null || run.missionId === null) return
       const say = (told: Pick<AskedSending, 'answer' | 'error'>) =>
@@ -418,7 +424,7 @@ export function useMission(orgId: string, initial?: MissionStart, discussion?: D
         )
       say({ answer: 'sending', error: null })
       try {
-        await answerSending(orgId, run.missionId, { sending_id: sendingId, agreed, words })
+        await answerSending(orgId, run.missionId, { sending_id: sendingId, agreed, words, kept })
         say({ answer: agreed ? 'left' : 'kept', error: null })
       } catch (error) {
         const why = refusalOf(error, LOST)

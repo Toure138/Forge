@@ -1,24 +1,27 @@
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react'
 import {
-  type CalculationRef, type HistoryExchange, type PastAnswer, type WebSource, checkResultFile, downloadResultFile,
+  type CalculationRef, type HistoryExchange, type PastAnswer, type ResultExportKind, checkMissionExport,
+  checkResultFile, downloadResultFile, exportMission,
 } from '../../lib/api'
 import { Answer } from '../answer/Answer'
 import { Gallery } from '../answer/Gallery'
 import { AnswerCopy } from '../answer/AnswerCopy'
 import { CalculatedNumbers } from '../answer/calculated'
 import { ResultFiles } from '../files/ResultFiles'
+import { ResultExportAllowed } from '../files/allowed'
+import { ResultExport } from '../workflows/ResultExport'
 import { ANSWER_STOPPED, OUTCOME_MESSAGES, UNSOURCED } from '../../lib/errors'
 import { ACTION_LABELS, MESSAGE_MODE_LABELS, SCREEN_LABELS } from '../../lib/forge'
 import { modelRefLabel } from '../../lib/models'
 import { Calculations } from './Calculations'
 import { PastMission } from './PastMission'
-import { SentToWeb } from './SentToWeb'
+import { NotCalled, SentToWeb } from './SentToWeb'
 import { Sources } from './Sources'
+import { numbersOf, othersOf } from './groupSources'
 import { useCalculations } from './useCalculations'
 import { useCitationViewer } from './useCitationViewer'
 
 const NONE: readonly CalculationRef[] = []
-const NO_PAGES: readonly WebSource[] = []
 
 /** Spec 042 (FR-23): Forge keeps the site of a page, never the page. */
 const PAGE_NOT_KEPT = "Cette page n'a pas été gardée."
@@ -79,7 +82,7 @@ export function PastExchanges({
         {exchange.mission && <PastMission mission={exchange.mission} />}
         {exchange.mode !== 'action' && (!exchange.mission || exchange.mission.status === 'completed') &&
           <PastAnswerView orgId={orgId} conversationId={conversationId} answer={exchange.answer} missionId={exchange.mission?.mission_id}
-            slides={exchange.mission?.slides} canDownload={canDownload}
+            slides={exchange.mission?.slides} deposit={exchange.mission?.deposit} canDownload={canDownload}
             givesResults={givesResults || exchange.mode === 'analysis' || exchange.mode === 'mission'}
             promisesSources={exchange.mode !== 'direct'} />}
       </section>)}
@@ -100,15 +103,19 @@ function treatedAs({ mode, model, agent, action }: HistoryExchange): string {
   return model == null ? label : `${label} · ${modelRefLabel(model)}`
 }
 
-function PastAnswerView({ orgId, conversationId, answer, missionId, slides, canDownload, givesResults, promisesSources }: {
+function PastAnswerView({ orgId, conversationId, answer, missionId, slides, deposit, canDownload, givesResults, promisesSources }: {
   orgId: string; conversationId: string; answer: PastAnswer; missionId?: string; slides?: boolean
+  deposit?: ResultExportKind | null
   canDownload: boolean; givesResults: boolean
   /** Not a direct answer, which reads nothing. */
   promisesSources: boolean
 }) {
   const shown = answer.status === 'shown' ? answer : null
-  const pages = shown?.web?.sources ?? NO_PAGES
-  const viewer = useCitationViewer(orgId, conversationId, shown?.message_id ?? '', shown?.citations, pages)
+  const mayExport = useContext(ResultExportAllowed)
+  const web = shown?.web ?? null
+  const outside = shown?.outside ?? null
+  const others = useMemo(() => othersOf(web, outside, missionId), [web, outside, missionId])
+  const viewer = useCitationViewer(orgId, conversationId, shown?.message_id ?? '', shown?.citations, others)
   const refs = shown !== null && missionId !== undefined ? shown.calculations : NONE
   const calculations = useCalculations(refs)
   const calculated = useMemo(() => new Set(refs.map(({ n }) => n)), [refs])
@@ -118,9 +125,9 @@ function PastAnswerView({ orgId, conversationId, answer, missionId, slides, canD
     return <p>Aucun résultat</p>
   }
   if (shown.outcome !== null && shown.outcome !== 'answered' && shown.outcome !== 'unsourced') {
-    return <><p>{OUTCOME_MESSAGES[shown.outcome]}</p><SentToWeb web={shown.web} /></>
+    return <><p>{OUTCOME_MESSAGES[shown.outcome]}</p><SentToWeb web={shown.web} /><NotCalled outside={outside} /></>
   }
-  const numbers = [...shown.citations, ...pages].map((source) => source.n)
+  const numbers = [...shown.citations.map((source) => source.n), ...numbersOf(others)]
   const onCite = (n: number, returnTo: HTMLElement) =>
     calculations.has(n)
       ? calculations.open(n, returnTo)
@@ -138,8 +145,13 @@ function PastAnswerView({ orgId, conversationId, answer, missionId, slides, canD
       check={() => checkResultFile(orgId, conversationId, shown.message_id ?? '')}
       make={(format, choice) => downloadResultFile(orgId, conversationId, shown.message_id ?? '', { format, ...choice })}
       hasSources={numbers.length > 0 || refs.length > 0} slides={slides} />}
+    {missionId !== undefined && shown.outcome === 'answered' && shown.message_id !== null && <ResultExport
+      allowed={mayExport} text={shown.text} cited={[...numbers, ...calculated]} wished={deposit}
+      check={() => checkMissionExport(orgId, conversationId, shown.message_id ?? '')}
+      send={(sending) => exportMission(orgId, conversationId, shown.message_id ?? '', sending)} />}
     <SentToWeb web={shown.web} />
-    <Sources orgId={orgId} sources={shown.citations} pages={pages} viewer={viewer} canDownload={canDownload} />
+    <NotCalled outside={outside} />
+    <Sources orgId={orgId} sources={shown.citations} others={others} viewer={viewer} canDownload={canDownload} />
     {shown.page_sources.length > 0 && <p className="text-sm text-muted">
       {shown.page_sources.map((n) => `[${n}]`).join(' ')} {PAGE_NOT_KEPT}
     </p>}

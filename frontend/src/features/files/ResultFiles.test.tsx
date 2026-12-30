@@ -172,7 +172,7 @@ describe('sans bouton (FR-1, FR-15 ; AC-8)', () => {
       question: 'Compare',
       answer: {
         status: 'shown', text: 'Trois mois.', outcome: 'answered', citations: [],
-        message_id: MESSAGE, blocks: [], limits: [], page_sources: [], calculations: [], web: null,
+        message_id: MESSAGE, blocks: [], limits: [], page_sources: [], calculations: [], web: null, outside: null,
       },
       page_site: null,
     }

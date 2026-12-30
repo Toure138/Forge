@@ -1,29 +1,33 @@
-import { type ReactNode, useId, useMemo } from 'react'
+import { type ReactNode, useContext, useId, useMemo } from 'react'
 import {
   type AnalysisFinal,
   type CalculationRef,
   type MissionFinal,
   type PlannedDocument,
-  type WebSource,
+  type ResultExportKind,
+  checkMissionExport,
   checkResultFile,
   downloadResultFile,
+  exportMission,
 } from '../../lib/api'
 import { OUTCOME_MESSAGES, limitsSentence } from '../../lib/errors'
 import { Answer } from '../answer/Answer'
 import { Gallery } from '../answer/Gallery'
 import { CalculatedNumbers } from '../answer/calculated'
 import { ResultFiles } from '../files/ResultFiles'
+import { ResultExportAllowed } from '../files/allowed'
+import { ResultExport } from '../workflows/ResultExport'
 import { Calculations } from './Calculations'
 import { CopyButton } from './CopyButton'
 import { Readings } from './Readings'
-import { SentToWeb } from './SentToWeb'
+import { NotCalled, SentToWeb } from './SentToWeb'
 import { Sources } from './Sources'
+import { numbersOf, othersOf } from './groupSources'
 import { useArrival } from './useArrival'
 import { useCalculations } from './useCalculations'
 import { useCitationViewer } from './useCitationViewer'
 
 const NONE: readonly CalculationRef[] = []
-const NO_PAGES: readonly WebSource[] = []
 
 interface Props {
   orgId: string
@@ -39,6 +43,8 @@ interface Props {
   missionId?: string
   /** Of a Mission that gives a presentation (spec 036). */
   slides?: boolean
+  /** Of a Mission: where the person wants it (spec 044, Q6). */
+  deposit?: ResultExportKind | null
   /** What else says how the result was made. */
   children?: ReactNode
 }
@@ -58,18 +64,21 @@ export function AnalysisResult({
   heading = final.incomplete ? 'Résultat incomplet' : 'Résultat',
   missionId,
   slides = false,
+  deposit = null,
   children,
 }: Props) {
   const titleId = useId()
   const title = useArrival<HTMLHeadingElement>()
   const web = 'web' in final ? final.web : null
-  const pages = web?.sources ?? NO_PAGES
+  const outside = 'outside' in final ? final.outside : null
+  const others = useMemo(() => othersOf(web, outside, missionId), [web, outside, missionId])
+  const mayExport = useContext(ResultExportAllowed)
   const viewer = useCitationViewer(
     orgId,
     conversationId,
     final.message_id,
     final.citations,
-    pages,
+    others,
   )
   const refs = missionId !== undefined && 'calculations' in final ? final.calculations : NONE
   const calculations = useCalculations(refs)
@@ -78,6 +87,7 @@ export function AnalysisResult({
     calculations.has(n)
       ? calculations.open(n, returnTo)
       : viewer.open(n, { returnTo, moveFocus: true })
+  const numbers = [...final.citations.map((c) => c.n), ...numbersOf(others), ...calculated]
   const text = final.text.trim() === '' ? null : final.text
   const readingOf = new Map(final.readings.map((r) => [r.document_id, r.reading]))
   // A document of which nothing was said is never shown as read.
@@ -105,6 +115,7 @@ export function AnalysisResult({
           <Readings label={documentsLabel} documents={read} open={final.incomplete} />
         )}
         <SentToWeb web={web} />
+        <NotCalled outside={outside} />
       </div>
 
       {text === null ? (
@@ -115,7 +126,7 @@ export function AnalysisResult({
             <Answer
               text={text}
               blocks={final.blocks}
-              citationNumbers={[...[...final.citations, ...pages].map((c) => c.n), ...calculated]}
+              citationNumbers={numbers}
               openNumber={viewer.opened?.n ?? calculations.opened?.n}
               onCite={onCite}
             />
@@ -139,15 +150,25 @@ export function AnalysisResult({
           make={(format, choice) =>
             downloadResultFile(orgId, conversationId, final.message_id, { format, ...choice })
           }
-          hasSources={final.citations.length + pages.length + refs.length > 0}
+          hasSources={numbers.length > 0}
           slides={slides}
+        />
+      )}
+      {missionId !== undefined && text !== null && final.outcome === 'answered' && (
+        <ResultExport
+          allowed={mayExport}
+          text={text}
+          cited={numbers}
+          wished={deposit}
+          check={() => checkMissionExport(orgId, conversationId, final.message_id)}
+          send={(sending) => exportMission(orgId, conversationId, final.message_id, sending)}
         />
       )}
       {/* `Sources` lies over the frame of the chat: nothing around it may be positioned. */}
       <Sources
         orgId={orgId}
         sources={final.citations}
-        pages={pages}
+        others={others}
         viewer={viewer}
         canDownload // these agents are offered only with `knowledge_bases:use`
       />

@@ -12,10 +12,12 @@ import { sharingLabel } from '../../lib/agents'
 import { errorMessage, messageFor } from '../../lib/errors'
 import { useLeaveGuard } from '../../lib/leaveGuard'
 import { CAPABILITY_LABELS } from '../../lib/missions'
+import { CALENDAR_PERIODS } from '../../lib/personalSources'
 import { UnsavedAgentBox } from '../agents/UnsavedAgentBox'
 import { BUTTON, MAIN_BUTTON } from '../agents/styles'
 import { codeOf } from '../agents/useConfiguredAgents'
 import { KnowledgeBasePicker } from '../chat/KnowledgeBasePicker'
+import { ToolName } from '../chat/ToolCalls'
 import { useKnowledgeBases } from '../knowledge-bases/useKnowledgeBases'
 import { TextField } from '../workflows/TextField'
 import { WorkflowFrame } from '../workflows/WorkflowFrame'
@@ -26,8 +28,11 @@ import {
   type MethodForm,
   type Mistake,
   type TaskForm,
+  callKey,
+  changeTexts,
   formOf,
   mistakeIn,
+  textsIn,
   textsOf,
 } from './methodForm'
 
@@ -397,7 +402,7 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
 function TaskFields({ index, task, errorAt, onChange, children }: {
   index: number
   task: TaskForm
-  errorAt: (field: 'name' | 'instructions' | 'expected') => string | null
+  errorAt: (field: string) => string | null
   onChange: (patch: Partial<TaskForm>) => void
   children: ReactNode
 }) {
@@ -431,8 +436,68 @@ function TaskFields({ index, task, errorAt, onChange, children }: {
         error={errorAt('expected')}
         onChange={(expected) => onChange({ expected })}
       />
+      <ServiceFields index={index} task={task} errorAt={errorAt} onChange={onChange} />
       {children}
     </fieldset>
+  )
+}
+
+/** Of the mail, the calendar and an external tool (spec 044, FR-15): what is told, then the texts. */
+function ServiceFields({ index, task, errorAt, onChange }: {
+  index: number
+  task: TaskForm
+  errorAt: (field: string) => string | null
+  onChange: (patch: Partial<TaskForm>) => void
+}) {
+  const { words, period, recentDays, tool, calls } = task
+  if (words !== null) {
+    return (
+      <>
+        {period !== null && <p>{CALENDAR_PERIODS[period]}</p>}
+        {recentDays !== null && <p>{recentDays} derniers jours</p>}
+        <TextField
+          label="Mots à chercher"
+          value={words}
+          max={MAX.sentence}
+          optional
+          error={errorAt('words')}
+          onChange={(changed) => onChange({ words: changed })}
+        />
+      </>
+    )
+  }
+  if (tool === null) return null
+  return (
+    <>
+      <ToolName tool={tool} />
+      {calls.flatMap((call, j) =>
+        textsIn(call).map(({ path, text }) => {
+          const key = callKey(index, j, path)
+          const name = path.join(' › ')
+          return (
+            <TextField
+              key={key}
+              label={calls.length > 1 ? `Appel ${j + 1} : ${name}` : name}
+              value={text}
+              max={MAX.callText}
+              rows={2}
+              optional
+              error={errorAt(key.slice(`task-${index}-`.length))}
+              onChange={(changed) =>
+                onChange({
+                  calls: calls.with(
+                    j,
+                    changeTexts(call, (one, at) =>
+                      callKey(index, j, at) === key ? changed : one,
+                    ),
+                  ),
+                })
+              }
+            />
+          )
+        }),
+      )}
+    </>
   )
 }
 

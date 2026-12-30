@@ -92,7 +92,8 @@
  *
  * Spec 022 (FR-25, plan P7): `workflow_run.result_exported {kind, reason?, sections, tables,
  * sources, with_sources}` targets the run's workflow; any other detail is dropped
- * (`RESULT_EXPORT_KEYS`): never a title, a text, a document name nor the file.
+ * (`RESULT_EXPORT_KEYS`): never a title, a text, a document name nor the file. Of a Mission (spec
+ * 044), it targets the agent `mission`.
  * `organization.result_export_changed {enabled}` (FR-14).
  *
  * Spec 036 (FR-16): `result.file_made {kind, reason?, sections, tables, slides, with_sources}`,
@@ -398,6 +399,7 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   mission_no_table: 'aucun tableau lisible',
   mission_not_calculable: 'calcul impossible',
   mission_no_web: "rien n'a pu être lu sur le web",
+  mission_no_service: 'service refusé ou indisponible',
   mission_changed: "plan, base, modèle ou prix changés depuis l'affichage",
   // Spec 013: a run refused, or stopped between two calls.
   spending_limit_reached: 'limite de dépense atteinte',
@@ -711,6 +713,15 @@ const WEB_COUNTERS: Readonly<Record<string, string>> = {
   web_agreements: 'Accords demandés',
   web_refused: 'Envois non faits',
 }
+/** Spec 044 (FR-16): the mail, the calendar and the external tool of a Mission, numbers only. */
+const SERVICE_COUNTERS: Readonly<Record<string, string>> = {
+  services_found: 'Courriels et événements trouvés',
+  services_kept: 'Courriels et événements lus',
+  services_calls: "Appels d'outils externes",
+  services_failed: 'Appels échoués',
+  services_agreements: 'Accords demandés pour ces services',
+  services_refused: 'Services refusés ou sans réponse',
+}
 const AGENT_KEYS: ReadonlySet<string> = new Set([
   'agent_kind',
   // Spec 015: a publication, a copy, and the version that answered.
@@ -753,6 +764,7 @@ const AGENT_KEYS: ReadonlySet<string> = new Set([
   'calculation_operations',
   'calculation_rows',
   ...Object.keys(WEB_COUNTERS),
+  ...Object.keys(SERVICE_COUNTERS),
   'limits',
   'cost_micros',
   'spending_limit',
@@ -1273,7 +1285,7 @@ export function detailLines(event: AuditEntry): string[] {
   }
   const rowsRead = take('calculation_rows')
   if (rowsRead !== undefined) lines.push(`Lignes lues : ${lookup(ROW_LABELS, rowsRead)}`)
-  for (const [key, label] of Object.entries(WEB_COUNTERS)) {
+  for (const [key, label] of Object.entries({ ...WEB_COUNTERS, ...SERVICE_COUNTERS })) {
     const count = take(key)
     if (count !== undefined) lines.push(`${label} : ${text(count)}`)
   }

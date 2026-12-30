@@ -1,4 +1,32 @@
-import type { CitedSource, WebSource } from '../../lib/api'
+import type { CitedSource, OutsideItem, OutsideUse, ToolSource, WebSource, WebUse } from '../../lib/api'
+
+/** What a Mission cites besides documents, numbered with them (specs 037, 044). */
+export interface OtherSources {
+  pages: readonly WebSource[]
+  items: readonly OutsideItem[]
+  tools: readonly ToolSource[]
+  /** Opens an email or an event again. */
+  missionId: string
+}
+export const NO_OTHERS: OtherSources = { pages: [], items: [], tools: [], missionId: '' }
+
+export function othersOf(
+  web: WebUse | null,
+  outside: OutsideUse | null,
+  missionId = '',
+): OtherSources {
+  if (web === null && outside === null) return NO_OTHERS
+  return {
+    pages: web?.sources ?? [],
+    items: outside?.items ?? [],
+    tools: outside?.tools ?? [],
+    missionId,
+  }
+}
+
+export function numbersOf({ pages, items, tools }: OtherSources): number[] {
+  return [...pages, ...items, ...tools].map(({ n }) => n)
+}
 
 /** Where a document comes from, in words; null when it is not known (spec 026, FR-5; spec 017). */
 export function placeOf(source: CitedSource): string | null {
@@ -32,11 +60,23 @@ export function groupSources(sources: readonly CitedSource[]): SourceDocument[] 
 
 /** The sources of one page of the web (spec 037), as those of a document. */
 export function groupPages(sources: readonly WebSource[]): [WebSource, ...WebSource[]][] {
-  const pages = new Map<string, [WebSource, ...WebSource[]]>()
+  return groupBy(sources, (source) => source.address)
+}
+
+/** What one external tool answered, call after call (spec 044). */
+export function groupTools(sources: readonly ToolSource[]): [ToolSource, ...ToolSource[]][] {
+  return groupBy(sources, ({ server, tool }) => JSON.stringify([server, tool]))
+}
+
+function groupBy<Source>(
+  sources: readonly Source[],
+  keyOf: (source: Source) => string,
+): [Source, ...Source[]][] {
+  const groups = new Map<string, [Source, ...Source[]]>()
   for (const source of sources) {
-    const page = pages.get(source.address)
-    if (page === undefined) pages.set(source.address, [source])
-    else page.push(source)
+    const group = groups.get(keyOf(source))
+    if (group === undefined) groups.set(keyOf(source), [source])
+    else group.push(source)
   }
-  return [...pages.values()]
+  return [...groups.values()]
 }

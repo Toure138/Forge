@@ -22,6 +22,9 @@ const task = (name: string, changes: Partial<MissionTask>): MissionTask => ({
   max_documents: null,
   recent_days: null,
   addresses: [],
+  words: null,
+  period: null,
+  tool: null,
   state: 'waiting',
   model: null,
   redone: false,
@@ -54,6 +57,8 @@ export const PENDING: MissionView = {
   tasks: TASKS,
   not_possible: ["Envoyer le tableau par courriel n'existe pas encore"],
   slides: false,
+  deposit: null,
+  closed: [],
   expected_items: [
     { text: 'Les préavis comparés', form: 'table' },
     { text: 'Le montant des pénalités', form: 'text' },
@@ -107,6 +112,7 @@ export const FINAL: MissionFinal = {
   blocks: [],
   calculations: [],
   web: null,
+  outside: null,
 }
 
 export const METADATA = ev('metadata', { thread_id: THREAD, model: PLAN.model })

@@ -1,14 +1,13 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import {
   ApiError,
+  type MissionExportRequest,
   type ResultExportCheck,
+  type ResultExportDone,
   type ResultExportKind,
-  type WorkflowFinal,
-  checkResultExport,
-  exportResult,
 } from '../../lib/api'
 import { exportFileUrl } from '../../lib/drive'
-import { type Block, readAnswer } from '../answer/readAnswer'
+import { type Block, plainText, readAnswer } from '../answer/readAnswer'
 
 /** FR-3. */
 export const TITLE_MAX = 200
@@ -62,28 +61,44 @@ function count(blocks: readonly Block[], type: 'heading' | 'table'): number {
 }
 
 /**
- * Headings and tables of the text as the screen reads it; a chart is drawn from one of them. The
- * sources are the distinct numbers cited, as the server counts them (two passages may share one).
+ * Headings and tables of the text as the screen reads it; a chart is drawn from one of them.
  */
-export function contentOf(final: WorkflowFinal): ResultContent {
-  const blocks = readAnswer(final.text).map((read) => read.block)
+export function contentOf(text: string): Omit<ResultContent, 'sources'> {
+  const blocks = readAnswer(text).map((read) => read.block)
   return {
     sections: count(blocks, 'heading'),
     tables: count(blocks, 'table'),
-    sources: new Set([...final.citations, ...final.email_sources, ...final.event_sources].map((cited) => cited.n)).size,
   }
+}
+
+/** The first title of a text, else the date, within the limit: never what was asked. */
+export function titleOf(text: string): string {
+  for (const { block } of readAnswer(text)) {
+    if (block.type !== 'heading') continue
+    const title = plainText(block.children)
+      .replace(/\s*\[\d+\]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (title !== '') return title.slice(0, TITLE_MAX).trim()
+  }
+  return `Résultat du ${new Date().toLocaleDateString('fr-FR')}`
+}
+
+/** What tells one result from another: asking about it, and sending it. */
+export interface Exporting {
+  check: () => Promise<ResultExportCheck>
+  send: (sending: MissionExportRequest) => Promise<ResultExportDone>
 }
 
 /**
  * Sending a result to Google (spec 022). The server decides everything: `open` asks it whether this
- * result may leave (without calling Google), `send` sends one confirmation, once, with a new
+ * result may leave (without calling Google), `confirm` sends one confirmation, once, with a new
  * `confirmation_id` (FR-6). A refusal keeps the confirmation open with its message, never sent again
  * alone (Q8). A confidential result, or the organization that stops sending, is kept for the page.
  */
-export function useExport(orgId: string, runId: string, final: WorkflowFinal) {
+export function useExport({ check: ask, send }: Exporting) {
   const [dialog, setDialog] = useState<ExportDialogState | null>(null)
   const [blocked, setBlocked] = useState<ExportBlock | null>(null)
-  const content = useMemo(() => contentOf(final), [final])
   /** One sending at a time, whatever the clicks (FR-6). */
   const busy = useRef(false)
   /** Each opening makes the answers of the previous one obsolete. */
@@ -101,7 +116,7 @@ export function useExport(orgId: string, runId: string, final: WorkflowFinal) {
       let check: ResultExportCheck | null = null
       let failure: string | null = null
       try {
-        check = await checkResultExport(orgId, runId)
+        check = await ask()
       } catch (error) {
         failure = codeOf(error)
       }
@@ -113,7 +128,7 @@ export function useExport(orgId: string, runId: string, final: WorkflowFinal) {
       // Unknown: the sending itself will tell.
       setDialog({ phase: 'ready', kind, authorized: check?.authorized ?? true, failure })
     },
-    [orgId, runId, block],
+    [ask, block],
   )
 
   const close = useCallback(() => {
@@ -122,7 +137,7 @@ export function useExport(orgId: string, runId: string, final: WorkflowFinal) {
     setDialog(null)
   }, [])
 
-  const send = useCallback(
+  const confirm = useCallback(
     async ({ title, withSources }: ExportChoice): Promise<void> => {
       if (busy.current || dialog === null || dialog.phase === 'checking') return
       if (dialog.phase === 'done' || dialog.phase === 'sending') return
@@ -130,17 +145,18 @@ export function useExport(orgId: string, runId: string, final: WorkflowFinal) {
       busy.current = true
       setDialog({ phase: 'sending', kind, authorized })
       try {
-        const done = await exportResult(orgId, runId, {
+        const done = await send({
           kind,
           title: title.trim(),
           with_sources: kind === 'document' && withSources,
           confirmation_id: crypto.randomUUID(),
-          result: final,
         })
         setDialog({ phase: 'done', kind, url: exportFileUrl(done.url, kind) })
       } catch (error) {
         const code = codeOf(error)
         if (code === 'result_confidential' || code === 'result_export_disabled') block(code)
+        // Of a Mission: its result is no longer in my history.
+        else if (code === 'conversation_not_found') block('result_access_lost')
         else {
           const stillAuthorized = !NEEDS_AUTHORIZATION.has(code)
           setDialog({ phase: 'ready', kind, authorized: stillAuthorized, failure: code })
@@ -149,7 +165,7 @@ export function useExport(orgId: string, runId: string, final: WorkflowFinal) {
         busy.current = false
       }
     },
-    [orgId, runId, final, dialog, block],
+    [send, dialog, block],
   )
 
   /** The authorization was given in the window apart: the next sending will not ask for it. */
@@ -159,5 +175,5 @@ export function useExport(orgId: string, runId: string, final: WorkflowFinal) {
     )
   }, [])
 
-  return { dialog, blocked, content, open, close, send, authorized }
+  return { dialog, blocked, open, close, confirm, authorized }
 }

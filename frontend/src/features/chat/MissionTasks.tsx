@@ -1,10 +1,18 @@
-import type { ExpectedItem, MissionRevision, MissionTask, MissionTaskState } from '../../lib/api'
+import type {
+  ExpectedItem,
+  MissionCapability,
+  MissionRevision,
+  MissionTask,
+  MissionTaskState,
+} from '../../lib/api'
 import {
   CAPABILITY_LABELS,
   TASK_STATE_LABELS,
   countTasks,
   revisionSentence,
 } from '../../lib/missions'
+import { CALENDAR_PERIODS } from '../../lib/personalSources'
+import { ToolCalls, ToolName } from './ToolCalls'
 
 const STATE_COLOURS: Readonly<Record<MissionTaskState, string>> = {
   waiting: 'text-muted',
@@ -85,13 +93,41 @@ export function MissionTasks({ label, tasks, states, redone = [] }: Props) {
   )
 }
 
-/** Spec 037 (FR-5): what an approval lets leave for the web, exactly. */
+/**
+ * What an approval agrees to, exactly: what leaves for the web (spec 037, FR-5) or for an external
+ * tool, and what is looked for in my mail or in my calendar (spec 044, FR-3, FR-5).
+ */
 function Leaving({ task }: { task: MissionTask }) {
   if (task.capability === 'web_search') {
     return (
       <p className="wrap-anywhere">
         Mots envoyés : <q className="font-semibold">{task.instructions}</q>
       </p>
+    )
+  }
+  if (task.capability === 'mail' || task.capability === 'calendar') {
+    return (
+      <p className="wrap-anywhere">
+        {task.words ? (
+          <>
+            Mots cherchés : <q className="font-semibold">{task.words}</q>
+          </>
+        ) : (
+          'Aucun filtre de mots'
+        )}
+      </p>
+    )
+  }
+  if (task.tool !== null) {
+    return (
+      <div className="space-y-2">
+        <ToolName tool={task.tool} />
+        {task.tool.calls.length > 0 ? (
+          <ToolCalls calls={task.tool.calls} />
+        ) : (
+          <p>Paramètres écrits pendant la mission</p>
+        )}
+      </div>
     )
   }
   if (task.addresses.length === 0) return null
@@ -106,15 +142,25 @@ function Leaving({ task }: { task: MissionTask }) {
   )
 }
 
+/** What `max_documents` counts, when it is not documents. */
+const COUNTED: Partial<Record<MissionCapability, readonly [string, string]>> = {
+  web_read: ['page', 'pages'],
+  mail: ['courriel', 'courriels'],
+  calendar: ['événement', 'événements'],
+  tool: ['appel', 'appels'],
+}
+
 function factsOf(task: MissionTask, withModel: boolean): string[] {
   const facts = [CAPABILITY_LABELS[task.capability]]
   if (withModel && task.model !== null) facts.push(task.model.display_name)
   if (task.after.length > 0) facts.push(`attend : ${task.after.map((n) => n + 1).join(', ')}`)
   if (task.knowledge_bases.length > 0) facts.push(task.knowledge_bases.join(', '))
   if (task.max_documents !== null) {
-    facts.push(`${task.max_documents} ${task.max_documents > 1 ? 'documents' : 'document'} au plus`)
+    const [one, many] = COUNTED[task.capability] ?? ['document', 'documents']
+    facts.push(`${task.max_documents} ${task.max_documents > 1 ? many : one} au plus`)
   }
   if (task.recent_days !== null) facts.push(`${task.recent_days} derniers jours`)
+  if (task.period !== null) facts.push(CALENDAR_PERIODS[task.period])
   return facts
 }
 

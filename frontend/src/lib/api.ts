@@ -830,6 +830,8 @@ export type ResultExportKind = 'document' | 'spreadsheet'
 /** Every refusal of a sending, and the outcomes of Google that are not a creation (plan P3, P5). */
 export type ResultExportErrorCode =
   | 'workflow_run_not_found'
+  // Spec 044: of a Mission.
+  | 'conversation_not_found'
   | 'result_not_recognized'
   | 'result_export_disabled'
   | 'result_has_no_table'
@@ -853,6 +855,8 @@ export interface ResultExportRequest {
   /** The result as received, with its seal. */
   result: WorkflowFinal
 }
+/** The same for a Mission, whose result Forge has kept (spec 044, FR-8). */
+export type MissionExportRequest = Omit<ResultExportRequest, 'result'>
 /** The file created (AC-1): an address of `https://docs.google.com`, never kept by Forge. */
 export interface ResultExportDone {
   url: string
@@ -1478,6 +1482,10 @@ export type MissionCapability =
   // Spec 037: what makes something leave Forge.
   | 'web_search'
   | 'web_read'
+  // Spec 044: what comes from outside Forge, with my own authorizations.
+  | 'mail'
+  | 'calendar'
+  | 'tool'
 /** `avoided`: the result was already there without it (spec 034). */
 export type MissionTaskState = 'waiting' | 'running' | 'done' | 'failed' | 'skipped' | 'avoided'
 export type MissionLimit = 'documents' | 'volume' | 'duration' | 'cost'
@@ -1498,6 +1506,8 @@ export type MissionCause =
   | 'not_calculable'
   // Spec 037: refused, not available, or no page that could be read.
   | 'no_web'
+  // Spec 044: the mail, the calendar or the tool, refused or not available.
+  | 'no_service'
 export type MissionEnding = 'complete' | 'incomplete' | 'failed'
 /** Something that the result must hold; written by a model: untrusted, plain text only. */
 export interface ExpectedItem {
@@ -1531,6 +1541,9 @@ export type MissionProblem =
   | 'no_result'
   | 'unknown_knowledge_base'
   | 'unknown_address'
+  | 'unknown_tool'
+  | 'several_servers'
+  | 'wrong_call'
   | 'too_many_documents'
   | 'empty_text'
   | 'wrong_items'
@@ -1545,6 +1558,7 @@ export type MissionErrorCode =
   | 'mission_no_table'
   | 'mission_not_calculable'
   | 'mission_no_web'
+  | 'mission_no_service'
 /** What Forge understood; written by a model: untrusted, plain text only. */
 export interface MissionUnderstanding {
   goal: string
@@ -1556,7 +1570,9 @@ export interface MissionUnderstanding {
 /**
  * `after`: the positions of the tasks whose results it receives. Every text is untrusted. The
  * `instructions` of a « web_search » are the exact words that leave; `addresses`: of a « web_read »,
- * the pages that the person wrote.
+ * the pages that the person wrote. Of the mail and of the calendar (spec 044): the exact `words`
+ * looked for, empty for everything, over `recent_days` or `period`, and how many items at most in
+ * `max_documents`; of an external tool, `tool`, and how many calls.
  */
 export interface MissionTask {
   name: string
@@ -1568,12 +1584,34 @@ export interface MissionTask {
   max_documents: number | null
   recent_days: 7 | 30 | 90 | null
   addresses: string[]
+  words: string | null
+  period: CalendarPeriod | null
+  tool: MissionTool | null
   state: MissionTaskState
   /** The one that does it, when the Mission may use several (spec 038). */
   model: ModelRef | null
   /** Done once again, by a stronger model. */
   redone: boolean
 }
+/**
+ * The external tool of a task (spec 044): one for the whole Mission. `calls`: the arguments of each
+ * call, whole; empty while they are still to be written, and shown before they leave. Untrusted.
+ */
+export interface MissionTool {
+  server: string
+  host: string
+  name: string
+  kind: ToolKind
+  calls: ExternalArgument[][]
+}
+/** Why a plan does without a service that the request needs (spec 044, FR-2). */
+export type ServiceReason =
+  | 'mail_disabled'
+  | 'mail_not_authorized'
+  | 'calendar_disabled'
+  | 'calendar_not_authorized'
+  | 'tools_unavailable'
+  | 'services_confidential'
 /**
  * What an approval agrees to: it names `fingerprint`, and is refused once anything changed.
  * `models`: every one that may receive the texts; several when Forge chooses them (spec 038).
@@ -1599,6 +1637,10 @@ export interface MissionView {
   expected_items: ExpectedItem[]
   /** Its result is a presentation (spec 036). */
   slides: boolean
+  /** The person wants it in Google Docs or Sheets: a wish, each deposit is confirmed (spec 044). */
+  deposit: ResultExportKind | null
+  /** The services that the plan could not use, or can no longer use. */
+  closed: ServiceReason[]
   revisions: MissionRevision[]
   /** Where the tasks of the revisions are, in their order. */
   added: MissionTaskState[]
@@ -1650,6 +1692,40 @@ export interface MissionFinal {
   calculations: CalculationRef[]
   /** Null: the web had no part in it. */
   web: WebUse | null
+  /** Null: nothing came from the mail, the calendar nor a tool. */
+  outside: OutsideUse | null
+}
+
+/**
+ * `app/schemas/outside.py` (spec 044). What a result cites of my mail or of my calendar; `n`: its
+ * number, with those of the documents. `email` and `event` come with the result itself only: in the
+ * history both are null, and the source is read again at Google when it is opened.
+ */
+export interface OutsideItem {
+  n: number
+  source: PersonalSource
+  email: ApprovalEmail | null
+  event: ApprovalEvent | null
+}
+/** What an external tool answered; never a document of Forge (FR-12). `cut`: it went on. */
+export interface ToolSource {
+  n: number
+  server: string
+  tool: string
+  called_at: string
+  extract: string
+  cut: boolean
+}
+/** `not_sent`: the calls that were held back. */
+export interface OutsideUse {
+  items: OutsideItem[]
+  tools: ToolSource[]
+  not_sent: number
+}
+export interface OutsideSourceView {
+  status: 'available' | 'unavailable'
+  email: EmailPassage | null
+  event: EventPassage | null
 }
 
 /**
@@ -1673,20 +1749,29 @@ export interface WebUse {
   sources: WebSource[]
 }
 /**
- * The exact texts that would leave for the web, written from private documents: the Mission waits
- * for an answer, `seconds` at most, then does without.
+ * What waits for the agreement of the person, `seconds` at most; then the Mission does without: the
+ * exact texts that would leave for the web, written from private documents (spec 037), the emails or
+ * the events found, before any model reads them, or the calls of an external tool, with all their
+ * arguments (spec 044).
  */
 export interface MissionSending {
   sending_id: string
-  kind: 'search' | 'pages'
+  kind: 'search' | 'pages' | 'mail' | 'calendar' | 'calls'
   texts: string[]
+  emails: ApprovalEmail[]
+  events: ApprovalEvent[]
+  tool: MissionTool | null
   seconds: number
 }
-/** `words`: those that leave instead, of a search only. */
+/**
+ * `words`: those that leave instead, of a search only. `kept`: the places of the lines agreed to,
+ * from 0, of a list; null: all of them.
+ */
 export interface AnswerSending {
   sending_id: string
   agreed: boolean
   words: string | null
+  kept: number[] | null
 }
 
 /**
@@ -2007,6 +2092,10 @@ export interface MethodTask {
   knowledge_bases: { id: string; name: string | null }[]
   max_documents: number | null
   recent_days: 7 | 30 | 90 | null
+  words: string | null
+  period: CalendarPeriod | null
+  /** `calls`: the arguments of each call, a JSON object whose texts alone may change. */
+  tool: (Omit<MissionTool, 'calls'> & { calls: string[] }) | null
 }
 interface WholeMethod {
   goal: string
@@ -2042,6 +2131,10 @@ export interface MethodTexts {
     instructions: string
     expected: string
     knowledge_base_ids: string[]
+    /** Of the mail and of the calendar; null for the others. */
+    words: string | null
+    /** Of an external tool, as `MethodTask`. */
+    calls: string[]
   }[]
   expected_items: ExpectedItem[]
   variables: { name: string; question: string }[]
@@ -2178,9 +2271,13 @@ export interface ApprovalEvent extends EventTime {
 export interface EventSource extends ApprovalEvent {
   n: number
 }
+export interface EventPassage extends EventTime {
+  title: string
+  text: string
+}
 export interface EventSourceView {
   status: 'available' | 'unavailable'
-  source: (EventTime & { title: string; text: string }) | null
+  source: EventPassage | null
 }
 /** What waits for my answer, read again with my rights of the moment. */
 export interface WorkflowApproval {
@@ -2318,6 +2415,9 @@ const MISSION_CAPABILITIES: readonly MissionCapability[] = [
   'write',
   'web_search',
   'web_read',
+  'mail',
+  'calendar',
+  'tool',
 ]
 const MISSION_TASK_STATES: readonly MissionTaskState[] = [
   'waiting',
@@ -2341,6 +2441,7 @@ const MISSION_CAUSES: readonly MissionCause[] = [
   'no_table',
   'not_calculable',
   'no_web',
+  'no_service',
 ]
 const MISSION_ENDINGS: readonly MissionEnding[] = ['complete', 'incomplete', 'failed']
 const ITEM_FORMS: readonly ExpectedItem['form'][] = ['text', 'table', 'list']
@@ -2360,6 +2461,9 @@ const MISSION_PROBLEMS: readonly MissionProblem[] = [
   'no_result',
   'unknown_knowledge_base',
   'unknown_address',
+  'unknown_tool',
+  'several_servers',
+  'wrong_call',
   'too_many_documents',
   'empty_text',
   'wrong_items',
@@ -2375,6 +2479,23 @@ const MISSION_ERRORS: readonly MissionErrorCode[] = [
   'mission_no_table',
   'mission_not_calculable',
   'mission_no_web',
+  'mission_no_service',
+]
+const SERVICE_REASONS: readonly ServiceReason[] = [
+  'mail_disabled',
+  'mail_not_authorized',
+  'calendar_disabled',
+  'calendar_not_authorized',
+  'tools_unavailable',
+  'services_confidential',
+]
+const CALENDAR_PERIODS: readonly CalendarPeriod[] = [
+  'today_tomorrow',
+  'next_7',
+  'next_30',
+  'last_7',
+  'last_30',
+  'last_90',
 ]
 const WORKFLOW_BLOCKS: readonly WorkflowBlock[] = ['ask', 'search', 'read', 'write', 'approve']
 const WORKFLOW_LIMITS: readonly WorkflowLimit[] = ['documents', 'volume', 'duration', 'cost']
@@ -3392,6 +3513,16 @@ function toMissionUnderstanding(value: unknown): MissionUnderstanding | null {
   return { goal, deliverable, constraints, assumptions, missing }
 }
 
+/** One argument that cannot be shown, and the whole tool is not: nothing of it can be agreed to. */
+function toMissionTool(value: unknown): MissionTool | null {
+  if (!isObject(value)) return null
+  const { server, host, name, kind } = value
+  if (typeof server !== 'string' || typeof host !== 'string' || typeof name !== 'string') return null
+  if (kind !== 'read' && kind !== 'action') return null
+  const calls = toList(value.calls, toExternalArguments)
+  return calls === null ? null : { server, host, name, kind, calls }
+}
+
 function toMissionTask(value: unknown): MissionTask | null {
   if (!isObject(value)) return null
   const { name, instructions, expected, max_documents, recent_days } = value
@@ -3409,6 +3540,13 @@ function toMissionTask(value: unknown): MissionTask | null {
   if (recent_days !== null && recent_days !== 7 && recent_days !== 30 && recent_days !== 90) {
     return null
   }
+  const words = value.words ?? null
+  if (words !== null && typeof words !== 'string') return null
+  const period = CALENDAR_PERIODS.find((known) => known === value.period) ?? null
+  if (period === null && (value.period ?? null) !== null) return null
+  const tool = (value.tool ?? null) === null ? null : toMissionTool(value.tool)
+  // What leaves, or what is read, is always said.
+  if ((tool === null) !== (capability !== 'tool')) return null
   return {
     name,
     capability,
@@ -3419,6 +3557,9 @@ function toMissionTask(value: unknown): MissionTask | null {
     max_documents,
     recent_days,
     addresses,
+    words,
+    period,
+    tool,
     state,
     model,
     redone: value.redone === true,
@@ -3467,6 +3608,13 @@ function toMissionView(payload: Record<string, unknown>): MissionView | null {
   if (expected_items === null || revisions === null || added === null) return null
   if (findings === null || (ending === null && payload.ending !== null)) return null
   if (typeof payload.slides !== 'boolean') return null
+  const deposit = payload.deposit ?? null
+  if (deposit !== null && deposit !== 'document' && deposit !== 'spreadsheet') return null
+  const closed = toList(
+    payload.closed ?? [],
+    (item) => SERVICE_REASONS.find((known) => known === item) ?? null,
+  )
+  if (closed === null) return null
   if (tasks.some((task, place) => task.after.some((n) => n >= place))) return null
   if (typeof expires_at !== 'string' || Number.isNaN(Date.parse(expires_at))) return null
   const from_method = payload.from_method ?? null
@@ -3480,6 +3628,8 @@ function toMissionView(payload: Record<string, unknown>): MissionView | null {
     not_possible,
     expected_items,
     slides: payload.slides,
+    deposit,
+    closed,
     revisions,
     added,
     ending,
@@ -3527,13 +3677,55 @@ function toWebUse(value: unknown): WebUse | null {
   return { searches, sites, not_sent: value.not_sent, sources }
 }
 
-/** One text that cannot be shown, and nothing can be agreed to: the Mission does without the web. */
+function toOutsideItem(value: unknown): OutsideItem | null {
+  if (!isObject(value) || !isCount(value.n, 1)) return null
+  const { n, source } = value
+  if (source !== 'mail' && source !== 'calendar') return null
+  const email = (value.email ?? null) === null ? null : toApprovalEmail(value.email)
+  const event = (value.event ?? null) === null ? null : toApprovalEvent(value.event)
+  return { n, source, email, event }
+}
+
+function toToolSource(value: unknown): ToolSource | null {
+  if (!isObject(value) || !isCount(value.n, 1)) return null
+  const { n, server, tool, called_at, extract } = value
+  if (typeof server !== 'string' || typeof tool !== 'string') return null
+  if (typeof extract !== 'string') return null
+  if (typeof called_at !== 'string' || Number.isNaN(Date.parse(called_at))) return null
+  return { n, server, tool, called_at, extract, cut: value.cut === true }
+}
+
+function toOutsideUse(value: unknown): OutsideUse | null {
+  if (!isObject(value) || !isCount(value.not_sent)) return null
+  const items = toList(value.items, toOutsideItem)
+  const tools = toList(value.tools, toToolSource)
+  if (items === null || tools === null) return null
+  return { items, tools, not_sent: value.not_sent }
+}
+
+/** One line that cannot be shown, and nothing can be agreed to: the Mission does without. */
 function toMissionSending(payload: Record<string, unknown>): MissionSending | null {
   const { sending_id, kind, seconds } = payload
+  if (typeof sending_id !== 'string' || !isCount(seconds, 1)) return null
   const texts = toList(payload.texts, toSentence)
-  if (typeof sending_id !== 'string' || (kind !== 'search' && kind !== 'pages')) return null
-  if (texts === null || texts.length === 0 || !isCount(seconds, 1)) return null
-  return { sending_id, kind, texts, seconds }
+  const emails = toList(payload.emails ?? [], toApprovalEmail)
+  const events = toList(payload.events ?? [], toApprovalEvent)
+  const tool = (payload.tool ?? null) === null ? null : toMissionTool(payload.tool)
+  if (texts === null || emails === null || events === null) return null
+  const sending = { sending_id, texts, emails, events, tool, seconds }
+  switch (kind) {
+    case 'search':
+    case 'pages':
+      return texts.length === 0 ? null : { ...sending, kind }
+    case 'mail':
+      return emails.length === 0 ? null : { ...sending, kind }
+    case 'calendar':
+      return events.length === 0 ? null : { ...sending, kind }
+    case 'calls':
+      return tool === null || tool.calls.length === 0 ? null : { ...sending, kind }
+    default:
+      return null
+  }
 }
 
 /** Mirror of `MissionFinal`: what does not say what was done is never shown as if all had been. */
@@ -3562,6 +3754,8 @@ function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
   if (typeof incomplete !== 'boolean' || typeof truncated !== 'boolean') return null
   const web = payload.web === null ? null : toWebUse(payload.web)
   if (web === null && payload.web !== null) return null
+  const outside = (payload.outside ?? null) === null ? null : toOutsideUse(payload.outside)
+  if (outside === null && (payload.outside ?? null) !== null) return null
   const blocks = toAnswerBlocks(payload.blocks)
   return {
     text,
@@ -3578,6 +3772,7 @@ function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
     blocks,
     calculations,
     web,
+    outside,
   }
 }
 
@@ -4227,7 +4422,8 @@ export function refuseMission(orgId: string, missionId: string): Promise<void> {
 }
 
 /**
- * What a running Mission asks before something leaves for the web (spec 037). 409
+ * What a running Mission asks before something leaves for the web (spec 037), goes to an external
+ * tool or is read of my mail and of my calendar (spec 044). 409
  * `sending_not_pending`: it no longer waits for this answer.
  */
 export function answerSending(
@@ -4236,6 +4432,18 @@ export function answerSending(
   answer: AnswerSending,
 ): Promise<void> {
   return requestVoid(`/missions/${id(missionId)}/sending`, { method: 'POST', orgId, body: answer })
+}
+
+/**
+ * The email or the event that a result cites, read again at Google now, with my authorization of the
+ * moment (spec 044). « unavailable » never says why.
+ */
+export function openOutsideSource(
+  orgId: string,
+  missionId: string,
+  n: number,
+): Promise<OutsideSourceView> {
+  return requestJson(`/missions/${id(missionId)}/sources/${n}`, { orgId })
 }
 
 /** As `stopAnalysis`: the caller then closes the stream, which cuts the call in progress. */
@@ -4814,6 +5022,24 @@ export function exportResult(
   return requestJson(`${runPath(runId)}/exports`, { method: 'POST', orgId, body: sending })
 }
 
+/** The same two for the result of a Mission (spec 044): read again by Forge, never sent from here. */
+export function checkMissionExport(
+  orgId: string,
+  conversationId: string,
+  messageId: string,
+): Promise<ResultExportCheck> {
+  return requestJson(`${answerPath(conversationId, messageId)}/exports/check`, { orgId })
+}
+export function exportMission(
+  orgId: string,
+  conversationId: string,
+  messageId: string,
+  sending: MissionExportRequest,
+): Promise<ResultExportDone> {
+  const path = `${answerPath(conversationId, messageId)}/exports`
+  return requestJson(path, { method: 'POST', orgId, body: sending })
+}
+
 /** Allows or stops the sending to Google for the organization (`results:manage_export`). */
 export function setResultExport(orgId: string, enabled: boolean): Promise<ActiveOrganization> {
   const body: ResultExportSetting = { enabled }
@@ -4844,8 +5070,12 @@ async function toFile(res: Response, fallback: string): Promise<DownloadedFile> 
   return { blob: await res.blob(), name }
 }
 
+function answerPath(conversationId: string, messageId: string): string {
+  return `/conversations/${id(conversationId)}/messages/${id(messageId)}`
+}
+
 function answerFilePath(conversationId: string, messageId: string): string {
-  return `/conversations/${id(conversationId)}/messages/${id(messageId)}/file`
+  return `${answerPath(conversationId, messageId)}/file`
 }
 
 /** What the window shows first, for a result of the Analyst or of a Mission. */
@@ -5535,7 +5765,9 @@ export type PastAnswer =
       /** Spec 035: those of a Mission. */
       calculations: CalculationRef[]
       /** Spec 037: of a Mission, what left for the web and the pages cited. */
-      web: WebUse | null }
+      web: WebUse | null
+      /** Spec 044: of a Mission, what it cites from outside Forge; `items` without their titles. */
+      outside: OutsideUse | null }
   | { status: 'hidden' | 'stopped' | 'none' }
 /** Spec 040: how a message of a discussion with « Forge » was answered. */
 export type MessageMode = ChoiceMode | 'agent' | 'action'

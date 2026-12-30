@@ -1,7 +1,7 @@
 import { type ReactNode, useId, useState } from 'react'
 import type { ApprovalDocument, WorkflowApproval } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
-import { eventWhen } from '../../lib/personalSources'
+import { PERSONAL_SOURCES, emailLines, eventLines } from '../../lib/personalSources'
 import { formatSpending } from '../../lib/models'
 import { waitingLabel } from '../../lib/workflows'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
@@ -10,6 +10,7 @@ import { DocumentChoice } from '../chat/DocumentChoice'
 import { Sources } from '../chat/Sources'
 import { useArrival } from '../chat/useArrival'
 import { useRunSourceViewer } from '../chat/useCitationViewer'
+import { PersonalChoice } from './PersonalChoice'
 
 interface Props {
   orgId: string
@@ -70,7 +71,7 @@ export function ApprovalStep({
           tabIndex={-1}
           className="scroll-my-10 text-xl leading-snug font-bold outline-none"
         >
-          {personal !== null ? personal.title : isList ? 'Documents à approuver' : 'Texte à approuver'}
+          {personal !== null ? personal.words.approve : isList ? 'Documents à approuver' : 'Texte à approuver'}
         </h2>
         <p className="mt-1 text-sm text-pretty text-muted">
           {waitingLabel(approval)}. Vous pouvez fermer cette page : l'exécution vous attend dans
@@ -94,25 +95,13 @@ export function ApprovalStep({
         </p>
       ) : personal !== null ? (
         <fieldset disabled={busy !== null}>
-          <legend className="font-semibold">{personal.found}</legend>
-          <ul className="mt-2 border-t border-line">
-            {personal.items.map(item => (
-              <li key={item.id} className="border-b border-line py-3">
-                <label className="flex items-start gap-3">
-                  <input type="checkbox" checked={isKept(item)}
-                    onChange={event => toggle(item.id, event.target.checked)} />
-                  <span className="min-w-0 wrap-anywhere">
-                    <span className="block font-semibold">{item.title}</span>
-                    {item.from !== undefined && <span className="block">{item.from}</span>}
-                    <span className="block text-sm text-muted">{item.when}</span>
-                    {/* Unticked until I say otherwise (spec 029, FR-9). */}
-                    {!item.proposed && <span className="block text-sm text-warn">Privé</span>}
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
-          <p role="status">{kept.length === 0 ? personal.none : `${kept.length} sur ${listed.length} ${personal.kept}`}</p>
+          <PersonalChoice
+            found={personal.words.found}
+            items={personal.items}
+            isKept={isKept}
+            onToggle={toggle}
+          />
+          <p role="status">{kept.length === 0 ? personal.words.keepOne : `${kept.length} sur ${listed.length} ${personal.words.kept}`}</p>
         </fieldset>
       ) : isList ? (
         <fieldset disabled={busy !== null}>
@@ -192,34 +181,10 @@ export function ApprovalStep({
 /** The emails or the events found, in words; null for documents and for a text. */
 function personalListOf(approval: WorkflowApproval) {
   if (approval.kind === 'emails') {
-    return {
-      title: 'Courriels à approuver',
-      found: 'Courriels trouvés',
-      none: 'Gardez au moins un courriel, ou refusez.',
-      kept: 'courriels gardés.',
-      items: approval.emails.map((email) => ({
-        id: email.email_id,
-        proposed: true,
-        title: email.subject || '(sans objet)',
-        from: email.sender,
-        when: new Date(email.date).toLocaleString('fr-FR'),
-      })),
-    }
+    return { words: PERSONAL_SOURCES.mail, items: emailLines(approval.emails) }
   }
   if (approval.kind !== 'events') return null
-  return {
-    title: 'Événements à approuver',
-    found: 'Événements trouvés',
-    none: 'Gardez au moins un événement, ou refusez.',
-    kept: 'événements gardés.',
-    items: approval.events.map((event) => ({
-      id: event.event_id,
-      proposed: !event.private,
-      title: event.title,
-      from: undefined,
-      when: eventWhen(event),
-    })),
-  }
+  return { words: PERSONAL_SOURCES.calendar, items: eventLines(approval.events) }
 }
 
 function ReplyButton({

@@ -1,13 +1,24 @@
 import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef } from 'react'
-import type { CitedSource, WebSource } from '../../lib/api'
+import type { CitedSource, OutsideItem, ToolSource, WebSource } from '../../lib/api'
 import { formatDrivePath } from '../../lib/drive'
-import { formatDate } from '../../lib/format'
+import { formatDate, formatDateTime } from '../../lib/format'
 import { formatAddress } from '../../lib/knowledgeBases'
+import { personalTitle } from '../../lib/personalSources'
 import { BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
+import { PersonalPassage, ToolPassage } from './OutsidePassage'
 import { Passage } from './Passage'
 import { WebPassage } from './WebPassage'
-import { type SourceDocument, groupPages, groupSources, placeOf } from './groupSources'
+import {
+  NO_OTHERS,
+  type OtherSources,
+  type SourceDocument,
+  groupPages,
+  groupSources,
+  groupTools,
+  numbersOf,
+  placeOf,
+} from './groupSources'
 import type { CitationViewer, OpenedCitation } from './useCitationViewer'
 import { useIsWide } from './useIsWide'
 
@@ -15,8 +26,8 @@ interface Props {
   orgId: string
   /** The verified sources of the answer, in its order. */
   sources: readonly CitedSource[]
-  /** The pages of the web that it cites (spec 037), numbered with them. */
-  pages?: readonly WebSource[]
+  /** What else it cites, numbered with them. */
+  others?: OtherSources
   /** The hook of the same answer, given these sources (shared with the numbers in its text). */
   viewer: CitationViewer
   /** Offers the original of a document: `knowledge_bases:use`, without which it is refused. */
@@ -33,9 +44,7 @@ interface Props {
  * `data-source` tells the frame to make room for it. On a phone, the list is under the answer, and
  * the passage under its line. Both show the same state: turning the screen loses nothing.
  */
-const NO_PAGES: readonly WebSource[] = []
-
-export function Sources({ orgId, sources, pages = NO_PAGES, viewer, canDownload }: Props) {
+export function Sources({ orgId, sources, others = NO_OTHERS, viewer, canDownload }: Props) {
   const isWide = useIsWide()
   const zoneId = useId()
   const { opened, isOpen, titleRef, listTitleRef } = viewer
@@ -48,7 +57,7 @@ export function Sources({ orgId, sources, pages = NO_PAGES, viewer, canDownload 
     title?.focus()
   }, [isWide, titleRef, listTitleRef])
 
-  const count = sources.length + pages.length
+  const count = sources.length + numbersOf(others).length
   if (count === 0) return null
   const title = `Sources (${count})`
   const isListShown = isOpen && !(isWide && opened !== null)
@@ -95,7 +104,7 @@ export function Sources({ orgId, sources, pages = NO_PAGES, viewer, canDownload 
               title={title}
               orgId={orgId}
               sources={sources}
-              pages={pages}
+              others={others}
               viewer={viewer}
               canDownload={canDownload}
               isWide={isWide}
@@ -107,7 +116,7 @@ export function Sources({ orgId, sources, pages = NO_PAGES, viewer, canDownload 
   )
 }
 
-/** The passage of a document, asked to the server, or the page of the web kept with the answer. */
+/** The passage of a source, asked to the server, or what is kept of it with the answer. */
 function OpenedSource({
   orgId,
   opened,
@@ -124,6 +133,16 @@ function OpenedSource({
   if (opened.status === 'web') {
     return (
       <WebPassage source={opened.source} titleRef={titleRef} onBack={onBack} onClose={onClose} />
+    )
+  }
+  if (opened.status === 'tool') {
+    return (
+      <ToolPassage source={opened.source} titleRef={titleRef} onBack={onBack} onClose={onClose} />
+    )
+  }
+  if (opened.status === 'personal') {
+    return (
+      <PersonalPassage opened={opened} titleRef={titleRef} onBack={onBack} onClose={onClose} />
     )
   }
   return (
@@ -144,7 +163,7 @@ function SourceList({
   title,
   orgId,
   sources,
-  pages = NO_PAGES,
+  others = NO_OTHERS,
   viewer,
   canDownload,
   isWide,
@@ -201,13 +220,19 @@ function SourceList({
             passageOf={passageOf}
           />
         ))}
-        {groupPages(pages).map((ofPage) => (
+        {groupPages(others.pages).map((ofPage) => (
           <PageSources
             key={ofPage[0].address}
             sources={ofPage}
             viewer={viewer}
             passageOf={passageOf}
           />
+        ))}
+        {others.items.map((item) => (
+          <PersonalSource key={item.n} item={item} viewer={viewer} passageOf={passageOf} />
+        ))}
+        {groupTools(others.tools).map((ofTool) => (
+          <ToolSources key={ofTool[0].n} sources={ofTool} viewer={viewer} passageOf={passageOf} />
         ))}
       </ul>
     </section>
@@ -262,6 +287,53 @@ function PageSources({
       name={title || site}
       details={[`Web : ${site}`]}
       lines={sources.map(({ n, read_at }) => ({ n, where: `lue le ${formatDate(read_at)}` }))}
+      viewer={viewer}
+      passageOf={passageOf}
+    />
+  )
+}
+
+/** An email or an event (spec 044). In the history, only which of the two it is. */
+function PersonalSource({
+  item,
+  viewer,
+  passageOf,
+}: {
+  item: OutsideItem
+  viewer: CitationViewer
+  passageOf: PassageOf
+}) {
+  const { title, detail } = personalTitle(item)
+  return (
+    <SourceGroup
+      name={title}
+      details={[detail]}
+      lines={[{ n: item.n, where: '' }]}
+      viewer={viewer}
+      passageOf={passageOf}
+    />
+  )
+}
+
+/** What an external tool answered (spec 044, FR-12), never mistaken for a document. */
+function ToolSources({
+  sources,
+  viewer,
+  passageOf,
+}: {
+  sources: readonly [ToolSource, ...ToolSource[]]
+  viewer: CitationViewer
+  passageOf: PassageOf
+}) {
+  const [{ server, tool }] = sources
+  return (
+    <SourceGroup
+      name={server}
+      details={[`Outil externe : ${tool}`]}
+      lines={sources.map(({ n, called_at }) => ({
+        n,
+        where: `appelé le ${formatDateTime(called_at)}`,
+      }))}
       viewer={viewer}
       passageOf={passageOf}
     />

@@ -1,9 +1,14 @@
 import {
+  type ApprovalEmail,
+  type ApprovalEvent,
   CALENDAR_AUTHORIZE_URL,
   type CalendarPeriod,
+  type EmailPassage,
+  type EventPassage,
   type EventTime,
   MAIL_AUTHORIZE_URL,
   type MailConnection,
+  type OutsideItem,
   type PersonalSource,
   getCalendarConnection,
   getMailConnection,
@@ -40,6 +45,13 @@ interface SourceWords {
   /** One, several, with a capital. */
   one: string
   many: string
+  /** Of a list to approve. */
+  approve: string
+  found: string
+  keepOne: string
+  kept: string
+  /** Of a source whose subject or title is not known yet. */
+  unnamed: string
   noneFound: string
   sources: string
   gone: string
@@ -67,6 +79,11 @@ export const PERSONAL_SOURCES: Readonly<Record<PersonalSource, SourceWords>> = {
     atMost: 'Nombre de courriels au plus',
     one: 'courriel',
     many: 'courriels',
+    approve: 'Courriels à approuver',
+    found: 'Courriels trouvés',
+    keepOne: 'Gardez au moins un courriel, ou refusez.',
+    kept: 'courriels gardés.',
+    unnamed: 'Un courriel',
     noneFound: 'Aucun courriel ne correspond',
     sources: 'Sources des courriels',
     gone: "Ce courriel n'est plus disponible.",
@@ -92,6 +109,11 @@ export const PERSONAL_SOURCES: Readonly<Record<PersonalSource, SourceWords>> = {
     atMost: "Nombre d'événements au plus",
     one: 'événement',
     many: 'événements',
+    approve: 'Événements à approuver',
+    found: 'Événements trouvés',
+    keepOne: 'Gardez au moins un événement, ou refusez.',
+    kept: 'événements gardés.',
+    unnamed: 'Un événement',
     noneFound: 'Aucun événement ne correspond',
     sources: 'Sources des événements',
     gone: "Cet événement n'est plus disponible.",
@@ -129,4 +151,48 @@ export function eventWhen({ start_date, start_time, end_date, end_time }: EventT
   return oneDay
     ? `${day(start_date)}, de ${start_time} à ${end_time}`
     : `du ${day(start_date)} à ${start_time} au ${day(end_date)} à ${end_time}`
+}
+
+/** A line of a list to approve. */
+export interface PersonalLine {
+  id: string
+  /** Ticked until the person says otherwise; never a private event (spec 029, FR-9). */
+  proposed: boolean
+  title: string
+  from?: string
+  when: string
+}
+
+const NO_SUBJECT = '(sans objet)'
+const sentAt = (date: string) => new Date(date).toLocaleString('fr-FR')
+
+export function emailLines(emails: readonly ApprovalEmail[]): PersonalLine[] {
+  return emails.map((email) => ({
+    id: email.email_id,
+    proposed: true,
+    title: email.subject || NO_SUBJECT,
+    from: email.sender,
+    when: sentAt(email.date),
+  }))
+}
+
+export function eventLines(events: readonly ApprovalEvent[]): PersonalLine[] {
+  return events.map((event) => ({
+    id: event.event_id,
+    proposed: !event.private,
+    title: event.title,
+    when: eventWhen(event),
+  }))
+}
+
+/** What a source of a Mission is, in words: what was read again wins over what came with it. */
+export function personalTitle(
+  { source, email, event }: OutsideItem,
+  found?: EmailPassage | EventPassage | null,
+): { title: string; detail: string } {
+  const known = found ?? email ?? event
+  if (known === null) return { title: PERSONAL_SOURCES[source].unnamed, detail: '' }
+  return 'subject' in known
+    ? { title: known.subject || NO_SUBJECT, detail: `${known.sender}, ${sentAt(known.date)}` }
+    : { title: known.title, detail: eventWhen(known) }
 }

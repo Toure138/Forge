@@ -19,7 +19,7 @@ import { Missing, MissionPlanCard, NotPossible, Understood } from './MissionPlan
 import { FoldedTasks, MissionTasks, Revisions } from './MissionTasks'
 import { PastMission, Questions, SaveAsMethod } from './PastMission'
 import { useRefusalMessage } from './refusal'
-import { Sending } from './SendingCard'
+import { type OnAnswer, Sending } from './SendingCard'
 import { RunProgress } from './RunProgress'
 import { Ending, Notices } from './TurnParts'
 import { useArrival } from './useArrival'
@@ -204,6 +204,7 @@ function Turn({ orgId, turn: { request, state }, model, actions, onQuestion }: {
           heading={ENDING_TITLES[final.ending]}
           missionId={mission.mission_id}
           slides={mission.slides}
+          deposit={mission.deposit}
         >
           <Missing findings={final.findings} expected={mission.expected_items} />
           <Revisions revisions={revisions} expected={mission.expected_items} />
@@ -273,7 +274,7 @@ function WithoutPlan({ request, mission, onQuestion }: {
 
 function Running({ state: { mission, states, revisions, reads, redone, asked, stopping }, onAnswer, onStop }: {
   state: Extract<MissionState, { status: 'running' }>
-  onAnswer: (sendingId: string, agreed: boolean, words: string | null) => void
+  onAnswer: OnAnswer
   onStop: () => void
 }) {
   const tasks = allTasks(mission.tasks, revisions)

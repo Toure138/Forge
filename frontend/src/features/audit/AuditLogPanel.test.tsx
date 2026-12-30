@@ -1300,6 +1300,26 @@ it('web : le réglage et des nombres, jamais un site ni une recherche (spec 037,
   expect(lines.join(' ')).not.toContain('secret')
 })
 
+it("services d'une mission : des nombres, jamais un objet ni un paramètre (spec 044, AC-9)", () => {
+  const run = event(2, {
+    action: 'agent.run',
+    details: {
+      capabilities: 'mail,calendar,tool,write', reason: 'mission_no_service',
+      services_found: 9, services_kept: 3, services_calls: 4, services_failed: 1,
+      services_agreements: 2, services_refused: 1, services_words: 'secret',
+    },
+  })
+  const lines = detailLines(run)
+  expect(lines).toEqual(expect.arrayContaining([
+    'Actions : Lire mes courriels, Lire mon agenda, Utiliser un outil externe, Rédiger',
+    'Courriels et événements trouvés : 9', 'Courriels et événements lus : 3',
+    "Appels d'outils externes : 4", 'Appels échoués : 1',
+    'Accords demandés pour ces services : 2', 'Services refusés ou sans réponse : 1',
+    'Motif : service refusé ou indisponible',
+  ]))
+  expect(lines.join(' ')).not.toContain('secret')
+})
+
 it('courriels : le réglage et les compteurs sans contenu des courriels', () => {
   const changed = event(1, {
     action: 'organization.mail_access_changed',

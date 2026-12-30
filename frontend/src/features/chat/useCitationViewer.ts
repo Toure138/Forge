@@ -11,18 +11,34 @@ import {
   ApiError,
   type CitationView,
   type CitedSource,
+  type EmailPassage,
+  type EventPassage,
+  type OutsideItem,
+  type ToolSource,
   type WebSource,
   downloadAttachment,
   downloadOriginal,
   openCitation,
+  openOutsideSource,
   openWorkflowSource,
 } from '../../lib/api'
+import { NO_OTHERS, type OtherSources } from './groupSources'
 
 /** The citation shown under the list, one at a time. */
 export type OpenedCitation =
   | OpenedDocument
   /** A page of the web (spec 037): kept with the result, the server is not asked again. */
   | { n: number; status: 'web'; source: WebSource }
+  /** What an external tool answered (spec 044): kept in the same way. */
+  | { n: number; status: 'tool'; source: ToolSource }
+  | OpenedPersonal
+/** An email or an event; `found`: undefined until Google answered, null when out of reach. */
+export interface OpenedPersonal {
+  n: number
+  status: 'personal'
+  item: OutsideItem
+  found?: EmailPassage | EventPassage | null
+}
 export type OpenedDocument =
   | { n: number; status: 'loading' }
   | { n: number; status: 'ready'; view: CitationView }
@@ -86,24 +102,23 @@ function isRefusal(error: unknown): boolean {
 }
 
 const NO_SOURCES: readonly CitedSource[] = []
-const NO_PAGES: readonly WebSource[] = []
 
 /**
  * The citations of one stored answer (`messageId`) of the conversation `conversationId`. `sources`:
- * those of its list, to know which ones a refusal concerns. `pages`: those of the web.
+ * those of its list, to know which ones a refusal concerns. `others`: those that are no document.
  */
 export function useCitationViewer(
   orgId: string,
   conversationId: string,
   messageId: string,
   sources: readonly CitedSource[] = NO_SOURCES,
-  pages: readonly WebSource[] = NO_PAGES,
+  others: OtherSources = NO_OTHERS,
 ): CitationViewer {
   const read = useCallback(
     (n: number) => openCitation(orgId, conversationId, messageId, n),
     [orgId, conversationId, messageId],
   )
-  return { ...useSourceViewer(messageId, read, sources, pages), conversationId }
+  return { ...useSourceViewer(messageId, read, sources, others, orgId), conversationId }
 }
 
 /** The sources of the text of a run (spec 018): the one that waits, or its result. */
@@ -127,7 +142,8 @@ export function useSourceViewer(
   messageId: string,
   read: (n: number) => Promise<CitationView>,
   sources: readonly CitedSource[],
-  pages: readonly WebSource[] = NO_PAGES,
+  { pages, items, tools, missionId }: OtherSources = NO_OTHERS,
+  orgId = '',
 ): CitationViewer {
   /** Null: closed. `opened` null: the list alone. */
   const [panel, setPanel] = useState<{ opened: OpenedCitation | null } | null>(null)
@@ -177,13 +193,29 @@ export function useSourceViewer(
         setPanel({ opened: { n, status: 'web', source: page } })
         return
       }
+      const answer = tools.find((source) => source.n === n)
+      if (answer !== undefined) {
+        setPanel({ opened: { n, status: 'tool', source: answer } })
+        return
+      }
+      const item = items.find((source) => source.n === n)
+      if (item !== undefined) {
+        const settled = (found: OpenedPersonal['found']) =>
+          settle({ n, status: 'personal', item, found }, false)
+        setPanel({ opened: { n, status: 'personal', item } })
+        openOutsideSource(orgId, missionId, n).then(
+          ({ email, event }) => settled(email ?? event),
+          () => settled(null),
+        )
+        return
+      }
       setPanel({ opened: { n, status: 'loading' } })
       read(n).then(
         (view) => settle({ n, status: 'ready', view }, view.status !== 'available'),
         (error: unknown) => settle({ n, status: 'error', code: codeOf(error) }, isRefusal(error)),
       )
     },
-    [read, sources, pages, messageId, setAnswerId],
+    [read, sources, pages, items, tools, orgId, missionId, messageId, setAnswerId],
   )
 
   const open = useCallback(
