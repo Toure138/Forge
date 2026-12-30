@@ -56,6 +56,11 @@
  * `{tasks_avoided, revisions, ending}`, and spec 035 (FR-19) `{calculation_outcome,
  * calculation_operations, calculation_rows}`.
  *
+ * Spec 038 (FR-15): `agent.mode_chosen {mode, mode_by, rule, rules_version, strength, model_id,
+ * model_by, provider, facts_model_id?, cost_micros?}`, plus `reason` when the model is refused;
+ * target: the agent of that mode. `agent.run` adds `{automatic, models}` when Forge chose the
+ * model, and `tasks_redone` for a Mission. `models.rules_updated` adds the model of each strength.
+ *
  * Spec 013 (FR-22, AC-19), amounts in millionths of a dollar: `spending.limits_updated
  * {from_organization_limit_micros, to_organization_limit_micros}` and the same for `member` and
  * `guest`, the changed ones only · `spending.member_limit_updated {user_id, from_limit_micros,
@@ -102,12 +107,15 @@ import type {
   KnowledgeBasePermission,
   MissionEnding,
   ModelProvider,
+  ChoiceRule,
+  ChosenBy,
   Permission,
   SupportEndReason,
   SupportSheetPart,
   WorkflowAction,
 } from '../../lib/api'
 import { AGENT_FIELD_LABELS } from '../../lib/agents'
+import { MODE_LABELS as CHOICE_MODE_LABELS, STRENGTH_LABELS } from '../../lib/choice'
 import { ANALYSIS_LIMIT_LABELS } from '../../lib/errors'
 import { formatBytes, formatDate } from '../../lib/format'
 import {
@@ -179,6 +187,7 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'agent.deleted': 'Agent supprimé',
   // Spec 012 (FR-24).
   'agent.plan_decided': 'Plan approuvé, refusé ou abandonné',
+  'agent.mode_chosen': 'Mode choisi pour une demande',
   // Spec 013 (FR-22).
   'spending.limits_updated': 'Limites de dépense modifiées',
   'spending.member_limit_updated': "Limite de dépense d'une personne modifiée",
@@ -630,6 +639,22 @@ const TASK_COUNTERS: Readonly<Record<string, string>> = {
   tasks_failed: 'Tâches non faites ou échouées',
   tasks_avoided: 'Tâches évitées',
   revisions: 'Révisions du plan',
+  tasks_redone: 'Tâches refaites avec un modèle plus fort',
+}
+/** Spec 038 (FR-15): who chose the mode, and the model. */
+const CHOSEN_BY_LABELS: Readonly<Record<ChosenBy, string>> = {
+  automatic: 'automatique',
+  person: 'la personne',
+}
+const RULE_LABELS: Readonly<Record<ChoiceRule, string>> = {
+  person: 'choix de la personne',
+  no_document: 'aucun document',
+  one_answer: 'une réponse précise',
+  several_documents: 'plusieurs documents ensemble',
+  several_steps: 'plusieurs étapes',
+  unclear: 'demande peu claire',
+  mission_not_offered: 'plusieurs étapes, sans Mission proposée',
+  fallback: 'demande non lue',
 }
 const ENDING_LABELS: Readonly<Record<MissionEnding, string>> = {
   complete: 'complet',
@@ -710,6 +735,15 @@ const AGENT_KEYS: ReadonlySet<string> = new Set([
   'limits',
   'cost_micros',
   'spending_limit',
+  // The automatic choice (spec 038).
+  'mode_by',
+  'model_by',
+  'rule',
+  'rules_version',
+  'strength',
+  'facts_model_id',
+  'automatic',
+  'models',
 ])
 
 /** The actions about a workflow and its runs (spec 018, FR-35). */
@@ -1099,6 +1133,13 @@ export function detailLines(event: AuditEntry): string[] {
     const after = idList(toConfidential ?? null)
     lines.push(`Modèles permis pour les bases confidentielles : ${before} → ${after}`)
   }
+  for (const [strength, label] of Object.entries(STRENGTH_LABELS)) {
+    const before = take(`from_${strength}_model_id`) ?? null
+    const after = take(`to_${strength}_model_id`) ?? null
+    if (before === after) continue
+    const name = (value: AuditDetailValue) => (value === null ? 'par défaut' : text(value))
+    lines.push(`Modèle « ${label} » : ${name(before)} → ${name(after)}`)
+  }
   // The Analyst (spec 012): which of its two runs, or what became of its plan.
   const stage = take('stage')
   if (stage !== undefined) lines.push(`Étape : ${lookup(STAGE_LABELS, stage)}`)
@@ -1112,7 +1153,26 @@ export function detailLines(event: AuditEntry): string[] {
     lines.push(`Modèle : ${text(modelId)}${by}`)
   }
   const mode = take('mode')
-  if (mode !== undefined) lines.push(`Mode : ${lookup(MODE_LABELS, mode)}`)
+  if (mode !== undefined) {
+    const labels = event.action === 'agent.mode_chosen' ? CHOICE_MODE_LABELS : MODE_LABELS
+    lines.push(`Mode : ${lookup(labels, mode)}`)
+  }
+  const rule = take('rule')
+  if (rule !== undefined) lines.push(`Règle : ${lookup(RULE_LABELS, rule)}`)
+  const rulesVersion = take('rules_version')
+  if (rulesVersion !== undefined) lines.push(`Version des règles : ${text(rulesVersion)}`)
+  const strength = take('strength')
+  if (strength !== undefined) lines.push(`Force : ${lookup(STRENGTH_LABELS, strength)}`)
+  const modeBy = take('mode_by')
+  if (modeBy !== undefined) lines.push(`Mode choisi par : ${lookup(CHOSEN_BY_LABELS, modeBy)}`)
+  const modelBy = take('model_by')
+  if (modelBy !== undefined) lines.push(`Modèle choisi par : ${lookup(CHOSEN_BY_LABELS, modelBy)}`)
+  const factsModel = take('facts_model_id')
+  if (factsModel !== undefined) lines.push(`Demande lue par : ${text(factsModel)}`)
+  const automatic = take('automatic')
+  if (automatic !== undefined) lines.push(`Modèle choisi par Forge : ${text(automatic)}`)
+  const models = take('models')
+  if (models !== undefined) lines.push(`Modèles : ${idList(models)}`)
   const result = take('result')
   if (result !== undefined) {
     const ofRun = ofWorkflow ? WORKFLOW_RESULT_LABELS : RESULT_LABELS

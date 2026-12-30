@@ -36,6 +36,7 @@ const ORGANIZATION_MODELS = {
   models: [{ ...OPUS_MODEL, allowed: true, is_default: true, confidential: false }],
   providers: [{ provider: 'anthropic', configured: true }],
   default_model_id: OPUS_MODEL.id,
+  ranks: { fast: null, balanced: null, strong: null },
 }
 
 const SESSION = {

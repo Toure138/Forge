@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { type OrganizationModel, type OrganizationModels, setCsrfToken } from '../../lib/api'
+import { type ModelRanks, type OrganizationModel, type OrganizationModels, setCsrfToken } from '../../lib/api'
 import { apiError, callsTo, json, mockFetch } from '../../test/fetch'
 import { ModelsPanel } from './ModelsPanel'
 
@@ -64,6 +64,7 @@ const QWEN: OrganizationModel = {
   is_default: false,
 }
 
+const NO_RANK: ModelRanks = { fast: null, balanced: null, strong: null }
 const rules = (models: OrganizationModel[], defaultId: string): OrganizationModels => ({
   models,
   providers: [
@@ -73,6 +74,7 @@ const rules = (models: OrganizationModel[], defaultId: string): OrganizationMode
     { provider: 'ollama', configured: true },
   ],
   default_model_id: defaultId,
+  ranks: NO_RANK,
 })
 const INITIAL = rules([OPUS, GEMINI, GPT, QWEN], OPUS.id)
 
@@ -182,6 +184,39 @@ describe('ModelsPanel', () => {
     expect(byDefault('GPT-5.5')).not.toBeInTheDocument()
   })
 
+  // Spec 038 (FR-6, AC-4).
+  it('range un modèle par force parmi les autorisés, et oublie celui qui est retiré', async () => {
+    const ranked: OrganizationModels = {
+      ...rules([OPUS, { ...GEMINI, allowed: true }, GPT, QWEN], OPUS.id),
+      ranks: { fast: GEMINI.id, balanced: null, strong: null },
+    }
+    const spy = mockFetch({
+      'GET /api/organization/models': json(ranked),
+      'PUT /api/organization/models': json(ranked),
+    })
+    render(<ModelsPanel orgId={ORG} />)
+    const group = await screen.findByRole('group', { name: 'Choix automatique' })
+    const rank = (name: string) => within(group).getByRole('combobox', { name })
+    expect(rank('Rapide')).toHaveDisplayValue('Gemini 3.5 Flash')
+    expect(rank('Équilibré')).toHaveDisplayValue('Modèle par défaut')
+    expect(within(rank('Fort')).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Modèle par défaut',
+      'Claude Opus 5.5',
+      'Gemini 3.5 Flash',
+    ])
+
+    await userEvent.selectOptions(rank('Fort'), 'Claude Opus 5.5')
+    await userEvent.click(allow('Gemini 3.5 Flash'))
+    expect(rank('Rapide')).toHaveDisplayValue('Modèle par défaut')
+    await userEvent.click(save())
+
+    await screen.findByRole('status')
+    expect(callsTo(spy, 'PUT /api/organization/models')[0].body).toMatchObject({
+      allowed_model_ids: [OPUS.id],
+      ranks: { fast: null, balanced: null, strong: OPUS.id },
+    })
+  })
+
   it('Enregistrer envoie un seul PUT avec la liste complète', async () => {
     const after = rules(
       [{ ...OPUS, is_default: false }, { ...GEMINI, allowed: true, is_default: true }, GPT, QWEN],
@@ -208,6 +243,7 @@ describe('ModelsPanel', () => {
       allowed_model_ids: [OPUS.id, GEMINI.id],
       default_model_id: GEMINI.id,
       confidential_model_ids: [],
+      ranks: NO_RANK,
     })
     expect(puts[0].headers.get('X-CSRF-Token')).toBe('csrf-bob')
     expect(puts[0].headers.get('X-Organization-Id')).toBe(ORG)
@@ -301,6 +337,7 @@ describe('ModelsPanel', () => {
       allowed_model_ids: [OPUS.id, GEMINI.id],
       default_model_id: GEMINI.id,
       confidential_model_ids: [],
+      ranks: NO_RANK,
     })
   })
 
@@ -325,6 +362,7 @@ describe('ModelsPanel', () => {
       allowed_model_ids: [OPUS.id, GEMINI.id, QWEN.id],
       default_model_id: OPUS.id,
       confidential_model_ids: [QWEN.id],
+      ranks: NO_RANK,
     })
 
     await userEvent.click(allow('Qwen3 1.7B (local)'))
@@ -334,6 +372,7 @@ describe('ModelsPanel', () => {
       allowed_model_ids: [OPUS.id],
       default_model_id: OPUS.id,
       confidential_model_ids: [],
+      ranks: NO_RANK,
     })
   })
 
@@ -392,6 +431,7 @@ describe('ModelsPanel', () => {
       allowed_model_ids: [OPUS.id, QWEN.id],
       default_model_id: OPUS.id,
       confidential_model_ids: [QWEN.id],
+      ranks: NO_RANK,
     })
   })
 
@@ -474,6 +514,7 @@ describe('ModelsPanel', () => {
       allowed_model_ids: [OPUS.id, QWEN.id],
       default_model_id: OPUS.id,
       confidential_model_ids: [OPUS.id],
+      ranks: NO_RANK,
     })
     // The server's answer is shown.
     expect(permit('Claude Opus 5.5')).toBeChecked()
@@ -523,6 +564,7 @@ describe('ModelsPanel', () => {
       allowed_model_ids: [OPUS.id, QWEN.id],
       default_model_id: OPUS.id,
       confidential_model_ids: [QWEN.id],
+      ranks: NO_RANK,
     })
   })
 

@@ -21,10 +21,17 @@ interface Props {
   tasks: readonly MissionTask[]
   /** Where each one is; none while the plan waits. */
   states?: readonly MissionTaskState[]
+  /** Those done once again meanwhile, by their place; the history says it on the task itself. */
+  redone?: readonly number[]
 }
 
-/** The tasks of a plan, in the order they run (spec 033, FR-28): each names those it waits for. */
-export function MissionTasks({ label, tasks, states }: Props) {
+/**
+ * The tasks of a plan, in the order they run (spec 033, FR-28): each names those it waits for, and
+ * its model when they differ (spec 038, FR-7).
+ */
+export function MissionTasks({ label, tasks, states, redone = [] }: Props) {
+  // The same model for every task is told once, with the plan.
+  const several = new Set(tasks.flatMap(({ model }) => (model === null ? [] : [model.id]))).size > 1
   return (
     <ol aria-label={label} className="border-t border-line">
       {tasks.map((task, place) => {
@@ -45,7 +52,12 @@ export function MissionTasks({ label, tasks, states }: Props) {
                   </span>
                 )}
               </p>
-              <p className="text-sm wrap-anywhere text-muted">{factsOf(task).join(' · ')}</p>
+              <p className="text-sm wrap-anywhere text-muted">
+                {factsOf(task, several).join(' · ')}
+              </p>
+              {(task.redone || redone.includes(place)) && (
+                <p className="text-sm">Refaite une fois avec un modèle plus fort</p>
+              )}
               {states === undefined && (
                 <>
                   <p className="wrap-anywhere text-pretty">{task.expected}</p>
@@ -91,8 +103,9 @@ function Leaving({ task }: { task: MissionTask }) {
   )
 }
 
-function factsOf(task: MissionTask): string[] {
+function factsOf(task: MissionTask, withModel: boolean): string[] {
   const facts = [CAPABILITY_LABELS[task.capability]]
+  if (withModel && task.model !== null) facts.push(task.model.display_name)
   if (task.after.length > 0) facts.push(`attend : ${task.after.map((n) => n + 1).join(', ')}`)
   if (task.knowledge_bases.length > 0) facts.push(task.knowledge_bases.join(', '))
   if (task.max_documents !== null) {
@@ -121,10 +134,12 @@ export function Revisions({
 export function FoldedTasks({
   tasks,
   states,
+  redone,
   open = false,
 }: {
   tasks: readonly MissionTask[]
   states: readonly MissionTaskState[]
+  redone?: readonly number[]
   open?: boolean
 }) {
   if (tasks.length === 0) return null
@@ -135,7 +150,12 @@ export function FoldedTasks({
         <span>{countTasks(states)}</span>
       </summary>
       <div className="px-4 pb-2">
-        <MissionTasks label="Tâches de la mission" tasks={tasks} states={states} />
+        <MissionTasks
+          label="Tâches de la mission"
+          tasks={tasks}
+          states={states}
+          redone={redone}
+        />
       </div>
     </details>
   )

@@ -18,13 +18,15 @@ import { type AnalysisTurn, useAnalysis } from './useAnalysis'
 import { useBasesAndModel } from './useBasesAndModel'
 import { OpenedAnswerContext } from './useCitationViewer'
 import { useFollowEnd } from './useFollowEnd'
+import type { Opening } from './opening'
 
 /**
  * A conversation with the Analyst (spec 012): each request gives a plan to approve, then a result.
  * The bases and the model are chosen before the first request, as for `rag`.
  */
-export function AnalystConversation({ orgId, initial, past, onNewConversation }: {
+export function AnalystConversation({ orgId, initial, past, onNewConversation, opening }: {
   orgId: string; initial?: ConversationView; past?: ReactNode; onNewConversation?: () => void
+  opening?: Opening
 }) {
   const analysis = useAnalysis(orgId, initial)
   const choice = useBasesAndModel(orgId, ANALYST_AGENT)
@@ -41,24 +43,31 @@ export function AnalystConversation({ orgId, initial, past, onNewConversation }:
   return (
     <ConversationFrame
       title="Que voulez-vous comparer ou résumer ?"
-      add={
-        <>
-          <BasesChoice choice={choice} disabled={isBusy} />
-          <MoreAbout about="l'Analyste" label="Comment ça marche">
-            <p>
-              L'Analyste propose d'abord un plan : vous voyez les documents à lire et le coût
-              maximal, puis vous décidez.
-            </p>
-          </MoreAbout>
-        </>
-      }
-      needsChoice
-      chosen={choice.summary}
-      modelChoice={<ModelChoice choice={choice} disabled={isBusy} />}
-      scope={!initial && started && <p className="break-all">Bases : {choice.names.join(', ')}</p>}
-      canSend={(started || choice.canStart) && refusal?.code !== 'conversation_not_found' && refusal?.code !== 'conversation_deleted'}
-      onSend={(text) => analysis.send(text, initial ? undefined : choice.start)}
+      {...(opening === undefined
+        ? {
+            add: (
+              <>
+                <BasesChoice choice={choice} disabled={isBusy} />
+                <MoreAbout about="l'Analyste" label="Comment ça marche">
+                  <p>
+                    L'Analyste propose d'abord un plan : vous voyez les documents à lire et le coût
+                    maximal, puis vous décidez.
+                  </p>
+                </MoreAbout>
+              </>
+            ),
+            needsChoice: true,
+            chosen: choice.summary,
+            modelChoice: <ModelChoice choice={choice} disabled={isBusy} />,
+            scope: !initial && started && (
+              <p className="break-all">Bases : {choice.names.join(', ')}</p>
+            ),
+          }
+        : { first: opening.request, scope: opening.line })}
+      canSend={(started || opening !== undefined || choice.canStart) && refusal?.code !== 'conversation_not_found' && refusal?.code !== 'conversation_deleted'}
+      onSend={(text) => analysis.send(text, initial ? undefined : (opening?.start ?? choice.start))}
       onNew={() => {
+        if (opening !== undefined) { opening.onNew(); return }
         if (onNewConversation) { onNewConversation(); return }
         analysis.reset()
         choice.reset()

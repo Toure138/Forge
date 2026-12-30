@@ -202,6 +202,59 @@ describe('actions agent.*', () => {
     ])
   })
 
+  // Spec 038 (FR-15, AC-10): what was chosen and why, never a word of the request.
+  it('le mode choisi pour une demande, puis les modèles de l’exécution', () => {
+    expect(
+      detailLines(
+        about('agent.mode_chosen', {
+          mode: 'question',
+          rule: 'one_answer',
+          rules_version: 1,
+          strength: 'balanced',
+          mode_by: 'automatic',
+          model_by: 'person',
+          model_id: 'google_genai:g',
+          provider: 'google_genai',
+          facts_model_id: 'google_genai:lite',
+          cost_micros: 200,
+          message: 'CANARI',
+        }),
+      ),
+    ).toEqual([
+      'Modèle : google_genai:g (Google)',
+      'Mode : Question sur documents',
+      'Règle : une réponse précise',
+      'Version des règles : 1',
+      'Force : Équilibré',
+      'Mode choisi par : automatique',
+      'Modèle choisi par : la personne',
+      'Demande lue par : google_genai:lite',
+      'Coût : 0,0002 $',
+    ])
+    expect(
+      detailLines(about('agent.run', { automatic: true, models: 'a,b', tasks_redone: 1 })),
+    ).toEqual([
+      'Modèle choisi par Forge : oui',
+      'Modèles : a, b',
+      'Tâches refaites avec un modèle plus fort : 1',
+    ])
+  })
+
+  it('le rang d’un modèle, avant et après', () => {
+    expect(
+      detailLines(
+        about('models.rules_updated', {
+          from_fast_model_id: null,
+          to_fast_model_id: 'a',
+          from_balanced_model_id: null,
+          to_balanced_model_id: null,
+          from_strong_model_id: 'a',
+          to_strong_model_id: 'b',
+        }),
+      ),
+    ).toEqual(['Modèle « Rapide » : par défaut → a', 'Modèle « Fort » : a → b'])
+  })
+
   // Spec 012 (FR-24, AC-20): the plan of the Analyst, its preparation and its analysis.
   it.each([
     [

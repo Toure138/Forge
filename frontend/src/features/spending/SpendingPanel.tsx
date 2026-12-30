@@ -4,6 +4,7 @@ import { Loaded } from './Loaded'
 import { MySpending } from './MySpending'
 import { PeopleSpending } from './PeopleSpending'
 import { SpendingLimits } from './SpendingLimits'
+import { UsageByMode } from './UsageByMode'
 import { useSpending } from './useSpending'
 
 /**
@@ -46,6 +47,7 @@ export function SpendingPanel({ organization }: { organization: ActiveOrganizati
               )}
             </Loaded>
           )}
+          {canManage && <UsageByMode orgId={organization.id} />}
         </div>
       </div>
     </div>

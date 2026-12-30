@@ -1063,7 +1063,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
     await screen.findByRole('combobox', { name: 'Agent' })
 
-    expect(agentOptions()).toEqual(['Assistant'])
+    expect(agentOptions()).toEqual(['Automatique', 'Assistant'])
     expect(screen.queryByRole('option', { name: 'Documents' })).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Bases de la conversation' })).not.toBeInTheDocument()
     expect(callsTo(spy, KB_LIST)).toHaveLength(0)
@@ -1107,7 +1107,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     render(<ChatPanel orgId={ORG} permissions={ALICE} />)
     await screen.findByRole('combobox', { name: 'Agent' })
 
-    expect(agentOptions()).toEqual(['Assistant', 'Documents'])
+    expect(agentOptions()).toEqual(['Automatique', 'Assistant', 'Documents'])
     expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
   })
 
@@ -1151,7 +1151,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
 
     rerender(<ChatPanel orgId={ORG} permissions={MEMBER} />)
 
-    expect(agentOptions()).toEqual(['Assistant'])
+    expect(agentOptions()).toEqual(['Automatique', 'Assistant'])
     expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
     expect(screen.queryByText(/Le préavis est de 3 mois/)).not.toBeInTheDocument()
     expect(screen.queryByText('Bases : RH')).not.toBeInTheDocument()
@@ -1763,7 +1763,7 @@ describe('une question, et le reste à la demande (spec 016)', () => {
   it('« @ » : flèches et Tab ; Échap ferme ; une adresse ne propose rien (AC-5)', async () => {
     await open()
     await userEvent.type(field(), '@')
-    expect(agents()).toHaveLength(3)
+    expect(agents()).toHaveLength(4)
     await userEvent.keyboard('{ArrowUp}{Tab}')
     expect(agentShown()).toHaveValue('rag')
     expect(field()).toHaveValue('')

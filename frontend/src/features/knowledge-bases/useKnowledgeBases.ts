@@ -29,22 +29,28 @@ async function fetchBases(orgId: string): Promise<KnowledgeBasesState> {
   }
 }
 
-/** My bases in the active organization (`knowledge_bases:use`, FR-4, FR-68), and their creation. */
-export function useKnowledgeBases(orgId: string) {
-  const [state, setState] = useState<KnowledgeBasesState>({ status: 'loading' })
+const NONE: KnowledgeBasesState = { status: 'ready', bases: [] }
+
+/**
+ * My bases in the active organization (`knowledge_bases:use`, FR-4, FR-68), and their creation.
+ * `enabled` false, without that permission: none, and nothing is asked.
+ */
+export function useKnowledgeBases(orgId: string, enabled = true) {
+  const [state, setState] = useState<KnowledgeBasesState>(enabled ? { status: 'loading' } : NONE)
 
   useEffect(() => {
+    if (!enabled) return
     let mounted = true
     void fetchBases(orgId).then((next) => mounted && setState(next))
     return () => {
       mounted = false
     }
-  }, [orgId])
+  }, [orgId, enabled])
 
   /** Reloads the list (after an administration action that may change my memberships). */
   const reload = useCallback(async () => {
-    setState(await fetchBases(orgId))
-  }, [orgId])
+    if (enabled) setState(await fetchBases(orgId))
+  }, [orgId, enabled])
 
   /** The level has no default (FR-55): the caller must have one chosen by the user. */
   const create = useCallback(

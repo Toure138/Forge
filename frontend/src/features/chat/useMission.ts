@@ -41,6 +41,8 @@ export type MissionState =
       states: MissionTaskState[]
       revisions: MissionRevision[]
       reads: Readonly<Record<number, { done: number; total: number }>>
+      /** The tasks done once again, by a stronger model (spec 038, FR-8). */
+      redone: readonly number[]
       asked: AskedSending | null
       stopping: boolean
     }
@@ -48,6 +50,7 @@ export type MissionState =
       status: 'finished'
       mission: MissionView
       revisions: readonly MissionRevision[]
+      redone: readonly number[]
       final: MissionFinal
       conversationId: string
     }
@@ -147,7 +150,8 @@ function applyEvent(turn: MissionTurn, ev: MissionEvent): MissionTurn {
   const states = state.states.map((known, place) => (place === task ? ev.state : known))
   const { [task]: _, ...others } = state.reads
   const reads = done === null || total === null ? others : { ...others, [task]: { done, total } }
-  return { ...turn, state: { ...state, states, reads } }
+  const redone = ev.redone ? [...state.redone, task] : state.redone
+  return { ...turn, state: { ...state, states, reads, redone } }
 }
 
 /**
@@ -243,7 +247,7 @@ export function useMission(orgId: string, initial?: MissionStart) {
       ])
       const options =
         threadId.current === undefined
-          ? { modelId: start?.modelId, knowledgeBaseIds: start?.knowledgeBaseIds }
+          ? { ...start }
           : { threadId: threadId.current }
       let end: MissionState | null = null
       let replaced = false
@@ -329,6 +333,7 @@ export function useMission(orgId: string, initial?: MissionStart) {
     let end: MissionState | null = null
     let opened = false
     const revisions: MissionRevision[] = []
+    const redone: number[] = []
     try {
       for await (const ev of approveMission(orgId, missionId, offer.fingerprint, abort.signal)) {
         if (abort.signal.aborted) return
@@ -341,6 +346,7 @@ export function useMission(orgId: string, initial?: MissionStart) {
             states,
             revisions: [],
             reads: {},
+            redone: [],
             asked: null,
             stopping: false,
           })
@@ -354,11 +360,13 @@ export function useMission(orgId: string, initial?: MissionStart) {
             status: 'finished',
             mission,
             revisions,
+            redone,
             final,
             conversationId: threadId.current,
           }
         } else {
           if (ev.type === 'revision') revisions.push(ev)
+          if (ev.type === 'step' && ev.task !== null && ev.redone) redone.push(ev.task)
           update(turnId, (turn) => applyEvent(turn, ev))
         }
         if (end !== null) break

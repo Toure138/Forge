@@ -22,6 +22,7 @@ import { useBasesAndModel } from './useBasesAndModel'
 import { RAG_AGENT } from './useChat'
 import { OpenedAnswerContext } from './useCitationViewer'
 import { useFollowEnd } from './useFollowEnd'
+import type { Opening } from './opening'
 import { type MissionStart, type MissionState, type MissionTurn, useMission } from './useMission'
 
 /**
@@ -29,8 +30,9 @@ import { type MissionStart, type MissionState, type MissionTurn, useMission } fr
  * approve, or questions; then the tasks are followed, and give one result. The bases and the model
  * are chosen before the first request, as for the Analyst.
  */
-export function MissionConversation({ orgId, initial, past, onNewConversation }: {
+export function MissionConversation({ orgId, initial, past, onNewConversation, opening }: {
   orgId: string; initial?: MissionStart; past?: ReactNode; onNewConversation?: () => void
+  opening?: Opening
 }) {
   const mission = useMission(orgId, initial)
   const choice = useBasesAndModel(orgId, MISSION_AGENT)
@@ -49,22 +51,32 @@ export function MissionConversation({ orgId, initial, past, onNewConversation }:
   return (
     <ConversationFrame
       title="Quelle mission confier à Forge ?"
-      add={<BasesChoice choice={choice} disabled={isBusy} />}
-      needsChoice
-      chosen={choice.summary}
-      modelChoice={<ModelChoice choice={choice} disabled={isBusy} />}
-      scope={!initial && started && <p className="break-all">Bases : {choice.names.join(', ')}</p>}
+      {...(opening === undefined
+        ? {
+            add: <BasesChoice choice={choice} disabled={isBusy} />,
+            needsChoice: true,
+            chosen: choice.summary,
+            modelChoice: <ModelChoice choice={choice} disabled={isBusy} />,
+            scope: !initial && started && (
+              <p className="break-all">Bases : {choice.names.join(', ')}</p>
+            ),
+          }
+        : { first: opening.request, scope: opening.line })}
       // FR-11: before the request is sent, and paid apart from the plan.
       footnote={
         cost === undefined ? undefined : `Préparation du plan : ${formatSpending(cost)} au plus`
       }
       canSend={
-        (started || choice.canStart) &&
+        (started || opening !== undefined || choice.canStart) &&
         refusal?.code !== 'conversation_not_found' &&
         refusal?.code !== 'conversation_deleted'
       }
-      onSend={(text) => mission.send(text, initial ? undefined : choice.start)}
+      onSend={(text) => mission.send(text, initial ? undefined : (opening?.start ?? choice.start))}
       onNew={() => {
+        if (opening !== undefined) {
+          opening.onNew()
+          return
+        }
         if (onNewConversation) {
           onNewConversation()
           return
@@ -158,7 +170,7 @@ function Turn({ orgId, turn: { request, state }, model, actions }: {
         />
       )
     case 'finished': {
-      const { mission, revisions, final } = state
+      const { mission, revisions, redone, final } = state
       return (
         <AnalysisResult
           orgId={orgId}
@@ -172,7 +184,12 @@ function Turn({ orgId, turn: { request, state }, model, actions }: {
         >
           <Missing findings={final.findings} expected={mission.expected_items} />
           <Revisions revisions={revisions} expected={mission.expected_items} />
-          <FoldedTasks tasks={allTasks(mission.tasks, revisions)} states={final.states} open={final.states.some((state) => state === 'failed' || state === 'skipped')} />
+          <FoldedTasks
+            tasks={allTasks(mission.tasks, revisions)}
+            states={final.states}
+            redone={redone}
+            open={final.states.some((state) => state === 'failed' || state === 'skipped')}
+          />
         </AnalysisResult>
       )
     }
@@ -225,7 +242,7 @@ function WithoutPlan({ request, mission }: { request: string; mission: MissionVi
   )
 }
 
-function Running({ state: { mission, states, revisions, reads, asked, stopping }, onAnswer, onStop }: {
+function Running({ state: { mission, states, revisions, reads, redone, asked, stopping }, onAnswer, onStop }: {
   state: Extract<MissionState, { status: 'running' }>
   onAnswer: (sendingId: string, agreed: boolean, words: string | null) => void
   onStop: () => void
@@ -261,7 +278,12 @@ function Running({ state: { mission, states, revisions, reads, asked, stopping }
       <div role="status">
         <Revisions revisions={revisions} expected={mission.expected_items} />
       </div>
-      <MissionTasks label="Tâches de la mission" tasks={tasks} states={states} />
+      <MissionTasks
+        label="Tâches de la mission"
+        tasks={tasks}
+        states={states}
+        redone={redone}
+      />
     </>
   )
 }

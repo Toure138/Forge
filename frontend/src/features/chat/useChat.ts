@@ -119,6 +119,8 @@ export interface ConversationStart {
   toolServerId?: string
   /** The agent `rag` only: the bases of the conversation (FR-46). */
   knowledgeBaseIds?: readonly string[]
+  /** Forge chose the model (spec 038). */
+  automatic?: boolean
 }
 
 /** What goes with a message; what a conversation starts with is read for its first one only. */
@@ -294,7 +296,7 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
   )
 
   const runMessage = useCallback(
-    async (text: string, { modelId, knowledgeBaseIds, asTable, toolServerId }: SendOptions = {},
+    async (text: string, { modelId, knowledgeBaseIds, asTable, toolServerId, automatic }: SendOptions = {},
       continuation?: { pending: Pending; decision: ConfirmationDecision }): Promise<boolean> => {
       if (running.current !== null) return false
       setPending(null)
@@ -338,7 +340,7 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
       // An existing conversation keeps its model and its bases: never ask for others (FR-18, FR-46).
       const options: StreamOptions =
         threadId.current === undefined
-          ? { modelId, knowledgeBaseIds, asTable, toolServerId }
+          ? { modelId, knowledgeBaseIds, asTable, toolServerId, automatic }
           : { threadId: threadId.current, stoppedAnswerIds: stoppedIds.current, asTable }
       let failure: Refusal | null = null
       let done = false

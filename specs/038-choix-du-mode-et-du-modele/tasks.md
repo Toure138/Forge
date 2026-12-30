@@ -36,12 +36,12 @@ created: 2026-12-30
 
 ## Phase 4 — Écran
 
-- [ ] **T018** `lib/api.ts` ; rangs dans l'écran « Modèles ». (FR-6 ; AC-4)
-- [ ] **T019** « Automatique » : choisir, dire, envoyer. (FR-3 ; AC-2)
-- [ ] **T020** Changer, revenir à « Automatique », bases manquantes, suite proposée. (FR-1, FR-4 ; AC-2)
-- [ ] **T021** Modèle de chaque tâche, tâche refaite, historique. (FR-7, FR-8 ; AC-4)
-- [ ] **T022** Totaux par mode, journal d'audit. (FR-15 ; AC-10)
-- [ ] **T023** Clavier et annonces. (FR-16 ; AC-11)
+- [x] **T018** `lib/api.ts` ; rangs dans l'écran « Modèles ». (FR-6 ; AC-4)
+- [x] **T019** « Automatique » : choisir, dire, envoyer. (FR-3 ; AC-2)
+- [x] **T020** Changer, revenir à « Automatique », bases manquantes, suite proposée. (FR-1, FR-4 ; AC-2)
+- [x] **T021** Modèle de chaque tâche, tâche refaite, historique. (FR-7, FR-8 ; AC-4)
+- [x] **T022** Totaux par mode, journal d'audit. (FR-15 ; AC-10)
+- [x] **T023** Clavier et annonces. (FR-16 ; AC-11)
 
 ## Phase 5 — Fin
 

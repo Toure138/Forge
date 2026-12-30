@@ -169,7 +169,7 @@ export function useAnalysis(orgId: string, initial?: { id: string; model: ModelR
       // An existing conversation keeps its model and its bases.
       const options =
         threadId.current === undefined
-          ? { modelId: start?.modelId, knowledgeBaseIds: start?.knowledgeBaseIds }
+          ? { ...start }
           : { threadId: threadId.current }
       let end: AnalysisState | null = null
       let accepted = false

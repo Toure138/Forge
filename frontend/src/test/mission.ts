@@ -23,6 +23,8 @@ const task = (name: string, changes: Partial<MissionTask>): MissionTask => ({
   recent_days: null,
   addresses: [],
   state: 'waiting',
+  model: null,
+  redone: false,
   ...changes,
 })
 
@@ -64,6 +66,7 @@ export const PENDING: MissionView = {
     fingerprint: 'empreinte-1',
     knowledge_bases: [{ id: KB_CONTRATS.id, name: KB_CONTRATS.name }],
     model: PLAN.model,
+    models: [PLAN.model],
     max_documents: 8,
     max_minutes: 30,
     max_cost_usd: 1.25,

@@ -13,6 +13,7 @@ import { BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import { AnalystConversation } from './AnalystConversation'
 import { AttachFile, Attachments } from './Attachments'
+import { AUTOMATIC_AGENT, AutomaticConversation } from './AutomaticConversation'
 import { BasesChoice, ModelChoice } from './BasesAndModel'
 import { ChatFrame, NoSharedAgent, Notice } from './ChatFrame'
 import { type AgentChoice, type Arrival, ChatDraftContext, createDraftMemory } from './chatDraft'
@@ -20,6 +21,7 @@ import { ConfiguredConversation } from './ConfiguredConversation'
 import { ConversationLayout } from './ConversationLayout'
 import { HistoryConversation } from './HistoryConversation'
 import { MissionConversation } from './MissionConversation'
+import type { Opening } from './opening'
 import { ToolServerPicker } from './ToolServerPicker'
 import { useToolServerChoices } from './useToolServerChoices'
 import { ModelPicker } from './ModelPicker'
@@ -78,6 +80,9 @@ const TITLE = 'Que voulez-vous savoir ?'
 /** The agents of Forge that answer from my bases: chosen for each conversation, then cited. */
 const READS_BASES: readonly string[] = [RAG_AGENT, ANALYST_AGENT, MISSION_AGENT]
 
+/** Not an agent of the server: Forge chooses one for the request (spec 038). */
+const AUTOMATIC: AgentInfo = { name: AUTOMATIC_AGENT, description: '' }
+
 function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
   const canUseBuiltin = permissions.includes('agents:use')
   const canUseConfigured = permissions.includes('configured_agents:use')
@@ -98,9 +103,13 @@ function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
     key: agent.id,
     agent,
   }))
-  const own: Choice[] = (builtin ?? [])
-    .filter((agent) => canUseBases || !READS_BASES.includes(agent.name))
-    .map((agent) => ({ kind: 'builtin', key: agent.name, agent }))
+  const offered = (builtin ?? []).filter(
+    (agent) => canUseBases || !READS_BASES.includes(agent.name),
+  )
+  // It always has at least « Assistant » to choose.
+  const own: Choice[] = (
+    offered.some((agent) => agent.name === 'assistant') ? [AUTOMATIC, ...offered] : offered
+  ).map((agent) => ({ kind: 'builtin', key: agent.name, agent }))
   const choices = [...shared, ...own]
   const hasDocuments = own.some((c) => c.key === RAG_AGENT)
   // `assistant` is the default of spec 000.
@@ -192,28 +201,50 @@ function AgentChat({ orgId, permissions, initialAgent = null }: Props) {
           canAttach={canAttach}
           onReload={reload}
         />
-      ) : current.key === ANALYST_AGENT ? (
-        <AnalystConversation key={current.key} orgId={orgId} />
-      ) : current.key === MISSION_AGENT ? (
-        <MissionConversation key={current.key} orgId={orgId} />
-      ) : current.key === RAG_AGENT ? (
-        <RagConversation
+      ) : current.key === AUTOMATIC_AGENT ? (
+        <AutomaticConversation
           key={current.key}
           orgId={orgId}
-          agent={current.key}
-          canAttach={canAttach}
+          agents={offered.map((agent) => agent.name)}
+          conversation={(agent, opening) => (
+            <BuiltinConversation {...{ orgId, agent, canAttach, opening }} hasDocuments={false} />
+          )}
         />
       ) : (
-        <Conversation
+        <BuiltinConversation
           key={current.key}
-          orgId={orgId}
           agent={current.key}
-          toDocuments={current.key === 'assistant' && hasDocuments ? { canAttach } : null}
+          {...{ orgId, canAttach, hasDocuments }}
         />
       )}
       </ChatDraftContext>
     </ChatFrame>
   )
+}
+
+/** `opening`: what « Automatique » chose, and the request to send. */
+function BuiltinConversation({ orgId, agent, canAttach, hasDocuments, opening }: {
+  orgId: string
+  agent: string
+  canAttach: boolean
+  hasDocuments: boolean
+  opening?: Opening
+}) {
+  switch (agent) {
+    case ANALYST_AGENT:
+      return <AnalystConversation orgId={orgId} opening={opening} />
+    case MISSION_AGENT:
+      return <MissionConversation orgId={orgId} opening={opening} />
+    case RAG_AGENT:
+      return <RagConversation {...{ orgId, agent, canAttach, opening }} />
+    default:
+      return (
+        <Conversation
+          {...{ orgId, agent, opening }}
+          toDocuments={agent === 'assistant' && hasDocuments ? { canAttach } : null}
+        />
+      )
+  }
 }
 
 function Group({ label, choices }: { label: string; choices: readonly Choice[] }): ReactNode {
@@ -258,10 +289,12 @@ function Conversation({
   orgId,
   agent,
   toDocuments,
+  opening,
 }: {
   orgId: string
   agent: string
   toDocuments: { canAttach: boolean } | null
+  opening?: Opening
 }) {
   const chat = useChat(orgId, { kind: 'builtin', name: agent })
   const tools = useToolServerChoices(orgId, agent === 'assistant')
@@ -272,9 +305,14 @@ function Conversation({
   // Started once the server gave the conversation its model; a refused first message does not
   // start it, so another model may still be chosen.
   const started = chat.model !== null
-  const canSend = started || canStartConversation(usable.state, usable.selected)
+  const canSend =
+    started || opening !== undefined || canStartConversation(usable.state, usable.selected)
 
   const onNew = () => {
+    if (opening !== undefined) {
+      opening.onNew()
+      return
+    }
     chat.reset()
     tools.reset()
     usable.reload()
@@ -285,8 +323,9 @@ function Conversation({
       orgId={orgId}
       chat={chat}
       title={TITLE}
+      first={opening?.request}
       add={
-        (toDocuments !== null || tools.servers.length > 0) && (
+        opening === undefined && (toDocuments !== null || tools.servers.length > 0) && (
           <>
             {toDocuments !== null && <ToDocuments canAttach={toDocuments.canAttach} />}
             <ToolServerPicker
@@ -307,17 +346,19 @@ function Conversation({
             ]
       }
       modelChoice={
-        <ModelPicker
-          state={usable.state}
-          selected={usable.selected}
-          onSelect={usable.select}
-          disabled={chat.isStreaming}
-        />
+        opening === undefined && (
+          <ModelPicker
+            state={usable.state}
+            selected={usable.selected}
+            onSelect={usable.select}
+            disabled={chat.isStreaming}
+          />
+        )
       }
-      scope={started && tools.selected && <p className="break-all">Serveur externe : {tools.selected.name} ({tools.selected.host})</p>}
+      scope={opening !== undefined ? opening.line : started && tools.selected && <p className="break-all">Serveur externe : {tools.selected.name} ({tools.selected.host})</p>}
       canSend={canSend}
       canDownload={false}
-      onSend={(text) => chat.send(text, started ? undefined : { modelId: usable.selected ?? undefined, toolServerId: tools.selected?.id })}
+      onSend={(text) => chat.send(text, started ? undefined : opening?.start ?? { modelId: usable.selected ?? undefined, toolServerId: tools.selected?.id })}
       onNew={onNew}
     />
   )
@@ -354,10 +395,12 @@ function RagConversation({
   orgId,
   agent,
   canAttach,
+  opening,
 }: {
   orgId: string
   agent: string
   canAttach: boolean
+  opening?: Opening
 }) {
   const chat = useChat(orgId, { kind: 'builtin', name: agent })
   const files = useAttachments(orgId, chat.conversationId, chat.begin)
@@ -374,8 +417,13 @@ function RagConversation({
   if (chat.forbidden) return <NoSharedAgent />
 
   const started = chat.model !== null
+  const mayAttach = canAttach && (opening === undefined || started)
 
   const onNew = () => {
+    if (opening !== undefined) {
+      opening.onNew()
+      return
+    }
     chat.reset()
     files.reset()
     choice.reset()
@@ -386,28 +434,33 @@ function RagConversation({
       orgId={orgId}
       chat={chat}
       title="Que cherchez-vous dans vos documents ?"
-      add={<BasesChoice choice={choice} disabled={chat.isStreaming || files.isSending} />}
-      needsChoice
-      chosen={choice.summary}
-      modelChoice={<ModelChoice choice={choice} disabled={chat.isStreaming || files.isSending} />}
-      attach={canAttach && <AttachFile onChoose={files.choose} />}
-      scope={
-        started && (
-          <p className="break-all">
-            {choice.names.length === 0
-              ? 'Aucune base : seuls vos fichiers joints sont lus.'
-              : `Bases : ${choice.names.join(', ')}`}
-          </p>
-        )
-      }
-      canSend={!files.hasWaiting && (started || choice.canStart)}
+      {...(opening === undefined
+        ? {
+            add: <BasesChoice choice={choice} disabled={chat.isStreaming || files.isSending} />,
+            needsChoice: true,
+            chosen: choice.summary,
+            modelChoice: (
+              <ModelChoice choice={choice} disabled={chat.isStreaming || files.isSending} />
+            ),
+            scope: started && (
+              <p className="break-all">
+                {choice.names.length === 0
+                  ? 'Aucune base : seuls vos fichiers joints sont lus.'
+                  : `Bases : ${choice.names.join(', ')}`}
+              </p>
+            ),
+          }
+        : { first: opening.request, scope: opening.line })}
+      // Its first message leaves alone; the files come then.
+      attach={mayAttach && <AttachFile onChoose={files.choose} />}
+      canSend={!files.hasWaiting && (started || opening !== undefined || choice.canStart)}
       attachments={
         <Attachments
           files={files}
-          canAdd={canAttach}
+          canAdd={mayAttach}
           hasStarted={started}
           start={
-            choice.canStartWithFile
+            opening === undefined && choice.canStartWithFile
               ? {
                   kind: 'rag',
                   knowledgeBaseIds: choice.chosen,
@@ -419,10 +472,10 @@ function RagConversation({
           onNew={onNew}
         />
       }
-      onDropFiles={canAttach ? files.choose : undefined}
+      onDropFiles={mayAttach ? files.choose : undefined}
       canDownload // this agent is offered only with `knowledge_bases:use`
       offersTable
-      onSend={(text, { asTable }) => chat.send(text, { ...(started ? {} : choice.start), asTable })}
+      onSend={(text, { asTable }) => chat.send(text, { ...(started ? {} : (opening?.start ?? choice.start)), asTable })}
       onNew={onNew}
     />
   )

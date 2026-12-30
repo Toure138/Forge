@@ -119,6 +119,8 @@ export function allTasks(
       expected: '',
       after: [],
       knowledge_bases: [],
+      model: null,
+      redone: false,
       max_documents: null,
       recent_days: null,
       addresses: [],

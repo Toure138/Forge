@@ -398,6 +398,41 @@ describe('Mission : suivre et arrêter', () => {
     expect(within(region).getByText('5 finies, 1 pas nécessaire')).toBeInTheDocument()
   })
 
+  // Spec 038 (FR-7, FR-8, AC-4, AC-5).
+  it('le modèle de chaque tâche quand ils diffèrent, et une tâche refaite', async () => {
+    const strong = { id: 'fort', display_name: 'Claude Opus 5.5', provider: 'anthropic' as const }
+    const tasks = TASKS.map((task, place) => ({
+      ...task,
+      model: place === 0 ? null : place === 3 ? strong : PLAN.model,
+    }))
+    const offer = PENDING.offer && { ...PENDING.offer, models: [PLAN.model, strong] }
+    const mission: MissionView = { ...PENDING, tasks, offer }
+    const stream = controlledStream()
+    await open({ [PREPARE]: prepared(mission), [APPROVE]: stream.handler })
+    await send()
+    const button = await approveButton()
+    expect(screen.getByText('Modèles', { selector: 'dt' }).parentElement).toHaveTextContent(
+      /Gemini 3.8 Flash.*Claude Opus 5.5/,
+    )
+    const planned = taskLines(screen.getByRole('list', { name: 'Tâches du plan' }))
+    expect(planned[0]).not.toContain('Gemini')
+    expect(planned[1]).toContain(`Lire · ${PLAN.model.display_name}`)
+    expect(planned[3]).toContain('Rédiger · Claude Opus 5.5')
+
+    await userEvent.click(button)
+    act(() =>
+      stream.push(METADATA + step(0, 'done') + step(1, 'running') + step(1, 'running', { redone: true })),
+    )
+    const told = 'Refaite une fois avec un modèle plus fort'
+    expect(await screen.findByText(told)).toBeInTheDocument()
+    act(() => {
+      stream.push(ev('final', FINAL) + ev('done'))
+      stream.end()
+    })
+    const lines = within(await result()).getAllByRole('listitem', { hidden: true })
+    expect(lines.filter((line) => line.textContent?.includes(told))).toHaveLength(1)
+  })
+
   it('incomplet : les tâches non faites sont dites (FR-18)', async () => {
     await open({
       [PREPARE]: prepared(),
@@ -491,7 +526,7 @@ describe('Mission : dans l’historique (FR-25)', () => {
     const finished: MissionView = {
       ...PENDING,
       status: 'completed',
-      tasks: TASKS.map((task) => ({ ...task, state: 'done' })),
+      tasks: TASKS.map((task, place) => ({ ...task, state: 'done', redone: place === 1 })),
       revisions: [{ items: [1], causes: ['no_source'], added: ['write'] }],
       added: ['done'],
       ending: 'incomplete',
@@ -518,6 +553,7 @@ describe('Mission : dans l’historique (FR-25)', () => {
     expect(await screen.findByText('Plan refusé.')).toBeInTheDocument()
     expect(screen.getByText(SIMPLE_REQUEST)).toBeInTheDocument()
     expect(screen.getByText('5 finies')).toBeInTheDocument()
+    expect(screen.getAllByText('Refaite une fois avec un modèle plus fort')).toHaveLength(1)
     expect(screen.getByText('Résultat incomplet')).toBeInTheDocument()
     expect(screen.getByText('Le montant des pénalités : à vérifier')).toBeInTheDocument()
     expect(screen.getByText(/^Plan revu : .*sans source.* Ajouté : Rédiger\.$/)).toBeInTheDocument()

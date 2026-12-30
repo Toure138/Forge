@@ -4,6 +4,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useRef,
   useState,
@@ -32,6 +33,8 @@ export interface ComposerProps {
   modelChoice?: ReactNode
   /** Questions of the owner of the agent (spec 015), until the first message: untrusted text. */
   suggestions?: readonly string[]
+  /** A message that leaves by itself: Forge opened this conversation for it (spec 038). */
+  first?: string
   /** « Répondre avec un tableau » (spec 027, FR-14): for the agents that take it. */
   offersTable?: boolean
   /**
@@ -64,6 +67,7 @@ export function Composer({
   needsChoice = false,
   modelChoice,
   suggestions = [],
+  first,
   offersTable = false,
   onSend,
   isBusy,
@@ -87,7 +91,7 @@ export function Composer({
 
   // « Ajouter »: what the person did, forgotten once the conversation starts, or another one.
   const started = model !== null
-  const moment = `${conversation} ${started}`
+  const moment = `${conversation} ${started} ${needsChoice}`
   const [toggled, setToggled] = useState<{ moment: string; open: boolean } | null>(null)
   const wanted = toggled?.moment === moment ? toggled.open : needsChoice && !started
   // Back after a refusal: that is where the bases are changed.
@@ -131,6 +135,17 @@ export function Composer({
     if (asTable) setAsTable(true)
     setRefusals((count) => count + 1)
   }
+
+  const sendFirst = useEffectEvent((text: string) => {
+    if (document.activeElement === document.body) field.current?.focus()
+    void submit(text)
+  })
+  useEffect(() => {
+    if (first === undefined) return
+    // Later: an effect played twice (React, in development) sends it once.
+    const timer = setTimeout(() => sendFirst(first))
+    return () => clearTimeout(timer)
+  }, [first])
 
   const onSubmit = (e?: FormEvent) => {
     e?.preventDefault()

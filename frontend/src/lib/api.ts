@@ -215,6 +215,7 @@ export type AuditAction =
   | 'agent.deleted'
   // Spec 012 (FR-24): the plan of an analysis approved, refused or abandoned.
   | 'agent.plan_decided'
+  | 'agent.mode_chosen'
   // Spec 013 (FR-22): the limits, before and after.
   | 'spending.limits_updated'
   | 'spending.member_limit_updated'
@@ -356,16 +357,22 @@ export interface OrganizationModels {
   models: OrganizationModel[]
   providers: ProviderState[]
   default_model_id: string
+  ranks: ModelRanks
 }
+/** What a model is for (spec 038, FR-6). */
+export type Strength = 'fast' | 'balanced' | 'strong'
+/** One allowed model for each strength; null: the default one stands for it. */
+export type ModelRanks = Record<Strength, string | null>
 /**
  * Body of `PUT /api/organization/models`: 1 to 50 distinct ids, the default among them, and the
  * models permitted for confidential bases, always sent, distinct, among the allowed ones (spec
- * 004, RP8: the body is the authority).
+ * 004, RP8: the body is the authority). `ranks`: among the allowed ones too.
  */
 export interface OrganizationModelsUpdate {
   allowed_model_ids: string[]
   default_model_id: string
   confidential_model_ids: string[]
+  ranks: ModelRanks
 }
 /**
  * `GET /api/agents/{name}/models`. Spec 004 (FR-54, FR-70): for the RAG agent, on the bases of the
@@ -414,6 +421,45 @@ export interface RunRequest {
   stopped_answer_ids?: string[]
   tool_server_id?: string | null
   as_table?: boolean
+  /** Forge chose the model of this NEW conversation (spec 038). */
+  automatic?: boolean
+}
+/** `app/schemas/choices.py` (spec 038) */
+export type ChoiceMode = 'direct' | 'question' | 'analysis' | 'mission'
+/** Which line of the rule applied; `person`: the mode was chosen by the person. */
+export type ChoiceRule =
+  | 'person'
+  | 'no_document'
+  | 'one_answer'
+  | 'several_documents'
+  | 'several_steps'
+  | 'unclear'
+  | 'mission_not_offered'
+  | 'fallback'
+export type ChosenBy = 'automatic' | 'person'
+/** Body of `POST /api/choices`. `mode`, `model_id`: chosen by the person; omitted, for them. */
+export interface ChoiceRequest {
+  message: string
+  knowledge_base_ids: string[]
+  mode?: ChoiceMode
+  model_id?: string
+}
+/** Nothing is started: the request is then sent to `agent`, with this model. */
+export interface ChoiceView {
+  mode: ChoiceMode
+  agent: string
+  rule: ChoiceRule
+  mode_by: ChosenBy
+  model: ModelRef
+  model_by: ChosenBy
+  /** Null: a model of the platform, which costs nothing. */
+  max_cost_usd: number | null
+  /** What it is the maximum of; `call`: how many calls is not known in advance. */
+  cost_of: 'answer' | 'call' | 'preparation'
+  /** A mode that goes further, for a request that is not clear. */
+  suggested: ChoiceMode | null
+  /** Bases have to be chosen first. */
+  needs_bases: boolean
 }
 /** Mirror of `RagOutcome` (`app/schemas/agents.py`). */
 /** `unsourced` (spec 042): written from the page of a browser without any citation; shown, and said. */
@@ -1059,6 +1105,27 @@ export interface ConfiguredRunRequest {
   as_table?: boolean
 }
 
+/** `app/schemas/usage.py` (spec 038). `choice`: the calls that read what a request asks for. */
+export type UsageMode = ChoiceMode | 'configured' | 'choice'
+export interface ModeUse {
+  mode: UsageMode
+  runs: number
+  /** Those whose model Forge chose. */
+  automatic: number
+  cost_usd: number
+}
+export interface ModelsUse {
+  models: string[]
+  runs: number
+  cost_usd: number
+}
+export interface OrganizationUsage {
+  /** The first day of the month. */
+  month: string
+  by_mode: ModeUse[]
+  by_models: ModelsUse[]
+}
+
 /** `app/schemas/spending.py` (spec 013). Amounts are dollars, computed by Forge. */
 export type SpendingLimit = 'person' | 'organization' | 'platform'
 /** Why a message is refused, or a run stopped; no amount but the person's own (FR-20). */
@@ -1418,13 +1485,21 @@ export interface MissionTask {
   recent_days: 7 | 30 | 90 | null
   addresses: string[]
   state: MissionTaskState
+  /** The one that does it, when the Mission may use several (spec 038). */
+  model: ModelRef | null
+  /** Done once again, by a stronger model. */
+  redone: boolean
 }
-/** What an approval agrees to: it names `fingerprint`, and is refused once anything changed. */
+/**
+ * What an approval agrees to: it names `fingerprint`, and is refused once anything changed.
+ * `models`: every one that may receive the texts; several when Forge chooses them (spec 038).
+ */
 export interface MissionOffer {
   fingerprint: string
   /** Empty: a plan on the web alone (spec 037). */
   knowledge_bases: { id: string; name: string }[]
   model: ModelRef
+  models: ModelRef[]
   max_documents: number
   max_minutes: number
   max_cost_usd: number
@@ -1463,6 +1538,7 @@ export interface MissionProgress {
   state: MissionTaskState
   documents_read: number | null
   documents_total: number | null
+  redone: boolean
 }
 /** `data` of the SSE `final` event of a Mission. */
 export interface MissionFinal {
@@ -2429,6 +2505,11 @@ export function getSpending(orgId: string): Promise<SpendingOverview> {
   return requestJson('/organization/spending', { orgId })
 }
 
+/** The month by mode and by models, without any person (spec 038, `spending:manage`). */
+export function getOrganizationUsage(orgId: string): Promise<OrganizationUsage> {
+  return requestJson('/organization/usage', { orgId })
+}
+
 /**
  * Replaces the three limits together (`spending:manage`). 422 `limit_above_platform_cap` when one
  * of them is above `organization_cap_usd`, even one that does not change: nothing changes then.
@@ -2475,11 +2556,13 @@ export function updateOrganizationModels(
   allowedModelIds: string[],
   defaultModelId: string,
   confidentialModelIds: string[],
+  ranks: ModelRanks,
 ): Promise<OrganizationModels> {
   const body: OrganizationModelsUpdate = {
     allowed_model_ids: allowedModelIds,
     default_model_id: defaultModelId,
     confidential_model_ids: confidentialModelIds,
+    ranks,
   }
   return requestJson('/organization/models', { method: 'PUT', orgId, body })
 }
@@ -3014,6 +3097,8 @@ function toMissionTask(value: unknown): MissionTask | null {
   if (typeof expected !== 'string' || capability === null || state === null) return null
   if (after === null || knowledge_bases === null || addresses === null) return null
   if (max_documents !== null && !isCount(max_documents, 1)) return null
+  const model = value.model === null ? null : toModelRef(value.model)
+  if (model === null && value.model !== null) return null
   if (recent_days !== null && recent_days !== 7 && recent_days !== 30 && recent_days !== 90) {
     return null
   }
@@ -3028,6 +3113,8 @@ function toMissionTask(value: unknown): MissionTask | null {
     recent_days,
     addresses,
     state,
+    model,
+    redone: value.redone === true,
   }
 }
 
@@ -3035,15 +3122,17 @@ function toMissionOffer(value: unknown): MissionOffer | null {
   if (!isObject(value)) return null
   const { fingerprint, max_documents, max_minutes, max_cost_usd } = value
   const model = toModelRef(value.model)
+  const models = toList(value.models, toModelRef)
   const knowledge_bases = toList(value.knowledge_bases, (item) =>
     isObject(item) && typeof item.id === 'string' && typeof item.name === 'string'
       ? { id: item.id, name: item.name }
       : null,
   )
   if (typeof fingerprint !== 'string' || model === null || knowledge_bases === null) return null
+  if (models === null || models.length === 0) return null
   if (!isCount(max_documents, 1) || !isCount(max_minutes, 1)) return null
   if (typeof max_cost_usd !== 'number' || max_cost_usd < 0) return null
-  return { fingerprint, knowledge_bases, model, max_documents, max_minutes, max_cost_usd }
+  return { fingerprint, knowledge_bases, model, models, max_documents, max_minutes, max_cost_usd }
 }
 
 /**
@@ -3101,6 +3190,7 @@ function toMissionProgress(payload: Record<string, unknown>): MissionProgress | 
     state,
     documents_read: counted ? read : null,
     documents_total: counted ? total : null,
+    redone: payload.redone === true,
   }
 }
 
@@ -3525,6 +3615,8 @@ export interface StreamOptions {
   stoppedAnswerIds?: readonly string[]
   /** Spec 027 (FR-14): a table is asked for this question. Sent only when true. */
   asTable?: boolean
+  /** Spec 038: Forge chose the model of a NEW conversation (`chooseMode`). Sent only when true. */
+  automatic?: boolean
 }
 
 /** Mirror of `MAX_STOPPED_ANSWERS` (`app/schemas/agents.py`): beyond, a 422. */
@@ -3532,7 +3624,7 @@ const MAX_STOPPED_ANSWERS = 50
 
 function runRequest(
   message: string,
-  { threadId, modelId, knowledgeBaseIds, toolServerId, stoppedAnswerIds = [], asTable = false }: StreamOptions,
+  { threadId, modelId, knowledgeBaseIds, toolServerId, stoppedAnswerIds = [], asTable = false, automatic = false }: StreamOptions,
 ): RunRequest {
   const body: RunRequest = { message }
   if (threadId !== undefined) body.thread_id = threadId
@@ -3543,7 +3635,31 @@ function runRequest(
     body.stopped_answer_ids = stoppedAnswerIds.slice(-MAX_STOPPED_ANSWERS)
   }
   if (asTable) body.as_table = true
+  if (automatic) body.automatic = true
   return body
+}
+
+/** What a person chose themselves; null: Forge chooses it (spec 038, FR-4). */
+export interface Wanted {
+  mode: ChoiceMode | null
+  modelId: string | null
+}
+
+/**
+ * How Forge would treat a new request (spec 038, `agents:use`): nothing is started. Refused as the
+ * request itself would be, when the model cannot be used for this mode and these bases.
+ */
+export function chooseMode(
+  orgId: string,
+  message: string,
+  knowledgeBaseIds: readonly string[],
+  { mode, modelId }: Wanted,
+  signal?: AbortSignal,
+): Promise<ChoiceView> {
+  const body: ChoiceRequest = { message, knowledge_base_ids: [...knowledgeBaseIds] }
+  if (mode !== null) body.mode = mode
+  if (modelId !== null) body.model_id = modelId
+  return requestJson('/choices', { method: 'POST', orgId, body, signal })
 }
 
 /**

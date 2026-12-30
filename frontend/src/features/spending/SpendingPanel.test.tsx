@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ActiveOrganization, Role } from '../../lib/api'
+import type { ActiveOrganization, OrganizationUsage, Role } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { type Handler, apiError, calls, callsTo, json, mockFetch } from '../../test/fetch'
 import { AS_MEMBER, AS_OWNER, MY_SPENDING, PERMISSIONS_OF, SPENDING } from '../../test/fixtures'
@@ -9,6 +9,7 @@ import { SpendingPanel } from './SpendingPanel'
 
 const MINE = 'GET /api/organization/spending/me'
 const ALL = 'GET /api/organization/spending'
+const USAGE = 'GET /api/organization/usage'
 const INVOICE = 'Montants calculés par Forge. La facture du fournisseur fait foi.'
 
 const as = (role: Role): ActiveOrganization => ({
@@ -85,6 +86,37 @@ describe('SpendingPanel', () => {
     expect(await amount('Dépensé')).toBe('3,11 $')
     await userEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
     expect(await screen.findByRole('table', { name: 'Dépense par personne' })).toBeInTheDocument()
+  })
+
+  // Spec 038 (FR-15, AC-10).
+  it("l'usage du mois par mode et par modèles, lu à la demande", async () => {
+    const usage: OrganizationUsage = {
+      month: '2026-12-01',
+      by_mode: [
+        { mode: 'question', runs: 12, automatic: 9, cost_usd: 1.2 },
+        { mode: 'choice', runs: 9, automatic: 0, cost_usd: 0.02 },
+      ],
+      by_models: [{ models: ['Gemini 3.5 Flash', 'Claude Opus 5.5'], runs: 12, cost_usd: 1.2 }],
+    }
+    const spy = open(AS_OWNER, { [ALL]: json(SPENDING), [USAGE]: json(usage) })
+    await amount('Dépensé')
+    expect(callsTo(spy, USAGE)).toHaveLength(0)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Par mode et par modèle' }))
+    const rows = (table: HTMLElement) =>
+      within(table)
+        .getAllByRole('row')
+        .map((row) => [...row.children].map((cell) => cell.textContent?.replace(/\s/g, ' ')))
+    expect(rows(await screen.findByRole('table', { name: 'Usage par mode' }))).toEqual([
+      ['Mode', 'Exécutions', 'Automatiques', 'Dépense'],
+      ['Question sur documents', '12', '9', '1,20 $'],
+      ['Choix du mode', '9', '0', '0,02 $'],
+    ])
+    expect(rows(screen.getByRole('table', { name: 'Usage par modèles' }))[1]).toEqual([
+      'Gemini 3.5 Flash, Claude Opus 5.5',
+      '12',
+      '1,20 $',
+    ])
   })
 
   it('chargement, puis une erreur, puis un nouvel essai', async () => {

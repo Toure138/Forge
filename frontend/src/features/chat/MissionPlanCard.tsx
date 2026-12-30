@@ -74,9 +74,17 @@ export function MissionPlanCard({ mission, busy, refusal, onApprove, onRefuse }:
               </dd>
             </Fact>
           )}
-          <Fact term="Modèle">
-            <dd className="break-words">{modelRefLabel(offer.model)}</dd>
-            <dd className="text-sm text-muted">{DOCUMENTS_SENTENCES[offer.model.provider]}</dd>
+          <Fact term={offer.models.length > 1 ? 'Modèles' : 'Modèle'}>
+            {offer.models.map((model) => (
+              <dd key={model.id} className="break-words">
+                {modelRefLabel(model)}
+              </dd>
+            ))}
+            {[...new Set(offer.models.map((model) => model.provider))].map((provider) => (
+              <dd key={provider} className="text-sm text-muted">
+                {DOCUMENTS_SENTENCES[provider]}
+              </dd>
+            ))}
           </Fact>
           <Fact term="Limites">
             <dd>

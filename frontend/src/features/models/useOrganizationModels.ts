@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   ApiError,
+  type ModelRanks,
   type OrganizationModels,
+  type Strength,
   getOrganizationModels,
   updateOrganizationModels,
 } from '../../lib/api'
@@ -20,7 +22,11 @@ export interface Draft {
    * subset of `allowed` (a model removed from the allowed ones leaves it, RP8).
    */
   confidential: ReadonlySet<string>
+  /** Spec 038 (FR-6): among `allowed` too; null: the default model. */
+  ranks: ModelRanks
 }
+
+export const STRENGTHS: readonly Strength[] = ['fast', 'balanced', 'strong']
 
 /** Client-side mirror of FR-10 (the server stays the authority and re-checks). */
 export type DraftProblem = 'none_allowed' | 'default_not_allowed'
@@ -30,6 +36,7 @@ function draftOf(data: OrganizationModels): Draft {
     allowed: new Set(data.models.filter((m) => m.allowed).map((m) => m.id)),
     defaultId: data.default_model_id,
     confidential: new Set(data.models.filter((m) => m.allowed && m.confidential).map((m) => m.id)),
+    ranks: data.ranks,
   }
 }
 
@@ -50,7 +57,8 @@ function sameDraft(a: Draft, b: Draft): boolean {
   return (
     a.defaultId === b.defaultId &&
     sameSet(a.allowed, b.allowed) &&
-    sameSet(a.confidential, b.confidential)
+    sameSet(a.confidential, b.confidential) &&
+    STRENGTHS.every((strength) => a.ranks[strength] === b.ranks[strength])
   )
 }
 
@@ -114,18 +122,23 @@ export function useOrganizationModels(orgId: string) {
     edit((d) => {
       const allowed = new Set(d.allowed)
       const confidential = new Set(d.confidential)
+      const ranks = { ...d.ranks }
       if (allowed.has(modelId)) {
         allowed.delete(modelId)
         confidential.delete(modelId)
+        for (const strength of STRENGTHS) if (ranks[strength] === modelId) ranks[strength] = null
       } else {
         allowed.add(modelId)
         if (local) confidential.add(modelId)
       }
-      return { ...d, allowed, confidential }
+      return { ...d, allowed, confidential, ranks }
     })
   }
 
   const setDefault = (modelId: string) => edit((d) => ({ ...d, defaultId: modelId }))
+
+  const setRank = (strength: Strength, modelId: string | null) =>
+    edit((d) => ({ ...d, ranks: { ...d.ranks, [strength]: modelId } }))
 
   const permit = (modelId: string) =>
     edit((d) => {
@@ -177,7 +190,9 @@ export function useOrganizationModels(orgId: string) {
     setSaving(true)
     setSaveError(null)
     try {
-      show(await updateOrganizationModels(orgId, ids, draft.defaultId, confidentialIds))
+      show(
+        await updateOrganizationModels(orgId, ids, draft.defaultId, confidentialIds, draft.ranks),
+      )
       setSaved(true)
     } catch (error) {
       setSaveError(codeOf(error))
@@ -202,6 +217,7 @@ export function useOrganizationModels(orgId: string) {
     pending,
     toggle,
     setDefault,
+    setRank,
     toggleConfidential,
     confirmConfidential,
     cancelConfidential,

@@ -143,7 +143,7 @@ describe('discussion avec un agent configuré', () => {
       'Juridique · Alice',
       'Paie · votre agent',
     ])
-    expect(options('Agents intégrés')).toEqual(['Assistant', 'Documents'])
+    expect(options('Agents intégrés')).toEqual(['Automatique', 'Assistant', 'Documents'])
   })
 
   it('une question sans choisir de base, puis la suite de la conversation', async () => {

@@ -241,6 +241,7 @@ const RULES: OrganizationModels = {
   models: [{ ...GEMINI, allowed: true, is_default: true, confidential: true }],
   providers: [{ provider: 'google_genai', configured: true }],
   default_model_id: GEMINI.id,
+  ranks: { fast: GEMINI.id, balanced: null, strong: null },
 }
 const DONE = 'event: done\ndata: {}\n\n'
 const metadata = (model: unknown = OPUS, threadId = 't-1') =>
@@ -432,7 +433,7 @@ describe('api client', () => {
     setCsrfToken('csrf-1')
     const ids = [OPUS.id, GEMINI.id]
 
-    expect(await updateOrganizationModels(ORG, ids, GEMINI.id, [GEMINI.id])).toEqual(RULES)
+    expect(await updateOrganizationModels(ORG, ids, GEMINI.id, [GEMINI.id], RULES.ranks)).toEqual(RULES)
 
     const puts = callsTo(spy, 'PUT /api/organization/models')
     expect(puts).toHaveLength(1)
@@ -443,13 +444,14 @@ describe('api client', () => {
       allowed_model_ids: ids,
       default_model_id: GEMINI.id,
       confidential_model_ids: [GEMINI.id],
+      ranks: RULES.ranks,
     })
   })
 
   it('updateOrganizationModels throws the refusal code', async () => {
     mockFetch({ 'PUT /api/organization/models': apiError(409, 'model_not_available') })
 
-    await expect(updateOrganizationModels(ORG, [GEMINI.id], GEMINI.id, [])).rejects.toMatchObject({
+    await expect(updateOrganizationModels(ORG, [GEMINI.id], GEMINI.id, [], RULES.ranks)).rejects.toMatchObject({
       status: 409,
       code: 'model_not_available',
     })
@@ -1814,6 +1816,7 @@ describe('api client: the Missions (spec 033)', () => {
     expect(events).toContainEqual({
       type: 'step',
       task: null,
+      redone: false,
       state: 'running',
       documents_read: null,
       documents_total: null,

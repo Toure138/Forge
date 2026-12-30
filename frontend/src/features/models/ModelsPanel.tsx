@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from 'react'
-import type { DataDestination, OrganizationModel, ProviderState } from '../../lib/api'
+import type { DataDestination, OrganizationModel, ProviderState, Strength } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import {
   CAPABILITY_LABELS,
@@ -9,7 +9,9 @@ import {
   formatContextWindow,
   formatCost,
 } from '../../lib/models'
-import { type Draft, type DraftProblem, useOrganizationModels } from './useOrganizationModels'
+import { STRENGTH_LABELS } from '../../lib/choice'
+import { MoreAbout } from '../layout/MoreAbout'
+import { type Draft, type DraftProblem, STRENGTHS, useOrganizationModels } from './useOrganizationModels'
 
 const cell = 'px-3 py-2 text-left align-top'
 
@@ -46,6 +48,7 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
     pending,
     toggle,
     setDefault,
+    setRank,
     toggleConfidential,
     confirmConfidential,
     cancelConfidential,
@@ -129,6 +132,7 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
               onCancel={() => closeWarning(false)}
             />
           )}
+          <Ranks models={state.data.models} draft={draft} disabled={saving} onChange={setRank} />
           {problem !== null && (
             <p role="alert" className="text-sm text-danger">
               {PROBLEMS[problem]}
@@ -155,6 +159,55 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
       )}
       {state.status === 'ready' && <Providers providers={state.data.providers} />}
     </section>
+  )
+}
+
+/**
+ * The model of each strength (spec 038, FR-6), among the allowed ones. None: the default model. One
+ * that became unavailable stays shown, as its row does: the choice falls back on the default.
+ */
+function Ranks({
+  models,
+  draft,
+  disabled,
+  onChange,
+}: {
+  models: readonly OrganizationModel[]
+  draft: Draft
+  disabled: boolean
+  onChange: (strength: Strength, modelId: string | null) => void
+}) {
+  const allowed = models.filter((model) => draft.allowed.has(model.id))
+  return (
+    <fieldset disabled={disabled} className="space-y-2">
+      <legend className="font-semibold">Choix automatique</legend>
+      <div className="flex flex-wrap gap-4">
+        {STRENGTHS.map((strength) => (
+          <label key={strength} className="min-w-0 text-sm">
+            <span className="block text-muted">{STRENGTH_LABELS[strength]}</span>
+            <select
+              value={draft.ranks[strength] ?? ''}
+              onChange={(e) => onChange(strength, e.target.value || null)}
+              className="mt-1 min-h-11 w-full max-w-64 cursor-pointer rounded-lg border border-edge bg-page px-2"
+            >
+              <option value="">Modèle par défaut</option>
+              {allowed.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.status === 'available'
+                    ? model.display_name
+                    : `${model.display_name} (indisponible)`}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      </div>
+      <MoreAbout about="le choix automatique">
+        <p>Rapide : lire une demande pour choisir comment y répondre.</p>
+        <p>Équilibré : répondre, et la plupart des étapes d'une Mission.</p>
+        <p>Fort : préparer un plan, comparer, refaire une étape ratée.</p>
+      </MoreAbout>
+    </fieldset>
   )
 }
 
