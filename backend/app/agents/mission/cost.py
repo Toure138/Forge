@@ -11,9 +11,9 @@ from typing import Final
 from app.agents.blocks.limits import CALL_TIME, OUTPUT_TOKENS, Limits, largest_call
 from app.agents.blocks.write import WRITING_ATTEMPTS
 from app.agents.capabilities.registry import CAPABILITIES
-from app.agents.mission.plan import PrepareMission
+from app.agents.mission.plan import PrepareWebMission
 from app.agents.mission.prompts import OPINION_BYTES, PREPARE_BYTES, REVISE_BYTES
-from app.agents.mission.revision import Opinion, RevisePlan
+from app.agents.mission.revision import Opinion, RevisePlanWithWeb
 from app.core.llm import ModelEntry, bounded, input_bytes, reserved_micros
 from app.schemas.missions import MAX_REVISIONS, MissionTask
 from app.schemas.workflows import MAX_WORKFLOW_COST_USD, MAX_WORKFLOW_DOCUMENTS
@@ -24,7 +24,7 @@ CAP_MICROS: Final = int(MAX_WORKFLOW_COST_USD * 1_000_000)
 
 def first_call_bytes() -> int:
     """The most one call of a preparation can send, its tool included."""
-    return PREPARE_BYTES + input_bytes([], [PrepareMission])
+    return PREPARE_BYTES + input_bytes([], [PrepareWebMission])
 
 
 def preparation_micros(entry: ModelEntry) -> int:
@@ -57,7 +57,7 @@ def opinion_micros(entry: ModelEntry) -> int:
 
 def revision_micros(entry: ModelEntry) -> int:
     """Of the call that asks for one; its tasks have what those of the plan did not spend."""
-    size = REVISE_BYTES + input_bytes([], [RevisePlan])
+    size = REVISE_BYTES + input_bytes([], [RevisePlanWithWeb])
     return reserved_micros(bounded(entry, OUTPUT_TOKENS), size)
 
 

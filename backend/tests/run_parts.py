@@ -57,6 +57,8 @@ SECURITY: Final = (
     "agents/test_mission_prompts.py",
     "agents/test_mission_reuse.py",
     "agents/test_mission_revision.py",
+    "agents/test_mission_sending.py",
+    "agents/test_mission_web.py",
     "agents/test_blocks_prompts.py",
     "agents/test_proposal_prompt.py",
     "agents/test_rag_prompt.py",

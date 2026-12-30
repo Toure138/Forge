@@ -11,9 +11,9 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Final
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
-from app.agents.mission.plan import Problems, ProposedTask, Room, tasks_of
+from app.agents.mission.plan import Problems, ProposedTask, Room, WebTask, tasks_of
 from app.schemas.missions import (
     MAX_ADDED_TASKS,
     MAX_ITEMS,
@@ -43,6 +43,28 @@ class RevisePlan(BaseModel):
     tasks: list[AddedTask] = Field(description=f"1 to {MAX_ADDED_TASKS} tasks.")
 
 
+class AddedWebTask(AddedTask):
+    """One more task. Fill only the settings of its capability."""
+
+    capability: str = Field(description=WebTask.model_fields["capability"].description)
+    instructions: str = Field(description=WebTask.model_fields["instructions"].description)
+    max_documents: int | None = Field(
+        default=None, description=WebTask.model_fields["max_documents"].description
+    )
+
+
+# When the approved plan uses the web (spec 037). The addresses of the person were all shown in it.
+RevisePlanWithWeb: Final = create_model(
+    "RevisePlan",
+    __base__=RevisePlan,
+    __doc__=RevisePlan.__doc__,
+    tasks=(
+        list[AddedWebTask],
+        Field(description=RevisePlan.model_fields["tasks"].description),
+    ),
+)
+
+
 class Opinion(BaseModel):
     """Name the expected items that the result does not really answer."""
 
@@ -64,11 +86,13 @@ def revised(
     done: Mapping[int, object],
     *,
     documents: int,
+    pages: int = 0,
     affordable: Callable[[Sequence[MissionTask]], bool],
 ) -> list[MissionTask] | Problems:
     """The new tasks, to run after `tasks`, or what is wrong with them. `bases`: those of the plan,
     as they were shown. `done`: the positions of the tasks that gave a result. `documents`: how many
-    may still be found. `affordable`: whether the tasks, the new ones last, fit in what is left."""
+    may still be found, `pages` of them on the web. `affordable`: whether the tasks, the new ones
+    last, fit in what is left."""
     if answer is None:
         return ("unreadable_answer",)
     found = tasks_of(
@@ -78,6 +102,7 @@ def revised(
             fewest=1,
             most=MAX_ADDED_TASKS,
             documents=documents,
+            pages=pages,
             capabilities={task.capability for task in plan.tasks},
             given={f"t{n + 1}": (tasks[n].capability, n) for n in done},
             first=len(tasks),

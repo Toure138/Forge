@@ -23,9 +23,9 @@ from langchain_core.language_models import BaseChatModel
 from app.agents.blocks.limits import AnalysisStopped, Halted, LimitReached, ModelNotPermitted
 from app.agents.blocks.read import shares
 from app.agents.blocks.write import AccessLost
-from app.agents.capabilities.labels import Label, may_leave, strictest
-from app.agents.capabilities.registry import Declaration, Registry
-from app.agents.mission.context import Executing
+from app.agents.capabilities.labels import Label, label_of, may_leave, strictest
+from app.agents.capabilities.registry import SHOWN_FIRST, WEB, WEB_READ, Declaration, Registry
+from app.agents.mission.context import Executing, SendingNotAgreed
 from app.agents.mission.cost import writing_reserve
 from app.agents.mission.tasks import Outcome, Runner, Work
 from app.schemas.analyses import AnalysisLimit
@@ -36,6 +36,7 @@ from app.schemas.missions import (
     MissionTask,
     TaskState,
 )
+from app.services.web_access import WEB_BASE
 
 # The limits a result names; that on searches is never one: the order of the passages is lost.
 _NAMED: Final[dict[AnalysisLimit, MissionLimit]] = {
@@ -49,10 +50,6 @@ _OVER: Final = (AnalysisStopped, ModelNotPermitted)
 _ENDED: Final[frozenset[TaskState]] = frozenset({"done", "failed", "skipped", "avoided"})
 
 Announce = Callable[[MissionProgress], None]
-
-
-class SendingNotAgreed(Exception):
-    """FR-22: a capability that sends data out would receive a private text."""
 
 
 @dataclass
@@ -89,9 +86,10 @@ class Progress:
 
 
 def may_send(declared: Declaration[Any], given: Sequence[Label]) -> None:
-    """Nobody agrees yet to a text written while the Mission runs: only what comes from no private
-    data may leave."""
-    if declared.sends_out and not may_leave(strictest(given), agreed=False):
+    """Only what comes from no private data may leave. The web alone may ask the person first, and
+    does (`web.cleared`)."""
+    asks = declared.name in SHOWN_FIRST
+    if declared.sends_out and not asks and not may_leave(strictest(given), agreed=False):
         raise SendingNotAgreed
 
 
@@ -117,9 +115,12 @@ class Running:
         self._moving = asyncio.Lock()
         tasks, meter = progress.tasks, context.meter
         self._last = len(tasks) - 1
-        self._waits = [set(task.after) | self._reads_before(n) for n, task in enumerate(tasks)]
+        self._waits = [
+            set(task.after) | self._reads_before(n) | self._web_before(n)
+            for n, task in enumerate(tasks)
+        ]
         left = [n for n, state in enumerate(progress.states) if state not in _ENDED]
-        searches = [n for n in left if tasks[n].capability == "search"]
+        searches = [n for n in left if tasks[n].capability in ("search", WEB_READ.name)]
         room = max(0, meter.max_documents - len(progress.found))
         asked = [tasks[n].max_documents or room for n in searches]
         self._documents = dict(zip(searches, shares(asked, room), strict=True))
@@ -129,7 +130,28 @@ class Running:
     def _bases(self, n: int) -> set[UUID]:
         """Those that the documents received by a reading may come from."""
         tasks = self.progress.tasks
-        return {base for waited in tasks[n].after for base in tasks[waited].knowledge_base_ids}
+        found = {base for waited in tasks[n].after for base in tasks[waited].knowledge_base_ids}
+        web = any(tasks[waited].capability == WEB_READ.name for waited in tasks[n].after)
+        return found | {WEB_BASE} if web else found
+
+    def _web_before(self, n: int) -> set[int]:
+        """In the plan, the web comes first: nothing private is read yet (spec 037)."""
+        tasks = self.progress.tasks
+        if tasks[n].capability != "search":
+            return set()
+        planned = range(len(self.context.plan.tasks))
+        return {other for other in planned if tasks[other].capability in WEB}
+
+    async def _read_until_now(self) -> Label:
+        """Of all that a revision may owe something to: every result, and the bases of the plan."""
+        levels = await self.context.levels()
+        bases = {b for task in self.context.plan.tasks for b in task.knowledge_base_ids}
+        return strictest(
+            [
+                *(outcome.handed.label for outcome in self.progress.outcomes.values()),
+                *(label_of(levels.get(base)) for base in bases),
+            ]
+        )
 
     def _receives_a_text(self, n: int) -> bool:
         tasks = self.progress.tasks
@@ -239,7 +261,11 @@ class Running:
         self._keep_for_writings()
         floor: list[Label] = [progress.floor] if n >= progress.first else []
         try:
-            may_send(declared, [*floor, *(one.label for _, one in given)])
+            labels = [*floor, *(one.label for _, one in given)]
+            may_send(declared, labels)
+            added = 0 < progress.first <= n
+            if added and declared.name in SHOWN_FIRST:
+                labels.append(await self._read_until_now())
             outcome = await self._runners[current.capability](
                 Work(
                     model=self.model,
@@ -255,6 +281,8 @@ class Running:
                     readers=self._readers(n) if current.capability == "read" else (),
                     place=n,
                     last=last,
+                    label=strictest(labels),
+                    added=added,
                 )
             )
         except _OVER:

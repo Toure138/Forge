@@ -10,7 +10,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from app.agents.blocks.limits import Meter
@@ -32,6 +32,8 @@ from app.schemas.missions import (
 )
 from app.services.calculations import Calculated, Calculations, NotCalculable, OpenedTable
 from app.services.document_access import DocumentAccess
+from app.web.engine import Link
+from app.web.session import WebSession
 
 
 class PlanRejected(Exception):
@@ -54,6 +56,7 @@ class Preparing:
     earlier: Sequence[str] = ()
     previous: MissionPlan | None = None
     may_ask: bool = True
+    web: bool = False  # may the plan use it (spec 037)
 
 
 # Another access of the same person: to these bases only, or to all of the Mission when None.
@@ -65,6 +68,22 @@ async def _ignore(states: Sequence[TaskState], revisions: Sequence[MissionRevisi
 
 
 def _forget(*_: object) -> None:
+    return None
+
+
+class SendingNotAgreed(Exception):
+    """FR-22; spec 037, FR-6 and FR-7: a text that comes from private data does not leave."""
+
+
+@dataclass(frozen=True)
+class Proposed:
+    """What would leave for the web, exactly: the words of a search, or addresses."""
+
+    kind: Literal["search", "pages"]
+    texts: tuple[str, ...]
+
+
+async def _nobody_agrees(proposed: Proposed) -> tuple[str, ...] | None:
     return None
 
 
@@ -105,7 +124,9 @@ class Executing:
     why there is none. `names`: those of the bases, for a
     revision. `parallel`: how many tasks may work together. `verifying`: whether the result is
     checked against what is expected, and the plan revised. `calculations`: what reads tables and
-    calculates (spec 035)."""
+    calculates (spec 035). `web`: the web of this run (spec 037), whose pages `open_access` serves;
+    `agree`: asks the person whether these exact texts may leave, and gives what may, None when they
+    refuse or do not answer."""
 
     meter: Meter
     plan: MissionPlan
@@ -121,6 +142,8 @@ class Executing:
     parallel: int = 3
     verifying: bool = True
     calculations: Calculations | None = field(default=None, repr=False, compare=False)
+    web: WebSession | None = field(default=None, repr=False, compare=False)
+    agree: Callable[[Proposed], Awaitable[tuple[str, ...] | None]] = _nobody_agrees
     kept: Kept = field(default_factory=Kept, repr=False, compare=False)
 
 
@@ -147,6 +170,7 @@ class Handed:
     notes: tuple[DocumentNotes, ...] = ()
     text: WrittenText | None = None
     tables: tuple[OpenedTable, ...] = ()
+    links: tuple[Link, ...] = ()
     calculations: tuple[NamedCalculation, ...] = ()
 
 

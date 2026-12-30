@@ -174,6 +174,9 @@ FINGERPRINTS = {
     "mission-recipe-v1": "c4958f513b97474d88de8d8262ed48450723a6244dd62fbdb92ce75613120203",
     "mission-revise-v2": "e4a562b2c51ad02435f5562fb47e9a865d2f97d8504c7628e2e6ebc59187a222",
     "mission-opinion-v1": "62dbf7f054d48eb80dd050bb8779fd8d627100e86b93d655c7c959bc720f1d84",
+    "mission-prepare-web-v1": "e4597c4f189fb79e287c2cc4c9318aee9736dbe917286f614623b4632ff3cf54",
+    "mission-revise-web-v1": "f2649253a3d1d470e0c04c1389f868eb3ac90bc6635fc81c415a1f8ea57d10af",
+    "mission-write-web-v1": "f6f43227346c0bad677463a381c161453b83385df8ab4e1af6d78f7ff49c4138",
 }
 
 
@@ -233,8 +236,41 @@ FINGERPRINTS = {
             prompts.OPINION_PROMPT_VERSION,
             (prompts.OPINION_PROMPT, prompts.OPINION_TEMPLATE, prompts.OPINION_REMINDER),
         ),
+        (
+            prompts.PREPARE_WEB_PROMPT_VERSION,
+            (
+                prompts.PREPARE_WEB_PROMPT,
+                prompts.PREPARE_WEB_TEMPLATE,
+                prompts.ADDRESS_TEMPLATE,
+                *prompts.WEB_PROBLEMS.values(),
+            ),
+        ),
+        (
+            prompts.REVISE_WEB_PROMPT_VERSION,
+            (prompts.REVISE_WEB_PROMPT, prompts.WEB_CAUSES["no_web"]),
+        ),
+        (
+            prompts.WRITE_WEB_RULE_VERSION,
+            (
+                prompts.WEB_RULE,
+                prompts.WEB_IDS,
+                prompts.WEB_ORIGIN,
+                prompts.ORGANIZATION_ORIGIN,
+                prompts.ADDED_ON,
+            ),
+        ),
     ],
-    ids=["prepare", "read", "write", "recipe", "revise", "opinion"],
+    ids=[
+        "prepare",
+        "read",
+        "write",
+        "recipe",
+        "revise",
+        "opinion",
+        "prepare-web",
+        "revise-web",
+        "write-web",
+    ],
 )
 def test_prompt_versions_are_pinned(version: str, texts: tuple[str, ...]) -> None:
     found = hashlib.sha256("\0".join(texts).encode()).hexdigest()

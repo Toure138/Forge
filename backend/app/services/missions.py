@@ -586,6 +586,7 @@ def view(
                 knowledge_bases=[names[b] for b in task.knowledge_base_ids if b in names],
                 max_documents=task.max_documents,
                 recent_days=task.recent_days,
+                addresses=list(task.addresses),
                 state=state,
             )
             for task, state in zip(plan.tasks, states, strict=False)

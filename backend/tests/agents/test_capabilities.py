@@ -16,6 +16,8 @@ from app.agents.capabilities.registry import (
     CAPABILITIES,
     READ,
     SEARCH,
+    SHOWN_FIRST,
+    WEB,
     WRITE,
     Declaration,
     IncompleteDeclaration,
@@ -31,8 +33,15 @@ FIELDS = [field.name for field in dataclasses.fields(Declaration)]
 
 def test_the_registry_says_everything_and_cannot_be_changed() -> None:
     check(CAPABILITIES)
-    assert list(CAPABILITIES) == ["search", "read", "table", "calculate", "write"]
-    assert not any(declared.sends_out for declared in CAPABILITIES.values())
+    documents = ["search", "read", "table", "calculate", "write"]
+    assert list(CAPABILITIES) == [*documents, "web_search", "web_read"]
+    out = {name for name, declared in CAPABILITIES.items() if declared.sends_out}
+    # Spec 037: the web sends out, only what it shows, and for those who may use it.
+    assert out == SHOWN_FIRST == WEB == {"web_search", "web_read"}
+    assert {CAPABILITIES[name].permission for name in WEB} == {"web:use"}
+    # Nothing that was read can reach a search without being shown; a page is no file.
+    assert CAPABILITIES["web_search"].accepts == frozenset()
+    assert "pages" not in CAPABILITIES["table"].accepts
     assert all(f.default is dataclasses.MISSING for f in dataclasses.fields(Declaration))
     with pytest.raises(TypeError):
         CAPABILITIES["send"] = WRITE  # type: ignore[index]

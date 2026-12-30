@@ -24,12 +24,12 @@ created: 2026-12-30
 
 ## Phase 3 — Missions
 
-- [ ] **T009** Registre : `web_search`, `web_read`, genres `links` et `pages`. Test : `test_capabilities.py`. (FR-1)
-- [ ] **T010** Plan : mots exacts, adresses par numéro, web offert ou non. Tests : `test_mission_plan.py`, `test_mission_prompts.py`. (FR-2, FR-5 ; AC-2, AC-4)
-- [ ] **T011** `WebAccess` et tâches web ; ordre, coût, 20 documents. Test : `test_mission_web.py`. (FR-1, FR-8 ; AC-1, AC-6)
-- [ ] **T012** Origine et dates dans les consignes ; contradictions. (FR-11 à FR-13 ; AC-9)
-- [ ] **T013** La porte de sortie : étiquettes, attente, refus, une seule fois. Test : `test_mission_sending.py`, dans `SECURITY`. (FR-6, FR-7 ; AC-5)
-- [ ] **T014** Pages piégées. (FR-10 ; AC-8)
+- [x] **T009** Registre : `web_search`, `web_read`, genres `links` et `pages`. Test : `test_capabilities.py`. (FR-1)
+- [x] **T010** Plan : mots exacts, adresses par numéro, web offert ou non. Tests : `test_mission_plan.py`, `test_mission_prompts.py`. (FR-2, FR-5 ; AC-2, AC-4)
+- [x] **T011** `WebAccess` et tâches web ; ordre, coût, 20 documents. Test : `test_mission_web.py`. (FR-1, FR-8 ; AC-1, AC-6)
+- [x] **T012** Origine et dates dans les consignes ; contradictions. (FR-11 à FR-13 ; AC-9)
+- [x] **T013** La porte de sortie : étiquettes, attente, refus, une seule fois. Test : `test_mission_sending.py`, dans `SECURITY`. (FR-6, FR-7 ; AC-5)
+- [x] **T014** Pages piégées. (FR-10 ; AC-8)
 
 ## Phase 4 — API
 

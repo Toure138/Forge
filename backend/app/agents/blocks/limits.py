@@ -289,6 +289,20 @@ class Meter:
             self._ended.set()
         return answer
 
+    async def pay(self, micros: int, work: Callable[[], Awaitable[bool]]) -> None:
+        """Something else than a call to a model, at a known price (spec 037): set aside, then done.
+        `work` tells whether it is to be paid; it is when that is not known. `LimitReached`: it is
+        not done."""
+        await self.check()
+        if self.spent_micros + micros > self._limits.cost_micros:
+            raise LimitReached("cost")
+        paid = None if self._account is None else await self._account.reserve(micros, answer=False)
+        self.spent_micros += micros
+        if not await work():
+            self.spent_micros -= micros
+            if self._account is not None and paid is not None:
+                await self._account.settle(paid, 0)
+
     async def pause(self, failed: CallFailed, stage: Stage) -> None:
         """Before a second attempt: a provider that is saturated or unavailable is given a moment;
         any other failure is tried again at once. Nothing is held meanwhile, and the next `call`

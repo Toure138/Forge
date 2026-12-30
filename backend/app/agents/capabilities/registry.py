@@ -29,9 +29,11 @@ from app.core.authz import ORGANIZATION_PERMISSIONS, OrganizationPermission
 from app.core.llm import ModelEntry, bounded, input_bytes, reserved_micros
 from app.schemas.workflows import MAX_WORKFLOW_DOCUMENTS
 from app.services.calculations import Calculations
+from app.web.engine import SEARCH_MICROS
+from app.web.session import MAX_PAGES, WebSession
 
 # What a task gives to those that wait for it.
-Kind = Literal["documents", "notes", "text", "tables", "calculation"]
+Kind = Literal["documents", "notes", "text", "tables", "calculation", "links", "pages"]
 
 # Of the call that proposes a calculation, asked twice at most (spec 035, plan P4): the names of the
 # columns and a few rows of each table, whatever their size.
@@ -86,8 +88,8 @@ SEARCH: Final = Declaration(
 )
 READ: Final = Declaration(
     name="read",
-    accepts=frozenset({"documents", "text"}),
-    needs=frozenset({"documents"}),
+    accepts=frozenset({"documents", "pages", "text"}),
+    needs=frozenset({"documents", "pages"}),
     gives="notes",
     permission="knowledge_bases:use",
     cost=_reading,
@@ -120,8 +122,8 @@ CALCULATE: Final = Declaration(
 )
 WRITE: Final = Declaration(
     name="write",
-    accepts=frozenset({"documents", "notes", "text", "calculation"}),
-    needs=frozenset({"documents", "notes", "text", "calculation"}),
+    accepts=frozenset({"documents", "pages", "notes", "text", "calculation"}),
+    needs=frozenset({"documents", "pages", "notes", "text", "calculation"}),
     gives="text",
     permission="agents:use",
     cost=lambda entry, documents: WRITING_ATTEMPTS * largest_call(entry),
@@ -129,10 +131,39 @@ WRITE: Final = Declaration(
     sends_out=False,
     run=write_from,
 )
+# The web (spec 037). It receives nothing but its own words: nothing read can reach the engine
+# without being shown.
+WEB_SEARCH: Final = Declaration(
+    name="web_search",
+    accepts=frozenset(),
+    needs=frozenset(),
+    gives="links",
+    permission="web:use",
+    cost=lambda entry, documents: SEARCH_MICROS,
+    max_documents=None,
+    sends_out=True,
+    run=WebSession.search,
+)
+# Its links are optional: the person may have written the addresses.
+WEB_READ: Final = Declaration(
+    name="web_read",
+    accepts=frozenset({"links"}),
+    needs=frozenset(),
+    gives="pages",
+    permission="web:use",
+    cost=lambda entry, documents: 0,
+    max_documents=MAX_PAGES,
+    sends_out=True,
+    run=WebSession.open,
+)
+WEB: Final = frozenset({WEB_SEARCH.name, WEB_READ.name})
+# Those that send out only what they show first, with the label of all that was read to write it
+# (`mission/web.py`). Any other one that sends out receives public texts only.
+SHOWN_FIRST: Final = WEB
 
 Registry = Mapping[str, Declaration[Any]]
 CAPABILITIES: Final[Registry] = MappingProxyType(
-    {d.name: d for d in (SEARCH, READ, TABLE, CALCULATE, WRITE)}
+    {d.name: d for d in (SEARCH, READ, TABLE, CALCULATE, WRITE, WEB_SEARCH, WEB_READ)}
 )
 
 

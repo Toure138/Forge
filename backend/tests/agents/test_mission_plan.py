@@ -1,6 +1,7 @@
 """The plan of a Mission: what the model proposes, judged by code, then asked once more (spec 033,
 T004 and T007; plan P2; FR-6 to FR-10; AC-3, AC-4)."""
 
+import dataclasses
 from typing import Any
 from uuid import uuid4
 
@@ -10,7 +11,7 @@ from app.agents.blocks.limits import CallFailed
 from app.agents.mission import graph as mission
 from app.agents.mission.context import PlanRejected, Preparing
 from app.agents.mission.cost import first_call_bytes, preparation_micros
-from app.agents.mission.plan import Prepared, PrepareMission, checked
+from app.agents.mission.plan import Prepared, PrepareMission, PrepareWebMission, checked
 from app.agents.mission.prompts import PROBLEMS
 from app.schemas.missions import MAX_FULL_REQUEST, MissionPlan
 from tests.agents.bench import GEMINI, Bench, model_of, sent
@@ -172,9 +173,12 @@ async def test_simple_and_impossible_requests(bench: Bench) -> None:
     assert checked(silent, BASES, may_ask=True) == ("empty_text",)
 
 
-async def test_the_most_a_preparation_costs_is_known(bench: Bench) -> None:
+@pytest.mark.parametrize("web", [False, True])
+async def test_the_most_a_preparation_costs_is_known(bench: Bench, web: bool) -> None:
     """FR-11: two of the largest calls, whatever the person writes and corrects."""
-    longest = '"' * MAX_FULL_REQUEST
+    address = "https://regles.example.com/" + "&" * 1_000
+    longest = " ".join(f"{address}{n}" for n in range(5)) if web else ""
+    longest += '"' * (MAX_FULL_REQUEST - len(longest))
     huge = [task(f"t{n}", "search", instructions=longest, name=longest) for n in range(7)]
     huge.append(task("t9", "write", *(f"t{n}" for n in range(7)), instructions=longest))
     previous = judged(huge, **{key: longest for key in SUMMARY})
@@ -186,6 +190,7 @@ async def test_the_most_a_preparation_costs_is_known(bench: Bench) -> None:
         bases=[(uuid4(), '"' * 100) for _ in range(10)],
         earlier=[longest] * 5,
         previous=previous.plan,
+        web=web,
     )
     models = FakeModels(default=[prepared({"outcome": "?"})] * 2)
     with pytest.raises(PlanRejected):
@@ -194,3 +199,78 @@ async def test_the_most_a_preparation_costs_is_known(bench: Bench) -> None:
     # The fake model does not say what it used: each call keeps its whole reservation.
     assert 0 < meter.spent_micros <= preparation_micros(GEMINI)
     assert first_call_bytes() < 95_000
+
+
+ADDRESSES = ("https://regles.example.com/a", "https://autre.example.com/b")
+WEB = [
+    task("t1", "web_search", instructions=" délais  de paiement \n 2026 "),
+    task("t2", "web_read", "t1"),
+    task("t3", "read", "t2"),
+    task("t4", "write", "t3"),
+]
+
+
+def on_the_web(tasks: list[dict[str, Any]], bases: list[Any] = BASES, web: bool = True) -> Any:
+    given = PrepareWebMission.model_validate(answer(tasks=tasks))
+    return checked(given, bases, may_ask=True, web=web, addresses=ADDRESSES)
+
+
+def test_a_plan_on_the_web() -> None:
+    """Spec 037, FR-2 and FR-5: the words are shown as they will leave, on one line; an address is
+    one of the person, by its number; no base is needed."""
+    found = on_the_web(WEB, bases=[])
+    assert isinstance(found, Prepared)
+    first, second, *_ = found.plan.tasks
+    assert first.instructions == "délais de paiement 2026"
+    assert (first.max_documents, first.knowledge_base_ids) == (None, ())
+    assert (second.max_documents, second.addresses) == (5, ())
+
+    given = [task("t1", "web_read", addresses=["A2", "a1", "a2"]), task("t2", "write", "t1")]
+    found = on_the_web(given)
+    assert found.plan.tasks[0].addresses == (ADDRESSES[1], ADDRESSES[0])
+    assert found.plan.tasks[0].max_documents == 2
+
+    both = on_the_web([*WEB[:3], task("s", "search"), task("t4", "write", "t3", "s")])
+    assert {one.max_documents for one in both.plan.tasks} == {None, 5, 15}  # 20 in all
+
+
+@pytest.mark.parametrize(
+    ("problem", "tasks"),
+    [
+        ("unknown_address", [task("t1", "web_read", addresses=["a3"]), *WEB[2:]]),
+        (
+            "unknown_address",
+            [task("t1", "web_read", addresses=["https://x.example.com"]), *WEB[2:]],
+        ),
+        ("wrong_input", [task("t2", "web_read"), *WEB[2:]]),
+        ("wrong_input", [task("t0", "search"), task("t1", "web_search", "t0"), *WEB[1:]]),
+        ("wrong_input", [*WEB[:2], task("t3", "table", "t2"), task("t4", "write", "t3")]),
+        ("wrong_input", [WEB[0], task("t4", "write", "t1")]),  # links are not something read
+        ("too_many_documents", [WEB[0], WEB[1] | {"max_documents": 16}, *WEB[2:]]),
+        ("unknown_knowledge_base", [*WEB[:3], task("s", "search"), task("t4", "write", "t3", "s")]),
+    ],
+)
+def test_a_plan_that_misuses_the_web_is_refused(problem: str, tasks: list[dict[str, Any]]) -> None:
+    tasks = [
+        one | {"after": ["t1"]} if one["id"] == "t3" and problem == "unknown_address" else one
+        for one in tasks
+    ]
+    assert problem in on_the_web(tasks, bases=[])
+
+
+async def test_the_web_is_only_offered_when_it_may_be_used(bench: Bench) -> None:
+    """FR-14, FR-15: without it, neither the rules nor the tool speak of it, and a plan that uses it
+    is refused."""
+    assert on_the_web(WEB, web=False) == ("unknown_capability",)
+    good = prepared(answer(tasks=WEB))
+    context = Preparing(
+        meter=bench.meter(None), request=f"Résume {ADDRESSES[0]}.", bases=[(BASES[0], "Contrats")]
+    )
+    for web in (False, True):
+        models = FakeModels(default=[good, prepared(answer(tasks=THREE))])
+        graph = mission.build(model_of(models))
+        await graph.ainvoke({}, context=dataclasses.replace(context, web=web))
+        first = sent(models.received[0])
+        assert ("web_search" in first) == web and ("search the web" in first) != web
+        assert (f'<address number="a1">{ADDRESSES[0]}</address>' in first) == web
+        assert len(models.received) == (1 if web else 2)

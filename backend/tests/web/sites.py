@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from app.web.engine import Link
 from app.web.fetch import Fetcher
 
 PUBLIC = "93.184.216.34"
@@ -55,3 +56,18 @@ class Sites:
 
     def fetcher(self) -> Fetcher:
         return Fetcher(resolver=self.resolve, transport=lambda: httpx.MockTransport(self.answer))
+
+
+@dataclass
+class FakeEngine:
+    """`found`: the addresses for these exact words; `default`, for any others. `asked`: the words
+    that left, as they were received."""
+
+    found: Mapping[str, Sequence[str]] = field(default_factory=dict)
+    default: Sequence[str] = ()
+    asked: list[str] = field(default_factory=list)
+
+    async def search(self, words: str) -> tuple[Link, ...]:
+        self.asked.append(words)
+        addresses = self.found.get(words, self.default)
+        return tuple(Link(one, "Titre du moteur", httpx.URL(one).host) for one in addresses)

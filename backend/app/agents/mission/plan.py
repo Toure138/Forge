@@ -12,9 +12,9 @@ from dataclasses import dataclass, field
 from typing import Any, Final, Literal, cast, get_args
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
-from app.agents.capabilities.registry import CAPABILITIES, Declaration
+from app.agents.capabilities.registry import CAPABILITIES, WEB, WEB_READ, WEB_SEARCH, Declaration
 from app.schemas.missions import (
     MAX_INSTRUCTIONS,
     MAX_ITEMS,
@@ -35,8 +35,11 @@ from app.schemas.missions import (
     Understanding,
 )
 from app.schemas.workflows import MAX_SEARCH_TEXT_LENGTH, MAX_WORKFLOW_DOCUMENTS
+from app.web.engine import MAX_WORDS
+from app.web.session import MAX_PAGES
 
 RESULT: Final = "write"  # the capability that gives the result of a Mission
+PAGES: Final = 5  # of a « Lire une page » that says nothing else
 
 Outcome = Literal["plan", "questions", "simple", "impossible"]
 
@@ -80,6 +83,33 @@ class ProposedTask(_Flat):
         default=None,
         description="search only: 7, 30 or 90 to take the documents added lately instead of "
         "searching for words.",
+    )
+
+
+class WebTask(ProposedTask):
+    """One task. Fill only the settings of its capability."""
+
+    capability: str = Field(
+        description="search, read, table, calculate, write, web_search or web_read. There is no "
+        "other one."
+    )
+    instructions: str = Field(
+        description="search: only the words to look for, 300 characters at most. web_search: the "
+        f"exact words sent to the search engine, on one line, {MAX_WORDS} characters at most. "
+        "web_read: what to look for in the pages. read: what to note in each document or page. "
+        "table: the files and the sheets to open. calculate: what to calculate. write: what to "
+        f"write. {MAX_INSTRUCTIONS} characters at most."
+    )
+    max_documents: int | None = Field(
+        default=None,
+        description="search: how many documents at most. web_read: how many pages at most, "
+        f"{PAGES} if empty. {MAX_WORKFLOW_DOCUMENTS} documents and pages for the whole plan, "
+        f"{MAX_PAGES} pages at most.",
+    )
+    addresses: list[str] | None = Field(
+        default=None,
+        description="web_read only: the numbers of the addresses written by the person, for "
+        "example a1, to read them instead of pages found by a web_search.",
     )
 
 
@@ -131,6 +161,18 @@ class PrepareMission(_Flat):
     )
 
 
+# What the model is given when the plan may use the web (spec 037): the same tool, by its name.
+PrepareWebMission: Final = create_model(
+    "PrepareMission",
+    __base__=PrepareMission,
+    __doc__=PrepareMission.__doc__,
+    tasks=(
+        list[WebTask] | None,
+        Field(default=None, description=PrepareMission.model_fields["tasks"].description),
+    ),
+)
+
+
 @dataclass(frozen=True)
 class Prepared:
     outcome: Outcome
@@ -140,9 +182,17 @@ class Prepared:
 Problems = tuple[MissionProblem, ...]
 
 
-def checked(answer: PrepareMission, bases: Sequence[UUID], *, may_ask: bool) -> Prepared | Problems:
+def checked(
+    answer: PrepareMission,
+    bases: Sequence[UUID],
+    *,
+    may_ask: bool,
+    web: bool = False,
+    addresses: Sequence[str] = (),
+) -> Prepared | Problems:
     """The outcome with its plan, or everything that is wrong with it. `bases`: those that the
-    person chose, shown to the model as `b1`, `b2`… `may_ask`: no question was asked before."""
+    person chose, shown to the model as `b1`, `b2`… `may_ask`: no question was asked before.
+    `web`: it may be used, and `addresses` are those that the person wrote, shown as `a1`, `a2`…"""
     understanding = _understanding(answer)
     questions = _sentences(answer.questions, MAX_QUESTIONS)
     not_possible = _sentences(answer.not_possible, MAX_SENTENCES)
@@ -162,7 +212,8 @@ def checked(answer: PrepareMission, bases: Sequence[UUID], *, may_ask: bool) -> 
         return Prepared(
             "impossible", MissionPlan(understanding=understanding, not_possible=not_possible)
         )
-    tasks = _tasks(answer.tasks or [], bases)
+    room = Room(capabilities=tuple(CAPABILITIES), addresses=addresses) if web else Room()
+    tasks = tasks_of(answer.tasks or [], bases, room)
     items = _items(answer.expected_items or [])
     if not isinstance(tasks, list):
         return tasks if items else (*tasks, "wrong_items")
@@ -197,18 +248,17 @@ def _items(proposed: Sequence[ProposedItem]) -> tuple[ExpectedItem, ...] | None:
 class Room:
     """What proposed tasks have room for: by default, that of a new plan. While it runs
     (`revision`), `given` holds the capability of each finished task by its id and its position,
-    `first` the position of the first new task."""
+    `first` the position of the first new task. The web is offered or not (spec 037): `addresses`
+    are those of the person, `pages` how many may be read."""
 
     fewest: int = MIN_TASKS
     most: int = MAX_TASKS
     documents: int = MAX_WORKFLOW_DOCUMENTS
-    capabilities: Collection[str] = tuple(CAPABILITIES)
+    pages: int = MAX_PAGES
+    capabilities: Collection[str] = tuple(name for name in CAPABILITIES if name not in WEB)
+    addresses: Sequence[str] = ()
     given: Mapping[str, tuple[str, int]] = field(default_factory=dict)
     first: int = 0
-
-
-def _tasks(proposed: Sequence[ProposedTask], bases: Sequence[UUID]) -> list[MissionTask] | Problems:
-    return tasks_of(proposed, bases, Room())
 
 
 def tasks_of(
@@ -236,6 +286,13 @@ def tasks_of(
     declared = known | {name: CAPABILITIES[task.capability] for name, task in by_id.items()}
     if any(not _receives(declared[i], [declared[n] for n in after[i]]) for i in order):
         found.append("wrong_input")
+    written = {f"a{n + 1}": address for n, address in enumerate(room.addresses)}
+    named = {name: _addresses(task) for name, task in by_id.items()}
+    if any(number not in written for numbers in named.values() for number in numbers):
+        found.append("unknown_address")
+    reads = [name for name in order if by_id[name].capability == WEB_READ.name]
+    if any(not named[name] and not after[name] for name in reads):
+        found.append("wrong_input")  # it needs links, or addresses
     awaited = {name for waited in after.values() for name in waited}
     ends = [by_id[name].capability for name in order if name not in awaited]
     if RESULT not in ends:
@@ -249,9 +306,20 @@ def tasks_of(
     searches = [name for name in order if by_id[name].capability == "search"]
     if any(b.strip() not in numbers for i in searches for b in by_id[i].knowledge_bases or []):
         found.append("unknown_knowledge_base")
-    share = room.documents // max(1, len(searches))
-    most = {i: by_id[i].max_documents or share for i in searches}
-    if sum(most.values()) > room.documents or any(n < 1 for n in most.values()):
+    if searches and not bases:
+        found.append("unknown_knowledge_base")
+    pages = {
+        i: by_id[i].max_documents or len(named[i]) or min(PAGES, room.pages // len(reads))
+        for i in reads
+    }
+    left = room.documents - sum(pages.values())
+    share = left // max(1, len(searches))
+    most = pages | {i: by_id[i].max_documents or share for i in searches}
+    if (
+        sum(most.values()) > room.documents
+        or sum(pages.values()) > room.pages
+        or any(n < 1 for n in most.values())
+    ):
         found.append("too_many_documents")
     if any(by_id[i].recent_days not in (None, 0, *get_args(RecentDays)) for i in searches):
         found.append("wrong_input")
@@ -260,7 +328,7 @@ def tasks_of(
             _one_line(task.name, MAX_TASK_NAME),
             # Of a search: the words themselves, short enough to be one.
             _one_line(task.instructions, MAX_SEARCH_TEXT_LENGTH)
-            if task.capability == "search"
+            if task.capability in ("search", WEB_SEARCH.name)
             else _cleaned(task.instructions, MAX_INSTRUCTIONS),
             _one_line(task.expected, MAX_SENTENCE),
         )
@@ -277,7 +345,12 @@ def tasks_of(
     for name in order:
         task, (title, instructions, expected) = by_id[name], texts[name]
         settings: dict[str, Any] = {}
-        if name in most:
+        if name in pages:
+            settings = {
+                "max_documents": pages[name],
+                "addresses": tuple(written[number] for number in named[name]),
+            }
+        elif name in most:
             chosen = [numbers[b.strip()] for b in task.knowledge_bases or []]
             settings = {
                 "knowledge_base_ids": tuple(dict.fromkeys(chosen or bases)),
@@ -295,6 +368,14 @@ def tasks_of(
             )
         )
     return tasks
+
+
+def _addresses(task: ProposedTask) -> list[str]:
+    """The numbers of the addresses of a « Lire une page »; another capability has none."""
+    given = task.addresses if isinstance(task, WebTask) else None
+    if task.capability != WEB_READ.name or not given:
+        return []
+    return list(dict.fromkeys(number.strip().lower() for number in given))
 
 
 def _in_order(after: Mapping[str, Sequence[str]]) -> list[str] | None:

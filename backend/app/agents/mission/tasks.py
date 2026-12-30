@@ -58,8 +58,10 @@ from app.agents.mission.context import DocumentRead, Executing, Handed, NamedCal
 from app.agents.mission.prompts import (
     USED_BY,
     TaskRequest,
+    organization_origin,
     read_messages,
     recipe_messages,
+    web_origin,
     write_messages,
 )
 from app.agents.rag.citations import NOT_FOUND, VerifiedAnswer, short_id
@@ -71,6 +73,8 @@ from app.schemas.workflows import MAX_SEARCH_TEXT_LENGTH
 from app.services.calculations import Calculated, Calculations, NotCalculable, OutOfReach
 from app.services.document_access import DocumentAccess, PlannedReading
 from app.services.search import Passage
+from app.services.web_access import is_web
+from app.services.web_access import passages_of as page_passages
 
 # Of the texts that a reading receives, all together: the rest of the call is for the document.
 RESULTS_BYTES: Final = 8_000
@@ -89,7 +93,8 @@ class Work:
     `characters`: how much this reading may read: both set before anything runs, so that they do not
     depend on which task ends first. `readers`: the tasks for which a document is read, this one
     included. `places`: those of the parts that work together, one for each document read. `last`:
-    this task gives the result.
+    this task gives the result. `label`: that of all that was read to write or to choose what this
+    task may send out; `added`: by a revision (spec 037).
     `on_limits` and `on_read` are told at once."""
 
     model: BaseChatModel
@@ -105,6 +110,8 @@ class Work:
     readers: Sequence[MissionTask] = ()
     place: int = 0  # of the task
     last: bool = False
+    label: Label = "public"
+    added: bool = False
 
     @property
     def request(self) -> TaskRequest:
@@ -412,11 +419,16 @@ async def _write(work: Work) -> Outcome:
     texts, calculations = work.texts, work.calculations
     names = [*(name for name, _ in texts), *work.missing]
     tables = _of_calculations(calculations)
+    given_ids = [d.document_id for d in (*noted, *passages, *tables)]
+    origins = await _origins(context, access, given_ids)
+    web_ids = _of_the_web(context, texts)
 
     def messages(material: Material) -> list[BaseMessage]:
         left = tuple(None for _ in work.missing)
         material = replace(material, texts=(*material.texts, *left))
-        return write_messages(asked, names, material, calculations)
+        return write_messages(
+            asked, names, material, calculations, origins=origins, web_ids=web_ids
+        )
 
     if noted or passages or texts or tables:
         draft = await WRITE.run(
@@ -452,6 +464,31 @@ async def _write(work: Work) -> Outcome:
             if d.document_id in whole and d.reading == "partial"
         ),
     )
+
+
+async def _origins(
+    context: Executing, access: DocumentAccess, document_ids: Sequence[UUID]
+) -> dict[UUID, str] | None:
+    """Where each document comes from, once pages of the web were read; None: nothing does."""
+    if context.web is None or not context.web.pages:
+        return None
+    pages = context.web.pages
+    others = [one for one in dict.fromkeys(document_ids) if one not in pages]
+    listed = (await access.list_documents(others)).documents if others else []
+    added = {one.document_id: one.added_at for one in listed}
+    return {
+        one: organization_origin(when.date() if (when := added.get(one)) else None)
+        for one in others
+    } | {one: web_origin(page.site, page.read_at.date()) for one, page in pages.items()}
+
+
+def _of_the_web(context: Executing, texts: Sequence[tuple[str, WrittenText]]) -> list[str]:
+    """The ids that earlier texts cite, of pages."""
+    if context.web is None:
+        return []
+    pages = {p.chunk_id for page in context.web.pages.values() for p in page_passages(page)}
+    cited = dict.fromkeys(chunk for _, text in texts for chunk in text.sources)
+    return [short_id(chunk) for chunk in cited if chunk in pages]
 
 
 def _of_calculations(calculations: Sequence[NamedCalculation]) -> list[DocumentNotes]:
@@ -533,4 +570,7 @@ async def _label(context: Executing, documents: Sequence[FoundDocument]) -> Labe
     if not documents:
         return "public"
     levels = await context.levels()
-    return strictest(label_of(levels.get(d.knowledge_base_id)) for d in documents)
+    return strictest(
+        "public" if is_web(d.knowledge_base_id) else label_of(levels.get(d.knowledge_base_id))
+        for d in documents
+    )

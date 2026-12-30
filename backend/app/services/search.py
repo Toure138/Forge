@@ -663,6 +663,7 @@ class ListedDocument:
     knowledge_base_id: UUID
     name: str  # untrusted (FR-20)
     characters: int
+    added_at: datetime | None = None  # to its base
 
 
 def _readable_documents(
@@ -722,7 +723,9 @@ async def list_documents(
     )
     statement = (
         _readable_documents(organization_id, user_id, kb_ids, drive)
-        .add_columns(d.c.id, d.c.knowledge_base_id, d.c.name, characters.label("characters"))
+        .add_columns(
+            d.c.id, d.c.knowledge_base_id, d.c.name, d.c.created_at, characters.label("characters")
+        )
         .where(_of_files(allowed_files))
         .order_by(*_list_order(added_since))
         .limit(limit)
@@ -733,7 +736,8 @@ async def list_documents(
         statement = statement.where(d.c.created_at >= added_since)
     rows = await _rows(db, user_id, statement)
     return [
-        ListedDocument(row.id, row.knowledge_base_id, row.name, int(row.characters)) for row in rows
+        ListedDocument(row.id, row.knowledge_base_id, row.name, int(row.characters), row.created_at)
+        for row in rows
     ]
 
 

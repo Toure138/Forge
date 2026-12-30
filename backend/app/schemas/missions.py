@@ -24,6 +24,7 @@ from app.schemas.answer_blocks import AnswerBlocks
 from app.schemas.calculations import CalculationRef
 from app.schemas.models import ModelRef
 from app.schemas.search import CitedSource
+from app.schemas.web import WebUse
 from app.schemas.workflows import MAX_WORKFLOW_COST_USD, MAX_WORKFLOW_DOCUMENTS
 
 MAX_MISSION_MESSAGE: Final = 2_000  # one message
@@ -53,7 +54,9 @@ MissionStatus = Literal[
     "interrupted",
     "failed",
 ]
-MissionCapability = Literal["search", "read", "table", "calculate", "write"]
+MissionCapability = Literal[
+    "search", "read", "table", "calculate", "write", "web_search", "web_read"
+]
 # « avoided »: the result was already there without it.
 TaskState = Literal["waiting", "running", "done", "failed", "skipped", "avoided"]
 MissionLimit = Literal["documents", "volume", "duration", "cost"]
@@ -77,6 +80,7 @@ MissionCause = Literal[
     "table_too_large",
     "no_table",
     "not_calculable",
+    "no_web",  # spec 037: refused, not available, or no page that could be read
 ]
 # Why a plan was refused: our words, for the model that tries again and for the person.
 MissionProblem = Literal[
@@ -93,6 +97,7 @@ MissionProblem = Literal[
     "several_results",
     "no_result",
     "unknown_knowledge_base",
+    "unknown_address",
     "too_many_documents",
     "empty_text",
     "wrong_items",
@@ -110,6 +115,7 @@ MissionErrorCode = Literal[
     "mission_table_too_large",
     "mission_no_table",
     "mission_not_calculable",
+    "mission_no_web",
     "spending_limit_reached",
 ]
 
@@ -159,8 +165,9 @@ class MissionRevision(_Strict):
 
 
 class MissionTask(_Strict):
-    """One task; `after`: the positions of those whose results it receives, all before it. The last
-    three are of « Chercher » only."""
+    """One task; `after`: the positions of those whose results it receives, all before it. The
+    bases and the days are of « Chercher » only. Of « Lire une page » (spec 037): how many pages, in
+    `max_documents`, and the `addresses` that the person wrote, instead of links."""
 
     name: Annotated[str, StringConstraints(min_length=1, max_length=MAX_TASK_NAME)]
     capability: MissionCapability
@@ -170,6 +177,7 @@ class MissionTask(_Strict):
     knowledge_base_ids: tuple[UUID, ...] = ()
     max_documents: int | None = Field(default=None, ge=1, le=MAX_WORKFLOW_DOCUMENTS)
     recent_days: RecentDays | None = None
+    addresses: Annotated[tuple[str, ...], Field(max_length=5)] = ()
 
 
 class MissionPlan(_Strict):
@@ -206,7 +214,7 @@ class MissionOffer(BaseModel):
     approval that names another one is refused (FR-13)."""
 
     fingerprint: str
-    knowledge_bases: list[MissionBase] = Field(min_length=1)
+    knowledge_bases: list[MissionBase]  # empty: a plan on the web alone (spec 037)
     model: ModelRef  # with the provider that will receive the texts
     max_documents: int = Field(ge=1, le=MAX_WORKFLOW_DOCUMENTS)
     max_minutes: int = Field(ge=1)
@@ -222,6 +230,7 @@ class MissionTaskView(BaseModel):
     knowledge_bases: list[str]  # the names of those that can still be read
     max_documents: int | None
     recent_days: RecentDays | None
+    addresses: list[str]
     state: TaskState
 
 
@@ -272,6 +281,29 @@ class MissionProgress(BaseModel):
     documents_total: int | None = Field(default=None, ge=0)
 
 
+class MissionSending(BaseModel):
+    """The data of the SSE `sending` event (spec 037, FR-7): the exact texts that would leave for
+    the web, from private documents. The Mission waits for `AnswerSending`, `seconds` at most, then
+    does without. Only the words of a search may be corrected."""
+
+    sending_id: UUID
+    kind: Literal["search", "pages"]
+    texts: list[str] = Field(min_length=1)
+    seconds: int = Field(ge=1)
+
+
+class AnswerSending(BaseModel):
+    """`words`: those that leave instead, written by the person; of a search only."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    sending_id: UUID
+    agreed: bool
+    words: Annotated[
+        str | None, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
+    ] = None
+
+
 class MissionReading(BaseModel):
     """How a document was read, never why."""
 
@@ -297,6 +329,7 @@ class MissionFinal(BaseModel):
     truncated: bool  # the text itself was cut
     blocks: AnswerBlocks = []
     calculations: list[CalculationRef] = []  # those it was written from (spec 035)
+    web: WebUse | None = None  # what left and the pages cited (spec 037)
 
     @model_validator(mode="after")
     def _a_partial_result_says_so(self) -> Self:

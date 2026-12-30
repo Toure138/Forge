@@ -40,7 +40,7 @@ from app.agents.blocks.ask_model import ask
 from app.agents.blocks.limits import CallFailed, LimitReached
 from app.agents.blocks.write import AccessLost, read_again, show_again
 from app.agents.capabilities.labels import Label, strictest
-from app.agents.capabilities.registry import CAPABILITIES, Registry
+from app.agents.capabilities.registry import CAPABILITIES, WEB, Registry
 from app.agents.mission.calculations import Numbered, as_passage, numbered
 from app.agents.mission.checks import check, ending_of, surely_right
 from app.agents.mission.context import (
@@ -49,19 +49,28 @@ from app.agents.mission.context import (
     Executing,
     PlanRejected,
     Preparing,
+    SendingNotAgreed,
 )
 from app.agents.mission.cost import opinion_micros, tasks_micros
-from app.agents.mission.plan import Prepared, PrepareMission, Problems, checked
+from app.agents.mission.plan import (
+    Prepared,
+    PrepareMission,
+    PrepareWebMission,
+    Problems,
+    checked,
+)
 from app.agents.mission.prompts import opinion_messages, prepare_messages, revise_messages
 from app.agents.mission.revision import (
     MAY_BE_REVISED,
     Opinion,
     RevisePlan,
+    RevisePlanWithWeb,
     revised,
     worth_revising,
 )
 from app.agents.mission.running import Progress, Running
-from app.agents.mission.tasks import RUNNERS, Outcome, Runner
+from app.agents.mission.tasks import Outcome, Runner
+from app.agents.mission.web import ALL_RUNNERS
 from app.agents.rag.citations import VerifiedAnswer, verify_citations
 from app.core.llm.catalog import Capability
 from app.schemas.analyses import DocumentReading
@@ -75,6 +84,9 @@ from app.schemas.missions import (
     MissionTask,
 )
 from app.services.calculations import NotCalculable
+from app.web.addresses import written_by_a_person
+from app.web.errors import WebError
+from app.web.session import MAX_PAGES
 
 NAME: Final = "mission"
 DESCRIPTION: Final = (
@@ -122,7 +134,7 @@ def build(
     checkpointer: BaseCheckpointSaver | None = None,
     *,
     capabilities: Registry = CAPABILITIES,
-    runners: Mapping[str, Runner] = RUNNERS,
+    runners: Mapping[str, Runner] = ALL_RUNNERS,
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
     """The graph of the Missions on `model`, built from `bounded(entry, OUTPUT_TOKENS)`. A
     checkpointer is refused (module docstring)."""
@@ -199,6 +211,8 @@ async def _prepare(model: BaseChatModel, context: Preparing) -> Prepared:
     """Two calls at most in all, whatever goes wrong with the first."""
     failure: CallFailed | None = None
     problems: Problems = ()
+    addresses = written_by_a_person(context.request) if context.web else ()
+    tool = PrepareWebMission if context.web else PrepareMission
     for _ in range(2):
         messages = prepare_messages(
             context.request,
@@ -206,11 +220,13 @@ async def _prepare(model: BaseChatModel, context: Preparing) -> Prepared:
             earlier=context.earlier,
             previous=context.previous,
             problems=problems,
+            web=context.web,
+            addresses=addresses,
         )
         try:
             if failure is not None:
                 await context.meter.pause(failure, "prepare")
-            answer = await ask(model, context.meter, messages, PrepareMission)
+            answer = await ask(model, context.meter, messages, tool)
         except CallFailed as failed:
             if failed.fatal:
                 raise
@@ -221,7 +237,9 @@ async def _prepare(model: BaseChatModel, context: Preparing) -> Prepared:
         found = (
             ("unreadable_answer",)
             if answer is None
-            else checked(answer, bases, may_ask=context.may_ask)
+            else checked(
+                answer, bases, may_ask=context.may_ask, web=context.web, addresses=addresses
+            )
         )
         if isinstance(found, Prepared):
             return found
@@ -348,6 +366,8 @@ async def _why_unanswered(context: Executing, progress: Progress) -> MissionCaus
     for failure in progress.failures.values():
         if isinstance(failure, NotCalculable):
             return failure.cause
+        if isinstance(failure, WebError | SendingNotAgreed):
+            return "no_web"
     if any(not isinstance(failure, AccessLost) for failure in progress.failures.values()):
         return "task_failed"
     unread = [one.document_id for one in _readings(progress) if one.reading == "unread"]
@@ -480,6 +500,8 @@ async def _revise(
     searched = dict.fromkeys(base for task in plan.tasks for base in task.knowledge_base_ids)
     bases = [base for base in searched if base in readable and base in context.names]
     documents = max(0, meter.max_documents - len(progress.found))
+    web = any(task.capability in WEB for task in plan.tasks)
+    pages = 0 if context.web is None else MAX_PAGES - context.web.sent.pages
     messages = revise_messages(
         context.request,
         [context.names[base] for base in bases],
@@ -491,9 +513,11 @@ async def _revise(
         shown.findings,
         shown.answer.answer,
         documents=documents,
+        web=web,
     )
+    tool = RevisePlanWithWeb if web else RevisePlan
     try:
-        answer = await ask(model, meter, messages, RevisePlan)
+        answer = await ask(model, meter, messages, tool)
     except (CallFailed, LimitReached):
         return None
 
@@ -509,6 +533,7 @@ async def _revise(
         tasks,
         progress.outcomes,
         documents=documents,
+        pages=pages,
         affordable=affordable,
     )
     if not isinstance(found, list):
@@ -533,6 +558,8 @@ def _gave(outcome: Outcome | None) -> str:
     if outcome is None:
         return ""
     handed = outcome.handed
+    if handed.links:
+        return f", {len(handed.links)} links found"
     if handed.found is not None:
         return f", {len(handed.found.documents)} documents found"
     if handed.text is not None:

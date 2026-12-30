@@ -95,6 +95,14 @@ class WebSession:
         self.pages: dict[UUID, WebPage] = {}
         self.sent = Sent()
 
+    def searched(self, words: str) -> bool:
+        """Whether these exact words already left."""
+        return words in self._links
+
+    def opened(self, address: str) -> bool:
+        """Whether this page was already asked for."""
+        return address in self._opened
+
     async def search(self, words: str) -> tuple[Link, ...]:
         """What the engine finds for these exact words, without the sites that are refused. They
         leave once in the whole run, even if that failed."""
