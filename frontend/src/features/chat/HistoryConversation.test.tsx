@@ -14,7 +14,7 @@ vi.mock('../../lib/api', async (original) => ({
 }))
 const view: ConversationView = {
   id: 'conv', title: 'Une discussion', agent: { kind: 'assistant', name: null },
-  last_message_at: '2026-12-01T10:00:00Z', model: PLAN.model,
+  last_message_at: '2026-12-01T10:00:00Z', model: PLAN.model, automatic: false,
   configured_agent_id: null, knowledge_bases: null, continuation: { possible: true, reason: null },
   exchanges: [{ position: 2, question: 'Seconde question', answer: { status: 'stopped' }, page_site: null }],
   has_older: true,

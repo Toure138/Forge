@@ -1802,7 +1802,7 @@ describe('api client: the Missions (spec 033)', () => {
     const spy = mockFetch({
       [PREPARE]: missions.prepared(),
       [APPROVE]: missions.done(),
-      [COSTS]: json([{ model_id: 'm', max_cost_usd: 0.02 }]),
+      [COSTS]: json([{ model_id: 'm', max_cost_usd: 0.02, automatic: false }]),
       [GET]: json(PENDING),
       [REFUSE]: noContent(),
       [STOP]: noContent(),
@@ -1825,7 +1825,9 @@ describe('api client: the Missions (spec 033)', () => {
       type: 'final',
       ...FINAL,
     })
-    expect(await listPreparationCosts(ORG)).toEqual([{ model_id: 'm', max_cost_usd: 0.02 }])
+    expect(await listPreparationCosts(ORG)).toEqual([
+      { model_id: 'm', max_cost_usd: 0.02, automatic: false },
+    ])
     expect(await getMission(ORG, MISSION)).toEqual(PENDING)
     await refuseMission(ORG, MISSION)
     await stopMission(ORG, MISSION)

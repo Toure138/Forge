@@ -75,6 +75,22 @@ def test_each_task_is_shown_with_its_model_then_done_by_it(desk: World) -> None:
     assert run["cost_micros"] <= mission["offer"]["max_cost_usd"] * 1_000_000
 
 
+def test_the_cost_of_a_preparation_is_that_of_the_strong_model(desk: World) -> None:
+    """FR-9: the same before the first request, and when the conversation is opened again."""
+    carole = browser(desk, three())
+    chosen = carole.post("/api/choices", json={"message": "?", "mode": "mission"}).json()
+    costs = carole.get("/api/missions/preparation-costs").json()
+
+    [strong] = [cost for cost in costs if cost["automatic"]]
+    assert strong["model_id"] == CLAUDE
+    assert chosen["max_cost_usd"] == strong["max_cost_usd"]
+    for automatic in (True, False):
+        thread = data_of(events_of(ask(carole, desk.contrats, automatic=automatic)), "metadata")[
+            "thread_id"
+        ]
+        assert carole.get(f"/api/conversations/{thread}").json()["automatic"] is automatic
+
+
 def test_a_chosen_model_does_everything(desk: World) -> None:
     """AC-2, AC-4: neither without « Automatique », nor without ranks."""
     models = three()

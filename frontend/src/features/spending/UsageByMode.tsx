@@ -71,7 +71,12 @@ function Usage({ orgId }: { orgId: string }) {
                 <Row
                   key={use.mode}
                   name={USAGE_LABELS[use.mode]}
-                  numbers={[use.runs, use.automatic, formatSpending(use.cost_usd)]}
+                  // The choice itself has no model to choose.
+                  numbers={[
+                    use.runs,
+                    use.mode === 'choice' ? '—' : use.automatic,
+                    formatSpending(use.cost_usd),
+                  ]}
                 />
               ))}
             </Numbers>

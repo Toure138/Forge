@@ -635,7 +635,7 @@ describe('App', () => {
     let entries = [entry('un', 'Bail de Lyon'), entry('deux', 'Congés')]
     const page = () => ({ entries, next: null, retention_days: 365, deletable_count: entries.length })
     const past = (id: string, title: string) => json({
-      ...entry(id, title), model: OPUS_MODEL, knowledge_bases: null, has_older: false,
+      ...entry(id, title), model: OPUS_MODEL, automatic: false, knowledge_bases: null, has_older: false,
       continuation: { possible: true, reason: null },
       exchanges: [{ position: 1, question: `Question de ${title}`, answer: { status: 'stopped' } }],
     })
@@ -697,7 +697,7 @@ describe('App', () => {
       }),
       'GET /api/conversations/conv': json({
         id: 'conv', title: 'Une discussion', agent: { kind: 'assistant', name: null },
-        last_message_at: '2026-12-01T10:00:00Z', model: OPUS_MODEL,
+        last_message_at: '2026-12-01T10:00:00Z', model: OPUS_MODEL, automatic: false,
         knowledge_bases: null, continuation: { possible: true, reason: null },
         exchanges: [{ position: 1, question: 'Une question pass\u00e9e', answer: { status: 'stopped' } }],
         has_older: false,

@@ -134,6 +134,7 @@ export function AutomaticConversation({ orgId, agents, conversation }: Props) {
                 onChange={setBases}
                 disabled={isBusy}
                 optional
+                takesFiles={false}
               />
             )
           }

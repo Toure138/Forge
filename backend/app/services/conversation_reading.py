@@ -667,6 +667,7 @@ async def open_history(
         **entry.model_dump(),
         configured_agent_id=row.configured_agent_id if continuation.possible else None,
         model=model,
+        automatic=row.automatic,
         knowledge_bases=bases,
         continuation=continuation,
         exchanges=page.exchanges,

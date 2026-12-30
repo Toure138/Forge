@@ -98,8 +98,9 @@ MissionFiles = Annotated[OrgContext, Depends(_files_of_missions)]
 async def preparation_costs(
     _: MissionsUse, db: RequestDbDep, catalog: CatalogDep, settings: SettingsDep, request: Request
 ) -> list[PreparationCost]:
+    rules = await model_gateway.read_rules(db)
     usable = model_gateway.usable_models(
-        await model_gateway.read_rules(db),
+        rules,
         catalog,
         settings,
         request.app.state.registry.spec(missions.AGENT_NAME).required_capabilities,
@@ -107,7 +108,11 @@ async def preparation_costs(
         requires_known_price=True,
     )
     return [
-        PreparationCost(model_id=entry.id, max_cost_usd=preparation_micros(entry) / 1_000_000)
+        PreparationCost(
+            model_id=entry.id,
+            max_cost_usd=preparation_micros(entry) / 1_000_000,
+            automatic=entry.id == rules.model_of("strong"),
+        )
         for entry in usable
     ]
 

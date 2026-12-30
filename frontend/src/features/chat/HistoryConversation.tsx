@@ -99,7 +99,7 @@ function ResumeMission({ orgId, view, past, onNew }: {
     return last?.mission && isWaiting(last.mission)
       ? { missionId: last.mission.mission_id, request: last.question } : null
   })
-  return <MissionConversation orgId={orgId} initial={{ id: view.id, model: view.model, waiting }}
+  return <MissionConversation orgId={orgId} initial={{ id: view.id, model: view.model, automatic: view.automatic, waiting }}
     past={past(waiting === null ? view.exchanges : view.exchanges.slice(0, -1))} onNewConversation={onNew} />
 }
 

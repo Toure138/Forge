@@ -82,6 +82,8 @@ export interface MissionTurn {
 export interface MissionStart {
   id: string
   model: ModelRef
+  /** Forge chose the models (spec 038). */
+  automatic: boolean
   waiting: { missionId: string; request: string } | null
 }
 

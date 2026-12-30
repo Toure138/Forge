@@ -110,7 +110,7 @@ describe('SpendingPanel', () => {
     expect(rows(await screen.findByRole('table', { name: 'Usage par mode' }))).toEqual([
       ['Mode', 'Exécutions', 'Automatiques', 'Dépense'],
       ['Question sur documents', '12', '9', '1,20 $'],
-      ['Choix du mode', '9', '0', '0,02 $'],
+      ['Choix du mode', '9', '—', '0,02 $'],
     ])
     expect(rows(screen.getByRole('table', { name: 'Usage par modèles' }))[1]).toEqual([
       'Gemini 3.5 Flash, Claude Opus 5.5',

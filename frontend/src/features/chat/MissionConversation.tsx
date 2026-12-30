@@ -1,5 +1,10 @@
 import { type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
-import { MISSION_AGENT, type MissionView, listPreparationCosts } from '../../lib/api'
+import {
+  MISSION_AGENT,
+  type MissionView,
+  type PreparationCost,
+  listPreparationCosts,
+} from '../../lib/api'
 import { MISSION_PROBLEM_MESSAGES, messageFor } from '../../lib/errors'
 import { readCount } from '../../lib/format'
 import { ENDING_TITLES, SIMPLE_REQUEST, allTasks } from '../../lib/missions'
@@ -46,7 +51,8 @@ export function MissionConversation({ orgId, initial, past, onNewConversation, o
   if (mission.forbidden) return <NoSharedAgent />
 
   const started = model !== null
-  const cost = costOf(model?.id ?? choice.usable.selected)
+  const automatic = opening?.start.automatic ?? initial?.automatic ?? false
+  const cost = costOf(automatic ? AUTOMATIC : (model?.id ?? choice.usable.selected))
 
   return (
     <ConversationFrame
@@ -111,19 +117,24 @@ export function MissionConversation({ orgId, initial, past, onNewConversation, o
 }
 
 /** The most a preparation can cost with a model; unknown until read, or if it cannot be. */
+/** The model that prepares when Forge chooses them (spec 038). */
+const AUTOMATIC = Symbol('automatic')
+
 function usePreparationCosts(orgId: string) {
-  const [costs, setCosts] = useState<ReadonlyMap<string, number>>(new Map())
+  const [costs, setCosts] = useState<readonly PreparationCost[]>([])
   useEffect(() => {
     let active = true
     listPreparationCosts(orgId)
-      .then((all) => active && setCosts(new Map(all.map((c) => [c.model_id, c.max_cost_usd]))))
+      .then((all) => active && setCosts(all))
       // The request itself then says what is wrong.
       .catch(() => {})
     return () => {
       active = false
     }
   }, [orgId])
-  return (modelId: string | null) => (modelId === null ? undefined : costs.get(modelId))
+  return (wanted: string | typeof AUTOMATIC | null) =>
+    costs.find((one) => (wanted === AUTOMATIC ? one.automatic : one.model_id === wanted))
+      ?.max_cost_usd
 }
 
 function Turn({ orgId, turn: { request, state }, model, actions }: {

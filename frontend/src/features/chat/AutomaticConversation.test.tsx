@@ -158,6 +158,7 @@ describe('« Automatique » (spec 038)', () => {
     expect((await screen.findAllByText(told))[0]).toHaveAttribute('role', 'status')
     expect(field()).toHaveValue(REQUEST)
     expect(callsTo(spy, QUESTION)).toHaveLength(0)
+    expect(screen.queryByText(/fichiers joints/)).toBeNull()
     await userEvent.click(await screen.findByRole('checkbox', { name: /^Contrats/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
     expect(await screen.findByText('Trois mois.')).toBeInTheDocument()

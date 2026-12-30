@@ -15,6 +15,8 @@ interface Props {
   disabled?: boolean
   /** An attached file is enough to start the conversation (spec 017, FR-3). */
   optional?: boolean
+  /** False: nothing else than bases can be read (« Automatique », spec 038). */
+  takesFiles?: boolean
   /**
    * The bases of a conversation (default), or those plugged into an agent (spec 009) or a workflow
    * (spec 018).
@@ -92,6 +94,7 @@ export function KnowledgeBasePicker({
   onChange,
   disabled = false,
   optional = false,
+  takesFiles = true,
   purpose = 'conversation',
   unreadable = [],
 }: Props) {
@@ -166,7 +169,7 @@ export function KnowledgeBasePicker({
       <p id={hintId} className={isSaid ? 'sr-only' : `mt-2 text-sm ${full ? 'text-warn' : 'text-muted'}`}>
         {selected.length === 0
           ? optional
-            ? 'Sans base, seuls vos fichiers joints seront lus.'
+            ? takesFiles && 'Sans base, seuls vos fichiers joints seront lus.'
             : 'Choisissez au moins une base.'
           : full
             ? wording.full

@@ -120,6 +120,8 @@ class ExchangePage(ClosedModel):
 class ConversationView(ConversationEntry):
     configured_agent_id: UUID | None = None
     model: ModelRef
+    automatic: bool
+    """Forge chose the model: the tasks of a Mission use the ranks of the organization (038)."""
     knowledge_bases: ConversationBases | None
     continuation: Continuation
     exchanges: list[Exchange]

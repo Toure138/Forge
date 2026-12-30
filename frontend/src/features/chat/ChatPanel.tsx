@@ -263,7 +263,7 @@ function Group({ label, choices }: { label: string; choices: readonly Choice[] }
 function AgentFace({ choice }: { choice: Choice }) {
   const owner = choice.kind === 'configured' ? agentOwnerLine(choice.agent) : null
   return (
-    <div className="flex min-h-11 items-center gap-2 px-2">
+    <div className="flex min-h-11 items-center gap-1 px-2 text-lg split:gap-2 split:text-xl">
       <div className="min-w-0">
         <p className="truncate">
           {choice.kind === 'configured' ? choice.agent.name : builtinAgentLabel(choice.key)}

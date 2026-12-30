@@ -1,0 +1,36 @@
+# Revue de la spec 038 : Choix automatique du mode et du modèle
+
+**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-30 : chaque critère face à ses tests, et un parcours au clavier dans le navigateur (360 px, puis grand écran clair et sombre) avec des modèles factices.
+
+Chemins : `G` = `backend/tests/agents/`, `A` = `backend/tests/api/`, `M` = `backend/tests/missions/`, `F` = `frontend/src/features/`.
+
+| Critère | Preuve | État |
+| --- | --- | --- |
+| AC-1 | `G/test_choice_rules.py`, `G/test_choice_reader.py`, `A/test_choices.py` | Prouvé |
+| AC-2 | `A/test_choices.py` ; `F/chat/AutomaticConversation.test.tsx` ; parcours | Prouvé |
+| AC-3 | `G/test_choice_reader.py` | Prouvé |
+| AC-4 | `A/test_mission_crew.py`, `A/test_choices.py` ; `F/models/ModelsPanel.test.tsx`, `F/chat/MissionConversation.test.tsx` | Prouvé |
+| AC-5 | `G/test_mission_crew.py`, `A/test_mission_crew.py` | Prouvé |
+| AC-6 | `A/test_choices.py`, `A/test_mission_crew.py` (`SECURITY`) | Prouvé |
+| AC-7 | `M/test_automatic.py` | Prouvé, passages fabriqués |
+| AC-8 | `M/test_requests.py` | Prouvé, réponses fabriquées |
+| AC-9 | `G/test_choice_rules.py`, `G/test_choice_reader.py` | Prouvé |
+| AC-10 | `A/test_choice_logs.py`, `A/test_usage.py` (`SECURITY`) ; `F/audit/auditFormat.test.ts`, `F/spending/SpendingPanel.test.tsx` | Prouvé |
+| AC-11 | `F/chat/AutomaticConversation.test.tsx` ; parcours au clavier | Prouvé |
+
+## Trouvé et corrigé
+
+- Une Mission automatique affichait deux coûts de préparation : 1,28 $ dans la ligne du choix, puis 0,23 $ sous le champ. Le second était celui du modèle de la conversation, pas du modèle fort qui prépare. Le serveur dit maintenant lequel prépare, et l'historique s'en souvient.
+- Sans le droit de lire des bases, l'écran demandait quand même leur liste.
+- « Sans base, seuls vos fichiers joints seront lus » s'affichait dans « Automatique », qui ne prend aucun fichier.
+
+## Pas vu
+
+- **Aucun vrai modèle.** Ni la justesse des faits relevés, ni l'économie réelle. FR-11, FR-12 et FR-13 attendent trois campagnes payantes, chacune avec l'accord de l'utilisateur.
+- « Automatique » n'est donc **pas** l'agent par défaut, et les trois réglages du contexte restent éteints.
+
+## Écarts acceptés
+
+- « Automatique » ne prend ni fichier joint ni serveur externe : ces demandes passent par « Documents » ou « Assistant ». La 040 les réunit.
+- Le choix vaut pour une conversation, pas pour chaque message. La 040 le refait à chaque message.
+- Les lectures en cache de Google et d'OpenAI sont comptées au prix plein : le coût affiché est un maximum.

@@ -288,6 +288,8 @@ class ApproveMission(BaseModel):
 class PreparationCost(BaseModel):
     model_id: str
     max_cost_usd: float = Field(ge=0)
+    automatic: bool
+    """It prepares when Forge chooses the models (spec 038): the « strong » one."""
 
 
 # --- the run ---

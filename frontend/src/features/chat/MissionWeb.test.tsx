@@ -70,6 +70,7 @@ async function running(routes: Record<string, Handler | Handler[]> = {}) {
   const initial = {
     id: 'conv',
     model: PENDING.offer!.model,
+    automatic: false,
     waiting: { missionId: MISSION, request: 'Compare' },
   }
   render(<MissionConversation orgId="org-acme" initial={initial} />)
@@ -100,7 +101,7 @@ it('le plan montre les mots envoyés et les adresses, sans base (AC-4)', async (
   render(
     <MissionConversation
       orgId="org-acme"
-      initial={{ id: 'conv', model: PENDING.offer!.model, waiting: { missionId: MISSION, request: 'Compare' } }}
+      initial={{ id: 'conv', model: PENDING.offer!.model, automatic: false, waiting: { missionId: MISSION, request: 'Compare' } }}
     />,
   )
   const plan = within(await screen.findByRole('region', { name: 'Plan à approuver' }))

@@ -1531,6 +1531,8 @@ export interface ApproveMission {
 export interface PreparationCost {
   model_id: string
   max_cost_usd: number
+  /** It prepares when Forge chooses the models (spec 038). */
+  automatic: boolean
 }
 /** `task`: null while preparing. The counts: while a task « Lire » works. */
 export interface MissionProgress {
@@ -5055,6 +5057,8 @@ export interface ExchangePage {
 export interface ConversationView extends ConversationEntry, ExchangePage {
   configured_agent_id: string | null
   model: ModelRef
+  /** Forge chose the model (spec 038). */
+  automatic: boolean
   knowledge_bases: ConversationBases | null
   continuation: ConversationContinuation
 }

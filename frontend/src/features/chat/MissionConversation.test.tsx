@@ -73,7 +73,10 @@ const ROUTES: Routes = {
   'GET /api/agents/mission/models': json(USABLE),
   'GET /api/agents/rag/models': json(USABLE),
   'GET /api/knowledge-bases': json([KB_CONTRATS]),
-  [COSTS]: json([{ model_id: GEMINI.id, max_cost_usd: 0.02 }]),
+  [COSTS]: json([
+    { model_id: GEMINI.id, max_cost_usd: 0.02, automatic: false },
+    { model_id: 'strong', max_cost_usd: 0.4, automatic: true },
+  ]),
 }
 
 /** Carole's chat, open on « Mission » with « Contrats » chosen. */
@@ -482,13 +485,14 @@ describe('Mission : dans l’historique (FR-25)', () => {
     mission: { ...mission, offer: null },
     ...changes,
   })
-  const reopen = (exchanges: ConversationView['exchanges'], routes: Routes = {}) => {
+  const reopen = (exchanges: ConversationView['exchanges'], routes: Routes = {}, automatic = false) => {
     const view: ConversationView = {
       id: THREAD,
       title: 'Contrats',
       agent: { kind: 'mission', name: null },
       last_message_at: '2026-12-29T10:00:00Z',
       model: PLAN.model,
+      automatic,
       configured_agent_id: null,
       knowledge_bases: null,
       continuation: { possible: true, reason: null },
@@ -512,6 +516,12 @@ describe('Mission : dans l’historique (FR-25)', () => {
     await result()
     expect(screen.getAllByRole('heading', { level: 2, name: REQUEST })).toHaveLength(1)
     expect(callsTo(spy, APPROVE)[0].body).toEqual({ offer: 'empreinte-1' })
+  })
+
+  // Spec 038: the plan is the work of the strong model, whatever that of the conversation.
+  it('le modèle choisi par Forge : le coût de préparation est celui du modèle fort', async () => {
+    reopen([past(PENDING)], { [GET]: json(PENDING) }, true)
+    expect(await screen.findByText('Préparation du plan : 0,40 $ au plus')).toBeInTheDocument()
   })
 
   it('un plan qui ne peut plus être approuvé se refuse encore', async () => {
