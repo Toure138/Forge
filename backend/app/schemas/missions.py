@@ -70,6 +70,8 @@ MissionLimit = Literal["documents", "volume", "duration", "cost"]
 RecentDays = Literal[7, 30, 90]
 ItemForm = Literal["text", "table", "list"]
 Language = Literal["fr", "en", "es", "de", "it", "pt"]
+# From a method (spec 039): one of its own, or one that somebody shared with the person.
+MissionOrigin = Literal["own", "received"]
 MissionEnding = Literal["complete", "incomplete", "failed"]
 # What is wrong with an expected item. « not_found » also stands for a right that was lost: nothing
 # tells them apart.

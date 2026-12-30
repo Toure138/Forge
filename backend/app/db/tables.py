@@ -171,6 +171,7 @@ MISSION_TASK_STATE_VALUES = ("waiting", "running", "done", "failed", "skipped", 
 MISSION_ENDING_VALUES = ("complete", "incomplete", "failed")
 MISSION_LIMIT_VALUES = ("documents", "volume", "duration", "cost")
 MISSION_LABEL_VALUES = ("public", "private_standard", "private_confidential")
+MISSION_METHOD_VALUES = ("own", "received")  # spec 039
 
 # Workflows (spec 018, migration 0013): mirrors of the literals of `app/schemas/workflows.py`.
 WORKFLOW_BLOCK_VALUES = ("ask", "search", "read", "write", "approve")
@@ -1482,6 +1483,11 @@ missions = Table(
     Column("sending", JSONB),
     # Spec 038 (migration 0033): the models agreed to, by task (`services.missions.TaskModels`).
     Column("models", JSONB),
+    # Spec 039 (migration 0034): the plan that gave a complete result, when it is not `plan`; the
+    # method that it comes from (null once deleted), and whether that one was received.
+    Column("executed", JSONB),
+    Column("method_id", Uuid),
+    Column("from_method", Text),
     Column("label", Text),  # of the result
     _ts("created_at"),
     _ts("expires_at"),
@@ -1533,6 +1539,28 @@ missions = Table(
     CheckConstraint(
         "models IS NULL OR (jsonb_typeof(models) = 'object' AND pg_column_size(models) <= 8000)",
         name="models",
+    ),
+    CheckConstraint(
+        "executed IS NULL "
+        "OR (jsonb_typeof(executed) = 'object' AND pg_column_size(executed) <= 100000)",
+        name="executed",
+    ),
+    CheckConstraint(
+        f"(from_method IS NULL OR {_in('from_method', MISSION_METHOD_VALUES)}) "
+        "AND (method_id IS NULL OR from_method IS NOT NULL)",
+        name="from_method",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "method_id"],
+        ["workflows.organization_id", "workflows.id"],
+        ondelete="SET NULL (method_id)",
+        name="fk_missions_method",
+    ),
+    Index(
+        "ix_missions_method",
+        "organization_id",
+        "method_id",
+        postgresql_where=text("method_id IS NOT NULL"),
     ),
     CheckConstraint(f"label IS NULL OR {_in('label', MISSION_LABEL_VALUES)}", name="label"),
     Index(
@@ -1619,12 +1647,10 @@ def _array(values: tuple[str, ...]) -> str:
     return f"ARRAY[{', '.join(repr(v) for v in values)}]::text[]"
 
 
-def _steps() -> CheckConstraint:
-    return CheckConstraint(
-        "CASE WHEN jsonb_typeof(steps) = 'array' "
-        "THEN jsonb_array_length(steps) BETWEEN 2 AND 6 ELSE false END",
-        name="steps",
-    )
+_STEPS = (
+    "CASE WHEN jsonb_typeof(steps) = 'array' "
+    "THEN jsonb_array_length(steps) BETWEEN 2 AND 6 ELSE false END"
+)
 
 
 _ACTIVE = _in("status", WORKFLOW_RUN_ACTIVE_VALUES)
@@ -1642,6 +1668,9 @@ workflows = Table(
     Column("description", Text, nullable=False),  # "" if none
     Column("default_model_id", Text),  # a catalog id, checked by the service
     Column("steps", JSONB, nullable=False),  # untrusted texts; checked by the schemas
+    # Spec 039 (migration 0034): a method, whose frozen plan takes the place of the steps
+    # (`schemas.methods.Method`), then empty.
+    Column("method", JSONB(none_as_null=True)),
     Column("shared_with_organization", Boolean, nullable=False),
     # Random, renewed when the steps change: stands for them in what a launch announces.
     Column("revision", Uuid, nullable=False),
@@ -1651,7 +1680,12 @@ workflows = Table(
     UniqueConstraint("organization_id", "id"),
     CheckConstraint("char_length(name) BETWEEN 1 AND 80 AND btrim(name) <> ''", name="name_length"),
     CheckConstraint("char_length(description) <= 300", name="description_length"),
-    _steps(),
+    CheckConstraint(
+        f"CASE WHEN method IS NULL THEN {_STEPS} "
+        "ELSE steps = '[]'::jsonb AND jsonb_typeof(method) = 'object' "
+        "AND pg_column_size(method) <= 100000 END",
+        name="steps",
+    ),
 )
 
 # The bases plugged into a workflow. It gives nobody any right on them (FR-26).
@@ -1750,7 +1784,7 @@ workflow_runs = Table(
         ondelete="CASCADE",
     ),
     UniqueConstraint("organization_id", "id"),  # the target of `result_exports` (0018)
-    _steps(),
+    CheckConstraint(_STEPS, name="steps"),
     CheckConstraint(
         f"cardinality(blocks) BETWEEN 2 AND 6 AND blocks <@ {_array(WORKFLOW_BLOCK_VALUES)}",
         name="blocks",

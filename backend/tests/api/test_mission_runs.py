@@ -350,6 +350,9 @@ def test_a_revision_is_shown_paid_and_logged(desk: World) -> None:
     entry = mission_run(desk)
     assert (entry["revisions"], entry["tasks"], entry["ending"]) == (1, 3, "complete")
     assert entry["cost_micros"] <= shown["offer"]["max_cost_usd"] * 1_000_000
+    executed = rows(desk, "missions")[0]["executed"]  # spec 039, AC-1
+    assert [one["capability"] for one in executed["tasks"]] == ["search", "read", "write"]
+    assert executed["tasks"][2]["instructions"] == "consigne n1"
 
 
 def test_what_is_still_missing_is_told(desk: World) -> None:

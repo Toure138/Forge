@@ -53,6 +53,7 @@ from app.agents.mission.context import (
 )
 from app.agents.mission.cost import opinion_micros, tasks_micros
 from app.agents.mission.crew import Team
+from app.agents.mission.frozen import executed
 from app.agents.mission.plan import (
     Prepared,
     PrepareMission,
@@ -451,6 +452,9 @@ def _done(context: Executing, progress: Progress, shown: _Shown) -> Done:
         label=shown.label,
         findings=shown.findings,
         revisions=tuple(progress.revisions),
+        executed=executed(context.plan, progress.tasks, outcomes.keys(), shown.place)
+        if ending == "complete"
+        else None,
         failures=tuple(progress.failures[n] for n in sorted(progress.failures)),
     )
 

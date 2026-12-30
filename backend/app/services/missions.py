@@ -47,6 +47,7 @@ from app.schemas.missions import (
     MissionEnding,
     MissionLimit,
     MissionOffer,
+    MissionOrigin,
     MissionPlan,
     MissionRevision,
     MissionStatus,
@@ -101,6 +102,14 @@ class Mission:
     created_at: datetime
     expires_at: datetime
     message_id: UUID | None
+    executed: MissionPlan | None = None  # what gave the result, when it is not `plan` (spec 039)
+    method_id: UUID | None = None  # the method that it comes from, unless it was deleted
+    from_method: MissionOrigin | None = None
+
+    @property
+    def is_received(self) -> bool:
+        """Launched from a method that somebody else shared (spec 039, FR-12)."""
+        return self.from_method == "received"
 
 
 @dataclass(frozen=True)
@@ -181,6 +190,9 @@ def from_row(row: Any) -> Mission:
         created_at=row.created_at,
         expires_at=row.expires_at,
         message_id=row.message_id,
+        executed=None if row.executed is None else MissionPlan.model_validate(row.executed),
+        method_id=row.method_id,
+        from_method=row.from_method,
     )
 
 
@@ -530,10 +542,12 @@ async def finish(
     label: Label,
     calculations: Sequence[KeptCalculation] = (),
     web: WebUse | None = None,
+    executed: MissionPlan | None = None,
     now: datetime,
 ) -> UUID | None:
     """Record the verified result, in one transaction: the exchange, the states of the tasks, how
     each document was read, what gives its calculations again, and what it took from the `web`.
+    `executed`: the plan that really gave the result, when it is not the one approved (spec 039).
     `citations` and `readings`: of documents only. Returns the id of the answer;
     None, with nothing written, if the Mission is not at work any more."""
     await person_runs.lock(db)
@@ -572,6 +586,7 @@ async def finish(
         revisions=_dumped(revisions),
         calculations=_dumped(calculations),
         web=null() if web is None else web.model_dump(mode="json"),
+        executed=null() if executed is None else executed.model_dump(mode="json"),
         label=label,
         message_id=message_id,
     )

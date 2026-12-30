@@ -2162,6 +2162,7 @@ def test_0010_downgrade_and_upgrade(
             "unasked_until",
             "trial_agent_id",
             "from_copilot",
+            "automatic",  # 0033
         }
         # The index of the agent's conversations, the two of the history (0021), that of the
         # trials (0024).
@@ -4095,3 +4096,50 @@ def test_0033_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
         with pytest.raises(psycopg.errors.CheckViolation), pg_app.transaction():
             pg_app.execute(f"UPDATE organizations SET {rank}_model_id = 'x:not-allowed'")
     pg_app.rollback()
+
+
+# --- Spec 039: migration 0034 (a Mission kept as a method) --------------------------------------
+
+
+def test_method_constraints(migrated_db, pg_owner):
+    """A workflow has steps or a frozen plan, never both nor none."""
+    workflows, missions = TempTable(pg_owner, "workflows"), TempTable(pg_owner, "missions")
+    method = {"steps": Jsonb([]), "method": Jsonb({"plan": {}})}
+    assert not workflows.rejects(Exception, method)
+    for bad in (
+        {"steps": Jsonb([])},
+        {"method": Jsonb({"plan": {}})},
+        method | {"method": Jsonb([])},
+        method | {"method": Jsonb({"plan": "x" * 100_001})},
+    ):
+        assert workflows.rejects(errors.CheckViolation, bad), bad
+    received = {"from_method": "received", "method_id": uuid.uuid4()}
+    for good in (received, received | {"method_id": None}, {"executed": Jsonb({})}):
+        assert not missions.rejects(Exception, good), good
+    for bad in (
+        received | {"from_method": None},
+        received | {"from_method": "shared"},
+        {"executed": Jsonb([])},
+    ):
+        assert missions.rejects(errors.CheckViolation, bad), bad
+
+
+def test_0034_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """The methods go, the workflows stay."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    set_context(pg_app, user=alice, org=acme)
+    workflow = org_row("workflows", acme, alice)
+    insert(pg_app, "workflows", workflow)
+    method = org_row("workflows", acme, alice, steps=Jsonb([]), method=Jsonb({}))
+    insert(pg_app, "workflows", method)
+    pg_app.commit()
+    try:
+        alembic_command.downgrade(migrated_db, "0033")
+        assert "method" not in table_columns(pg_owner, "public", "workflows")
+        assert not {"executed", "method_id"} & set(table_columns(pg_owner, "public", "missions"))
+        pg_owner.rollback()
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, user=alice, org=acme)
+    left = {row[0] for row in pg_app.execute("SELECT id FROM workflows").fetchall()}
+    assert workflow["id"] in left and method["id"] not in left

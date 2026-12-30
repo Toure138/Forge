@@ -196,7 +196,8 @@ class Done:
     text finished before it (`failures`, to log their class and never their text). `states`: of the
     tasks of the plan, then of those of its `revisions`. `calculations`: those that the text was
     written from, by the number it cites them with; `drawable`: those of which every number it shows
-    in a table is right."""
+    in a table is right. `executed`: of a complete one, the plan that gave the text, when it is not
+    the one approved (spec 039)."""
 
     answer: VerifiedAnswer
     states: tuple[TaskState, ...]
@@ -209,6 +210,7 @@ class Done:
     revisions: tuple[MissionRevision, ...] = ()
     calculations: Mapping[int, NamedCalculation] = field(default_factory=dict)
     drawable: frozenset[int] = frozenset()
+    executed: MissionPlan | None = field(default=None, repr=False)
     failures: tuple[Exception, ...] = field(default=(), repr=False, compare=False)
 
     @property

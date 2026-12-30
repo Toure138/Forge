@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 import psycopg
 import pytest
 from psycopg import errors, sql
+from psycopg.types.json import Jsonb
 
 from tests.conftest import connect_test_database
 from tests.db.conftest import (
@@ -844,6 +845,9 @@ ANALYSIS_FIXED_VALUES: tuple[tuple[str, str, object], ...] = (
     ("missions", "expires_at", datetime(2030, 1, 1, tzinfo=UTC)),
     ("missions", "conversation_id", uuid.uuid4()),
     ("missions", "user_id", uuid.uuid4()),
+    # Spec 039: whose method it comes from is not changed either.
+    ("missions", "method_id", None),
+    ("missions", "from_method", "own"),
 )
 
 
@@ -1023,6 +1027,38 @@ def test_runs_stay_with_their_person(two_orgs: TwoOrgs, pg_app: psycopg.Connecti
     pg_app.commit()
     set_context(pg_app, org=acme, user=bob)
     assert pg_app.execute(everyone).fetchall() == []
+
+
+def test_the_missions_of_a_method_lose_it_when_it_goes(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection
+) -> None:
+    """Spec 039: the deletion of a method leaves the Missions of everyone, without it, and touches
+    nothing else of them; a Mission never comes from the method of another organization."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    method = org_row("workflows", acme, alice, steps=Jsonb([]), method=Jsonb({}))
+    theirs = insert_globex_workflow(two_orgs)
+    bob = add_colleague(pg_app, two_orgs)
+    set_context(pg_app, org=acme, user=alice)
+    insert(pg_app, "workflows", method)
+    pg_app.commit()
+    set_context(pg_app, org=acme, user=bob)
+    talk = org_row("conversations", acme, bob)
+    insert(pg_app, "conversations", talk)
+    row = org_row("missions", acme, bob, conversation_id=talk["id"], from_method="received")
+    insert(pg_app, "missions", row | {"method_id": method["id"]})
+    pg_app.commit()
+    set_context(pg_app, org=acme, user=bob)
+    with pytest.raises(errors.ForeignKeyViolation, match='table "workflows"'):
+        other = row | {"id": uuid.uuid4(), "status": "refused", "method_id": theirs}
+        insert(pg_app, "missions", other)
+    pg_app.rollback()
+
+    set_context(pg_app, org=acme, user=alice)
+    pg_app.execute("DELETE FROM workflows WHERE id = %s", (method["id"],))
+    pg_app.commit()
+    set_context(pg_app, org=acme, user=bob)
+    left = pg_app.execute("SELECT method_id, from_method, status FROM missions").fetchall()
+    assert left == [(None, "received", row["status"])]
 
 
 def test_base_delete_cascades_to_its_members(two_orgs: TwoOrgs, pg_app: psycopg.Connection) -> None:

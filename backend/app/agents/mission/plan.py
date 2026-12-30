@@ -237,7 +237,7 @@ def _items(proposed: Sequence[ProposedItem]) -> tuple[ExpectedItem, ...] | None:
     """None: too few or too many. A form that nobody knows is that of a text."""
     items = []
     for item in proposed:
-        text, form = _one_line(item.text, MAX_SENTENCE), (item.form or "").strip().lower()
+        text, form = one_line(item.text, MAX_SENTENCE), (item.form or "").strip().lower()
         if text:
             known = cast(ItemForm, form) if form in get_args(ItemForm) else "text"
             items.append(ExpectedItem(text=text, form=known))
@@ -325,12 +325,12 @@ def tasks_of(
         found.append("wrong_input")
     texts = {
         name: (
-            _one_line(task.name, MAX_TASK_NAME),
+            one_line(task.name, MAX_TASK_NAME),
             # Of a search: the words themselves, short enough to be one.
-            _one_line(task.instructions, MAX_SEARCH_TEXT_LENGTH)
+            one_line(task.instructions, MAX_SEARCH_TEXT_LENGTH)
             if task.capability in ("search", WEB_SEARCH.name)
-            else _cleaned(task.instructions, MAX_INSTRUCTIONS),
-            _one_line(task.expected, MAX_SENTENCE),
+            else cleaned(task.instructions, MAX_INSTRUCTIONS),
+            one_line(task.expected, MAX_SENTENCE),
         )
         for name, task in by_id.items()
     }
@@ -397,8 +397,8 @@ def _receives(task: Declaration[Any], given: Sequence[Declaration[Any]]) -> bool
 
 
 def _understanding(answer: PrepareMission) -> Understanding | None:
-    goal = _one_line(answer.goal, MAX_SENTENCE)
-    deliverable = _one_line(answer.deliverable, MAX_SENTENCE)
+    goal = one_line(answer.goal, MAX_SENTENCE)
+    deliverable = one_line(answer.deliverable, MAX_SENTENCE)
     if not goal or not deliverable:
         return None
     return Understanding(
@@ -411,16 +411,16 @@ def _understanding(answer: PrepareMission) -> Understanding | None:
 
 
 def _sentences(given: Sequence[str] | None, most: int) -> tuple[str, ...]:
-    shown = (_one_line(text, MAX_SENTENCE) for text in given or [])
+    shown = (one_line(text, MAX_SENTENCE) for text in given or [])
     return tuple([text for text in shown if text][:most])
 
 
-def _cleaned(text: str, most: int) -> str:
+def cleaned(text: str, most: int) -> str:
     """`text` as it can be stored and shown: neither control nor direction characters. What is
     shown is what runs: cut here, before the person sees it."""
     kept = "".join(c if c.isprintable() or c == "\n" else " " for c in text)
     return kept.strip()[:most].strip()
 
 
-def _one_line(text: str, most: int) -> str:
-    return _cleaned(" ".join(text.split()), most)
+def one_line(text: str, most: int) -> str:
+    return cleaned(" ".join(text.split()), most)

@@ -473,6 +473,7 @@ class _Execution(ApprovedStream):
             label=done.label,
             calculations=kept,
             web=web,
+            executed=done.executed,
             now=self.run.state.clock.now(),
         )
         if message_id is None:  # stopped, or replaced, during the last step

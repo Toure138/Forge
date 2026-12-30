@@ -43,6 +43,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_035,
     ROUTES_ADDED_BY_036,
     ROUTES_ADDED_BY_037,
+    ROUTES_ADDED_BY_038,
     ROUTES_ADDED_BY_042,
     ROUTES_AT_END_OF_004,
     route_inventory,
@@ -485,6 +486,7 @@ ANALYSIS_WRITES = {
         "web",  # spec 037 (migration 0032)
         "sending",
         "models",  # spec 038 (migration 0033)
+        "executed",  # spec 039 (migration 0034)
         "lease_expires_at",
         "finished_at",
         "message_id",
@@ -508,6 +510,7 @@ WORKFLOW_WRITES = {
         "owner_user_id",
         "shared_with_organization",
         "revision",
+        "method",  # spec 039 (migration 0034)
     ),
     "workflow_runs": (
         "status",
@@ -1261,6 +1264,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_035
         | ROUTES_ADDED_BY_036
         | ROUTES_ADDED_BY_037
+        | ROUTES_ADDED_BY_038
     )
     api_sources = [
         path
