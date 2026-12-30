@@ -1,7 +1,7 @@
 ---
 id: "035"
 title: Calculs exacts sur des tableaux et fichier Excel
-status: in-progress  # draft → planned → ready → in-progress → review → done
+status: review  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---
