@@ -326,6 +326,8 @@ const NEW_ACTION_LABELS = [
   // Spec 022 (FR-14, FR-25).
   ['workflow_run.result_exported', 'Résultat envoyé vers Google'],
   ['organization.result_export_changed', "Envoi vers Google modifié pour l'organisation"],
+  ['result.file_made', "Fichier fait d'un résultat"],
+  ['organization.result_files_changed', "Fichiers faits d'un résultat modifiés pour l'organisation"],
   ['organization.mail_access_changed', "Lecture des courriels modifiée pour l'organisation"],
   // Spec 042 (FR-20, FR-21).
   ['organization.copilot_access_changed', "Copilote modifié pour l'organisation"],
@@ -1177,7 +1179,8 @@ describe('detailLines', () => {
     ['workflows:use', 'créer et lancer ses workflows'],
     ['workflows:administer', 'administrer les workflows'],
     ['results:export', 'envoyer un résultat vers Google'],
-    ['results:manage_export', "permettre ou couper l'envoi vers Google"],
+    ['results:manage_export', "permettre ou couper l'envoi vers Google et les fichiers"],
+    ['results:download', 'télécharger un résultat en fichier'],
   ] as const)('labels the refused permission %s', (permission, label) => {
     expect(detailLines(event(1, { action: 'permission.denied', details: { permission } }))).toEqual(
       [`Permission : ${label}`],
@@ -1223,6 +1226,31 @@ describe('envoi vers Google', () => {
       details: { enabled: false },
     })
     expect(detailLines(changed)).toEqual(['Envoi vers Google : coupé'])
+  })
+
+  it('un fichier fait d’un résultat (spec 036, FR-16) : de même', () => {
+    const made = event(33, {
+      action: 'result.file_made',
+      target_type: 'agent',
+      details: { kind: 'slides', slides: 12, tables: 2, with_sources: true, title: 'Bilan secret' },
+    })
+    expect(detailLines(made)).toEqual([
+      'Fichier : PowerPoint',
+      'Tableaux : 2',
+      'Diapositives : 12',
+      'Avec les sources : oui',
+    ])
+    const refused = event(34, {
+      action: 'result.file_made',
+      outcome: 'denied',
+      details: { kind: 'word', reason: 'result_files_disabled', with_sources: true },
+    })
+    expect(detailLines(refused)).toContain("Motif : fichiers coupés dans l'organisation")
+    const changed = event(35, {
+      action: 'organization.result_files_changed',
+      details: { enabled: false },
+    })
+    expect(detailLines(changed)).toEqual(['Fichiers : coupés'])
   })
 })
 

@@ -77,6 +77,7 @@ export const MEMBER_PERMISSIONS: Permission[] = [
   'knowledge_bases:use',
   'mail:connect',
   'results:export',
+  'results:download',
   'workflows:use',
   ...GUEST_PERMISSIONS,
 ]
@@ -112,6 +113,7 @@ export const AS_ADMIN: ActiveOrganization = {
   role: 'admin',
   permissions: ADMIN_PERMISSIONS,
   result_export_enabled: true,
+  result_files_enabled: true,
   mail_access: 'off',
   copilot_access: 'off',
   support_available: false,

@@ -46,6 +46,7 @@ import { StopRunBox } from './features/workflows/StopRunBox'
 import type { ActiveOrganization, DriveCallbackResult, Permission, User } from './lib/api'
 import { OpenMyDriveProvider } from './lib/driveNavigation'
 import { errorMessage, messageFor } from './lib/errors'
+import { ResultFilesAllowed, mayDownloadFiles } from './features/files/allowed'
 import { LeaveGuardProvider, type LeaveReason, useLeaveGuardScope } from './lib/leaveGuard'
 
 export default function App() {
@@ -624,6 +625,7 @@ function OrganizationShell({
               'relative overflow-y-auto p-4 *:max-w-6xl split:p-7'
         }`}
       >
+        <ResultFilesAllowed value={mayDownloadFiles(organization)}>
         <LeaveGuardProvider value={guard.report}>
           <OpenMyDriveProvider value={() => select('drive')}>
             {current === 'chat' && (
@@ -682,6 +684,7 @@ function OrganizationShell({
             />
           )}
         </LeaveGuardProvider>
+        </ResultFilesAllowed>
       </div>
     </>
   )

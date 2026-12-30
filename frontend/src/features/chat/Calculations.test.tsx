@@ -7,6 +7,7 @@ import { MESSAGE, SOURCE } from '../../test/analysis'
 import { type Handler, apiError, callsTo, json, mockFetch } from '../../test/fetch'
 import { HOSTILE_NAME } from '../../test/fixtures'
 import { FINAL, MISSION, PENDING } from '../../test/mission'
+import { ResultFilesAllowed } from '../files/allowed'
 import { AnalysisResult } from './AnalysisResult'
 import { PastExchanges } from './PastExchanges'
 
@@ -50,13 +51,15 @@ afterEach(() => {
 function show(routes: Record<string, Handler | Handler[]>) {
   const spy = mockFetch(routes)
   render(
+    <ResultFilesAllowed value={true}>
     <AnalysisResult
       orgId="org-acme"
       conversationId="conv"
       documents={[]}
       missionId={MISSION}
       final={{ ...FINAL, text: TEXT, calculations: CALCULATIONS }}
-    />,
+    />
+    </ResultFilesAllowed>,
   )
   return spy
 }
@@ -153,8 +156,8 @@ it("dans l'historique : le même calcul, de la même Mission", async () => {
     },
   }
   render(
-    <PastExchanges orgId="org-acme" conversationId="conv" exchanges={[past]} hasOlder={false}
-      olderLoading={false} olderError={false} onOlder={vi.fn()} canDownload />,
+    <ResultFilesAllowed value={true}><PastExchanges orgId="org-acme" conversationId="conv" exchanges={[past]} hasOlder={false}
+      olderLoading={false} olderError={false} onOlder={vi.fn()} canDownload /></ResultFilesAllowed>,
   )
   await userEvent.click(screen.getByRole('button', { name: 'Ouvrir le calcul 2' }))
   expect(await screen.findByRole('cell', { name: '20,20 €' })).toBeInTheDocument()

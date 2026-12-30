@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef } from 'react'
-import type {
-  ActiveOrganization,
-  ResultExportKind,
-  WorkflowFinal,
-  WorkflowRunStep,
+import {
+  type ActiveOrganization,
+  type ResultExportKind,
+  type WorkflowFinal,
+  type WorkflowRunStep,
+  checkRunFile,
+  downloadRunFile,
 } from '../../lib/api'
 import { OUTCOME_MESSAGES, limitsSentence, messageFor } from '../../lib/errors'
 import { formatSpending } from '../../lib/models'
@@ -14,6 +16,7 @@ import { Readings } from '../chat/Readings'
 import { Sources } from '../chat/Sources'
 import { useArrival } from '../chat/useArrival'
 import { useRunSourceViewer } from '../chat/useCitationViewer'
+import { ResultFiles } from '../files/ResultFiles'
 import { BUTTON } from '../agents/styles'
 import { ExportDialog } from './ExportDialog'
 import { EmailSources } from './EmailSources'
@@ -94,12 +97,20 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
           </div>
           <AnswerCopy text={text} citationNumbers={numbers} />
           {final.seal !== null && (
-            <ResultExport
-              organization={organization}
-              workflowName={workflowName}
-              runId={runId}
-              final={final}
-            />
+            <>
+              <ResultFiles
+                check={() => checkRunFile(orgId, runId)}
+                make={(_, choice) => downloadRunFile(orgId, runId, { ...choice, result: final })}
+                defaultTitle={proposedTitle(workflowName)}
+                hasSources={numbers.length > 0}
+              />
+              <ResultExport
+                organization={organization}
+                workflowName={workflowName}
+                runId={runId}
+                final={final}
+              />
+            </>
           )}
         </>
       )}

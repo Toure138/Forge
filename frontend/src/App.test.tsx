@@ -62,7 +62,7 @@ const INVITATION: MyInvitation = {
 }
 
 /** An organization that has said nothing yet of mail nor of the copilot. */
-const SETTINGS = { result_export_enabled: true, mail_access: 'off', copilot_access: 'off', support_available: false }
+const SETTINGS = { result_export_enabled: true, result_files_enabled: true, mail_access: 'off', copilot_access: 'off', support_available: false }
 
 /** A signed-in backend: `organizations` with their roles, `GET /organization` by header. */
 function backend(

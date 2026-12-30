@@ -59,6 +59,7 @@ export function SupportSheetView({ sheet }: { sheet: SupportSheet }) {
             ["Limite d'un membre", limit(sheet.member_limit_micros)],
             ["Limite d'un invité", limit(sheet.guest_limit_micros)],
             ['Envoi vers Google', yes(sheet.result_export_enabled)],
+            ['Fichiers faits d’un résultat', yes(sheet.result_files_enabled)],
             ['Courriels', ACCESS[sheet.mail_access]],
             ['Copilote', ACCESS[sheet.copilot_access]],
           ]}

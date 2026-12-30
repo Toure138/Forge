@@ -1,9 +1,17 @@
 import { type ReactNode, useId, useMemo } from 'react'
-import type { AnalysisFinal, CalculationRef, MissionFinal, PlannedDocument } from '../../lib/api'
+import {
+  type AnalysisFinal,
+  type CalculationRef,
+  type MissionFinal,
+  type PlannedDocument,
+  checkResultFile,
+  downloadResultFile,
+} from '../../lib/api'
 import { OUTCOME_MESSAGES, limitsSentence } from '../../lib/errors'
 import { Answer } from '../answer/Answer'
 import { Gallery } from '../answer/Gallery'
 import { CalculatedNumbers } from '../answer/calculated'
+import { ResultFiles } from '../files/ResultFiles'
 import { Calculations } from './Calculations'
 import { CopyButton } from './CopyButton'
 import { Readings } from './Readings'
@@ -26,6 +34,8 @@ interface Props {
   heading?: string
   /** Of a Mission: its calculations can be opened (spec 035). */
   missionId?: string
+  /** Of a Mission that gives a presentation (spec 036). */
+  slides?: boolean
   /** What else says how the result was made. */
   children?: ReactNode
 }
@@ -44,6 +54,7 @@ export function AnalysisResult({
   final,
   heading = final.incomplete ? 'Résultat incomplet' : 'Résultat',
   missionId,
+  slides = false,
   children,
 }: Props) {
   const titleId = useId()
@@ -109,6 +120,16 @@ export function AnalysisResult({
       )}
       {missionId !== undefined && (
         <Calculations orgId={orgId} missionId={missionId} calculations={calculations} />
+      )}
+      {text !== null && final.outcome === 'answered' && (
+        <ResultFiles
+          check={() => checkResultFile(orgId, conversationId, final.message_id)}
+          make={(format, choice) =>
+            downloadResultFile(orgId, conversationId, final.message_id, { format, ...choice })
+          }
+          hasSources={final.citations.length > 0 || refs.length > 0}
+          slides={slides}
+        />
       )}
       {/* `Sources` lies over the frame of the chat: nothing around it may be positioned. */}
       <Sources

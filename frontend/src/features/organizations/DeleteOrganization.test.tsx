@@ -12,6 +12,7 @@ const ACME: ActiveOrganization = {
   role: 'owner',
   permissions: PERMISSIONS_OF.owner,
   result_export_enabled: true,
+  result_files_enabled: true,
   mail_access: 'off',
   copilot_access: 'off',
   support_available: false,

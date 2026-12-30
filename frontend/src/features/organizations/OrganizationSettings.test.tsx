@@ -21,6 +21,7 @@ const OWNER: ActiveOrganization = {
     'owners:manage',
   ],
   result_export_enabled: true,
+  result_files_enabled: true,
   mail_access: 'off',
   copilot_access: 'off',
   support_available: false,
@@ -210,6 +211,24 @@ describe('permettre l’envoi vers Google (spec 022, FR-14, AC-9)', () => {
     await userEvent.click(box())
     expect(await screen.findByRole('alert')).not.toHaveTextContent('Raw server message')
     expect(box()).toBeChecked()
+  })
+
+  it('les fichiers d’un résultat se coupent à part (spec 036, FR-15, AC-8)', async () => {
+    const spy = mockFetch({
+      'PUT /api/organization/result-files': json({ ...MANAGER, result_files_enabled: false }),
+    })
+    const onChanged = vi.fn()
+    render(<OrganizationSettings organization={MANAGER} onChanged={onChanged} />)
+    const files = screen.getByRole('checkbox', {
+      name: 'Permettre de télécharger un résultat en fichier',
+    })
+    expect(files).toBeChecked()
+    await userEvent.click(files)
+    expect(await screen.findByRole('status')).toHaveTextContent('coupé pour toute l')
+    expect(files).not.toBeChecked()
+    expect(box()).toBeChecked()
+    expect(callsTo(spy, 'PUT /api/organization/result-files')[0].body).toEqual({ enabled: false })
+    expect(onChanged).toHaveBeenCalledOnce()
   })
 })
 

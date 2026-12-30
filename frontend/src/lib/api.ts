@@ -48,6 +48,8 @@ export type Permission =
   // Spec 022: send the result of one's own run to Google; allow or stop it for the organization.
   | 'results:export'
   | 'results:manage_export'
+  // Spec 036: download my result as a file.
+  | 'results:download'
   | 'mail:connect'
   | 'mail:manage'
   | 'tool_servers:manage'
@@ -111,6 +113,8 @@ export interface ActiveOrganization extends OrganizationIdentity {
   permissions: Permission[]
   /** Spec 022 (FR-14): may the results of this organization be sent to Google. */
   result_export_enabled: boolean
+  /** Spec 036 (FR-15): may its results be downloaded as files. */
+  result_files_enabled: boolean
   mail_access: MailAccessMode
   copilot_access: CopilotAccess
   /** Spec 031: the platform has operators, and I may know of the open accesses. */
@@ -228,6 +232,9 @@ export type AuditAction =
   | 'workflow_run.result_exported'
   // Spec 022 (FR-14): sending to Google allowed or stopped for the organization.
   | 'organization.result_export_changed'
+  // Spec 036 (FR-16): a file made from a result or its refusal, never a title nor a text.
+  | 'result.file_made'
+  | 'organization.result_files_changed'
   | 'organization.mail_access_changed'
   // Spec 042: what is allowed of the copilot; how many forbidden sites, never which ones.
   | 'organization.copilot_access_changed'
@@ -731,6 +738,29 @@ export interface ResultExportCheck {
   authorized: boolean
 }
 /** Body of `PUT /api/organization/result-export` (FR-14). */
+// --- `app/schemas/result_files.py` (spec 036) ---
+
+export type ResultFileFormat = 'word' | 'slides'
+/** `title`: proposed, from the result; null for a workflow, whose result Forge does not have. */
+export interface ResultFileCheck {
+  confidential: boolean
+  title: string | null
+}
+export interface ResultFileRequest {
+  format: ResultFileFormat
+  /** 1 to 200 characters. */
+  title: string
+  with_sources: boolean
+}
+export interface RunFileRequest {
+  title: string
+  with_sources: boolean
+  result: WorkflowFinal
+}
+export interface ResultFilesSetting {
+  enabled: boolean
+}
+
 export interface ResultExportSetting {
   enabled: boolean
 }
@@ -1385,6 +1415,8 @@ export interface MissionView {
   tasks: MissionTask[]
   not_possible: string[]
   expected_items: ExpectedItem[]
+  /** Its result is a presentation (spec 036). */
+  slides: boolean
   revisions: MissionRevision[]
   /** Where the tasks of the revisions are, in their order. */
   added: MissionTaskState[]
@@ -1996,6 +2028,8 @@ export class ApiError extends Error {
   readonly attachmentVolume: AttachmentVolume | null
   /** Spec 030, only on `organization_suspended`: when the organization is erased. */
   readonly deletionDueAt: string | null
+  /** Spec 036, only on `presentation_too_long`: how many there would be. */
+  readonly slides: number | null
 
   constructor(
     status: number,
@@ -2009,6 +2043,7 @@ export class ApiError extends Error {
       workflow?: WorkflowRefusal | null
       attachmentVolume?: AttachmentVolume | null
       deletionDueAt?: string | null
+      slides?: number | null
     } = {},
   ) {
     super(message)
@@ -2022,6 +2057,7 @@ export class ApiError extends Error {
     this.workflow = details.workflow ?? null
     this.attachmentVolume = details.attachmentVolume ?? null
     this.deletionDueAt = details.deletionDueAt ?? null
+    this.slides = details.slides ?? null
   }
 }
 
@@ -2152,6 +2188,7 @@ export async function toApiError(res: Response): Promise<ApiError> {
         ? { used_bytes: body.used_bytes, limit_bytes: body.limit_bytes } : null,
       deletionDueAt:
         body.code === ORGANIZATION_SUSPENDED && typeof dueAt === 'string' ? dueAt : null,
+      slides: body.code === 'presentation_too_long' && isCount(body.slides) ? body.slides : null,
     })
   }
   if (res.status === 422) return new ApiError(422, 'validation_error', 'Validation error.')
@@ -2962,6 +2999,7 @@ function toMissionView(payload: Record<string, unknown>): MissionView | null {
   if (questions === null || tasks === null || not_possible === null) return null
   if (expected_items === null || revisions === null || added === null) return null
   if (findings === null || (ending === null && payload.ending !== null)) return null
+  if (typeof payload.slides !== 'boolean') return null
   if (tasks.some((task, place) => task.after.some((n) => n >= place))) return null
   if (typeof expires_at !== 'string' || Number.isNaN(Date.parse(expires_at))) return null
   return {
@@ -2972,6 +3010,7 @@ function toMissionView(payload: Record<string, unknown>): MissionView | null {
     tasks,
     not_possible,
     expected_items,
+    slides: payload.slides,
     revisions,
     added,
     ending,
@@ -4067,6 +4106,75 @@ export function setResultExport(orgId: string, enabled: boolean): Promise<Active
   return requestJson('/organization/result-export', { method: 'PUT', orgId, body })
 }
 
+// --- A result as a file (spec 036, `results:download`) ------------------------------------------
+//
+// Made again at each request, with my rights of the moment, and kept nowhere. Refusals: the codes of
+// `ResultFileErrorCode`; a result that is not mine is a 404.
+
+export interface DownloadedFile {
+  blob: Blob
+  name: string
+}
+
+/** The name that the server gives (`filename*`, RFC 8187). */
+async function toFile(res: Response, fallback: string): Promise<DownloadedFile> {
+  const [, encoded] = /filename\*=UTF-8''([^;\s]+)/.exec(
+    res.headers.get('Content-Disposition') ?? '',
+  ) ?? []
+  let name = fallback
+  try {
+    if (encoded !== undefined) name = decodeURIComponent(encoded)
+  } catch {
+    // Not a name: the other one.
+  }
+  return { blob: await res.blob(), name }
+}
+
+function answerFilePath(conversationId: string, messageId: string): string {
+  return `/conversations/${id(conversationId)}/messages/${id(messageId)}/file`
+}
+
+/** What the window shows first, for a result of the Analyst or of a Mission. */
+export function checkResultFile(
+  orgId: string,
+  conversationId: string,
+  messageId: string,
+): Promise<ResultFileCheck> {
+  return requestJson(answerFilePath(conversationId, messageId), { orgId, cache: 'no-store' })
+}
+
+export async function downloadResultFile(
+  orgId: string,
+  conversationId: string,
+  messageId: string,
+  asked: ResultFileRequest,
+): Promise<DownloadedFile> {
+  const path = answerFilePath(conversationId, messageId)
+  const res = await request(path, { method: 'POST', orgId, body: asked, cache: 'no-store' })
+  return toFile(res, asked.format === 'word' ? 'resultat.docx' : 'resultat.pptx')
+}
+
+/** The same for the result of a workflow, sent back as received, with its seal. */
+export function checkRunFile(orgId: string, runId: string): Promise<ResultFileCheck> {
+  return requestJson(`${runPath(runId)}/file`, { orgId, cache: 'no-store' })
+}
+
+export async function downloadRunFile(
+  orgId: string,
+  runId: string,
+  asked: RunFileRequest,
+): Promise<DownloadedFile> {
+  const path = `${runPath(runId)}/file`
+  const res = await request(path, { method: 'POST', orgId, body: asked, cache: 'no-store' })
+  return toFile(res, 'resultat.docx')
+}
+
+/** Allows or stops these files for the organization (`results:manage_export`). */
+export function setResultFiles(orgId: string, enabled: boolean): Promise<ActiveOrganization> {
+  const body: ResultFilesSetting = { enabled }
+  return requestJson('/organization/result-files', { method: 'PUT', orgId, body })
+}
+
 export function setMailAccess(orgId: string, mode: MailAccessMode): Promise<ActiveOrganization> {
   const body: MailAccessSetting = { mode }
   return requestJson('/organization/mail-access', { method: 'PUT', orgId, body })
@@ -4839,6 +4947,7 @@ export type SupportSheet =
       member_limit_micros: number | null
       guest_limit_micros: number | null
       result_export_enabled: boolean
+      result_files_enabled: boolean
       mail_access: MailAccessMode
       copilot_access: CopilotAccess
     }

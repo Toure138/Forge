@@ -42,12 +42,12 @@ export function HistoryConversation({ orgId, conversationId, canDownload, canAtt
         ? <AnalystConversation orgId={orgId} initial={view} onNewConversation={onNew}
             past={<PastExchanges embedded orgId={orgId} conversationId={conversationId}
               exchanges={view.exchanges} hasOlder={view.has_older} olderLoading={history.olderLoading}
-              olderError={history.olderError} onOlder={history.older} canDownload={canDownload} />} />
+              olderError={history.olderError} onOlder={history.older} canDownload={canDownload} givesResults />} />
         : view.agent.kind === 'mission'
         ? <ResumeMission orgId={orgId} view={view} onNew={onNew} past={(exchanges) =>
             <PastExchanges embedded orgId={orgId} conversationId={conversationId}
               exchanges={exchanges} hasOlder={view.has_older} olderLoading={history.olderLoading}
-              olderError={history.olderError} onOlder={history.older} canDownload={canDownload} />} />
+              olderError={history.olderError} onOlder={history.older} canDownload={canDownload} givesResults />} />
         : <ResumeChat orgId={orgId} view={view} canDownload={canDownload} canAttach={canAttach} onNew={onNew}
             past={<PastExchanges embedded orgId={orgId} conversationId={conversationId}
               exchanges={view.exchanges} hasOlder={view.has_older} olderLoading={history.olderLoading}
@@ -59,7 +59,8 @@ export function HistoryConversation({ orgId, conversationId, canDownload, canAtt
           </p>
           <PastExchanges orgId={orgId} conversationId={conversationId} exchanges={view.exchanges}
             hasOlder={view.has_older} olderLoading={history.olderLoading} olderError={history.olderError}
-            onOlder={history.older} canDownload={canDownload} />
+            onOlder={history.older} canDownload={canDownload}
+            givesResults={view.agent.kind === 'analyst' || view.agent.kind === 'mission'} />
         </div>)}
   </ChatFrame>
 }

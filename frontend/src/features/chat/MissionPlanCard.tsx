@@ -56,6 +56,7 @@ export function MissionPlanCard({ mission, busy, refusal, onApprove, onRefuse }:
       {mission.understanding !== null && <Understood of={mission.understanding} />}
 
       <Expected items={mission.expected_items} />
+      {mission.slides && <p>Résultat sous forme de présentation</p>}
 
       <div>
         <h4 className="mb-2 font-semibold">Tâches</h4>

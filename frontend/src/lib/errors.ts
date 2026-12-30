@@ -270,6 +270,13 @@ const MESSAGES: Readonly<Record<string, string>> = {
   export_reconnect_required:
     "Votre autorisation d'envoi vers Google n'est plus valable. Renouvelez-la, puis réessayez.",
   result_export_in_progress: 'Un envoi de ce résultat est déjà en cours. Attendez sa fin.',
+  // Spec 036: a result as a file.
+  result_files_disabled: 'Les fichiers faits d’un résultat sont coupés dans votre organisation.',
+  presentation_too_long:
+    'Cette présentation a trop de diapositives : 25 au plus. Demandez un résultat plus court.',
+  result_not_a_presentation:
+    'Ce résultat n’est pas une présentation. Demandez une présentation à Mission.',
+  result_file_failed: 'Le fichier n’a pas pu être fait. Le texte reste affiché : vous pouvez le copier.',
   result_too_large: 'Ce résultat est trop volumineux pour être envoyé vers Google.',
   export_refused:
     "Google n'a pas accepté la création du fichier. Réessayez dans quelques minutes.",
@@ -580,10 +587,19 @@ const WORKFLOW_MESSAGES: Readonly<Record<string, string>> = {
   share_not_found: "Ce workflow n'est déjà plus partagé avec cette personne.",
 }
 
+/** What a file says otherwise than a sending to Google (spec 036). */
+const FILE_MESSAGES: Readonly<Record<string, string>> = {
+  result_access_lost:
+    "Ce fichier ne peut plus être fait : une partie des informations n'est plus disponible pour vous.",
+  result_not_recognized: "Ce résultat n'a pas pu être vérifié. Relancez le workflow.",
+  result_too_large: 'Ce résultat est trop volumineux pour un fichier.',
+  conversation_not_found: "Ce résultat n'est plus disponible.",
+}
+
 export interface MessageContext {
   /** The screens of a workflow (specs 018 and 021) and the files of a discussion (spec 017) have
    *  their own words for some codes. */
-  purpose?: 'workflow' | 'proposal' | 'attachment'
+  purpose?: 'workflow' | 'proposal' | 'attachment' | 'file'
   /** Whose the workflow is (its name: untrusted, plain text): `no_readable_knowledge_base`. */
   owner?: Owned
   /** Display name of the conversation's model (from the catalog): named by `model_unavailable`. */
@@ -601,6 +617,8 @@ export interface MessageContext {
   canManageSpending?: boolean
   /** The rule broken (closed list, else ignored): `invalid_workflow`. */
   workflow?: Pick<WorkflowRefusal, 'rule'>
+  /** How many slides there would be: `presentation_too_long`. */
+  slides?: number
   /** The highest limit permitted: `limit_above_platform_cap`. */
   platformCapUsd?: number
 }
@@ -634,6 +652,10 @@ export function messageFor(code: string, context: MessageContext = {}): string {
   if (context.purpose === 'proposal' && Object.hasOwn(PROPOSAL_MESSAGES, code)) {
     return PROPOSAL_MESSAGES[code]
   }
+  if (context.purpose === 'file' && Object.hasOwn(FILE_MESSAGES, code)) return FILE_MESSAGES[code]
+  if (code === 'presentation_too_long' && context.slides !== undefined) {
+    return `Cette présentation aurait ${context.slides} diapositives, pour 25 au plus. Demandez un résultat plus court.`
+  }
   if (code === 'model_unavailable' && context.model !== undefined) {
     return `Le modèle ${context.model} est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.`
   }
@@ -649,7 +671,7 @@ export function messageFor(code: string, context: MessageContext = {}): string {
   if (code === 'spending_limit_reached' && context.spending !== undefined) {
     const { spending, canManageSpending = false, purpose } = context
     // Attaching a file costs nothing: it has no words of its own here.
-    const costly = purpose === 'attachment' ? undefined : purpose
+    const costly = purpose === 'attachment' || purpose === 'file' ? undefined : purpose
     return spendingMessage(spending, canManageSpending, costly)
   }
   if (code === 'limit_above_platform_cap' && context.platformCapUsd !== undefined) {

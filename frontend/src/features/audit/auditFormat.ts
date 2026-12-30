@@ -85,6 +85,9 @@
  * (`RESULT_EXPORT_KEYS`): never a title, a text, a document name nor the file.
  * `organization.result_export_changed {enabled}` (FR-14).
  *
+ * Spec 036 (FR-16): `result.file_made {kind, reason?, sections, tables, slides, with_sources}`,
+ * targeting the agent or the run's workflow; the same rule (`RESULT_FILE_KEYS`). `organization.result_files_changed {enabled}` (FR-15).
+ *
  * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
  * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
  * name (or without `subject`) the id stays. Never read for an entry about a document.
@@ -195,6 +198,9 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   // Spec 022 (FR-14, FR-25).
   'workflow_run.result_exported': 'Résultat envoyé vers Google',
   'organization.result_export_changed': "Envoi vers Google modifié pour l'organisation",
+  // Spec 036 (FR-15, FR-16).
+  'result.file_made': "Fichier fait d'un résultat",
+  'organization.result_files_changed': "Fichiers faits d'un résultat modifiés pour l'organisation",
   'organization.mail_access_changed': "Lecture des courriels modifiée pour l'organisation",
   'organization.copilot_access_changed': "Copilote modifié pour l'organisation",
   'organization.copilot_sites_changed': 'Sites interdits au copilote modifiés',
@@ -282,7 +288,8 @@ const PERMISSION_LABELS: Readonly<
   'workflows:administer': 'administrer les workflows',
   // Spec 022.
   'results:export': 'envoyer un résultat vers Google',
-  'results:manage_export': "permettre ou couper l'envoi vers Google",
+  'results:manage_export': "permettre ou couper l'envoi vers Google et les fichiers",
+  'results:download': 'télécharger un résultat en fichier',
   'mail:connect': 'autoriser la lecture de ses courriels',
   'conversations:manage_own': 'gérer ses conversations',
   'attachments:add': 'joindre des fichiers',
@@ -743,13 +750,26 @@ const RESULT_EXPORT_KEYS: ReadonlySet<string> = new Set([
   'sources',
   'with_sources',
 ])
+/** Spec 036 (FR-16): a file made from a result. Never its title, its name, nor a text. */
+const RESULT_FILE_KEYS: ReadonlySet<string> = new Set([
+  'kind',
+  'reason',
+  'sections',
+  'tables',
+  'slides',
+  'with_sources',
+])
 const EXPORT_KIND_LABELS: Readonly<Record<string, string>> = {
+  word: 'Word',
+  slides: 'PowerPoint',
+  excel: 'Excel',
   document: 'Google Docs',
   spreadsheet: 'Google Sheets',
 }
 const EXPORT_COUNTERS: Readonly<Record<string, string>> = {
   sections: 'Sections',
   tables: 'Tableaux',
+  slides: 'Diapositives',
   sources: 'Sources',
 }
 const EXPORT_REASON_LABELS: Readonly<Record<string, string>> = {
@@ -766,6 +786,10 @@ const EXPORT_REASON_LABELS: Readonly<Record<string, string>> = {
   export_refused: 'refusé par Google',
   export_unreachable: 'Google injoignable',
   export_uncertain: 'fichier peut-être créé',
+  result_files_disabled: "fichiers coupés dans l'organisation",
+  result_not_a_presentation: "le résultat n'est pas une présentation",
+  presentation_too_long: 'trop de diapositives',
+  result_file_failed: 'fichier non fait',
 }
 
 const AGENT_KIND_LABELS: Readonly<Record<string, string>> = { rag: 'agent sur documents' }
@@ -802,6 +826,7 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (action.startsWith('spending.')) return SPENDING_KEYS
   if (isWorkflowAction(action)) return WORKFLOW_KEYS
   if (action === 'workflow_run.result_exported') return RESULT_EXPORT_KEYS
+  if (action === 'result.file_made') return RESULT_FILE_KEYS
   if (action === 'organization.mail_access_changed' || action === 'organization.copilot_access_changed') {
     return new Set(['before', 'after'])
   }
@@ -1195,10 +1220,15 @@ export function detailLines(event: AuditEntry): string[] {
   const withSources = take('with_sources')
   if (withSources !== undefined) lines.push(`Avec les sources : ${withSources ? 'oui' : 'non'}`)
   const enabled = take('enabled')
-  if (enabled !== undefined) lines.push(`Envoi vers Google : ${enabled ? 'permis' : 'coupé'}`)
+  if (enabled !== undefined) {
+    const ofFiles = event.action === 'organization.result_files_changed'
+    const what = ofFiles ? 'Fichiers' : 'Envoi vers Google'
+    lines.push(`${what} : ${enabled ? 'permis' : ofFiles ? 'coupés' : 'coupé'}`)
+  }
   const reason = take('reason')
   if (reason !== undefined) {
-    const ofExport = event.action === 'workflow_run.result_exported'
+    const ofExport =
+      event.action === 'workflow_run.result_exported' || event.action === 'result.file_made'
     const labels = ofExport ? EXPORT_REASON_LABELS : ofWorkflow ? WORKFLOW_REASON_LABELS : REASON_LABELS
     lines.push(`Motif : ${lookup(labels, reason)}`)
   }

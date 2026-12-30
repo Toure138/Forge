@@ -50,6 +50,7 @@ export const PENDING: MissionView = {
   questions: [],
   tasks: TASKS,
   not_possible: ["Envoyer le tableau par courriel n'existe pas encore"],
+  slides: false,
   expected_items: [
     { text: 'Les préavis comparés', form: 'table' },
     { text: 'Le montant des pénalités', form: 'text' },

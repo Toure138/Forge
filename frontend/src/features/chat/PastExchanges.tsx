@@ -1,9 +1,12 @@
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
-import type { CalculationRef, HistoryExchange, PastAnswer } from '../../lib/api'
+import {
+  type CalculationRef, type HistoryExchange, type PastAnswer, checkResultFile, downloadResultFile,
+} from '../../lib/api'
 import { Answer } from '../answer/Answer'
 import { Gallery } from '../answer/Gallery'
 import { AnswerCopy } from '../answer/AnswerCopy'
 import { CalculatedNumbers } from '../answer/calculated'
+import { ResultFiles } from '../files/ResultFiles'
 import { ANSWER_STOPPED, OUTCOME_MESSAGES, UNSOURCED } from '../../lib/errors'
 import { Calculations } from './Calculations'
 import { PastMission } from './PastMission'
@@ -18,7 +21,7 @@ const PAGE_NOT_KEPT = "Cette page n'a pas été gardée."
 const HIDDEN = "Cette réponse n'est plus affichée : l'une de ses sources ne vous est plus accessible."
 
 export function PastExchanges({
-  orgId, conversationId, exchanges, hasOlder, olderLoading, olderError, onOlder, canDownload, embedded = false,
+  orgId, conversationId, exchanges, hasOlder, olderLoading, olderError, onOlder, canDownload, givesResults = false, embedded = false,
 }: {
   orgId: string
   conversationId: string
@@ -28,6 +31,8 @@ export function PastExchanges({
   olderError: boolean
   onOlder: () => Promise<void>
   canDownload: boolean
+  /** Of the Analyst or of Missions: each result can become a file (spec 036). */
+  givesResults?: boolean
   embedded?: boolean
 }) {
   const scroll = useRef<HTMLDivElement>(null)
@@ -68,14 +73,16 @@ export function PastExchanges({
         {exchange.page_site !== null && <p className="break-all text-sm text-muted">Page : {exchange.page_site}</p>}
         {exchange.mission && <PastMission mission={exchange.mission} />}
         {(!exchange.mission || exchange.mission.status === 'completed') &&
-          <PastAnswerView orgId={orgId} conversationId={conversationId} answer={exchange.answer} missionId={exchange.mission?.mission_id} canDownload={canDownload} />}
+          <PastAnswerView orgId={orgId} conversationId={conversationId} answer={exchange.answer} missionId={exchange.mission?.mission_id}
+            slides={exchange.mission?.slides} canDownload={canDownload} givesResults={givesResults} />}
       </section>)}
     </div>
   </div>
 }
 
-function PastAnswerView({ orgId, conversationId, answer, missionId, canDownload }: {
-  orgId: string; conversationId: string; answer: PastAnswer; missionId?: string; canDownload: boolean
+function PastAnswerView({ orgId, conversationId, answer, missionId, slides, canDownload, givesResults }: {
+  orgId: string; conversationId: string; answer: PastAnswer; missionId?: string; slides?: boolean
+  canDownload: boolean; givesResults: boolean
 }) {
   const shown = answer.status === 'shown' ? answer : null
   const viewer = useCitationViewer(orgId, conversationId, shown?.message_id ?? '', shown?.citations)
@@ -104,6 +111,10 @@ function PastAnswerView({ orgId, conversationId, answer, missionId, canDownload 
       openNumber={viewer.opened?.n} onCite={onCite} />
     <AnswerCopy text={shown.text} citationNumbers={[...numbers, ...calculated, ...shown.page_sources]} />
     {missionId !== undefined && <Calculations orgId={orgId} missionId={missionId} calculations={calculations} />}
+    {givesResults && shown.outcome === 'answered' && shown.message_id !== null && <ResultFiles
+      check={() => checkResultFile(orgId, conversationId, shown.message_id ?? '')}
+      make={(format, choice) => downloadResultFile(orgId, conversationId, shown.message_id ?? '', { format, ...choice })}
+      hasSources={numbers.length > 0 || refs.length > 0} slides={slides} />}
     <Sources orgId={orgId} sources={shown.citations} viewer={viewer} canDownload={canDownload} />
     {shown.page_sources.length > 0 && <p className="text-sm text-muted">
       {shown.page_sources.map((n) => `[${n}]`).join(' ')} {PAGE_NOT_KEPT}

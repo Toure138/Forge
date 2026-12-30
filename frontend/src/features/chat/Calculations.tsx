@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { ApiError, downloadWorkbook } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { BUTTON } from '../agents/styles'
+import { ResultFilesAllowed } from '../files/allowed'
 import { Icon } from '../layout/Icon'
 import { CalculationView } from './CalculationView'
 import type { OpenedCalculations } from './useCalculations'
@@ -17,6 +18,7 @@ export function Calculations({ orgId, missionId, calculations }: {
   calculations: OpenedCalculations
 }) {
   const { refs, opened, open, close } = calculations
+  const mayDownload = useContext(ResultFilesAllowed)
   if (refs.length === 0) return null
   return (
     <section aria-label="Calculs" className="space-y-2 leading-normal">
@@ -64,7 +66,7 @@ export function Calculations({ orgId, missionId, calculations }: {
           )
         })}
       </ul>
-      <WorkbookButton orgId={orgId} missionId={missionId} />
+      {mayDownload && <WorkbookButton orgId={orgId} missionId={missionId} />}
     </section>
   )
 }

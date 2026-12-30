@@ -1,8 +1,9 @@
-import { type FormEvent, useId, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
 import {
   type ActiveOrganization,
   renameOrganization,
   setResultExport,
+  setResultFiles,
   setMailAccess,
   type MailAccessMode,
 } from '../../lib/api'
@@ -50,7 +51,44 @@ export function OrganizationSettings({
         </dl>
       </section>
       {canRename && <RenameForm organization={organization} onRenamed={onChanged} />}
-      {canManageExport && <ResultExportSetting organization={organization} onSet={onChanged} />}
+      {canManageExport && (
+        <>
+          <AllowSetting
+            title="Envoi vers Google"
+            label="Permettre l'envoi vers Google"
+            initial={organization.result_export_enabled}
+            save={async (next) =>
+              (await setResultExport(organization.id, next)).result_export_enabled
+            }
+            states={[
+              "L'envoi vers Google est permis.",
+              "L'envoi vers Google est coupé pour toute l'organisation.",
+            ]}
+            onSet={onChanged}
+            about="l'envoi vers Google"
+          >
+            Les membres peuvent envoyer le résultat d'un workflow vers Google Docs ou Google Sheets,
+            dans leur propre Google Drive. Un résultat tiré d'une base confidentielle ne sort
+            jamais.
+          </AllowSetting>
+          <AllowSetting
+            title="Fichiers"
+            label="Permettre de télécharger un résultat en fichier"
+            initial={organization.result_files_enabled}
+            save={async (next) => (await setResultFiles(organization.id, next)).result_files_enabled}
+            states={[
+              'Le téléchargement en fichier est permis.',
+              "Le téléchargement en fichier est coupé pour toute l'organisation.",
+            ]}
+            onSet={onChanged}
+            about="les fichiers faits d'un résultat"
+          >
+            Les membres peuvent télécharger un résultat en Word, en PowerPoint ou en Excel. Un
+            fichier tiré d'une base confidentielle porte la mention « Confidentiel » sur chaque
+            page.
+          </AllowSetting>
+        </>
+      )}
       {organization.permissions.includes('mail:manage') && <MailAccessSetting organization={organization} onSet={onChanged} />}
       {organization.permissions.includes('copilot:manage') && (
         <CopilotSettings organization={organization} onSet={onChanged} />
@@ -150,17 +188,32 @@ function RenameForm({
 }
 
 /**
- * Spec 022 (FR-14): whether the results of workflows may be sent to Google Docs and Sheets in this
- * organization; allowed by default. The server records it, and logs who changed it.
+ * What an administrator allows or stops for the whole organization, allowed by default: the sending
+ * to Google (spec 022, FR-14), the files made from a result (spec 036, FR-15). The server records
+ * it, and logs who changed it.
  */
-function ResultExportSetting({
-  organization,
+function AllowSetting({
+  title,
+  label,
+  initial,
+  save,
+  states,
   onSet,
+  about,
+  children,
 }: {
-  organization: ActiveOrganization
+  title: string
+  label: string
+  initial: boolean
+  /** Gives back what the server recorded. */
+  save: (next: boolean) => Promise<boolean>
+  /** Said once saved: allowed, then stopped. */
+  states: readonly [string, string]
   onSet: () => void
+  about: string
+  children: ReactNode
 }) {
-  const [enabled, setEnabled] = useState(organization.result_export_enabled)
+  const [enabled, setEnabled] = useState(initial)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
@@ -176,8 +229,7 @@ function ResultExportSetting({
     setSaving(true)
     setEnabled(next)
     try {
-      const updated = await setResultExport(organization.id, next)
-      setEnabled(updated.result_export_enabled)
+      setEnabled(await save(next))
       setSaved(true)
       onSet()
     } catch (err) {
@@ -191,7 +243,7 @@ function ResultExportSetting({
 
   return (
     <section className="space-y-2">
-      <h3 className="font-semibold">Envoi vers Google</h3>
+      <h3 className="font-semibold">{title}</h3>
       <label className="flex items-center gap-2">
         <input
           type="checkbox"
@@ -202,13 +254,10 @@ function ResultExportSetting({
           onChange={(e) => void onToggle(e.target.checked)}
           className="size-4"
         />
-        Permettre l'envoi vers Google
+        {label}
       </label>
-      <MoreAbout about="l'envoi vers Google">
-        <p id={hintId}>
-          Les membres peuvent envoyer le résultat d'un workflow vers Google Docs ou Google Sheets,
-          dans leur propre Google Drive. Un résultat tiré d'une base confidentielle ne sort jamais.
-        </p>
+      <MoreAbout about={about}>
+        <p id={hintId}>{children}</p>
       </MoreAbout>
       {error !== null && (
         <p role="alert" className="text-sm text-danger">
@@ -217,9 +266,7 @@ function ResultExportSetting({
       )}
       {saved && (
         <p role="status" className="text-sm text-ok">
-          {enabled
-            ? "L'envoi vers Google est permis."
-            : "L'envoi vers Google est coupé pour toute l'organisation."}
+          {enabled ? states[0] : states[1]}
         </p>
       )}
     </section>

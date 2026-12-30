@@ -14,6 +14,7 @@ const ACME: ActiveOrganization = {
   role: 'admin',
   permissions: ['copilot:manage', 'copilot:use', 'organization:read'],
   result_export_enabled: true,
+  result_files_enabled: true,
   mail_access: 'off',
   copilot_access: 'off',
   support_available: false,
