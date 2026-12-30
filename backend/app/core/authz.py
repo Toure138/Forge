@@ -143,6 +143,8 @@ OrganizationPermission = Literal[
     # Spec 042 (FR-20 to FR-22): ask from the browser; set what the organization allows of it.
     "copilot:use",
     "copilot:manage",
+    # Spec 043 (FR-19): let it act on a page, from a browser linked for that.
+    "copilot:act",
     # Spec 037 (FR-14, FR-15): let a Mission search the web; set what the organization allows of it.
     "web:use",
     "web:manage",
@@ -249,6 +251,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "mail:manage_sending",
             "tool_servers:manage",
             "copilot:use",
+            "copilot:act",
             "copilot:manage",
             "web:use",
             "web:manage",
@@ -289,6 +292,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "mail:manage_sending",
             "tool_servers:manage",
             "copilot:use",
+            "copilot:act",
             "copilot:manage",
             "web:use",
             "web:manage",
@@ -314,6 +318,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "calendar:connect",
             "mail:send",
             "copilot:use",
+            "copilot:act",
             "web:use",
         }
     ),
@@ -813,7 +818,10 @@ def require_copilot(permission: OrganizationPermission) -> Any:
     _known(permission)
 
     async def check(request: Request, link: CurrentLinkDep, db: RequestDbDep) -> OrgContext:
-        return await _organization_context(request, link.principal, db, permission)
+        ctx = await _organization_context(request, link.principal, db, permission)
+        if permission == "copilot:act" and not link.may_act:
+            raise ApiError(403, "copilot_link_cannot_act", "This browser was not linked to act.")
+        return ctx
 
     check.__name__ = f"require_copilot_{permission.replace(':', '_')}"
     setattr(check, COPILOT_ATTRIBUTE, True)

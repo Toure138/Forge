@@ -30,7 +30,7 @@ from app.core.authz import OrgContext, permissions_for, require, require_authent
 from app.core.config import Settings
 from app.db.context import RequestDbDep
 from app.schemas.calendar import CalendarAccessSetting
-from app.schemas.copilot import CopilotSetting, CopilotSites
+from app.schemas.copilot import CopilotActionsSetting, CopilotSetting, CopilotSites
 from app.schemas.emails import MailSendingSetting
 from app.schemas.mail import MailAccessSetting
 from app.schemas.organizations import (
@@ -260,6 +260,32 @@ async def set_copilot_sites(
     clock: ClockDep,
 ) -> CopilotSites:
     return CopilotSites(sites=await copilot_sites.replace(db, body.sites, now=clock.now()))
+
+
+@router.get(
+    "/organization/copilot/actions",
+    name="get_copilot_actions",
+    response_model=CopilotActionsSetting,
+)
+async def get_copilot_actions(
+    _: Annotated[OrgContext, require("copilot:manage")], db: RequestDbDep
+) -> CopilotActionsSetting:
+    """Whether the copilot may act on a page, and on which sites only (spec 043, FR-1)."""
+    return await copilot_sites.actions_setting(db)
+
+
+@router.put(
+    "/organization/copilot/actions",
+    name="set_copilot_actions",
+    response_model=CopilotActionsSetting,
+)
+async def set_copilot_actions(
+    body: CopilotActionsSetting,
+    _: Annotated[OrgContext, require("copilot:manage")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> CopilotActionsSetting:
+    return await copilot_sites.change_actions(db, body, now=clock.now())
 
 
 def _web_settings(setting: WebSetting, request: Request) -> WebSettings:

@@ -362,6 +362,8 @@ def test_audit_literals_include_knowledge_base_actions() -> None:
         | {
             "organization.copilot_access_changed",  # spec 042
             "organization.copilot_sites_changed",
+            "organization.copilot_actions_changed",  # spec 043
+            "copilot.acted",
             "organization.deletion_scheduled",  # spec 030
             "organization.deletion_cancelled",
             "result.file_made",  # spec 036

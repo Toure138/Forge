@@ -115,6 +115,7 @@ class SettingsSheet(_Closed):
     calendar_access: CalendarAccessMode
     mail_sending: MailSendingMode  # spec 041: neither its domain nor its limits
     copilot_access: CopilotAccess
+    copilot_acts: bool  # spec 043: not the sites
     web_enabled: bool
 
 

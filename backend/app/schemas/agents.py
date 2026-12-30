@@ -26,8 +26,8 @@ class AttachmentsNotReady(BaseModel):
 
 # `unsourced` (spec 042, FR-11): written from the page shared with the browser copilot, without any
 # citation: shown, and said to have no source; or a direct answer in a discussion with « Forge »
-# (spec 040).
-RagOutcome = Literal["answered", "not_found", "no_source", "no_documents", "unsourced"]
+# (spec 040). `acted` (spec 043, FR-20): what the copilot did on a page, in numbers; no answer.
+RagOutcome = Literal["answered", "not_found", "no_source", "no_documents", "unsourced", "acted"]
 
 MAX_STOPPED_ANSWERS: Final = 50
 StoppedAnswerIds = Annotated[

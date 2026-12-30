@@ -98,6 +98,7 @@ class LinkedBrowser:
 
     principal: Principal
     link_id: UUID
+    may_act: bool = False  # spec 043 (FR-19)
 
 
 async def current_link(request: Request, db: RequestDbDep) -> LinkedBrowser:
@@ -114,7 +115,7 @@ async def current_link(request: Request, db: RequestDbDep) -> LinkedBrowser:
         raise copilot_link_invalid()
     await db.set_user(link.principal.user_id, link.principal.email_normalized)
     await copilot_links.touch(db, link, now=now)
-    return LinkedBrowser(link.principal, link.id)
+    return LinkedBrowser(link.principal, link.id, link.may_act)
 
 
 CurrentLinkDep = Annotated[LinkedBrowser, Depends(current_link)]

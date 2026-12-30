@@ -110,7 +110,10 @@ MESSAGE_ROLE_VALUES = ("user", "assistant")
 # Spec 040: what gave an answer in a discussion with « Forge », or the action that was opened.
 MESSAGE_MODE_VALUES = ("direct", "question", "analysis", "mission", "agent", "action")
 # `unsourced`: a draft written from a shared page without any citation (spec 042, migration 0025).
-RAG_OUTCOME_VALUES = ("answered", "not_found", "no_source", "no_documents", "unsourced")
+# `acted`: what the copilot did on a page, in numbers (spec 043, migration 0039).
+RAG_OUTCOME_VALUES = (
+    *("answered", "not_found", "no_source", "no_documents", "unsourced", "acted"),
+)
 
 # Drive connector (spec 006, migration 0006): mirrors of the literals of `app/schemas/drive.py`.
 # Every identifier that comes from Drive has the `DriveId` form (plan P13, ADR-0007).
@@ -324,6 +327,8 @@ copilot_links = Table(
     _ts("claimed_at", nullable=True),
     _ts("last_used_at", nullable=True),
     _ts("revoked_at", nullable=True),
+    # Spec 043 (FR-19, migration 0039): said when it is linked, never changed after.
+    Column("may_act", Boolean, nullable=False, server_default=text("false")),
     CheckConstraint("char_length(name) BETWEEN 1 AND 60 AND btrim(name) <> ''", name="name"),
     CheckConstraint(
         "(token_hash IS NULL) = (claimed_at IS NULL) "
@@ -397,6 +402,8 @@ organizations = Table(
     # The browser copilot (spec 042, FR-20, migration 0025): cut by default (Q4).
     Column("copilot_access", Text, nullable=False, server_default=text("'off'")),
     CheckConstraint(_in("copilot_access", COPILOT_ACCESS_VALUES), name="copilot_access"),
+    # Whether it may act on a page (spec 043, FR-1, migration 0039): off by default.
+    Column("copilot_acts", Boolean, nullable=False, server_default=text("false")),
     # The files made from a result (spec 036, FR-15, migration 0031): allowed by default.
     Column("result_files_enabled", Boolean, nullable=False, server_default=text("true")),
     # The web (spec 037, FR-14, migration 0032): off by default. The sites are refused or, with
@@ -454,6 +461,21 @@ copilot_forbidden_sites = Table(
     "copilot_forbidden_sites",
     metadata,
     Column("organization_id", Uuid, ForeignKey("organizations.id"), nullable=False),
+    Column("site", Text, nullable=False),
+    PrimaryKeyConstraint("organization_id", "site"),
+    CheckConstraint(_site("site"), name="site"),
+)
+
+# The only sites where the copilot may act (spec 043, FR-1, migration 0039).
+copilot_action_sites = Table(
+    "copilot_action_sites",
+    metadata,
+    Column(
+        "organization_id",
+        Uuid,
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
     Column("site", Text, nullable=False),
     PrimaryKeyConstraint("organization_id", "site"),
     CheckConstraint(_site("site"), name="site"),

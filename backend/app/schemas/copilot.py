@@ -52,6 +52,7 @@ BrowserName = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 class CopilotLinkCreate(ClosedModel):
     name: BrowserName
     challenge: Challenge
+    may_act: StrictBool = False  # spec 043 (FR-19)
 
 
 class CopilotLinkCode(ClosedModel):
@@ -76,6 +77,7 @@ class CopilotLink(ClosedModel):
     name: str
     created_at: datetime
     last_used_at: datetime
+    may_act: StrictBool
 
 
 # --- the setting of an organization ---
@@ -111,6 +113,22 @@ class CopilotSites(ClosedModel):
     sites: Annotated[list[ForbiddenSite], Field(max_length=MAX_FORBIDDEN_SITES)]
 
 
+def action_site(typed: str) -> str:
+    """The one site that is meant, with its port if it has one: it does not stand for its
+    sub-domains, where others may write (spec 043, FR-1)."""
+    port = re.search(r":([0-9]{1,5})$", re.split(r"[/?#]", _SCHEME.sub("", typed.strip()))[0])
+    host = forbidden_site(typed)
+    return host if port is None or port[1] in ("443", "80") else f"{host}:{int(port[1])}"
+
+
+ActionSite = Annotated[str, StringConstraints(max_length=253), AfterValidator(action_site)]
+
+
+class CopilotActionsSetting(ClosedModel):
+    enabled: StrictBool
+    sites: Annotated[list[ActionSite], Field(max_length=MAX_FORBIDDEN_SITES)]
+
+
 # --- what the extension reads ---
 
 
@@ -129,6 +147,10 @@ class CopilotSetup(ClosedModel):
     access: CopilotAccess
     forbidden_sites: list[str]  # those of Forge and of the organization
     knowledge_bases: list[CopilotBase]
+    # Spec 043: what the organization, the role and this link allow together; the sites, else none.
+    may_act: StrictBool
+    needs_new_link: StrictBool  # all but the link allow it
+    action_sites: list[str]
 
 
 class CopilotScope(ClosedModel):

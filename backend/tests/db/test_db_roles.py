@@ -48,6 +48,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_040,
     ROUTES_ADDED_BY_041,
     ROUTES_ADDED_BY_042,
+    ROUTES_ADDED_BY_043,
     ROUTES_ADDED_BY_044,
     ROUTES_AT_END_OF_004,
     route_inventory,
@@ -347,6 +348,7 @@ APP_PRIVILEGES = {
     # Spec 042 (migration 0025): a link is claimed, used, then cut (UPDATE: columns below).
     "copilot_links": {"SELECT", "INSERT", "DELETE"},
     "copilot_forbidden_sites": {"SELECT", "INSERT", "DELETE"},
+    "copilot_action_sites": {"SELECT", "INSERT", "DELETE"},  # spec 043 (migration 0039)
     # Spec 031 (migration 0027): a request is written by `app_request_support` only.
     "support_codes": {"SELECT", "INSERT"},
     "support_requests": {"SELECT"},
@@ -366,6 +368,7 @@ ORGANIZATION_WRITES = (
     "calendar_access",  # spec 029 (migration 0036)
     "mail_sending",  # spec 041 (migration 0038)
     "copilot_access",
+    "copilot_acts",  # spec 043 (migration 0039)
     "result_files_enabled",  # spec 036 (migration 0031)
     "web_enabled",  # spec 037 (migration 0032)
     "web_only_listed",
@@ -420,7 +423,7 @@ SUPPORT_WRITES = {
 # Spec 031 (FR-9, FR-10): the columns of the sheet. Adding one here is a decision of the spec.
 SUPPORT_PRIVILEGES = {"support_requests": {"SELECT", "INSERT"}}
 SUPPORT_READS = {
-    "organizations": ("id", "name", "created_at", *ORGANIZATION_WRITES[1:14], "deletion_due_at"),
+    "organizations": ("id", "name", "created_at", *ORGANIZATION_WRITES[1:15], "deletion_due_at"),
     "memberships": ("organization_id", "user_id", "role"),
     "knowledge_bases": ("organization_id", "id", "created_at"),
     "documents": ("organization_id", "knowledge_base_id", "status", "error_reason"),
@@ -1310,6 +1313,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_039
         | ROUTES_ADDED_BY_040
         | ROUTES_ADDED_BY_041
+        | ROUTES_ADDED_BY_043
         | ROUTES_ADDED_BY_044
     )
     api_sources = [

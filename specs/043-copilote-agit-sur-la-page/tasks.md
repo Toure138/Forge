@@ -2,9 +2,9 @@
 
 ## Phase 1 — Droits et réglages
 
-- [ ] **T001** Vérifier dans Chrome : l'état du monde isolé survit entre deux injections et la page ne le voit pas. (risque 1)
-- [ ] **T002** Migration 0039, tables, droits, isolation. Tests : `tests/db/`. (P6 ; FR-1, FR-19)
-- [ ] **T003** Permission `copilot:act`, lien `may_act`, réglage et liste des sites, audit, fiche de support. Tests : `test_copilot_links.py`, `test_copilot_actions.py`, matrice. (FR-1, FR-19, FR-21 ; AC-10)
+- [x] **T001** Vérifier dans Chrome : l'état du monde isolé survit entre deux injections et la page ne le voit pas. (risque 1)
+- [x] **T002** Migration 0039, tables, droits, isolation. Tests : `tests/db/`. (P6 ; FR-1, FR-19)
+- [x] **T003** Permission `copilot:act`, lien `may_act`, réglage et liste des sites, audit, fiche de support. Tests : `test_copilot_links.py`, `test_copilot_actions.py`, matrice. (FR-1, FR-19, FR-21 ; AC-10)
 
 ## Phase 2 — Proposer
 

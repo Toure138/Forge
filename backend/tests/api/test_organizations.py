@@ -55,6 +55,7 @@ ADMIN_PERMISSIONS = sorted(
         "tool_servers:manage",  # spec 024
         "results:manage_export",
         "copilot:use",  # spec 042
+        "copilot:act",  # spec 043
         "copilot:manage",
         "web:use",  # spec 037
         "web:manage",
@@ -80,6 +81,7 @@ MEMBER_PERMISSIONS = sorted(
         "results:download",
         "results:export",
         "copilot:use",
+        "copilot:act",
         "web:use",
     ]
 )

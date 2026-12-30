@@ -56,6 +56,7 @@ class LinkInfo:
     name: str
     created_at: datetime
     last_used_at: datetime
+    may_act: bool = False
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,7 @@ class ValidLink:
     id: UUID
     principal: Principal
     last_used_at: datetime
+    may_act: bool = False
 
 
 @dataclass(frozen=True)
@@ -94,9 +96,16 @@ def _alive(now: datetime) -> ColumnElement[bool]:
 
 
 async def create(
-    db: RequestDb, user_id: UUID, *, name: str, challenge: bytes, now: datetime
+    db: RequestDb,
+    user_id: UUID,
+    *,
+    name: str,
+    challenge: bytes,
+    now: datetime,
+    may_act: bool = False,
 ) -> NewLink:
-    """A link that waits for its extension. The person's ended links are erased first."""
+    """A link that waits for its extension. The person's ended links are erased first. `may_act`
+    (spec 043): confirmed with it, and never given to a link that exists."""
     k = tables.copilot_links
     key = int.from_bytes(user_id.bytes[8:], "big", signed=True)
     await db.connection.execute(_LOCK_PERSON, {"key": key})
@@ -118,6 +127,7 @@ async def create(
             code_hash=hash_token(link.code),
             code_expires_at=link.expires_at,
             created_at=now,
+            may_act=may_act,
         )
     )
     return link
@@ -157,6 +167,7 @@ async def load_valid(db: RequestDb, token: str, *, now: datetime) -> ValidLink |
             k.c.id,
             k.c.last_used_at,
             k.c.revoked_at,
+            k.c.may_act,
             u.c.id.label("user_id"),
             u.c.email,
             u.c.email_normalized,
@@ -174,7 +185,7 @@ async def load_valid(db: RequestDb, token: str, *, now: datetime) -> ValidLink |
     if now >= row.last_used_at + IDLE_TIMEOUT:
         return LinkRejection("idle_expired", row.user_id)
     principal = Principal(row.user_id, row.email, row.email_normalized, row.name, row.picture_url)
-    return ValidLink(row.id, principal, row.last_used_at)
+    return ValidLink(row.id, principal, row.last_used_at, row.may_act)
 
 
 async def touch(db: RequestDb, link: ValidLink, *, now: datetime) -> None:
@@ -188,12 +199,14 @@ async def list_mine(db: RequestDb, user_id: UUID, *, now: datetime) -> list[Link
     """The links in use of the person, the last created first."""
     k = tables.copilot_links
     statement = (
-        select(k.c.id, k.c.name, k.c.created_at, k.c.last_used_at)
+        select(k.c.id, k.c.name, k.c.created_at, k.c.last_used_at, k.c.may_act)
         .where(k.c.user_id == user_id, k.c.token_hash.is_not(None), _alive(now))
         .order_by(k.c.created_at.desc(), k.c.id)
     )
     rows = (await db.connection.execute(statement)).all()
-    return [LinkInfo(row.id, row.name, row.created_at, row.last_used_at) for row in rows]
+    return [
+        LinkInfo(row.id, row.name, row.created_at, row.last_used_at, row.may_act) for row in rows
+    ]
 
 
 async def revoke(db: RequestDb, user_id: UUID, link_id: UUID, *, now: datetime) -> bool:

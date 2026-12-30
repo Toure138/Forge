@@ -9,15 +9,25 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.copilot import VERIFIER, add_link, as_browser, challenge_of, linked_browser
+from tests.copilot import (
+    VERIFIER,
+    add_link,
+    allow_acting,
+    as_browser,
+    challenge_of,
+    linked_browser,
+)
 from tests.factories import CSRF_HEADER, World
 
 INVALID = {"code": "copilot_link_invalid"}
 WHERE = "/api/copilot/organizations"
 
 
-def ask_for_a_link(client: TestClient, name: str = "Chrome de travail") -> httpx.Response:
-    return client.post("/api/copilot/links", json={"name": name, "challenge": challenge_of()})
+def ask_for_a_link(
+    client: TestClient, name: str = "Chrome de travail", **more: Any
+) -> httpx.Response:
+    asked = {"name": name, "challenge": challenge_of(), **more}
+    return client.post("/api/copilot/links", json=asked)
 
 
 def exchange(client: TestClient, code: str, verifier: str = VERIFIER) -> httpx.Response:
@@ -52,7 +62,8 @@ def test_link_use_and_logs(world: World, caplog: pytest.LogCaptureFixture) -> No
 
     [mine] = carole.get("/api/copilot/links").json()
     assert mine["name"] == "Chrome de travail"
-    assert set(mine) == {"id", "name", "created_at", "last_used_at"}
+    assert set(mine) == {"id", "name", "created_at", "last_used_at", "may_act"}
+    assert mine["may_act"] is False
     assert token not in caplog.text and code not in caplog.text
     assert "Chrome de travail" not in caplog.text and VERIFIER not in caplog.text
     names = [(e["name"], e["user_id"]) for e in security_events(caplog)]
@@ -60,6 +71,20 @@ def test_link_use_and_logs(world: World, caplog: pytest.LogCaptureFixture) -> No
         ("copilot_link_created", str(world.carole.id)),
         ("copilot_link_claimed", str(world.carole.id)),
     ]
+
+
+def test_a_browser_that_may_act_is_linked_for_that(world: World) -> None:
+    """Spec 043, FR-19: said in Forge, with the session; the extension cannot ask for it."""
+    allow_acting(world, world.acme)
+    carole = world.client_as(world.carole)
+    code = ask_for_a_link(carole, may_act=True).json()["code"]
+    extension = world.client_as(world.carole, world.acme)
+    more = {"code": code, "verifier": VERIFIER, "may_act": True}
+    assert extension.post("/api/copilot/claim", json=more).status_code == 422
+    as_browser(extension, exchange(extension, code).json()["token"])
+    assert extension.get("/api/copilot/setup").json()["may_act"] is True
+    [mine] = carole.get("/api/copilot/links").json()
+    assert mine["may_act"] is True
 
 
 def test_no_link_without_a_session(world: World) -> None:

@@ -25,14 +25,16 @@ def challenge_of(verifier: str = VERIFIER) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
-def add_link(world: World, person: Person, name: str = "Chrome de travail") -> str:
+def add_link(
+    world: World, person: Person, name: str = "Chrome de travail", *, may_act: bool = False
+) -> str:
     """A browser already linked to `person`: its token."""
     token, now = new_token(), world.now
     world.execute(
         world.acme,
         "INSERT INTO copilot_links (id, user_id, name, challenge, code_hash, code_expires_at,"
-        " token_hash, claimed_at, last_used_at, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        " token_hash, claimed_at, last_used_at, created_at, may_act)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         uuid.uuid4(),
         person.id,
         name,
@@ -43,6 +45,7 @@ def add_link(world: World, person: Person, name: str = "Chrome de travail") -> s
         now,
         now,
         now,
+        may_act,
     )
     return token
 
@@ -56,9 +59,23 @@ def as_browser(client: TestClient, token: str) -> TestClient:
 
 
 def linked_browser(
-    world: World, person: Person, org: uuid.UUID | None, **options: Any
+    world: World,
+    person: Person,
+    org: uuid.UUID | None,
+    *,
+    may_act: bool = False,
+    **options: Any,
 ) -> TestClient:
-    return as_browser(world.client_as(person, org, **options), add_link(world, person))
+    token = add_link(world, person, may_act=may_act)
+    return as_browser(world.client_as(person, org, **options), token)
+
+
+def allow_acting(world: World, org: uuid.UUID, *sites: str) -> None:
+    """The copilot, and what it may do on a page (spec 043), as an administrator sets them."""
+    allow(world, org)
+    world.execute(org, "UPDATE organizations SET copilot_acts = true WHERE id = %s", org)
+    for site in sites:
+        world.execute(org, "INSERT INTO copilot_action_sites VALUES (%s, %s)", org, site)
 
 
 def allow(world: World, org: uuid.UUID, access: str = "confidential") -> None:

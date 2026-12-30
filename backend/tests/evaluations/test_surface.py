@@ -333,6 +333,14 @@ ROUTES_ADDED_BY_028 = frozenset({("GET", "/api/previews/{preview_id}")})
 
 # Spec 042 (the browser copilot, migration 0025) and spec 030 (deleting an organization, 0026).
 TABLES_ADDED_BY_042 = frozenset({"copilot_links", "copilot_forbidden_sites"})
+# Spec 043 (the copilot acts on the page, migration 0039): the evaluation uses none of them.
+TABLES_ADDED_BY_043 = frozenset({"copilot_action_sites"})
+ROUTES_ADDED_BY_043: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/organization/copilot/actions"),
+        ("PUT", "/api/organization/copilot/actions"),
+    }
+)
 ROUTES_ADDED_BY_042: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/api/copilot/links"),
@@ -567,6 +575,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_039
         | ROUTES_ADDED_BY_044
         | ROUTES_ADDED_BY_041
+        | ROUTES_ADDED_BY_043
         | ROUTES_ADDED_BY_040
     )
     assert routes == expected_routes, (
@@ -594,6 +603,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_028
         | TABLES_ADDED_BY_015
         | TABLES_ADDED_BY_042
+        | TABLES_ADDED_BY_043
         | TABLES_ADDED_BY_030
         | TABLES_ADDED_BY_031
         | TABLES_ADDED_BY_033

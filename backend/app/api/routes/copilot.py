@@ -32,7 +32,7 @@ from app.api.dependencies import ClockDep, FileAccessDep, SettingsDep
 from app.api.routes import agents
 from app.api.routes.choices import read_facts
 from app.auth import copilot_links
-from app.auth.dependencies import LinkedBrowser, SessionPrincipal
+from app.auth.dependencies import CurrentLinkDep, LinkedBrowser, SessionPrincipal
 from app.core.authz import (
     OrgContext,
     permissions_for,
@@ -103,6 +103,7 @@ async def create_copilot_link(
             name=body.name,
             challenge=copilot_links.challenge_bytes(body.challenge),
             now=clock.now(),
+            may_act=body.may_act,
         )
     except copilot_links.TooManyLinks:
         raise ApiError(
@@ -119,7 +120,11 @@ async def list_copilot_links(
     links = await copilot_links.list_mine(db, principal.user_id, now=clock.now())
     return [
         CopilotLink(
-            id=link.id, name=link.name, created_at=link.created_at, last_used_at=link.last_used_at
+            id=link.id,
+            name=link.name,
+            created_at=link.created_at,
+            last_used_at=link.last_used_at,
+            may_act=link.may_act,
         )
         for link in links
     ]
@@ -170,8 +175,15 @@ async def list_copilot_organizations(_: Linked, db: RequestDbDep) -> list[Copilo
 
 
 @router.get("/setup", name="get_copilot_setup", response_model=CopilotSetup)
-async def get_copilot_setup(ctx: CopilotUse, db: RequestDbDep) -> CopilotSetup:
+async def get_copilot_setup(
+    ctx: CopilotUse, link: CurrentLinkDep, db: RequestDbDep
+) -> CopilotSetup:
+    actions = await copilot_sites.actions_setting(db)
+    allowed = actions.enabled and ctx.copilot_access != "off" and "copilot:act" in ctx.permissions
     return CopilotSetup(
+        may_act=allowed and link.may_act,
+        needs_new_link=allowed and not link.may_act,
+        action_sites=actions.sites if allowed else [],
         access=ctx.copilot_access,
         forbidden_sites=await copilot_sites.all_forbidden(db),
         knowledge_bases=[

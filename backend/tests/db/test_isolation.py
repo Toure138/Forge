@@ -143,6 +143,7 @@ WRITES = {
     "email_sendings": Writes("sent_at = sent_at", can_update=False, can_delete=True),
     # Spec 042 (migration 0025): a forbidden site is added or taken back, never changed.
     "copilot_forbidden_sites": Writes("site = 'hacked'", can_update=False, can_delete=True),
+    "copilot_action_sites": Writes("site = 'hacked'", can_update=False, can_delete=True),
     # Spec 031 (migration 0027): the code is replaced, never deleted but with its organization.
     "support_codes": Writes(
         "code = repeat('0', 26)", can_update=True, can_delete=False, columns_only=True
@@ -572,6 +573,7 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ),
     # Spec 042 (migration 0025, AC-13): forge_app only.
     ("copilot_forbidden_sites", "app"): Access(None, can_insert=True, can_delete=True),
+    ("copilot_action_sites", "app"): Access(None, can_insert=True, can_delete=True),  # spec 043
     # Spec 031 (migration 0027, AC-9): what forge_support reaches is in
     # `test_support_functions.py`.
     ("support_codes", "app"): Access("code = repeat('0', 26)", can_insert=True, can_delete=False),

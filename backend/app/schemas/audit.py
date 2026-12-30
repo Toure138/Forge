@@ -112,6 +112,10 @@ AuditAction = Literal[
     "mail.batch_ended",
     "organization.copilot_access_changed",  # spec 042 (FR-20)
     "organization.copilot_sites_changed",  # spec 042 (FR-21): how many, never which ones
+    # spec 043 (FR-21): on or off, and how many sites, never which ones; one per proposal that was
+    # followed: numbers and a closed ending, never a page, a value nor a site
+    "organization.copilot_actions_changed",
+    "copilot.acted",
     "organization.web_changed",  # spec 037 (FR-18): how many sites, never which ones
     "tool_server.created",
     "tool_server.updated",

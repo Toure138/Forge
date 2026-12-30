@@ -152,6 +152,7 @@ FIELDS = {
         "calendar_access",
         "mail_sending",
         "copilot_access",
+        "copilot_acts",
         "web_enabled",
     },
     "documents": {

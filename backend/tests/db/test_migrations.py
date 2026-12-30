@@ -108,6 +108,7 @@ EXPECTED_TABLES = {
     # Spec 042 (migration 0025).
     "copilot_links",
     "copilot_forbidden_sites",
+    "copilot_action_sites",  # spec 043 (migration 0039)
     # Spec 030 (migration 0026).
     "erased_organizations",
     # Spec 031 (migration 0027).
@@ -144,7 +145,10 @@ TABLES_ADDED_BY_0027 = {"support_codes", "support_requests"}
 TABLES_ADDED_BY_0028 = {"missions"}
 TABLES_ADDED_BY_0036 = {"calendar_connections"}
 TABLES_ADDED_BY_0038 = {"gmail_send_connections", "email_batches", "email_sendings"}
-TABLES_ADDED_SINCE_0028 = TABLES_ADDED_BY_0028 | TABLES_ADDED_BY_0036 | TABLES_ADDED_BY_0038
+TABLES_ADDED_BY_0039 = {"copilot_action_sites"}
+TABLES_ADDED_SINCE_0028 = (
+    TABLES_ADDED_BY_0028 | TABLES_ADDED_BY_0036 | TABLES_ADDED_BY_0038 | TABLES_ADDED_BY_0039
+)
 TABLES_ADDED_SINCE_0027 = TABLES_ADDED_BY_0027 | TABLES_ADDED_SINCE_0028
 TABLES_ADDED_SINCE_0026 = {"erased_organizations"} | TABLES_ADDED_SINCE_0027
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
@@ -209,6 +213,7 @@ def base_row(table: str) -> dict[str, Any]:
             "created_at": NOW,
             "updated_at": NOW,
         },
+        "copilot_action_sites": {"organization_id": org, "site": "acme.fr"},
         "invitations": {
             "id": uuid.uuid4(),
             "organization_id": org,
@@ -2445,14 +2450,15 @@ def test_0012_downgrade_and_upgrade(
         assert removed == {
             # `result_export_enabled`: migration 0018, `mail_access`: 0019,
             # `copilot_access`: 0025, the deletion: 0026, `result_files_enabled`: 0031, the web:
-            # 0032, the ranks: 0033, `calendar_access`: 0036, the sending of emails: 0038, on the
-            # way down to 0011.
+            # 0032, the ranks: 0033, `calendar_access`: 0036, the sending of emails: 0038,
+            # `copilot_acts`: 0039, on the way down to 0011.
             "organizations": {
                 *LIMIT_COLUMNS,
                 "result_export_enabled",
                 "mail_access",
                 "calendar_access",
                 "copilot_access",
+                "copilot_acts",
                 "result_files_enabled",
                 "web_enabled",
                 "web_only_listed",
@@ -4454,3 +4460,32 @@ def test_0038_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
     left = pg_app.execute("SELECT purpose FROM drive_authorization_requests").fetchall()
     assert ("calendar",) in left and ("send",) not in left
     pg_app.rollback()
+
+
+# --- Spec 043: migration 0039 (the copilot acts on the page) -------------------------------------
+
+
+def test_0039_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """Off for the organizations and the links of before; what was done on a page is never lost by
+    going back."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    alembic_command.downgrade(migrated_db, "0038")
+    try:
+        assert "copilot_acts" not in table_columns(pg_owner, "public", "organizations")
+        assert "may_act" not in table_columns(pg_owner, "public", "copilot_links")
+        assert not TABLES_ADDED_BY_0039 & set(public_tables(pg_owner))
+        pg_owner.rollback()
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, user=alice, org=acme)
+    assert pg_app.execute("SELECT copilot_acts FROM organizations").fetchall() == [(False,)]
+    pg_app.rollback()
+    [rule] = pg_owner.execute(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
+        " WHERE conname = 'ck_conversation_messages_outcome'"
+    ).fetchone()
+    assert "'acted'" in rule
+    sites = TempTable(pg_owner, "copilot_action_sites")
+    assert not sites.rejects(Exception, {"site": "127.0.0.1:8080"})
+    for wrong in ("", "Acme.fr", "acme.fr/x", "a" * 254):
+        assert sites.rejects(errors.CheckViolation, {"site": wrong}), wrong

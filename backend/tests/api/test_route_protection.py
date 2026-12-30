@@ -796,6 +796,8 @@ COPILOT_SETTING_ROUTES: dict[str, tuple[str, str]] = {
     "set_copilot_access": ("PUT", "/api/organization/copilot"),
     "get_copilot_sites": ("GET", "/api/organization/copilot/sites"),
     "set_copilot_sites": ("PUT", "/api/organization/copilot/sites"),
+    "get_copilot_actions": ("GET", "/api/organization/copilot/actions"),  # spec 043
+    "set_copilot_actions": ("PUT", "/api/organization/copilot/actions"),
 }
 
 
@@ -1098,6 +1100,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/api/organization/copilot"),
         ("PUT", "/api/organization/web"),  # spec 037
         ("PUT", "/api/organization/copilot/sites"),
+        ("PUT", "/api/organization/copilot/actions"),  # spec 043
         # Spec 024: organization tool servers and a personal confirmation, never the model catalog.
         ("POST", "/api/tool-servers"),
         ("PATCH", "/api/tool-servers/{server_id}"),

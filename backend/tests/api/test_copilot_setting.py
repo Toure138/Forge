@@ -4,11 +4,12 @@ FR-22, FR-24; AC-5, AC-14)."""
 import pytest
 
 from app.services.copilot_sites import STARTING_SITES
-from tests.copilot import linked_browser
+from tests.copilot import allow_acting, linked_browser
 from tests.factories import World
 
 SETTING = "/api/organization/copilot"
 SITES = "/api/organization/copilot/sites"
+ACTIONS = "/api/organization/copilot/actions"  # spec 043
 
 
 def test_setting_is_off_and_changed_by_managers(world: World) -> None:
@@ -45,6 +46,8 @@ def test_only_managers(world: World, who: str) -> None:
         client.put(SETTING, json={"access": "standard"}),
         client.get(SITES),
         client.put(SITES, json={"sites": []}),
+        client.get(ACTIONS),
+        client.put(ACTIONS, json={"enabled": True, "sites": []}),
     ):
         assert (answer.status_code, answer.json()["code"]) == (403, "permission_denied")
     assert client.get("/api/organization").json()["copilot_access"] == "off"
@@ -90,3 +93,48 @@ def test_setup(kb_world: World) -> None:
     assert (elsewhere.status_code, elsewhere.json()["code"]) == (404, "organization_not_found")
     dave = linked_browser(world, world.dave, world.acme).get("/api/copilot/setup")
     assert (dave.status_code, dave.json()["code"]) == (403, "permission_denied")
+
+
+def test_acting_is_off_and_set_site_by_site(world: World) -> None:
+    """Spec 043, AC-1, FR-21: apart from the copilot itself; a site for itself only, with its port;
+    the audit has numbers."""
+    alice = world.client_as(world.alice, world.acme)
+    assert alice.get(ACTIONS).json() == {"enabled": False, "sites": []}
+    typed = ["https://www.Compta.example/x?y", "erp.example:8443", "compta.example:443"]
+    kept = {"enabled": True, "sites": ["compta.example", "erp.example:8443"]}
+    assert alice.put(ACTIONS, json={"enabled": True, "sites": typed}).json() == kept
+    assert alice.put(ACTIONS, json=kept).json() == kept  # nothing changes
+    assert alice.get(ACTIONS).json() == kept
+    alice.put(ACTIONS, json={"enabled": False, "sites": ["compta.example"]})
+    for wrong in ({"enabled": True}, {"enabled": 1, "sites": []}, {**kept, "sites": ["non"]}):
+        assert alice.put(ACTIONS, json=wrong).status_code == 422
+
+    gina = world.client_as(world.gina, world.globex)
+    assert gina.get(ACTIONS).json() == {"enabled": False, "sites": []}
+    entries = [
+        e["details"]
+        for e in world.audit(world.acme)
+        if e["action"] == "organization.copilot_actions_changed"
+    ]
+    assert entries == [
+        {"before": False, "after": True, "added": 2, "removed": 0},
+        {"before": True, "after": False, "added": 0, "removed": 1},
+    ]
+
+
+def test_setup_says_whether_this_browser_may_act(world: World) -> None:
+    """Spec 043, AC-10: the setting, the role and the link, all three. A link of before is told
+    apart: it must be confirmed again."""
+
+    def told(**link: bool) -> tuple[bool, bool, list[str]]:
+        setup = linked_browser(world, world.carole, world.acme, **link).get("/api/copilot/setup")
+        body = setup.json()
+        return body["may_act"], body["needs_new_link"], body["action_sites"]
+
+    assert told(may_act=True) == (False, False, [])
+    allow_acting(world, world.acme, "compta.example")
+    assert told(may_act=True) == (True, False, ["compta.example"])
+    assert told() == (False, True, ["compta.example"])
+    alice = world.client_as(world.alice, world.acme)
+    alice.put(SETTING, json={"access": "off"})
+    assert told(may_act=True) == (False, False, [])

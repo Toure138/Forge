@@ -132,6 +132,7 @@ ORG_TABLES: dict[str, str] = {
     "email_sendings": "organization_id",
     # Spec 042 (migration 0025): the sites the organization refuses to the browser copilot.
     "copilot_forbidden_sites": "organization_id",
+    "copilot_action_sites": "organization_id",  # spec 043 (migration 0039): where it may act
     # Spec 031 (migration 0027): the code of the organization, and the requests of the operators,
     # which `app_request_support` alone writes.
     "support_codes": "organization_id",
@@ -715,6 +716,10 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "finished_at": None,
         },
         "copilot_forbidden_sites": {
+            "organization_id": org,
+            "site": f"{uuid.uuid4().hex[:8]}.example.com",
+        },
+        "copilot_action_sites": {
             "organization_id": org,
             "site": f"{uuid.uuid4().hex[:8]}.example.com",
         },
