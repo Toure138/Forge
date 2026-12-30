@@ -80,7 +80,8 @@ export function PastExchanges({
         {exchange.mode !== 'action' && (!exchange.mission || exchange.mission.status === 'completed') &&
           <PastAnswerView orgId={orgId} conversationId={conversationId} answer={exchange.answer} missionId={exchange.mission?.mission_id}
             slides={exchange.mission?.slides} canDownload={canDownload}
-            givesResults={givesResults || exchange.mode === 'analysis' || exchange.mode === 'mission'} />}
+            givesResults={givesResults || exchange.mode === 'analysis' || exchange.mode === 'mission'}
+            promisesSources={exchange.mode !== 'direct'} />}
       </section>)}
     </div>
   </div>
@@ -99,9 +100,11 @@ function treatedAs({ mode, model, agent, action }: HistoryExchange): string {
   return model == null ? label : `${label} · ${modelRefLabel(model)}`
 }
 
-function PastAnswerView({ orgId, conversationId, answer, missionId, slides, canDownload, givesResults }: {
+function PastAnswerView({ orgId, conversationId, answer, missionId, slides, canDownload, givesResults, promisesSources }: {
   orgId: string; conversationId: string; answer: PastAnswer; missionId?: string; slides?: boolean
   canDownload: boolean; givesResults: boolean
+  /** Not a direct answer, which reads nothing. */
+  promisesSources: boolean
 }) {
   const shown = answer.status === 'shown' ? answer : null
   const pages = shown?.web?.sources ?? NO_PAGES
@@ -123,7 +126,7 @@ function PastAnswerView({ orgId, conversationId, answer, missionId, slides, canD
       ? calculations.open(n, returnTo)
       : viewer.open(n, { returnTo, moveFocus: true })
   return <CalculatedNumbers value={calculated}><div className="space-y-3">
-    {shown.outcome === 'unsourced' && <p className="text-sm text-warn">{UNSOURCED}</p>}
+    {promisesSources && shown.outcome === 'unsourced' && <p className="text-sm text-warn">{UNSOURCED}</p>}
     <Answer text={shown.text} blocks={shown.blocks} citationNumbers={[...numbers, ...calculated]}
       openNumber={viewer.opened?.n ?? calculations.opened?.n}
       onCite={onCite} />

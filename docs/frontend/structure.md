@@ -97,9 +97,11 @@ src/
 ├── features/web/                 spec 037 : WebSettings (web permis, sites) ; la liste est organizations/SiteList, partagée avec le
 │                                 copilote ; dans chat/ : SendingCard (accord avant un envoi), SentToWeb (ce qui est parti),
 │                                 WebPassage (page citée) et PassageFrame (cadre commun à une source)
-├── lib/choice.ts                 spec 038 : mots du choix automatique. Dans chat/ : AutomaticConversation (choisir, dire, ouvrir),
-│                                 ChoiceLine (« Changer », « Détails »), ModeAndModel, opening (ce qu'une conversation ouverte reçoit) ;
+├── lib/choice.ts                 spec 038 : mots du choix. Dans chat/ : ChoiceLine (« Changer », « Détails »), ModeAndModel ;
 │                                 spending/UsageByMode (totaux du mois) ; models/ModelsPanel (rangs)
+├── lib/forge.ts                  spec 040 : mots des actions ; lib/forgeNavigation (où une carte mène). Dans chat/ : ForgeConversation
+│                                 (un tour par message), ActionCard, useDiscussion (fil partagé), useForgeBases (bases modifiables) ;
+│                                 agents/AgentsPanel (`AgentsStart` : écran ouvert déjà rempli)
 ├── features/methods/             spec 039 : MethodScreen (fiche, éditeur, lancement), MethodEditor, MethodVariables, MethodSharing,
 │                                 MethodLaunch ; methodForm (textes et variables) ; lib/methodNavigation (« Enregistrer comme méthode »)
 ├── features/copilot/             spec 042 : MyBrowsers (« Mes navigateurs » : relier, couper), CopilotSettings (réglage et sites

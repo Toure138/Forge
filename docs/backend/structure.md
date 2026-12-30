@@ -64,6 +64,8 @@ app/
 │                          services : methods (configuration, lancement), method_plans (contrôle, réponses), method_texts (nettoyage)
 ├── agents/choice/         spec 038 : facts (champs fermés), rules (règle pure et versionnée), reader (un appel, borné) ;
 │                          agents/mission/crew (modèle de chaque tâche) ; services/usage (totaux du mois) ; routes/choices
+│                          spec 040 : answers (réponses préremplies) ; capabilities/actions (registre fermé) ; services/forge
+│                          (bases, confidentialité), forge_actions (recherche des noms) ; routes/forge
 ├── result_files/          spec 036, paquet pur : content (blocs), word, layout et slides (PowerPoint), charts (natifs), names,
 │                          check (fichier rouvert et comparé)
 ├── web/                   spec 037, SEUL accès au web : addresses, fetch (Fetcher : adresse vérifiée, robots.txt), page (texte

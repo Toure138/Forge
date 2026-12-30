@@ -16,6 +16,16 @@ const exchange = (position: number, more: Partial<HistoryExchange>): HistoryExch
   page_site: null,
   ...more,
 })
+const SHOWN = {
+  status: 'shown' as const,
+  citations: [],
+  message_id: '99999999-9999-4999-8999-999999999999',
+  blocks: [],
+  limits: [],
+  page_sources: [],
+  calculations: [],
+  web: null,
+}
 const VIEW: ConversationView = {
   id: THREAD,
   title: 'Une discussion',
@@ -29,7 +39,11 @@ const VIEW: ConversationView = {
   continuation: { possible: true, reason: null },
   has_older: false,
   exchanges: [
-    exchange(1, { mode: 'direct', model: MODEL }),
+    exchange(1, {
+      mode: 'direct',
+      model: MODEL,
+      answer: { ...SHOWN, text: 'Bonjour à vous', outcome: 'unsourced' as const },
+    }),
     exchange(2, { mode: 'agent', agent: { id: null, name: null } }),
     exchange(3, { mode: 'agent', agent: { id: 'a-1', name: '<b>Juridique</b>' } }),
     exchange(4, { mode: 'action', action: { kind: 'open_screen', screen: 'spending' } }),
@@ -92,6 +106,9 @@ it('chaque message garde son mode, et la discussion reprend où elle était (AC-
     'Action ouverte : Lancer un workflow',
   ])
   expect(screen.queryByText(/^Modèle :/)).toBeNull()
+  // It promised none.
+  expect(screen.getByText('Bonjour à vous')).toBeInTheDocument()
+  expect(screen.queryByText('Sans source')).toBeNull()
 
   await screen.findByText('Bases : Contrats')
   await userEvent.type(screen.getByLabelText('Message'), 'Et ensuite ?{Enter}')

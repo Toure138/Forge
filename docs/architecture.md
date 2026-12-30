@@ -82,6 +82,7 @@ La spec 004 est terminée (`done`, revue approuvée le 2026-12-11) : vérificati
 | `backend/app/agents/capabilities/` | *033* : le registre fermé des capacités (`registry.py`) : permission, coût, limites et sortie éventuelle de chacune ; étiquettes de confidentialité (`labels.py`). Une déclaration incomplète empêche Forge de démarrer |
 | `backend/app/agents/mission/` | *033* : préparation (`plan.py`, contrôle du plan ; `prompts.py`), tâches (`tasks.py`), graphe (`graph.py`), contexte et coût maximal ; *034* : exécution à plusieurs (`running.py`), vérification par règles (`checks.py`), révision et avis (`revision.py`) ; *035* : recette et citation d'un calcul (`calculations.py`). Lire et Rédiger sont ceux de `agents/blocks/` |
 | `backend/app/agents/choice/` | *038* (ADR-0030) : un petit modèle relève des faits dans des champs fermés (`facts.py`, `reader.py`), puis une règle pure choisit le mode (`rules.py`). `mission/crew.py` donne à chaque tâche le modèle de sa force |
+| `backend/app/agents/capabilities/actions.py`, `services/forge.py`, `services/forge_actions.py` | *040* : actions et écrans fermés ; bases et confidentialité d'une discussion « Forge » ; recherche des noms. `choice/answers.py` : réponses déjà dites dans une demande, gardées seulement si elles y sont mot pour mot |
 | `backend/app/agents/method/` | *039* : l'aide qui propose ce qui change d'une fois à l'autre (`variables.py`), un appel, rien de réécrit. `mission/frozen.py` : le plan qui a vraiment donné le résultat |
 | `backend/app/calculation/` | *035* : lecture d'un tableau (`sheet_reader.py`, `values.py`), recette et son contrôle (`recipe.py`), calcul exact (`engine.py`), phrases (`words.py`), classeur (`workbook.py`), processus à part (`process.py`). Paquet pur : ni base, ni modèle, ni réseau |
 | `backend/app/result_files/` | *036* : un texte vérifié en blocs neutres (`content.py`), écrit en Word (`word.py`) ou en PowerPoint (`layout.py`, `slides.py`), graphiques natifs (`charts.py`), nom sûr (`names.py`), fichier rouvert et comparé avant d'être rendu (`check.py`). Paquet pur : ni base, ni modèle, ni réseau |
@@ -174,6 +175,10 @@ Toutes les routes sont sous `/api`. **Refus par défaut** : une route sans permi
 | GET | `/missions/preparation-costs` | `agents:use` | ✓ | *033* : coût maximal d'une préparation, par modèle utilisable. Toute route `/missions` répond 404 `agent_not_found` quand les Missions sont coupées |
 | GET | `/missions/{mission_id}` | `agents:use` (+ être la personne de la Mission) | ✓ | *033* : `MissionView`, avec l'offre du moment si le plan peut encore être approuvé ; 404 `conversation_not_found` |
 | POST | `/missions/{mission_id}/approve` | `agents:use` (+ être la personne) | ✓ | *033* : `{offer}`, l'empreinte affichée → flux SSE de l'exécution. 409 `plan_not_pending`, `mission_changed`, `run_in_progress`, `spending_limit_reached` ; 409 `no_readable_knowledge_base`, `conversation_model_not_confidential` |
+| GET | `/forge` | `agents:use` | ✓ | *040* : les bases d'une nouvelle discussion « Forge », jamais une confidentielle |
+| POST | `/forge/answers` | `agents:use`, puis `workflow:launch` | ✓ | *040* : `{workflow_id, message, thread_id?}` → `{answers}`, une par question, `null` si elle n'est pas mot pour mot dans la demande |
+| POST | `/forge/actions` | `agents:use`, puis celle de l'action | ✓ | *040* : la personne a ouvert un écran → 201 `{thread_id}` ; rien n'est lancé |
+| POST | `/copilot/choice` | lien du copilote | ✓ | *040* : `{question, with_page, …}` → `{forge}` : la sorte de ce qui se fait dans Forge, ou `null` |
 | POST | `/missions/{mission_id}/refuse`, `/stop` | `agents:use` (+ être la personne) | ✓ | *033* : 204 ; rien ne démarre, ou plus aucun appel au modèle ne part |
 | POST | `/missions/{mission_id}/sending` | `agents:use` (+ être la personne) | ✓ | *037* : `{sending_id, agreed, words?}`, la réponse à ce que le flux demande d'envoyer sur le web, une seule fois ; 409 `sending_not_pending` sinon |
 | GET | `/missions/{mission_id}/calculations/{n}`, `/calculations/{n}/rows/{row}` | `agents:use` (+ être la personne) | ✓ | *035* : un calcul du résultat, refait avec les droits du moment ; les lignes des fichiers derrière une de ses lignes. 409 `calculation_unavailable` si un document a changé ou n'est plus accessible, sans dire lequel |
@@ -488,12 +493,24 @@ Une méthode est un plan figé, relu par une personne, avec des questions à la 
 
 ## Choix automatique (spec 038, ADR-0030)
 
-1. « Automatique » envoie la demande à `POST /choices`. Un appel au modèle « rapide » relève des **faits** : documents nécessaires, plusieurs documents, comparaison, nombre de résultats, étapes liées, calcul, fichier, web, clarté. Ni texte libre, ni mode, ni modèle dans sa réponse. 0,002 $ et 2 secondes au plus ; sinon aucun appel.
-2. Une **règle** pure (`choice-v1`) donne le mode : réponse directe, question sur documents, Analyse ou Mission. Sans faits, ou s'ils se contredisent : question sur documents. Une demande peu claire commence par le plus simple, et une suite est proposée, jamais lancée seule.
+1. « Forge » (040) envoie la demande à `POST /choices`. Un appel au modèle « rapide » relève des **faits** : documents nécessaires, plusieurs documents, comparaison, nombre de résultats, étapes liées, calcul, fichier, web, clarté. Ni texte libre, ni mode, ni modèle dans sa réponse. 0,002 $ et 2 secondes au plus ; sinon aucun appel.
+2. Une **règle** pure (`choice-v2` depuis la 040) donne le mode : réponse directe, question sur documents, Analyse ou Mission. Sans faits, ou s'ils se contredisent : question sur documents. Une demande peu claire commence par le plus simple, et une suite est proposée, jamais lancée seule.
 3. Le modèle vient du **rang** de l'organisation (rapide, équilibré, fort), sinon de son modèle par défaut. `decide()` reste la seule décision : un modèle retiré, incapable ou non permis pour le confidentiel est refusé, jamais remplacé.
-4. L'écran le dit en une ligne, avec le coût maximal, puis envoie. « Changer » refait la demande dans une nouvelle discussion.
+4. L'écran le dit en une ligne, avec le coût maximal, puis envoie. « Changer » refait la demande, dans la même discussion depuis la 040.
 
 Trois réglages de l'opérateur, **éteints** tant que le banc ne montre pas qu'ils rapportent : `CONTEXT_CACHE`, `CONTEXT_SHARES`, `CONTEXT_SUMMARY_TOKENS`.
+
+## « Forge », un seul agent (spec 040, ADR-0031)
+
+Une discussion où chaque message a son mode, son modèle et ses bases. `forge` n'est pas un graphe : `/agents/forge/…` répond comme un agent inconnu.
+
+1. **Choisir** : `POST /choices` avec `forge: true` rend le mode et le modèle, ou une **action**. Une Mission qui attend une réponse ou un accord est continuée sans relevé (`mission_waiting`).
+2. **Répondre** : la route habituelle de l'agent du mode, avec `forge: true` et le fil. Le modèle est décidé à chaque message par `decide()`. Tous les modes lisent les mêmes derniers échanges, relus avec les droits du moment (`checked_history`).
+3. **Bases** : celles du dernier message, modifiables à tout moment. Une discussion neuve reprend les dernières bases **standard** encore lisibles (`GET /forge`). Une base, un fichier ou un agent confidentiel rend la discussion confidentielle, pour de bon : un déclencheur empêche le retour. L'étiquette compte alors pour tous les modes, et la Mission n'a plus le web.
+4. **Agir** : six sortes d'actions, dans un registre fermé (`agents/capabilities/actions.py`). Forge cherche les noms dans des requêtes limitées aux droits, propose trois choix au plus et ouvre l'écran, prérempli. Il ne lance, n'enregistre et ne paie rien : l'accord est celui de l'écran. Rien ne dit qu'un élément existe si la personne ne peut pas l'ouvrir.
+5. **Copilote** : `POST /copilot/choice` applique la même règle à la question seule, avant que la page ne parte. Une action se fait dans Forge ; la demande y va par le presse-papiers, jamais dans une adresse.
+
+`FORGE_HOME=true` fait de « Forge » l'agent d'ouverture. Éteint tant que les 60 demandes du banc n'ont pas été mesurées avec un vrai modèle.
 
 ## Workflows (specs 018, 019 et 020, ADR-0013 et ADR-0016)
 
@@ -610,6 +627,7 @@ Le total d'une organisation est la somme de ses personnes : aucun second compteu
 - **Missions** (*033*) : les mêmes entrées, cible `mission`. `agent.run` ajoute `capabilities`, `tasks`, `dependencies` et, à la fin, `tasks_failed`, `tasks_avoided`, `revisions` et `ending` (*034*), `calculation_outcome`, `calculation_operations` et `calculation_rows` (une tranche, *035*). Jamais une colonne, une valeur, une demande, un plan, une consigne ni un résultat.
 - **Web** (*037*) : `agent.run` ajoute `web_searches`, `web_pages`, `web_agreements` et `web_refused`, coût du moteur compris dans le total. `organization.web_changed` : `enabled`, `only_listed`, `added`, `removed` (des nombres). Jamais un mot cherché, une adresse ni un site.
 - **Choix automatique** (*038*) : `agent.mode_chosen`, cible l'agent du mode : `mode`, `rule`, `rules_version`, `strength`, `mode_by`, `model_by`, modèles, coût. `agent.run` ajoute `automatic` et `models` quand Forge a choisi le modèle, et `tasks_redone` pour une Mission. `models.rules_updated` ajoute les rangs, avant et après. Jamais un mot de la demande.
+- **« Forge »** (*040*) : `agent.mode_chosen` ajoute `asked_action`, `action_allowed`, `screen`. `agent.action_opened` quand une personne ouvre un écran depuis une carte : `kind`, sorte et identifiant de l'élément, jamais une issue ; celle-ci est journalisée par l'écran, comme toujours. Jamais un nom ni un mot de la demande.
 - **Workflows** (*018*) : `workflow.created`, `.updated`, `.deleted` (champs changés, nombre d'étapes et de bases ; à la suppression, `by_administrator`) et `workflow.run`, un par fin d'exécution ou lancement refusé : blocs, issue, raison, étape en échec par son numéro, limites, validations, appels, tokens, coût. Une expiration n'a pas d'acteur, ni la fin d'une exécution dont la personne a perdu l'accès. *020* : `workflow.shared` et `.unshared` (portée, personne, raison), `.owner_changed` (ancien et nouveau), `.admin_access`, `.ownerless`. Jamais un nom de workflow ou d'étape, une consigne, une question, une réponse ni un texte.
 - **Méthodes** (*039*) : `workflow.created`, `.updated` et `.deleted` portent `method: true`. `agent.run` d'une Mission lancée ainsi porte `method_id` ; l'aide aux variables est l'étape `method`. Jamais une question, une réponse ni une consigne.
 - **Fichiers d'un résultat** (*036*) : `result.file_made`, cible l'agent ou le workflow : `kind` (`word`, `slides`, `excel`), `reason`, `sections`, `slides`, `tables`, `with_sources`. `organization.result_files_changed` : `enabled`. Jamais un titre, un nom de fichier ni un texte.
@@ -685,9 +703,9 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Calculs exacts sur des tableaux et fichier Excel | D13 | 035 | **fait (035)**, dans les Missions, coupées par défaut ; jamais essayé avec un vrai modèle |
 | Rapports Word et présentations PowerPoint | D13 | 036 | **fait (036)** ; Word sous l'Analyste, la Mission et le workflow, PowerPoint dans les Missions, coupées par défaut |
 | Recherche web sans fuite de données privées | D13 | 037 | **fait (037)**, dans les Missions, coupé par défaut ; attend une clé de Brave Search (`WEB_SEARCH_API_KEY`) ; jamais essayé avec le vrai moteur |
-| Choix automatique du mode et du modèle ([ADR-0030](adr/0030-des-faits-puis-une-regle-pour-choisir.md)) | D11 | 038 | **fait (038)** ; « Automatique » est proposé, sans être l'agent par défaut : la mesure réelle attend l'accord de l'utilisateur |
+| Choix automatique du mode et du modèle ([ADR-0030](adr/0030-des-faits-puis-une-regle-pour-choisir.md)) | D11 | 038 | **fait (038)**, dans « Forge » depuis la 040 ; la mesure réelle attend l'accord de l'utilisateur |
 | Mission réussie enregistrée comme méthode | D12 | 039 | **fait (039)**, avec les Missions, coupées par défaut ; jamais essayé avec un vrai modèle |
-| Un seul agent pour piloter Forge | D10, D12 | 040 | spec écrite ; après la 038 |
+| Un seul agent pour piloter Forge ([ADR-0031](adr/0031-une-discussion-un-mode-par-message.md)) | D10, D12 | 040 | **fait (040)** ; « Forge » est proposé, et s'ouvre en premier avec `FORGE_HOME` ; jamais essayé avec un vrai modèle |
 | Envoyer des courriels depuis son Gmail, chaque lot confirmé | D13 | 041 | spec écrite ; ADR (amende l'ADR-0019) |
 | Le copilote agit sur la page, chaque action qui engage confirmée | D13 | 043 | spec écrite ; ADR ; après la 042 |
 | Gmail, Agenda, Google Docs et outils externes dans l'agent unique | D13 | 044 | spec écrite ; ADR (amende l'ADR-0020) ; après les 029, 033 et 040 |

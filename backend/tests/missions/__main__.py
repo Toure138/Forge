@@ -8,8 +8,8 @@
 - `review CAMPAIGN MISSION MODE SERIES right|wrong --reason …`: a person decides a passage
   « à revoir ».
 - `report CAMPAIGN…`: campaigns made in the same conditions, compared.
-- `requests`, `conversations` (spec 038): `plan`, then `run --confirm CODE`, of the 40 requests
-  whose mode is known, or of the 5 long conversations.
+- `requests`, `conversations` (spec 038): `plan`, then `run --confirm CODE`, of the 60 requests
+  whose mode or action is known, or of the 5 long conversations.
 """
 
 import argparse

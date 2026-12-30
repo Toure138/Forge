@@ -14,7 +14,7 @@ interface Props {
 export function MoreAbout({ about, label = 'En savoir plus', children }: Props) {
   return (
     <details className="w-fit max-w-[68ch] text-sm text-pretty text-muted">
-      <summary className="cursor-pointer py-1 underline">
+      <summary className="relative cursor-pointer py-1 underline">
         {label}
         <span className="sr-only"> : {about}</span>
       </summary>
