@@ -51,11 +51,14 @@ app/
 │                          spec 012 : analyses (plan, accord, refus, arrêt, bail, fin), document_access (DocumentAccess :
 │                          liste, recherche et lecture avec les droits de la personne),
 │                          spec 033 : missions (préparation, offre, accord, états, révisions, fin),
+│                          spec 035 : calculations (tables d'une personne, calcul, reprise, classeur),
 │                          spec 018 : workflows (configuration), workflow_runs (exécution, validation, fin),
 │                          person_runs (verrou de la personne, une exécution au travail, trois attentes),
 │                          spec 020 : workflow_access (verrou et droits relus), people (personnes que l'on peut désigner)
 ├── drive/                 spec 006, SEUL accès à Google Drive : oauth.py, tokens.py (TokenCipher, AccessTokens), client.py
 │                          (DriveClient), transport.py (GoogleOnlyTransport), log.py (forge.drive, champs fermés)
+├── calculation/           spec 035, paquet pur : sheet_reader et values (tableaux), recipe (recette contrôlée), engine (calcul),
+│                          words (phrases), workbook (Excel relu avant l'envoi), process (enfant sans réseau, InPlace pour les tests)
 ├── ingestion/             worker.py (python -m app.ingestion.worker, rôle forge_worker), jobs.py (réservation, bail, écriture
 │                          tout ou rien), reader.py (DocumentReader, ParsedDocument, ReadError), reader_process.py (enfant spawn),
 │                          docling_reader.py, archive_limits.py, sentences.py, chunker.py, embedder.py (Embedder, TokenCounter,

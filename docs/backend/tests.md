@@ -47,12 +47,13 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Contenu** : `test_analyst_logs.py` cherche un mot inventé par sorte de texte dans toutes les tables et tous les journaux. Complète-le pour tout nouveau texte ou toute nouvelle trace.
 - **Routes** : une nouvelle route rejoint aussi la liste de `tests/db/test_db_roles.py` (`ROUTES_ADDED_BY_012`).
 
-## Tests des Missions (specs 033 et 034)
+## Tests des Missions (specs 033 à 035)
 - **Aides** : `tests/api/missions.py` (`MissionWorker`, modèle qui prépare, lit et rédige ; `ask`, `plan_of`, `approve`) ; `tests/agents/missions.py` pour le graphe, sans API.
 - **Contenu et droits** : `test_mission_logs.py` et `test_mission_rights.py`, dans `SECURITY`. Un nouveau texte d'une Mission rejoint le premier.
 - **Deux Missions au même instant** n'ont pas d'ordre : avance l'horloge entre deux messages.
 - **Tâches ensemble** (034) : l'ordre d'arrivée n'est pas fixé. Un test qui en dépend prend `parallel=1` (graphe) ou `missions_parallel=1` (API).
 - **Éléments attendus** (034) : `writer` dit que son texte les contient tous, donc un texte intermédiaire arrête la Mission en avance. Pour l'éviter, retire ses lignes `@n`.
+- **Calculs** (035) : `tests/api/calculations.py` (`Sales`, un fichier et une Mission qui le calcule) ; `create_test_app` calcule dans le même processus (`InPlace`), et seul `tests/calculation/test_process.py` lance le vrai enfant. Un tableau de test a son original : `world.original(document)`. Une colonne n'est de nombres que si presque toutes ses cellules en sont.
 - **Banc** : quatre variantes des Missions, avec et sans parallèle, avec et sans vérification (`tests/missions/modes.py`).
 
 ## Tests des workflows (specs 018, 019 et 020)

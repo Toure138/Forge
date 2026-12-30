@@ -35,7 +35,7 @@ src/
 │                                 useLeaveGuardScope() / LeaveGuardProvider (portée : `blocked` si un travail est en cours, et
 │                                 `reason` : `unsaved` ou `run`, une exécution de workflow que quitter arrêterait)
 ├── lib/workflows.ts              noms des blocs, blocs payants, titre d'une étape, heure limite d'une attente (spec 018)
-├── lib/missions.ts               noms des capacités, des états, des causes et de l'état final, phrase d'une révision (specs 033, 034)
+├── lib/missions.ts               noms des capacités, des états, des causes et de l'état final, phrase d'une révision (specs 033 à 035)
 ├── lib/sse.ts                    parseur SSE pour fetch POST (parseSSE pur + readSSE)
 ├── features/layout/              AppFrame (menu latéral, tiroir sur téléphone), useAppMenu, PageHeader (en-tête d'écran, avec
 │                                 le bouton du menu), FacedSelect (select natif sous une apparence libre), Icon, Brand
@@ -75,6 +75,7 @@ src/
 │                                 ModelPicker, KnowledgeBasePicker, useFollowEnd
 │                                 (fil gardé à la fin, sauf si la personne est remontée lire) ;
 │                                 spec 033 : MissionConversation, useMission, MissionPlanCard, MissionTasks, PastMission ;
+│                                 spec 035 : Calculations (sous le résultat, fichier Excel), CalculationView, useCalculations ;
 │                                 TurnParts et AnalysisResult servent aussi à l'Analyste,
 │                                 spec 012 : AnalystConversation, useAnalysis (un état par demande), PlanCard (plan à approuver),
 │                                 AnalysisProgress, AnalysisResult, useArrival (focus à ce qui arrive) ; communs avec rag : ConversationFrame, Composer (champ, « Ajouter », « @ »), chatDraft, BasesAndModel, useBasesAndModel ;

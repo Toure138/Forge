@@ -17,7 +17,7 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
   - Limites de dépense (spec 013) : `Meter.call` laisse passer `SpendingError`, sans le compter ni le rejouer. La préparation a un `RunAccount` (une réserve par appel) ; l'analyse, un `PrepaidAccount`, réservé à l'accord sous l'identifiant de l'analyse et réglé avec la fin. Pendant l'analyse, `Meter` lit sa dépense dans ce compte : il s'arrête donc avant lui, et garde de quoi rédiger.
   - Un agent qui lance plusieurs appels à la fois déclare `AgentSpec.parallel_calls` : après un refus, son compte n'accepte plus aucun appel et laisse finir ceux qui sont partis.
   - Changer un texte de `agents/blocks/prompts.py` ou `agents/analyst/prompts.py` impose de changer sa version (`READ_`, `WRITE_`, `UNDERSTAND_`, `SELECT_PROMPT_VERSION`).
-- **Missions** (specs 033 et 034, ADR-0026) :
+- **Missions** (specs 033 à 035, ADR-0026) :
   - Une nouvelle capacité se déclare dans `agents/capabilities/registry.py`, avec tout ce que `Declaration` exige ; `sends_out` n'a pas de valeur par défaut. Elle rejoint aussi `MissionCapability`, la contrainte de `missions`, `lib/api.ts` et `lib/missions.ts` (`test_mission_schemas.py` compare les trois premiers).
   - Un plan ne se répare jamais : `checked` rend un plan entier ou la liste de ses défauts (`MissionProblem`, liste fermée, sans texte du modèle).
   - Le contexte porte ce qu'un modèle ne choisit pas : bases, modèle, limites, étiquettes. Rien de tout cela ne vient du plan sans être contrôlé.
@@ -27,6 +27,8 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
   - Plusieurs tâches travaillent ensemble (`running.py`) : tout appel au modèle passe par `Meter`, qui compte ceux qui sont partis. Un état partagé change dans `_move` seulement ; ce qui dépend de l'ordre se range par position, jamais par heure d'arrivée.
   - Une nouvelle cause (`MissionCause`) rejoint `lib/api.ts`, `CAUSE_LABELS` et, si de nouvelles tâches peuvent la corriger, `MAY_BE_REVISED`. Une cause ne dit jamais qu'un droit a été perdu.
   - Rien de ce qu'écrit le modèle dans une révision ne sort du graphe : ni flux, ni base, ni journal. Seules les positions, les causes et les capacités en sortent.
+  - **Calculs** (035) : `app/calculation/` ne parle ni à la base, ni à un modèle, ni au réseau, et ne tourne dans l'API que par `CalculatorProcess`. Une opération de plus se déclare dans `recipe.py` (contrôle), `engine.py` (calcul) et `words.py` (phrase), avec un libellé dans `auditFormat.ts`.
+  - Un calcul ne se garde pas : on garde `KeptCalculation`, et `services/calculations.py` le refait. Tout échec y devient `OutOfReach`, sans raison. Une valeur, un nom de colonne ou une recette ne va dans aucun journal.
   - Un avis du modèle n'est lu que par `_doubted`, après les règles : il ne rend jamais complet ce qu'une règle refuse.
 - **Workflows** (specs 018 et 020, ADR-0013 et ADR-0016) :
   - L'agent `workflow` a `listed=False` : absent de `/agents`, et `invoke` ou `stream` y répondent comme pour un agent inconnu. Il ne se lance que par `routes/workflows.py` et `routes/workflow_runs.py` ; ses flux sont dans `api/workflow_streams.py`.

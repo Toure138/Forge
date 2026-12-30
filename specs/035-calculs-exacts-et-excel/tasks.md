@@ -46,5 +46,5 @@ created: 2026-12-30
 
 ## Phase 5 — Fin
 
-- [ ] **T025** Documentation : architecture, règles, tests, `.env.example` si besoin.
+- [x] **T025** Documentation : architecture, règles, tests, `.env.example` si besoin.
 - [ ] **T026** Parcours à la main dans le navigateur, puis `review.md`.
