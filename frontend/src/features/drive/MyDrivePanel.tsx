@@ -148,6 +148,7 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
       <ExportAuthorizationRow />
       <PersonalAuthorizationRow source="mail" onChanged={() => void drive.reload()} />
       <PersonalAuthorizationRow source="calendar" onChanged={() => void drive.reload()} />
+      <PersonalAuthorizationRow source="mail_sending" onChanged={() => void drive.reload()} />
     </section>
   )
 }

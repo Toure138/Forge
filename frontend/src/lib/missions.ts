@@ -106,6 +106,7 @@ export const CLOSED_LABELS: Readonly<Record<ServiceReason, string>> = {
   calendar_disabled: "La lecture de l'agenda est coupée dans votre organisation.",
   calendar_not_authorized: "La lecture de votre agenda n'est pas autorisée.",
   tools_unavailable: 'Les outils externes sont indisponibles.',
+  mail_sending_disabled: "L'envoi de courriels est coupé dans votre organisation.",
   services_confidential: 'Une source confidentielle ne permet pas ces services.',
 }
 

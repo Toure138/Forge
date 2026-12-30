@@ -48,13 +48,13 @@ import type {
   DriveCallbackResult,
   ForgeScreen,
   Permission,
-  PersonalSource,
   User,
 } from './lib/api'
 import { OpenMyDriveProvider } from './lib/driveNavigation'
 import { type Destination, ForgeNavigationProvider } from './lib/forgeNavigation'
 import { SaveAsMethodProvider } from './lib/methodNavigation'
 import { errorMessage, messageFor } from './lib/errors'
+import type { PersonalAuthorization } from './lib/personalSources'
 import {
   ResultExportAllowed,
   ResultFilesAllowed,
@@ -80,13 +80,14 @@ export default function App() {
   )
 }
 
-type ReturnParam = 'drive_export' | PersonalSource
-const RETURN_PARAMS: readonly ReturnParam[] = ['drive_export', 'mail', 'calendar']
+type ReturnParam = 'drive_export' | PersonalAuthorization
+const RETURN_PARAMS: readonly ReturnParam[] = ['drive_export', 'mail', 'calendar', 'mail_sending']
 const GIVEN: Readonly<Record<ReturnParam, string>> = {
   drive_export:
     "L'autorisation est donnée : l'envoi reprend dans Forge. Vous pouvez fermer cette fenêtre.",
   mail: 'La lecture de vos courriels est autorisée. Vous pouvez fermer cette fenêtre.',
   calendar: 'La lecture de votre agenda est autorisée. Vous pouvez fermer cette fenêtre.',
+  mail_sending: "L'envoi depuis votre Gmail est autorisé. Vous pouvez fermer cette fenêtre.",
 }
 
 /**

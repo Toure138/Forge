@@ -334,6 +334,9 @@ const NEW_ACTION_LABELS = [
   ['organization.result_files_changed', "Fichiers faits d'un résultat modifiés pour l'organisation"],
   ['organization.mail_access_changed', "Lecture des courriels modifiée pour l'organisation"],
   ['organization.calendar_access_changed', "Lecture de l'agenda modifiée pour l'organisation"],
+  // Spec 041 (FR-22).
+  ['organization.mail_sending_changed', "Envoi de courriels modifié pour l'organisation"],
+  ['mail.batch_ended', 'Envoi de courriels terminé'],
   // Spec 042 (FR-20, FR-21).
   ['organization.copilot_access_changed', "Copilote modifié pour l'organisation"],
   ['organization.copilot_sites_changed', 'Sites interdits au copilote modifiés'],
@@ -1348,4 +1351,30 @@ it("agenda : le réglage et les compteurs, avec les mots de l'agenda (spec 029, 
   expect(detailLines(run)).toEqual(
     expect.arrayContaining(['Source : agenda', 'Événements trouvés : 5', 'Événements non lus : 1']),
   )
+})
+
+it('envoi de courriels : des nombres et une raison, jamais une adresse (spec 041, FR-22)', () => {
+  const ended = event(1, {
+    action: 'mail.batch_ended',
+    details: {
+      prepared: 23, set_aside: 2, sent: 11, refused: 0, uncertain: 1, not_sent: 11, removed: 0,
+      reason: 'uncertain', to: 'eleve@ecole.example', subject: 'Secret',
+    },
+  })
+  expect(detailLines(ended)).toEqual([
+    'Préparés : 23',
+    'Mis de côté : 2',
+    'Envoyés : 11',
+    'Incertains : 1',
+    'Non envoyés : 11',
+    expect.stringMatching(/^Fin : Un message est peut-être parti/),
+  ])
+  const changed = event(2, {
+    action: 'organization.mail_sending_changed',
+    details: { before: 'off', after: 'domain', batch_limit: 10, person_limit: 50, organization_limit: 200, domain: 'acme.example' },
+  })
+  const lines = detailLines(changed)
+  expect(lines[0]).toBe('Envoi : Coupé → Vers notre domaine seulement')
+  expect(lines).toContain('Messages par envoi : 10')
+  expect(lines.join(' ')).not.toContain('acme.example')
 })

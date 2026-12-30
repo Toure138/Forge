@@ -107,11 +107,11 @@ describe('le lancement (AC-5, AC-6, AC-10)', () => {
       [STANDS]: json({
         ...STANDING,
         total_knowledge_bases: 2,
-        missing_capabilities: ['web_search'],
+        missing_capabilities: ['web_search', 'emails'],
       }),
     })
     await launch(sheet)
-    expect(await screen.findByText('Non disponible ici : Chercher sur le web.')).toBeInTheDocument()
+    expect(await screen.findByText('Non disponible ici : Chercher sur le web, Envoyer des courriels.')).toBeInTheDocument()
     expect(screen.getByText(/^Vous n'avez pas accès à 1 des 2 bases/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Préparer la mission' })).toBeNull()
     expect(document.body).not.toHaveTextContent(LOST_BASE_ID)

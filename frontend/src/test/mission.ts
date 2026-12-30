@@ -58,6 +58,7 @@ export const PENDING: MissionView = {
   not_possible: ["Envoyer le tableau par courriel n'existe pas encore"],
   slides: false,
   deposit: null,
+  emails: false,
   closed: [],
   expected_items: [
     { text: 'Les préavis comparés', form: 'table' },
@@ -113,6 +114,7 @@ export const FINAL: MissionFinal = {
   calculations: [],
   web: null,
   outside: null,
+  no_emails: null,
 }
 
 export const METADATA = ev('metadata', { thread_id: THREAD, model: PLAN.model })

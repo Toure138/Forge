@@ -62,6 +62,7 @@ export function MissionPlanCard({ mission, busy, refusal, onApprove, onRefuse }:
       {mission.deposit !== null && (
         <p>{KIND_NAMES[mission.deposit]} : à confirmer avec le résultat</p>
       )}
+      {mission.emails && <p>Courriels : à confirmer avec le résultat</p>}
 
       <div>
         <h4 className="mb-2 font-semibold">Tâches</h4>

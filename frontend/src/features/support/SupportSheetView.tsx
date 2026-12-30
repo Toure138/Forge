@@ -3,6 +3,7 @@ import type { SupportSheet, SupportSheetError } from '../../lib/api'
 import { SUSPENSION_LABELS } from '../../lib/drive'
 import { formatDate, formatDateTime, formatMonth } from '../../lib/format'
 import { DOCUMENT_STATUS_LABELS, ERROR_REASON_LABELS } from '../../lib/knowledgeBases'
+import { MAIL_SENDING_LABELS } from '../../lib/emails'
 import { ROLES, ROLE_LABELS } from '../../lib/roles'
 import { failureLabel } from '../audit/auditFormat'
 
@@ -62,6 +63,7 @@ export function SupportSheetView({ sheet }: { sheet: SupportSheet }) {
             ['Fichiers faits d’un résultat', yes(sheet.result_files_enabled)],
             ['Courriels', ACCESS[sheet.mail_access]],
             ['Agenda', ACCESS[sheet.calendar_access]],
+            ['Envoi de courriels', MAIL_SENDING_LABELS[sheet.mail_sending]],
             ['Copilote', ACCESS[sheet.copilot_access]],
             ['Web', yes(sheet.web_enabled)],
           ]}

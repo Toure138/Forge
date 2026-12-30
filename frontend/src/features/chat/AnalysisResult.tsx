@@ -3,6 +3,7 @@ import {
   type AnalysisFinal,
   type CalculationRef,
   type MissionFinal,
+  type NoEmails,
   type PlannedDocument,
   type ResultExportKind,
   checkMissionExport,
@@ -10,6 +11,7 @@ import {
   downloadResultFile,
   exportMission,
 } from '../../lib/api'
+import { NO_EMAILS_LABELS } from '../../lib/emails'
 import { OUTCOME_MESSAGES, limitsSentence } from '../../lib/errors'
 import { Answer } from '../answer/Answer'
 import { Gallery } from '../answer/Gallery'
@@ -19,6 +21,7 @@ import { ResultExportAllowed } from '../files/allowed'
 import { ResultExport } from '../workflows/ResultExport'
 import { Calculations } from './Calculations'
 import { CopyButton } from './CopyButton'
+import { MissionEmails } from './MissionEmails'
 import { Readings } from './Readings'
 import { NotCalled, SentToWeb } from './SentToWeb'
 import { Sources } from './Sources'
@@ -45,6 +48,8 @@ interface Props {
   slides?: boolean
   /** Of a Mission: where the person wants it (spec 044, Q6). */
   deposit?: ResultExportKind | null
+  /** The emails that it prepared (spec 041), or why there is none. */
+  emails?: NoEmails | 'prepared' | null
   /** What else says how the result was made. */
   children?: ReactNode
 }
@@ -65,6 +70,7 @@ export function AnalysisResult({
   missionId,
   slides = false,
   deposit = null,
+  emails = null,
   children,
 }: Props) {
   const titleId = useId()
@@ -163,6 +169,12 @@ export function AnalysisResult({
           check={() => checkMissionExport(orgId, conversationId, final.message_id)}
           send={(sending) => exportMission(orgId, conversationId, final.message_id, sending)}
         />
+      )}
+      {missionId !== undefined && emails === 'prepared' && (
+        <MissionEmails orgId={orgId} missionId={missionId} />
+      )}
+      {emails !== null && emails !== 'prepared' && (
+        <p className="text-pretty text-warn">{NO_EMAILS_LABELS[emails]}</p>
       )}
       {/* `Sources` lies over the frame of the chat: nothing around it may be positioned. */}
       <Sources

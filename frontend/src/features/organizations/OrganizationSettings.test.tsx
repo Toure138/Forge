@@ -24,6 +24,7 @@ const OWNER: ActiveOrganization = {
   result_files_enabled: true,
   mail_access: 'off',
   calendar_access: 'off',
+  mail_sending: 'off',
   copilot_access: 'off',
   support_available: false,
   forge_home: false,
@@ -257,4 +258,33 @@ it("le réglage de l'agenda est à part de celui des courriels (spec 029, FR-14)
   expect(callsTo(fetch, 'PUT /api/organization/calendar-access')[0].body).toEqual({ mode: 'standard' })
   expect(calendar.getByRole('radio', { name: 'Permise' })).toBeChecked()
   expect(mail.getByRole('radio', { name: 'Coupée' })).toBeChecked()
+})
+
+it("l'envoi de courriels : coupé, puis vers le domaine, avec des limites plus basses (spec 041, AC-10)", async () => {
+  const off = { mode: 'off', domain: null, batch_limit: 30, person_limit: 50, organization_limit: 200 }
+  const saved = { ...off, mode: 'domain', domain: 'acme.example', batch_limit: 10 }
+  const SETTING = '/api/organization/mail-sending'
+  const fetch = mockFetch({ [`GET ${SETTING}`]: json(off), [`PUT ${SETTING}`]: json(saved) })
+  const permissions: ActiveOrganization['permissions'] = [...OWNER.permissions, 'mail:manage_sending']
+  render(<OrganizationSettings organization={{ ...OWNER, permissions }} onChanged={vi.fn()} />)
+  expect(await screen.findByRole('radio', { name: 'Coupé' })).toBeChecked()
+  expect(screen.queryByRole('spinbutton')).toBeNull()
+
+  await userEvent.click(screen.getByRole('radio', { name: 'Vers notre domaine seulement' }))
+  const save = screen.getByRole('button', { name: 'Enregistrer' })
+  await userEvent.click(save)
+  expect(screen.getByRole('alert')).toHaveTextContent('Indiquez le domaine')
+  await userEvent.type(screen.getByRole('textbox', { name: 'Domaine' }), '@Acme.example')
+  const batch = screen.getByRole('spinbutton', { name: 'Messages par envoi' })
+  await userEvent.clear(batch)
+  await userEvent.type(batch, '31')
+  await userEvent.click(save)
+  expect(screen.getByRole('alert')).toHaveTextContent('Messages par envoi : de 1 à 30.')
+  expect(callsTo(fetch, `PUT ${SETTING}`)).toHaveLength(0)
+  await userEvent.clear(batch)
+  await userEvent.type(batch, '10')
+  await userEvent.click(save)
+  expect(await screen.findByText("L'envoi de courriels est enregistré.")).toBeInTheDocument()
+  expect(callsTo(fetch, `PUT ${SETTING}`)[0].body).toEqual({ ...saved, domain: '@Acme.example' })
+  expect(screen.getByRole('textbox', { name: 'Domaine' })).toHaveValue('acme.example')
 })

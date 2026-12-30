@@ -205,6 +205,7 @@ function Turn({ orgId, turn: { request, state }, model, actions, onQuestion }: {
           missionId={mission.mission_id}
           slides={mission.slides}
           deposit={mission.deposit}
+          emails={mission.emails ? (final.no_emails ?? 'prepared') : null}
         >
           <Missing findings={final.findings} expected={mission.expected_items} />
           <Revisions revisions={revisions} expected={mission.expected_items} />

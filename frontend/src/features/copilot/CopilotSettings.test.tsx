@@ -17,6 +17,7 @@ const ACME: ActiveOrganization = {
   result_files_enabled: true,
   mail_access: 'off',
   calendar_access: 'off',
+  mail_sending: 'off',
   copilot_access: 'off',
   support_available: false,
   forge_home: false,

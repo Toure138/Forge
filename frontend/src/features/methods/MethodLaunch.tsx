@@ -110,7 +110,9 @@ export function MethodLaunch({
   const { launch } = screen
   const { questions, models: usable, knowledge_bases: bases } = launch
   const hasBases = bases.length >= launch.total_knowledge_bases
-  const missing = launch.missing_capabilities.map((capability) => CAPABILITY_LABELS[capability])
+  const missing = launch.missing_capabilities.map((capability) =>
+    capability === 'emails' ? 'Envoyer des courriels' : CAPABILITY_LABELS[capability],
+  )
   const possible = hasBases && missing.length === 0
   const model = chosen ?? usable.default_model_id
 

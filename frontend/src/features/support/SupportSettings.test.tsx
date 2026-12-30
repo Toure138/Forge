@@ -11,6 +11,7 @@ import { SupportSettings } from './SupportSettings'
 const REQUESTS = 'GET /api/organization/support/requests'
 /** Another section of the same screen. */
 const WEB = {
+  'GET /api/organization/mail-sending': json({ mode: 'off', domain: null, batch_limit: 30, person_limit: 50, organization_limit: 200 }),
   'GET /api/organization/web': json({ enabled: false, only_listed: false, sites: [], available: true }),
 }
 const CODE = 'ABCDEFGHJKMNPQRSTVWX'

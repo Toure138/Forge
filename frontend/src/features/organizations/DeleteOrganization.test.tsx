@@ -15,6 +15,7 @@ const ACME: ActiveOrganization = {
   result_files_enabled: true,
   mail_access: 'off',
   calendar_access: 'off',
+  mail_sending: 'off',
   copilot_access: 'off',
   support_available: false,
   forge_home: false,
@@ -33,6 +34,7 @@ function show(organization = ACME, schedule = json({ due_at: PREVIEW.due_at, can
     [`GET ${PATH}`]: json(PREVIEW),
     [`POST ${PATH}`]: schedule,
     'GET /api/organization/copilot/sites': json({ sites: [] }),
+    'GET /api/organization/mail-sending': json({ mode: 'off', domain: null, batch_limit: 30, person_limit: 50, organization_limit: 200 }),
     'GET /api/organization/web': json({
       enabled: false,
       only_listed: false,

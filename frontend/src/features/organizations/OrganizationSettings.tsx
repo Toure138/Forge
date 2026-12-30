@@ -9,6 +9,7 @@ import {
   type MailAccessMode,
   type PersonalSource,
 } from '../../lib/api'
+import { MailSendingSettings } from './MailSendingSettings'
 import { errorMessage } from '../../lib/errors'
 import { ROLE_LABELS } from '../../lib/roles'
 import { CopilotSettings } from '../copilot/CopilotSettings'
@@ -94,6 +95,9 @@ export function OrganizationSettings({
       )}
       {organization.permissions.includes('mail:manage') && <PersonalAccessSetting source="mail" organization={organization} onSet={onChanged} />}
       {organization.permissions.includes('calendar:manage') && <PersonalAccessSetting source="calendar" organization={organization} onSet={onChanged} />}
+      {organization.permissions.includes('mail:manage_sending') && (
+        <MailSendingSettings orgId={organization.id} onSet={onChanged} />
+      )}
       {organization.permissions.includes('copilot:manage') && (
         <CopilotSettings organization={organization} onSet={onChanged} />
       )}

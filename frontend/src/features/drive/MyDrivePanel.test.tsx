@@ -31,7 +31,7 @@ function Host() {
 }
 
 async function open(connection: DriveConnection, routes: Parameters<typeof mockFetch>[0] = {}) {
-  const spy = mockFetch({ [CONNECTION]: json(connection), [EXPORT]: NO_EXPORT, 'GET /api/drive/mail-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }), 'GET /api/drive/calendar-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }), ...routes })
+  const spy = mockFetch({ [CONNECTION]: json(connection), [EXPORT]: NO_EXPORT, 'GET /api/drive/mail-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }), 'GET /api/drive/calendar-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }), 'GET /api/drive/mail-sending-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }), ...routes })
   const view = render(<Host />)
   await screen.findByText(/^Statut :/)
   await screen.findByText(/^État :/)
@@ -188,7 +188,7 @@ describe('MyDrivePanel', () => {
     mockFetch({
       [CONNECTION]: [apiError(500, 'http_error'), json(DRIVE_CONNECTED)],
       [EXPORT]: NO_EXPORT,
-      'GET /api/drive/mail-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }), 'GET /api/drive/calendar-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }),
+      'GET /api/drive/mail-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }), 'GET /api/drive/calendar-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }), 'GET /api/drive/mail-sending-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }),
     })
     render(<Host />)
     expect(screen.getByText('Chargement de votre connexion Drive…')).toBeInTheDocument()
@@ -339,5 +339,23 @@ it("autorise puis retire la lecture de l'agenda, à part de celle des courriels 
   await userEvent.click(screen.getByRole('button', { name: 'Confirmer le retrait' }))
   expect(await within(row).findByRole('button', { name: 'Autoriser la lecture de mon agenda' })).toBeInTheDocument()
   expect(callsTo(spy, 'DELETE /api/drive/calendar-connection')).toHaveLength(1)
+  expect(callsTo(spy, 'DELETE /api/drive/mail-connection')).toHaveLength(0)
+})
+
+it("retire l'envoi de courriels sans toucher à la lecture (spec 041, AC-1)", async () => {
+  const none = { status: 'none', google_email: null, can_connect: true, available: true }
+  const active = { ...none, status: 'active', google_email: 'carole@example.test' }
+  const { spy } = await open(DRIVE_CONNECTED, {
+    'GET /api/drive/mail-sending-connection': [json(active), json(none)],
+    'DELETE /api/drive/mail-sending-connection': noContent(),
+  })
+  const row = await screen.findByRole('region', { name: 'Envoi de courriels' })
+  expect(within(row).getByText('Envoi : Autorisé')).toBeInTheDocument()
+  await userEvent.click(within(row).getByRole('button', { name: "Retirer l'envoi de courriels" }))
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmer le retrait' }))
+  expect(
+    await within(row).findByRole('button', { name: "Autoriser l'envoi depuis mon Gmail" }),
+  ).toBeInTheDocument()
+  expect(callsTo(spy, 'DELETE /api/drive/mail-sending-connection')).toHaveLength(1)
   expect(callsTo(spy, 'DELETE /api/drive/mail-connection')).toHaveLength(0)
 })

@@ -34,10 +34,10 @@ Pendant une tâche : ses tests, ruff et mypy, ou lint et typecheck. Fin de phase
 
 ## Phase 4 — Écran
 
-- [ ] **T017** `lib/api.ts`, erreurs, journal d'usage.
-- [ ] **T018** « Mon Drive » : autorisation d'envoi ; réglage de l'organisation. (FR-2, FR-18)
-- [ ] **T019** Plan : souhait et motif. Carte du lot : lire, corriger, retirer. (FR-8 à FR-10, FR-23 ; AC-4, AC-13)
-- [ ] **T020** Envoyer, suivre, arrêter, continuer ; historique. (FR-11, FR-13 ; AC-13)
+- [x] **T017** `lib/api.ts`, erreurs, journal d'usage.
+- [x] **T018** « Mon Drive » : autorisation d'envoi ; réglage de l'organisation. (FR-2, FR-18)
+- [x] **T019** Plan : souhait et motif. Carte du lot : lire, corriger, retirer. (FR-8 à FR-10, FR-23 ; AC-4, AC-13)
+- [x] **T020** Envoyer, suivre, arrêter, continuer ; historique. (FR-11, FR-13 ; AC-13)
 
 ## Phase 5 — Fin
 

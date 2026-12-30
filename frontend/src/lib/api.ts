@@ -52,6 +52,9 @@ export type Permission =
   | 'results:download'
   | 'mail:connect'
   | 'mail:manage'
+  // Spec 041: send from my own Gmail; decide what the organization allows of it.
+  | 'mail:send'
+  | 'mail:manage_sending'
   // Spec 029: read one's own calendar; decide what the organization allows of it.
   | 'calendar:connect'
   | 'calendar:manage'
@@ -123,6 +126,7 @@ export interface ActiveOrganization extends OrganizationIdentity {
   result_files_enabled: boolean
   mail_access: MailAccessMode
   calendar_access: CalendarAccessMode
+  mail_sending: MailSendingMode
   copilot_access: CopilotAccess
   /** Spec 031: the platform has operators, and I may know of the open accesses. */
   support_available: boolean
@@ -249,6 +253,10 @@ export type AuditAction =
   | 'organization.result_files_changed'
   | 'organization.mail_access_changed'
   | 'organization.calendar_access_changed'
+  // Spec 041 (FR-22): numbers only, never an address, a subject nor a text; the mode and the
+  // limits, never the domain.
+  | 'organization.mail_sending_changed'
+  | 'mail.batch_ended'
   // Spec 042: what is allowed of the copilot; how many forbidden sites, never which ones.
   | 'organization.copilot_access_changed'
   | 'organization.copilot_sites_changed'
@@ -933,6 +941,16 @@ export type CalendarConnection = MailConnection
 export type CalendarAccessMode = MailAccessMode
 /** What Forge reads of the person's own, with an authorization for each. */
 export type PersonalSource = 'mail' | 'calendar'
+/** Spec 041: `domain`, to the addresses of the domain of the organization only. */
+export type MailSendingMode = 'off' | 'domain' | 'any'
+/** `GET|PUT /organization/mail-sending`. The limits can only go down from 30, 50 and 200. */
+export interface MailSendingSetting {
+  mode: MailSendingMode
+  domain: string | null
+  batch_limit: number
+  person_limit: number
+  organization_limit: number
+}
 /** My own connection (FR-8): nobody else ever sees it. */
 export interface DriveConnection {
   state: DriveConnectionState
@@ -1611,6 +1629,7 @@ export type ServiceReason =
   | 'calendar_disabled'
   | 'calendar_not_authorized'
   | 'tools_unavailable'
+  | 'mail_sending_disabled'
   | 'services_confidential'
 /**
  * What an approval agrees to: it names `fingerprint`, and is refused once anything changed.
@@ -1639,6 +1658,8 @@ export interface MissionView {
   slides: boolean
   /** The person wants it in Google Docs or Sheets: a wish, each deposit is confirmed (spec 044). */
   deposit: ResultExportKind | null
+  /** It prepares emails (spec 041), at `getMissionEmails` once its result is there. */
+  emails: boolean
   /** The services that the plan could not use, or can no longer use. */
   closed: ServiceReason[]
   revisions: MissionRevision[]
@@ -1694,6 +1715,78 @@ export interface MissionFinal {
   web: WebUse | null
   /** Null: nothing came from the mail, the calendar nor a tool. */
   outside: OutsideUse | null
+  /** Of a plan that wants emails: why there is none; null when they wait (spec 041). */
+  no_emails: NoEmails | null
+}
+
+/** `app/schemas/emails.py` (spec 041). All that is written in an email is untrusted. */
+export type NoEmails = 'confidential' | 'closed' | 'too_many' | 'no_recipient' | 'not_written'
+export type EmailState =
+  | 'ready'
+  | 'removed'
+  | 'sending'
+  | 'sent'
+  | 'refused'
+  | 'uncertain'
+  | 'not_sent'
+export type EmailBatchStatus = 'draft' | 'sending' | 'finished' | 'stopped' | 'expired'
+export type EmailBatchReason =
+  | 'person'
+  | 'uncertain'
+  | 'day_limit'
+  | 'google_limit'
+  | 'not_authorized'
+  | 'disabled'
+  | 'access_lost'
+  | 'unreachable'
+  | 'abandoned'
+/** The first two prevent the sending. */
+export type EmailFlag =
+  | 'forbidden'
+  | 'missing'
+  | 'outside'
+  | 'twice'
+  | 'number'
+  | 'identical'
+  | 'sent_recently'
+export type EmailAsideReason =
+  | 'no_address'
+  | 'invalid_address'
+  | 'unknown_address'
+  | 'ambiguous'
+  | 'unsafe_value'
+/** `n`: its place, from 1. Once the batch is over, only `state` is left. */
+export interface PreparedEmail {
+  n: number
+  state: EmailState
+  to: string | null
+  origin: 'person' | 'table' | 'document' | null
+  subject: string | null
+  text: string | null
+  flags: EmailFlag[]
+}
+/**
+ * `version`: what is on the screen; each change and the confirmation name it. `sender`: my address,
+ * once I authorized the sending. `left`: how many may still leave today.
+ */
+export interface EmailBatch {
+  version: number
+  status: EmailBatchStatus
+  reason: EmailBatchReason | null
+  emails: PreparedEmail[]
+  aside: { named: string; reason: EmailAsideReason }[]
+  set_aside: number
+  copy_to_me: boolean
+  allowed: boolean
+  sender: string | null
+  batch_limit: number
+  left: number
+  expires_at: string
+}
+export interface CorrectedEmail {
+  to: string
+  subject: string
+  text: string
 }
 
 /**
@@ -2162,7 +2255,8 @@ export interface MethodLaunch {
   questions: { text: string; kind: VariableKind }[]
   knowledge_bases: { id: string; name: string }[]
   total_knowledge_bases: number
-  missing_capabilities: MissionCapability[]
+  /** `emails`: the plan prepares some, and I may not send any (spec 041). */
+  missing_capabilities: (MissionCapability | 'emails')[]
   models: UsableModels
 }
 /** One answer per question. `model_id`: null for the organization's. */
@@ -2488,7 +2582,15 @@ const SERVICE_REASONS: readonly ServiceReason[] = [
   'calendar_disabled',
   'calendar_not_authorized',
   'tools_unavailable',
+  'mail_sending_disabled',
   'services_confidential',
+]
+const NO_EMAILS: readonly NoEmails[] = [
+  'confidential',
+  'closed',
+  'too_many',
+  'no_recipient',
+  'not_written',
 ]
 const CALENDAR_PERIODS: readonly CalendarPeriod[] = [
   'today_tomorrow',
@@ -2629,6 +2731,7 @@ export const DRIVE_AUTHORIZE_URL = `${BASE}/drive/authorize`
 export const DRIVE_EXPORT_AUTHORIZE_URL = `${BASE}/drive/export-authorize`
 export const MAIL_AUTHORIZE_URL = `${BASE}/drive/mail-authorize`
 export const CALENDAR_AUTHORIZE_URL = `${BASE}/drive/calendar-authorize`
+export const MAIL_SENDING_AUTHORIZE_URL = `${BASE}/drive/mail-sending-authorize`
 
 let csrfToken: string | null = null
 let onUnauthenticated: (() => void) | null = null
@@ -3630,6 +3733,7 @@ function toMissionView(payload: Record<string, unknown>): MissionView | null {
     expected_items,
     slides: payload.slides,
     deposit,
+    emails: payload.emails === true,
     closed,
     revisions,
     added,
@@ -3758,6 +3862,7 @@ function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
   if (web === null && payload.web !== null) return null
   const outside = (payload.outside ?? null) === null ? null : toOutsideUse(payload.outside)
   if (outside === null && (payload.outside ?? null) !== null) return null
+  const no_emails = NO_EMAILS.find((known) => known === payload.no_emails) ?? null
   const blocks = toAnswerBlocks(payload.blocks)
   return {
     text,
@@ -3775,6 +3880,7 @@ function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
     calculations,
     web,
     outside,
+    no_emails,
   }
 }
 
@@ -4475,6 +4581,64 @@ export function getCalculationRows(
   return requestJson(`/missions/${id(missionId)}/calculations/${n}/rows/${row}`, { orgId })
 }
 
+// The emails that a Mission of mine prepared (spec 041). 404 `conversation_not_found`: none.
+
+const emailsPath = (missionId: string) => `/missions/${id(missionId)}/emails`
+
+export function getMissionEmails(orgId: string, missionId: string): Promise<EmailBatch> {
+  return requestJson(emailsPath(missionId), { orgId, cache: 'no-store' })
+}
+
+/** 409 `emails_changed` (another version), `emails_over`; 422 `email_address_invalid`, `email_empty`. */
+export function correctMissionEmail(
+  orgId: string,
+  missionId: string,
+  n: number,
+  version: number,
+  email: CorrectedEmail,
+): Promise<EmailBatch> {
+  return requestJson(`${emailsPath(missionId)}/messages/${n}`, {
+    method: 'PUT',
+    orgId,
+    body: { version, ...email },
+  })
+}
+
+export function removeMissionEmail(
+  orgId: string,
+  missionId: string,
+  n: number,
+  version: number,
+): Promise<EmailBatch> {
+  return requestJson(`${emailsPath(missionId)}/messages/${n}?version=${version}`, {
+    method: 'DELETE',
+    orgId,
+  })
+}
+
+/** The confirmation of what `version` shows. Nothing leaves yet: `sendNextMissionEmail` does. */
+export function confirmMissionEmails(
+  orgId: string,
+  missionId: string,
+  version: number,
+  copy_to_me: boolean,
+): Promise<EmailBatch> {
+  return requestJson(`${emailsPath(missionId)}/send`, {
+    method: 'POST',
+    orgId,
+    body: { version, copy_to_me },
+  })
+}
+
+/** One email leaves, at most. 409 `emails_busy`: another tab sends one; `emails_over`. */
+export function sendNextMissionEmail(orgId: string, missionId: string): Promise<EmailBatch> {
+  return requestJson(`${emailsPath(missionId)}/next`, { method: 'POST', orgId })
+}
+
+export function stopMissionEmails(orgId: string, missionId: string): Promise<EmailBatch> {
+  return requestJson(`${emailsPath(missionId)}/stop`, { method: 'POST', orgId })
+}
+
 /** Every calculation of the result in one Excel file, made for this request and not kept. */
 export async function downloadWorkbook(orgId: string, missionId: string): Promise<Blob> {
   const res = await request(`/missions/${id(missionId)}/workbook`, { orgId, cache: 'no-store' })
@@ -5133,6 +5297,18 @@ export function setCalendarAccess(
   return requestJson('/organization/calendar-access', { method: 'PUT', orgId, body: { mode } })
 }
 
+/** Spec 041 (FR-15, FR-18): needs `mail:manage_sending`. */
+export function getMailSending(orgId: string): Promise<MailSendingSetting> {
+  return requestJson('/organization/mail-sending', { orgId })
+}
+
+export function setMailSending(
+  orgId: string,
+  setting: MailSendingSetting,
+): Promise<MailSendingSetting> {
+  return requestJson('/organization/mail-sending', { method: 'PUT', orgId, body: setting })
+}
+
 // --- The web (spec 037, ADR-0029) --------------------------------------------------------------
 
 /** `sites`: those that are refused or, with `only_listed`, the only ones. */
@@ -5473,6 +5649,19 @@ export function startCalendarAuthorization(): Promise<void> {
 
 export function removeCalendarConnection(): Promise<void> {
   return requestVoid('/drive/calendar-connection', { method: 'DELETE' })
+}
+
+/** Spec 041: my authorization to send from my Gmail, which reads nothing. */
+export function getMailSendingConnection(): Promise<MailConnection> {
+  return requestJson('/drive/mail-sending-connection')
+}
+
+export function startMailSendingAuthorization(): Promise<void> {
+  return requestVoid('/drive/mail-sending-authorizations', { method: 'POST' })
+}
+
+export function removeMailSendingConnection(): Promise<void> {
+  return requestVoid('/drive/mail-sending-connection', { method: 'DELETE' })
 }
 
 /**
@@ -5956,6 +6145,7 @@ export type SupportSheet =
       result_files_enabled: boolean
       mail_access: MailAccessMode
       calendar_access: CalendarAccessMode
+      mail_sending: MailSendingMode
       copilot_access: CopilotAccess
       web_enabled: boolean
     }

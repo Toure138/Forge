@@ -137,6 +137,7 @@ import {
 } from '../../lib/knowledgeBases'
 import { PROVIDER_LABELS } from '../../lib/models'
 import { ROLE_LABELS, isRole } from '../../lib/roles'
+import { BATCH_REASON_LABELS, MAIL_SENDING_LABELS } from '../../lib/emails'
 import { CAPABILITY_LABELS } from '../../lib/missions'
 import { BLOCK_LABELS } from '../../lib/workflows'
 import { SHEET_PART_LABELS, SUPPORT_END_LABELS } from '../support/supportWords'
@@ -225,6 +226,8 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'organization.result_files_changed': "Fichiers faits d'un résultat modifiés pour l'organisation",
   'organization.mail_access_changed': "Lecture des courriels modifiée pour l'organisation",
   'organization.calendar_access_changed': "Lecture de l'agenda modifiée pour l'organisation",
+  'organization.mail_sending_changed': "Envoi de courriels modifié pour l'organisation",
+  'mail.batch_ended': 'Envoi de courriels terminé',
   'organization.copilot_access_changed': "Copilote modifié pour l'organisation",
   'organization.copilot_sites_changed': 'Sites interdits au copilote modifiés',
   'organization.web_changed': "Accès au web modifié pour l'organisation",
@@ -320,6 +323,8 @@ const PERMISSION_LABELS: Readonly<
   'attachments:add': 'joindre des fichiers',
   'tool_servers:manage': 'gérer les serveurs MCP',
   'mail:manage': 'gérer la lecture des courriels dans l’organisation',
+  'mail:send': 'envoyer des courriels',
+  'mail:manage_sending': "gérer l'envoi de courriels dans l’organisation",
   'calendar:manage': "gérer la lecture de l'agenda dans l’organisation",
   'copilot:use': 'utiliser le copilote',
   'copilot:manage': 'régler le copilote de l’organisation',
@@ -909,6 +914,24 @@ function cost(value: AuditDetailValue): string {
 }
 
 /** The closed list of details of an entry (document, Drive, agent, spending, workflow); null: all of them. */
+/** Spec 041 (FR-22): numbers and closed words, never an address, a subject nor a text. */
+const SENDING_LIMITS: Readonly<Record<string, string>> = {
+  batch_limit: 'Messages par envoi',
+  person_limit: 'Par personne et par jour',
+  organization_limit: "Pour l'organisation et par jour",
+}
+const SENDING_SETTING_KEYS = new Set(['before', 'after', ...Object.keys(SENDING_LIMITS)])
+const EMAIL_COUNTS: Readonly<Record<string, string>> = {
+  prepared: 'Préparés',
+  set_aside: 'Mis de côté',
+  removed: 'Retirés',
+  sent: 'Envoyés',
+  refused: 'Refusés',
+  uncertain: 'Incertains',
+  not_sent: 'Non envoyés',
+}
+const EMAIL_BATCH_KEYS = new Set([...Object.keys(EMAIL_COUNTS), 'reason', 'user_id'])
+
 function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (isDocumentAction(action)) return DOCUMENT_KEYS
   if (isAgentAction(action)) return AGENT_KEYS
@@ -919,6 +942,8 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (action.startsWith('organization.') && action.endsWith('_access_changed')) {
     return new Set(['before', 'after'])
   }
+  if (action === 'organization.mail_sending_changed') return SENDING_SETTING_KEYS
+  if (action === 'mail.batch_ended') return EMAIL_BATCH_KEYS
   if (action === 'organization.copilot_sites_changed') return new Set(['added', 'removed'])
   if (action === 'organization.web_changed') {
     return new Set(['enabled', 'only_listed', 'added', 'removed'])
@@ -1033,6 +1058,23 @@ export function detailLines(event: AuditEntry): string[] {
     const what =
       event.action === 'organization.mail_access_changed' ? 'des courriels' : "de l'agenda"
     return [`Lecture ${what} : ${label(take('before'))} → ${label(take('after'))}`]
+  }
+  if (event.action === 'organization.mail_sending_changed') {
+    const label = (value: AuditDetailValue | undefined) => lookup(MAIL_SENDING_LABELS, value ?? null)
+    const limits = Object.entries(SENDING_LIMITS).flatMap(([key, name]) => {
+      const value = take(key)
+      return typeof value === 'number' ? [`${name} : ${value}`] : []
+    })
+    return [`Envoi : ${label(take('before'))} → ${label(take('after'))}`, ...limits]
+  }
+  if (event.action === 'mail.batch_ended') {
+    for (const [key, name] of Object.entries(EMAIL_COUNTS)) {
+      const value = take(key)
+      if (typeof value === 'number' && value > 0) lines.push(`${name} : ${value}`)
+    }
+    const reason = take('reason')
+    if (typeof reason === 'string') lines.push(`Fin : ${lookup(BATCH_REASON_LABELS, reason)}`)
+    return lines
   }
   if (event.action === 'organization.copilot_access_changed') {
     const labels: Readonly<Record<string, string>> = {

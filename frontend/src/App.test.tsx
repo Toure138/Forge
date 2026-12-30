@@ -63,7 +63,7 @@ const INVITATION: MyInvitation = {
 }
 
 /** An organization that has said nothing yet of mail nor of the copilot. */
-const SETTINGS = { result_export_enabled: true, result_files_enabled: true, mail_access: 'off', calendar_access: 'off', copilot_access: 'off', support_available: false, forge_home: false }
+const SETTINGS = { result_export_enabled: true, result_files_enabled: true, mail_access: 'off', calendar_access: 'off', mail_sending: 'off', copilot_access: 'off', support_available: false, forge_home: false }
 
 /** A signed-in backend: `organizations` with their roles, `GET /organization` by header. */
 function backend(
@@ -81,6 +81,7 @@ function backend(
     'GET /api/organizations': json(organizations),
     'GET /api/organization': active,
     'GET /api/invitations/mine': json(invitations),
+    'GET /api/organization/mail-sending': json({ mode: 'off', domain: null, batch_limit: 30, person_limit: 50, organization_limit: 200 }),
     'GET /api/organization/web': json({ enabled: false, only_listed: false, sites: [], available: true }),
     'GET /api/organization/members': json(MEMBERS),
     'GET /api/organization/invitations': json([]),
@@ -106,6 +107,7 @@ function backend(
     'GET /api/drive/export-connection': json({ status: 'none', google_email: null }),
     'GET /api/drive/mail-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }),
     'GET /api/drive/calendar-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }),
+    'GET /api/drive/mail-sending-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }),
     ...extra,
   })
 }
@@ -961,7 +963,7 @@ describe('retour drive_export dans la fenêtre ouverte par Forge (spec 022, FR-1
     vi.unstubAllGlobals()
   })
 
-  it.each(['drive_export', 'mail', 'calendar'])('retour %s : ferme la fenêtre sans rien demander au serveur', async (parameter) => {
+  it.each(['drive_export', 'mail', 'calendar', 'mail_sending'])('retour %s : ferme la fenêtre sans rien demander au serveur', async (parameter) => {
     window.history.replaceState(null, '', `/?${parameter}=connected`)
     Object.defineProperty(window, 'opener', { configurable: true, value: {} })
     const close = vi.fn()

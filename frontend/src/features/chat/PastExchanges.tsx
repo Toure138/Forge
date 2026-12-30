@@ -15,6 +15,7 @@ import { ACTION_LABELS, MESSAGE_MODE_LABELS, SCREEN_LABELS } from '../../lib/for
 import { modelRefLabel } from '../../lib/models'
 import { Calculations } from './Calculations'
 import { PastMission } from './PastMission'
+import { MissionEmails } from './MissionEmails'
 import { NotCalled, SentToWeb } from './SentToWeb'
 import { Sources } from './Sources'
 import { numbersOf, othersOf } from './groupSources'
@@ -82,7 +83,7 @@ export function PastExchanges({
         {exchange.mission && <PastMission mission={exchange.mission} />}
         {exchange.mode !== 'action' && (!exchange.mission || exchange.mission.status === 'completed') &&
           <PastAnswerView orgId={orgId} conversationId={conversationId} answer={exchange.answer} missionId={exchange.mission?.mission_id}
-            slides={exchange.mission?.slides} deposit={exchange.mission?.deposit} canDownload={canDownload}
+            slides={exchange.mission?.slides} deposit={exchange.mission?.deposit} emails={exchange.mission?.emails} canDownload={canDownload}
             givesResults={givesResults || exchange.mode === 'analysis' || exchange.mode === 'mission'}
             promisesSources={exchange.mode !== 'direct'} />}
       </section>)}
@@ -103,9 +104,10 @@ function treatedAs({ mode, model, agent, action }: HistoryExchange): string {
   return model == null ? label : `${label} · ${modelRefLabel(model)}`
 }
 
-function PastAnswerView({ orgId, conversationId, answer, missionId, slides, deposit, canDownload, givesResults, promisesSources }: {
+function PastAnswerView({ orgId, conversationId, answer, missionId, slides, deposit, emails, canDownload, givesResults, promisesSources }: {
   orgId: string; conversationId: string; answer: PastAnswer; missionId?: string; slides?: boolean
   deposit?: ResultExportKind | null
+  emails?: boolean
   canDownload: boolean; givesResults: boolean
   /** Not a direct answer, which reads nothing. */
   promisesSources: boolean
@@ -149,6 +151,7 @@ function PastAnswerView({ orgId, conversationId, answer, missionId, slides, depo
       allowed={mayExport} text={shown.text} cited={[...numbers, ...calculated]} wished={deposit}
       check={() => checkMissionExport(orgId, conversationId, shown.message_id ?? '')}
       send={(sending) => exportMission(orgId, conversationId, shown.message_id ?? '', sending)} />}
+    {missionId !== undefined && emails === true && <MissionEmails orgId={orgId} missionId={missionId} />}
     <SentToWeb web={shown.web} />
     <NotCalled outside={outside} />
     <Sources orgId={orgId} sources={shown.citations} others={others} viewer={viewer} canDownload={canDownload} />

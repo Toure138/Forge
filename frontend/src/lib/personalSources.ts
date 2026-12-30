@@ -7,30 +7,34 @@ import {
   type EventPassage,
   type EventTime,
   MAIL_AUTHORIZE_URL,
+  MAIL_SENDING_AUTHORIZE_URL,
   type MailConnection,
   type OutsideItem,
   type PersonalSource,
   getCalendarConnection,
   getMailConnection,
+  getMailSendingConnection,
   removeCalendarConnection,
   removeMailConnection,
+  removeMailSendingConnection,
   startCalendarAuthorization,
   startMailAuthorization,
+  startMailSendingAuthorization,
 } from './api'
 
-/**
- * What Forge reads of a person's own source, with an authorization of its own: their mail (spec
- * 023) or their calendar (spec 029). The words, and the calls of the authorization.
- */
-interface SourceWords {
+/** What a person authorizes apart: to read a source of theirs, or to send from their Gmail. */
+export type PersonalAuthorization = PersonalSource | 'mail_sending'
+
+/** The words and the calls of an authorization. */
+interface AuthorizationWords {
   authorizeUrl: string
   read: () => Promise<MailConnection>
   start: () => Promise<void>
   remove: () => Promise<void>
   /** « Lecture de vos courriels ». */
   reading: string
-  /** « vos courriels ». */
-  mine: string
+  /** Before the status. */
+  what: string
   authorize: string
   withdraw: string
   withdrawn: string
@@ -39,6 +43,15 @@ interface SourceWords {
   unavailable: string
   about: string
   promise: string
+}
+
+/**
+ * What Forge reads of a person's own source, with an authorization of its own: their mail (spec
+ * 023) or their calendar (spec 029).
+ */
+interface SourceWords extends AuthorizationWords {
+  /** « vos courriels ». */
+  mine: string
   /** In the editor. */
   where: string
   atMost: string
@@ -64,6 +77,7 @@ export const PERSONAL_SOURCES: Readonly<Record<PersonalSource, SourceWords>> = {
     start: startMailAuthorization,
     remove: removeMailConnection,
     reading: 'Lecture de vos courriels',
+    what: 'Lecture',
     mine: 'vos courriels',
     authorize: 'Autoriser la lecture de mes courriels',
     withdraw: 'Retirer la lecture des courriels',
@@ -94,6 +108,7 @@ export const PERSONAL_SOURCES: Readonly<Record<PersonalSource, SourceWords>> = {
     start: startCalendarAuthorization,
     remove: removeCalendarConnection,
     reading: 'Lecture de votre agenda',
+    what: 'Lecture',
     mine: 'votre agenda',
     authorize: 'Autoriser la lecture de mon agenda',
     withdraw: "Retirer la lecture de l'agenda",
@@ -117,6 +132,28 @@ export const PERSONAL_SOURCES: Readonly<Record<PersonalSource, SourceWords>> = {
     noneFound: 'Aucun événement ne correspond',
     sources: 'Sources des événements',
     gone: "Cet événement n'est plus disponible.",
+  },
+}
+
+export const AUTHORIZATIONS: Readonly<Record<PersonalAuthorization, AuthorizationWords>> = {
+  ...PERSONAL_SOURCES,
+  mail_sending: {
+    authorizeUrl: MAIL_SENDING_AUTHORIZE_URL,
+    read: getMailSendingConnection,
+    start: startMailSendingAuthorization,
+    remove: removeMailSendingConnection,
+    reading: 'Envoi de courriels',
+    what: 'Envoi',
+    authorize: "Autoriser l'envoi depuis mon Gmail",
+    withdraw: "Retirer l'envoi de courriels",
+    withdrawn: "L'autorisation d'envoi de courriels est retirée.",
+    dialog: "Retirer l'autorisation d'envoi de courriels",
+    consequence:
+      'Forge ne pourra plus envoyer de courriels depuis votre Gmail. Vos autres autorisations Google restent indépendantes.',
+    unavailable: "L'envoi de courriels est indisponible.",
+    about: "l'envoi depuis votre Gmail",
+    promise:
+      "Forge envoie seulement les messages que vous confirmez, après les avoir affichés. Cette autorisation ne permet pas de lire vos courriels, et elle est indépendante des autres.",
   },
 }
 

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { MailConnection, PersonalSource } from '../../lib/api'
+import type { MailConnection } from '../../lib/api'
 import { errorMessage, messageFor } from '../../lib/errors'
-import { PERSONAL_SOURCES } from '../../lib/personalSources'
+import { AUTHORIZATIONS, type PersonalAuthorization } from '../../lib/personalSources'
 import { MoreAbout } from '../layout/MoreAbout'
 import { useGoogleAuthorization } from '../workflows/useGoogleAuthorization'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -12,15 +12,15 @@ const STATUS: Readonly<Record<MailConnection['status'], string>> = {
   none: 'Non autorisé',
 }
 
-/** My authorization to read one source of mine, apart from all the others (specs 023 and 029). */
+/** One authorization of mine at Google, apart from all the others (specs 023, 029 and 041). */
 export function PersonalAuthorizationRow({
   source,
   onChanged,
 }: {
-  source: PersonalSource
+  source: PersonalAuthorization
   onChanged: () => void
 }) {
-  const words = PERSONAL_SOURCES[source]
+  const words = AUTHORIZATIONS[source]
   const [connection, setConnection] = useState<MailConnection | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -59,7 +59,7 @@ export function PersonalAuthorizationRow({
         <p>{words.promise}</p>
       </MoreAbout>
       {connection !== null && <>
-        <p>Lecture : {STATUS[connection.status]}</p>
+        <p>{words.what} : {STATUS[connection.status]}</p>
         {connection.google_email && <p className="break-all">Compte Google : {connection.google_email}</p>}
         {!connection.available && <p>{words.unavailable}</p>}
         {connection.available && connection.can_connect && connection.status !== 'active' && (

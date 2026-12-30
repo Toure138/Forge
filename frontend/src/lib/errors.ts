@@ -308,6 +308,20 @@ const MESSAGES: Readonly<Record<string, string>> = {
     "Google est injoignable pour le moment : aucun fichier n'a été créé. Réessayez dans quelques minutes.",
   export_uncertain:
     'Le fichier a peut-être été créé : vérifiez votre Google Drive avant de réessayer.',
+  // Spec 041: the emails that a Mission prepared.
+  emails_changed: 'Ces messages ont changé. Relisez-les avant de continuer.',
+  emails_over: "Ces messages n'attendent plus.",
+  emails_busy: 'Un message est en train de partir.',
+  emails_incomplete: 'Un message ne peut pas partir tel quel. Corrigez-le ou retirez-le.',
+  emails_none: "Il n'y a plus de message à envoyer.",
+  emails_too_many: 'Il y a plus de messages que permis en une fois. Retirez-en.',
+  emails_day_limit: 'La limite du jour serait dépassée. Retirez des messages, ou attendez demain.',
+  emails_disabled: "L'envoi de courriels est coupé dans votre organisation.",
+  emails_not_authorized: "Autorisez d'abord l'envoi depuis votre Gmail.",
+  emails_confidential: 'Une source de ces messages est confidentielle : ils ne peuvent pas partir.',
+  emails_access_lost: "Une source de ces messages n'est plus disponible pour vous.",
+  email_address_invalid: "Ce n'est pas l'adresse d'une personne.",
+  email_empty: 'Un message a besoin d’un objet et d’un texte.',
   // Google Drive (spec 006).
   drive_unavailable: "Drive n'est pas disponible sur cette installation.",
   drive_unreachable: 'Google Drive est injoignable pour le moment. Réessayez dans quelques minutes.',
