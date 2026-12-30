@@ -1,7 +1,7 @@
 ---
 id: "036"
 title: Rapports Word et présentations PowerPoint
-status: draft  # draft → planned → ready → in-progress → review → done
+status: ready  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---
@@ -34,14 +34,14 @@ Forge rend un bon texte, mais une réunion demande un rapport Word ou une prése
 ### Word
 
 - **FR-1** : Sous un résultat terminé de l'Analyste, d'un workflow ou d'une Mission, Forge DOIT proposer « Télécharger en Word », sans appel à un modèle et sans coût (Q1).
-- **FR-2** : Le fichier DOIT contenir tout ce que l'écran montre : titres en vrais styles Word, paragraphes, gras et italique, listes, tableaux avec ligne d'en-tête répétée, code, formules sous leur forme écrite. Un graphique devient une image nette avec son tableau de données.
+- **FR-2** : Le fichier DOIT contenir tout ce que l'écran montre : titres en vrais styles Word, paragraphes, gras et italique, listes, tableaux avec ligne d'en-tête répétée, code, formules sous leur forme écrite. Un graphique devient un dessin net, suivi de son tableau de données (Q5).
 - **FR-3** : Il DOIT se terminer par une section « Sources » : numéros et titres des documents, sans passage ni lien vers Forge. La personne peut les retirer avant le téléchargement.
 
 ### PowerPoint
 
-- **FR-4** : La capacité **Créer une présentation** DOIT produire un PowerPoint à partir d'un texte que la tâche Rédiger a écrit sous forme de diapositives : un titre, puis soit de 1 à 6 points courts, soit un tableau, soit un graphique (Q2).
+- **FR-4** : Quand la demande veut une présentation, le plan de la Mission le dit, la tâche Rédiger écrit son texte sous forme de diapositives, et Forge DOIT proposer « Télécharger en PowerPoint » sous le résultat (Q6). Une diapositive a un titre, puis soit de 1 à 6 points courts, soit un tableau, soit un graphique suivi de son tableau (Q2).
 - **FR-5** : La mise en place DOIT être faite par des règles, sans modèle. Rien ne déborde et rien n'est coupé en silence : un contenu trop long passe sur une diapositive de plus, avec le même titre et « (suite) ».
-- **FR-6** : Une présentation DOIT avoir de 3 à 25 diapositives : une de titre, le contenu, une de sources. Au-delà, Forge le dit et propose de réduire la demande.
+- **FR-6** : Une présentation DOIT avoir de 3 à 25 diapositives : une de titre, le contenu, une de sources, toujours là. Au-delà, Forge le dit et propose de réduire la demande.
 - **FR-7** : Chaque diapositive DOIT porter les numéros de ses sources. Un nombre d'un graphique suit les règles de la 027 et de la 035.
 
 ### Communs
@@ -56,7 +56,7 @@ Forge rend un bon texte, mais une réunion demande un rapport Word ou une prése
 
 - **FR-13** : Téléchargement, relecture des droits, conservation, volume et taille suivent la 035 (FR-16). Pour un résultat d'un workflow, qui ne se rouvre pas, le fichier est fait à la demande et n'est pas gardé (018, FR-34).
 - **FR-14** : Un résultat venu d'une base confidentielle PEUT être téléchargé par son auteur, comme il peut déjà le copier, après une ligne qui rappelle ce niveau (Q4). Le fichier porte la mention « Confidentiel » sur chaque page.
-- **FR-15** : Un Propriétaire ou un Admin DOIT pouvoir couper les téléchargements de fichiers pour l'organisation. Ils sont permis par défaut. Les Invités ne les ont pas.
+- **FR-15** : Un Propriétaire ou un Admin DOIT pouvoir couper les téléchargements de fichiers faits d'un résultat (Word, PowerPoint et l'Excel de la 035) pour l'organisation. Ils sont permis par défaut. Les Invités ne les ont pas.
 - **FR-16** : Le journal d'usage dit le genre de fichier, l'issue, le nombre de sections ou de diapositives. Aucun journal NE DOIT contenir un titre, un nom de fichier ou un contenu.
 - **FR-17** : Choisir, renommer, télécharger DOIVENT être possibles au clavier. Le fichier lui-même est accessible : styles de titre, ordre de lecture, texte de remplacement des graphiques.
 
@@ -107,3 +107,5 @@ Créer un fichier n'appelle aucun modèle. Pour une présentation, seule la tâc
 | Q2 | Le modèle écrit le texte, le code place | Aucun débordement, toujours vérifiable | Un modèle qui dessine les diapositives |
 | Q3 | Un seul style sobre | Simple et lisible ; le modèle de l'organisation viendra ensuite | Plusieurs thèmes |
 | Q4 | Un résultat confidentiel se télécharge | Son auteur peut déjà le copier ; l'interdire ne protégerait rien. L'envoi vers Google, lui, reste interdit (022, FR-13) | Interdire |
+| Q5 (2026-12-30) | Barres en formes simples et courbe en image, tous les mots en vrai texte | Aucune police à livrer, l'arabe s'écrit bien, et un lecteur d'écran lit les valeurs. Un graphique natif d'Office contient un classeur incorporé, que FR-9 interdit | Une image entière ; un graphique natif |
+| Q6 (2026-12-30) | Un bouton sous le résultat, pas une tâche du plan | Comme l'Excel de la 035 : gratuit, refait à la demande, rien à conserver ni à effacer | Une tâche « Créer une présentation » et un fichier gardé |
