@@ -30,6 +30,7 @@ from app.schemas.missions import (
     MissionRevision,
     TaskState,
 )
+from app.services.calculations import Calculated, Calculations, OpenedTable
 from app.services.document_access import DocumentAccess
 
 
@@ -102,7 +103,8 @@ class Executing:
     and of the revisions, each time one changes. `note`: of what each task read and the limits it
     reached, for the usage log, whatever comes of the Mission. `names`: those of the bases, for a
     revision. `parallel`: how many tasks may work together. `verifying`: whether the result is
-    checked against what is expected, and the plan revised."""
+    checked against what is expected, and the plan revised. `calculations`: what reads tables and
+    calculates (spec 035)."""
 
     meter: Meter
     plan: MissionPlan
@@ -116,18 +118,34 @@ class Executing:
     names: Mapping[UUID, str] = field(default_factory=dict)
     parallel: int = 3
     verifying: bool = True
+    calculations: Calculations | None = field(default=None, repr=False, compare=False)
     kept: Kept = field(default_factory=Kept, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
+class NamedCalculation:
+    """The calculation of the task `place`, that a text cites as `C3`, from 1."""
+
+    place: int
+    made: Calculated
+
+    @property
+    def id(self) -> str:
+        return f"C{self.place + 1}"
+
+
+@dataclass(frozen=True)
 class Handed:
-    """The result of a task, for those that wait for it: documents, notes or a text; and its label,
-    never less strict than those of what it received. It lives in memory only (FR-25)."""
+    """The result of a task, for those that wait for it: documents, notes, tables, a calculation or
+    a text; and its label, never less strict than those of what it received. It lives in memory only
+    (FR-25). `calculations`: this one or, with a text, those it was written from."""
 
     label: Label
     found: Found | None = None
     notes: tuple[DocumentNotes, ...] = ()
     text: WrittenText | None = None
+    tables: tuple[OpenedTable, ...] = ()
+    calculations: tuple[NamedCalculation, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -141,7 +159,9 @@ class DocumentRead:
 class Done:
     """The end of a Mission: a verified text, that of its last task or, if that one failed, the last
     text finished before it (`failures`, to log their class and never their text). `states`: of the
-    tasks of the plan, then of those of its `revisions`."""
+    tasks of the plan, then of those of its `revisions`. `calculations`: those that the text was
+    written from, by the number it cites them with; `drawable`: those of which every number it shows
+    in a table is right."""
 
     answer: VerifiedAnswer
     states: tuple[TaskState, ...]
@@ -152,6 +172,8 @@ class Done:
     label: Label
     findings: tuple[Finding, ...] = ()
     revisions: tuple[MissionRevision, ...] = ()
+    calculations: Mapping[int, NamedCalculation] = field(default_factory=dict)
+    drawable: frozenset[int] = frozenset()
     failures: tuple[Exception, ...] = field(default=(), repr=False, compare=False)
 
     @property

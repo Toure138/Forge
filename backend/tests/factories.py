@@ -593,7 +593,9 @@ class World:
                     "knowledge_base_id": kb.id,
                     "name": file.name,
                     "name_key": unicodedata.normalize("NFC", file.name).lower(),
-                    "media_type": "pdf",
+                    "media_type": MEDIA_TYPES_BY_EXTENSION.get(
+                        PurePath(file.name).suffix.lower(), "pdf"
+                    ),
                     "size_bytes": 1024,
                     "sha256": hashlib.sha256(document_id.bytes).hexdigest(),
                     "status": file.status,

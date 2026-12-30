@@ -14,16 +14,19 @@ import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.core.config import Settings
 from app.core.errors import ApiError
 from app.services import document_access, search
 from app.services.document_access import DocumentAccess, plugged_bases
 from app.services.drive_access import CheckBounds, own_connection
+from app.services.storage import OriginalStore
 from tests.conftest import RequestDbFactory, create_test_engine, settings_for_tests
 from tests.db.conftest import set_context
 from tests.factories import (
@@ -54,7 +57,11 @@ async def engine_of_the_test() -> AsyncIterator[AsyncEngine]:
 
 
 def access_of(
-    world: World, engine: AsyncEngine, person: Person, bases: Sequence[KnowledgeBase]
+    world: World,
+    engine: AsyncEngine,
+    person: Person,
+    bases: Sequence[KnowledgeBase],
+    settings: Settings | None = None,
 ) -> DocumentAccess:
     return DocumentAccess(
         engine,
@@ -63,7 +70,7 @@ def access_of(
         [kb.id for kb in bases],
         drive=None,
         embedder=world.embedder,
-        settings=settings_for_tests(),
+        settings=settings or settings_for_tests(),
         clock=world.clock,
     )
 
@@ -277,6 +284,51 @@ async def test_no_connection_is_held_while_a_text_is_embedded(kb_world: World) -
             await access_of(world, engine, world.eve, [world.contrats]).search("Préavis", 8)
 
 
+# --- Spec 035, T008 ---
+
+
+async def bytes_of(access: DocumentAccess, document_id: uuid.UUID) -> bytes | None:
+    async with access.original(document_id) as original:
+        return None if original is None else original.path.read_bytes()
+
+
+def files_in(folder: Path) -> list[Path]:
+    return [path for path in folder.rglob("*") if path.is_file()]
+
+
+async def test_the_original_of_an_upload_needs_the_rights_of_now(
+    kb_world: World, tmp_path: Path
+) -> None:
+    """Spec 035, FR-1: the file itself, only while its passages may be read."""
+    world = kb_world
+    content = b"Client;Montant\nDupont;3\n"
+    mine = world.indexed_document(world.contrats, ["Client", "Dupont"], name="v.csv")
+    gone = world.indexed_document(world.contrats, ["Client"], name="absent.csv")
+    others = [
+        world.indexed_document(world.rh, ["Client"], name="rh.csv"),
+        world.indexed_document(world.ventes, ["Client"], name="globex.csv"),
+    ]
+    settings = settings_for_tests(originals_dir=tmp_path / "originals")
+    store = OriginalStore.from_settings(settings)
+    for document in (mine, *others):
+        path = store.path_for(document.knowledge_base.organization_id, document.id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    async with engine_of_the_test() as engine:
+        access = access_of(
+            world, engine, world.eve, [world.contrats, world.rh, world.ventes], settings
+        )
+        async with access.original(mine.id) as original:
+            assert original is not None
+            assert (original.media_type, original.path.read_bytes()) == ("csv", content)
+            assert original.first.chunk_id == mine.chunks[0]
+        for document_id in (gone.id, *(document.id for document in others), uuid.uuid4()):
+            assert await bytes_of(access, document_id) is None
+        leave(world, world.eve, world.contrats)
+        assert await bytes_of(access, mine.id) is None
+
+
 # --- T006 ---
 
 
@@ -469,6 +521,35 @@ async def test_preparation_and_reading_have_their_own_bounds(
         chunks = drive_base.chunks(documents[0][0])
         assert await access.still_citable(chunks, bounds=document_access.READING) == set()
         assert await access.still_citable(chunks) == set(chunks)
+
+
+async def test_the_original_of_a_drive_file_comes_with_the_token_of_the_reader(
+    drive_base: DriveBase, tmp_path: Path
+) -> None:
+    """Spec 035, FR-1: brought for this person only while Google lets them open it, and never
+    kept."""
+    world, fake_drive = drive_base.world, drive_base.fake_drive
+    document_id, item = drive_base.file("ventes.csv")
+    fake_drive.set_content(item.id, b"Client;Montant\nDupont;3\n")
+    refused, _ = drive_base.file("autres.csv", shared=False)
+    wrong, false_table = drive_base.file("faux.xlsx")
+    fake_drive.set_content(false_table.id, b"MZ not a workbook")
+
+    async with checking(world, staging_dir=tmp_path) as check:
+        access = drive_access_of(check, world.eve)
+        assert await bytes_of(access, document_id) == b"Client;Montant\nDupont;3\n"
+        assert await bytes_of(access, refused) is None
+        assert await bytes_of(access, wrong) is None
+        downloads = [r for r in fake_drive.requests if r.operation == "files.media"]
+        assert [(r.account, r.file_id) for r in downloads] == [
+            (world.eve.email, item.id),
+            (world.eve.email, false_table.id),
+        ]
+        assert not files_in(tmp_path)
+        fake_drive.unshare(item.id, world.eve.email)
+        world.clock.advance(minutes=6)
+        assert await bytes_of(access, document_id) is None
+        assert len([r for r in fake_drive.requests if r.operation == "files.media"]) == 2
 
 
 async def test_hidden_file_takes_the_place_of_no_other(

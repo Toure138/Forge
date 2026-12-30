@@ -124,6 +124,11 @@ class ReaderToken:
         self.tested = False
         self.lost: NoReader | None = None
 
+    @property
+    def client(self) -> DriveClient:
+        """To download a file that Drive has just let this person open (spec 035)."""
+        return self._client
+
     async def ask(self, file_id: str) -> AccessDecision:
         """Drive's answer for one file."""
         return await self._put(lambda client: client.check_access(file_id))

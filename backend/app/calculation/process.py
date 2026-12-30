@@ -91,13 +91,15 @@ class Limits(_Strict):
 class Request(_Strict):
     """`describe`: what the tables are, without calculating. `calculate`: every calculation, in
     order; `origin`: a row of one result, by the positions of both, to have the rows behind it.
-    `workbook`: the file of all the results."""
+    `workbook`: the file of the results `shown`, all of them when empty."""
 
     files: tuple[SourceFile, ...]
     limits: Limits
     kind: Literal["describe", "calculate", "origin", "workbook"] = "describe"
     calculations: tuple[Asked, ...] = ()
     origin: tuple[int, int] | None = None
+    shown: tuple[int, ...] = ()
+    named: str = ""  # the words of what is asked, for a file with too many sheets
     now: datetime | None = None
 
 
@@ -196,6 +198,7 @@ def perform(request: Request) -> Answer:
                 limits,
                 first=len(sheets),
                 only=file.sheets,
+                named=request.named,
                 budget=budget,
             )
             if file.sheets is not None and {sheet.place for sheet in found} != set(file.sheets):
@@ -270,11 +273,17 @@ def _calculated(request: Request, sheets: Sequence[tuple[int, Sheet]]) -> Answer
         known.append(Table(result.table.name, result.table.columns, result.table.rows))
         uses.append(used)
     if request.kind == "origin":
-        return _origin(request, results, sheets, names)
+        origin = _origin(request, results, sheets, names)
+        return Answer(calculations=tuple(done), origin=origin)
     if request.kind == "workbook":
         pages = [
-            Page(result.table.name, result.table, explained, view.aside_total > 0)
-            for (result, explained), view in zip(results, done, strict=True)
+            Page(
+                results[n][0].table.name,
+                results[n][0].table,
+                results[n][1],
+                done[n].aside_total > 0,
+            )
+            for n in request.shown or range(len(done))
         ]
         try:
             data = write(pages, now=request.now or datetime(2000, 1, 1))
@@ -357,14 +366,14 @@ def _origin(
     results: Sequence[tuple[Result, list[str]]],
     sheets: Sequence[tuple[int, Sheet]],
     names: Sequence[str],
-) -> Answer:
+) -> tuple[tuple[str, RowsView], ...]:
     """The rows of the files behind one row of a result, table by table."""
     calculation, place = request.origin or (0, 0)
     if not 0 <= calculation < len(results):
-        return Answer()
+        return ()
     rows = results[calculation][0].table.rows
     if not 0 <= place < len(rows):
-        return Answer()
+        return ()
     by_table: dict[int, set[int]] = {}
     for number in rows[place].lines:
         table, line = table_and_line(number)
@@ -374,7 +383,7 @@ def _origin(
         source = sheets[table][1].table
         kept = [row for row in source.rows if table_and_line(row.lines[0])[1] in lines]
         found.append((names[table], _rows(source.columns, kept, SHOWN_ROWS, numbered=True)))
-    return Answer(origin=tuple(found))
+    return tuple(found)
 
 
 def _rows(

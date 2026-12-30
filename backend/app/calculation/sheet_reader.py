@@ -44,6 +44,7 @@ from app.calculation.values import (
     Row,
     Table,
     distinct,
+    key_of,
     line_of,
     written,
 )
@@ -118,11 +119,14 @@ def read_tables(
     *,
     first: int = 0,
     only: Sequence[int] | None = None,
+    named: str = "",
     budget: Budget | None = None,
 ) -> list[Sheet]:
     """The tables of a file, in the order of its sheets; `only` those places. `first`: the number of
-    the first one among the tables of a calculation, for the origin of its rows. `TableRefused`:
-    unreadable, or beyond a limit; a file without a table gives none."""
+    the first one among the tables of a calculation, for the origin of its rows. `named`: the words
+    of what is asked; of a file with too many sheets, only those whose name is there are read. The
+    places of `only` were chosen before: they are not counted again. `TableRefused`: unreadable, or
+    beyond a limit; a file without a table gives none."""
     budget = budget or Budget()
     try:
         precheck(path, media_type, limits)
@@ -131,13 +135,16 @@ def read_tables(
         raise TableRefused("unreadable") from None
     except RuntimeError:  # an encrypted entry
         raise TableRefused("unreadable") from None
+    if only is None and first + sum(bool(grid.rows) for grid in grids) > MAX_TABLES:
+        asked = str(key_of(named))
+        grids = [g for g in grids if g.name and str(key_of(g.name)) in asked] or grids
     found: list[Sheet] = []
     for grid in grids:
         sheet = _sheet(grid, first + len(found))
         grid.rows.clear()  # one table at a time in both forms
         if sheet is not None:
             found.append(sheet)
-        if first + len(found) > MAX_TABLES:
+        if only is None and first + len(found) > MAX_TABLES:
             raise TableRefused("too_many_tables")
     return found
 

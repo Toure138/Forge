@@ -5,7 +5,13 @@ from decimal import Decimal
 
 import pytest
 
-from app.agents.mission.checks import check, ending_of, speaks_another, split_claims
+from app.agents.mission.checks import (
+    check,
+    ending_of,
+    speaks_another,
+    split_claims,
+    surely_right,
+)
 from app.agents.rag.citations import short_id, verify_citations
 from app.agents.rag.numbers import numbers_written
 from app.schemas.missions import ExpectedItem, Finding
@@ -106,3 +112,42 @@ def test_the_numbers_of_a_sentence() -> None:
         (Decimal("5.5"), "%"),
     ]
     assert dataclasses.replace(numbers_written("12 k€")[0]).unit.scale == "k"
+
+
+# --- a text written from a calculation (spec 035, T014; FR-11, AC-7) ---
+
+RESULT = (
+    "Total par classe\nMontant > 1 000 €\n\n| Classe | Total (€) | Élèves |\n| --- | --- | --- |\n"
+)
+RESULT += "| 3A | 1 200,50 € | 12 |\n| 3B | 90 € | 7 |"
+CALCULATED = {2: ("C3", RESULT)}
+HEAD = "| Classe | Total | Élèves |\n| --- | --- | --- |\n"
+ROW = f"| 3A | 1 200,50 € | 12 [2][{A}] |"
+
+
+def of_calculation(draft: str) -> tuple[list[tuple[int | None, str]], bool]:
+    text, claims = split_claims(draft)
+    answer = verify_citations(text.replace("[2]", "§2§"), [PRICES], {PRICES.chunk_id})
+    answer = dataclasses.replace(answer, answer=answer.answer.replace("§2§", "[2]"))
+    findings = check([TABLE], None, answer, claims, unanswered="not_found", calculated=CALCULATED)
+    drawable = surely_right(answer, CALCULATED) == {2}
+    return [(finding.item, finding.cause) for finding in findings], drawable
+
+
+@pytest.mark.parametrize(
+    ("draft", "expected", "drawable"),
+    [
+        (f"{HEAD}{ROW}\n@1 C3", [], True),
+        (f"Au-dessus de 1 000 €, 1 200,50 € dus.\n\n{HEAD}{ROW}\n@1 c3", [], True),
+        # Each of these numbers was made up: small, in a total, without a source, in a sentence.
+        (f"{HEAD}{ROW.replace('12 ', '13 ')}\n@1 C3", [(0, "wrong_number")], False),
+        (f"{HEAD}{ROW}\n| Total | 1 290,50 € | 19 [2] |\n@1 C3", [(0, "wrong_number")], False),
+        (f"{HEAD}{ROW}\n\nEn tout, 1 290,50 €.\n@1 C3", [(None, "wrong_number")], True),
+        (f"{HEAD}{ROW}\n\nEn tout, 1 290,50 € [2].\n@1 C3", [(0, "wrong_number")], True),
+        (f"{HEAD}{ROW}\n@1 C4", [(0, "no_source")], True),
+    ],
+)  # fmt: skip
+def test_every_number_of_a_calculation_is_checked(
+    draft: str, expected: list[tuple[int | None, str]], drawable: bool
+) -> None:
+    assert of_calculation(draft) == (expected, drawable)

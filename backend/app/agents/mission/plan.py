@@ -52,10 +52,13 @@ class ProposedTask(_Flat):
     name: str = Field(
         description=f"What the task does, in a few words, {MAX_TASK_NAME} characters at most."
     )
-    capability: str = Field(description="search, read or write. There is no other one.")
+    capability: str = Field(
+        description="search, read, table, calculate or write. There is no other one."
+    )
     instructions: str = Field(
         description="search: only the words to look for, 300 characters at most. read: what to "
-        f"note in each document. write: what to write. {MAX_INSTRUCTIONS} characters at most."
+        "note in each document. table: the files and the sheets to open. calculate: what to "
+        f"calculate. write: what to write. {MAX_INSTRUCTIONS} characters at most."
     )
     expected: str = Field(
         description=f"What the task must give, in one sentence, {MAX_SENTENCE} characters at most."

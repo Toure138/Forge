@@ -6,13 +6,17 @@ nothing else; what the result must hold is the same for all. A document is read 
 tasks that may receive it, and a search is made once (spec 034, plan P4): what they gave serves
 again, with the rights of the moment. What is too long is given by its useful part (plan P5).
 
+Tables are read, and calculated with, by Forge alone (spec 035, plan P4 and P7): the model only says
+which operations to make, from the names of the columns and a few rows. Its answer is checked, asked
+for once more if it is wrong, then nothing of it is kept.
+
 A text already written may owe something to any document given to its writing: before
 it serves again, all of them must still be readable, or it is left out whole.
 """
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final
@@ -21,7 +25,8 @@ from uuid import UUID
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 
-from app.agents.blocks.limits import LimitReached
+from app.agents.blocks.ask_model import ask
+from app.agents.blocks.limits import CallFailed, LimitReached
 from app.agents.blocks.read import DocumentNotes, notes_share, read_document
 from app.agents.blocks.search import Found, FoundDocument, passages_of, ranking_vector
 from app.agents.blocks.useful import words_of
@@ -38,14 +43,31 @@ from app.agents.blocks.write import (
     verify,
 )
 from app.agents.capabilities.labels import Label, label_of, strictest
-from app.agents.capabilities.registry import READ, SEARCH, WRITE
+from app.agents.capabilities.registry import (
+    CALCULATE,
+    READ,
+    RECIPE_ATTEMPTS,
+    SEARCH,
+    TABLE,
+    WRITE,
+)
+from app.agents.mission.calculations import RecipeInput, by_id, inputs_of, with_sources
 from app.agents.mission.checks import Claims, split_claims
-from app.agents.mission.context import DocumentRead, Executing, Handed
-from app.agents.mission.prompts import TaskRequest, read_messages, write_messages
+from app.agents.mission.context import DocumentRead, Executing, Handed, NamedCalculation
+from app.agents.mission.prompts import (
+    USED_BY,
+    TaskRequest,
+    read_messages,
+    recipe_messages,
+    write_messages,
+)
 from app.agents.rag.citations import NOT_FOUND, VerifiedAnswer, short_id
+from app.calculation.recipe import Recipe, RecipeProblem, RecipeRefused, check
+from app.calculation.values import MAX_TABLES
 from app.schemas.analyses import AnalysisLimit
-from app.schemas.missions import MissionTask
+from app.schemas.missions import MAX_TASK_NAME, MissionTask
 from app.schemas.workflows import MAX_SEARCH_TEXT_LENGTH
+from app.services.calculations import Calculated, Calculations, NotCalculable, OutOfReach
 from app.services.document_access import DocumentAccess, PlannedReading
 from app.services.search import Passage
 
@@ -79,6 +101,7 @@ class Work:
     on_limits: Callable[[Sequence[AnalysisLimit]], None]
     on_read: Callable[[int, int], None]
     readers: Sequence[MissionTask] = ()
+    place: int = 0  # of the task
 
     @property
     def request(self) -> TaskRequest:
@@ -94,6 +117,12 @@ class Work:
     @property
     def texts(self) -> list[tuple[str, WrittenText]]:
         return [(name, handed.text) for name, handed in self.given if handed.text is not None]
+
+    @property
+    def calculations(self) -> list[NamedCalculation]:
+        """Those received, and those that the texts received were written from, each once."""
+        known = {one.place: one for _, handed in self.given for one in handed.calculations}
+        return [known[place] for place in sorted(known)]
 
     @property
     def found(self) -> Found:
@@ -269,6 +298,86 @@ async def _as_it_is[T](kept: T) -> T:
     return kept
 
 
+async def table(work: Work) -> Outcome:
+    """« Lire un tableau », of every Excel or CSV file received. `NotCalculable`: none, or one that
+    cannot be read whole."""
+    context, documents = work.context, work.found.documents
+    async with work.places:
+        await context.meter.check()
+        tables = await TABLE.run(
+            _calculations(context),
+            context.open_access(None),
+            documents,
+            named=work.task.instructions,
+        )
+    used = {one.source.document_id for one in tables}
+    opened = [document for document in documents if document.document_id in used]
+    return Outcome(
+        Handed(await _label(context, opened), tables=tuple(tables)),
+        readings=tuple(DocumentRead(d.document_id, d.knowledge_base_id, "full") for d in opened),
+    )
+
+
+async def calculate(work: Work) -> Outcome:
+    """« Calculer »: the model proposes, Forge checks and calculates."""
+    shown, inputs = inputs_of(handed for _, handed in work.given)
+    if not inputs:
+        raise NotCalculable("no_table")
+    if len(inputs) > MAX_TABLES:
+        raise NotCalculable("table_too_large")
+    async with work.places:
+        recipe = await _recipe(work, shown)
+        try:
+            made: Calculated = await CALCULATE.run(
+                _calculations(work.context), work.context.open_access(None), recipe, inputs
+            )
+        except OutOfReach:
+            raise AccessLost from None
+    return Outcome(Handed("public", calculations=(NamedCalculation(work.place, made),)))
+
+
+def _calculations(context: Executing) -> Calculations:
+    if context.calculations is None:
+        raise RuntimeError("this run of a Mission cannot read tables")
+    return context.calculations
+
+
+async def _recipe(work: Work, tables: Sequence[RecipeInput]) -> Recipe:
+    """The operations of the model, once they are right: asked twice at most, whatever goes wrong,
+    the second time with our words for what was refused."""
+    meter, columns = work.context.meter, [one.columns for one in tables]
+    problem: RecipeProblem | None = None
+    failure: CallFailed | None = None
+    for _ in range(RECIPE_ATTEMPTS):
+        try:
+            messages = recipe_messages(
+                work.request, tables, today=work.context.now.date(), problem=problem
+            )
+        except ValueError:
+            raise NotCalculable("table_too_large") from None
+        try:
+            if failure is not None:
+                await meter.pause(failure, "prepare")
+            recipe = await ask(work.model, meter, messages, Recipe)
+        except CallFailed as failed:
+            if failed.fatal:
+                raise
+            failure = failed
+            continue
+        failure = None
+        if recipe is None:
+            problem = "unreadable"
+            continue
+        try:
+            check(recipe, columns)
+        except RecipeRefused as refused:
+            problem = refused.problem.kind
+            continue
+        title = "".join(c if c.isprintable() else " " for c in " ".join(recipe.title.split()))
+        return recipe.model_copy(update={"title": title[:MAX_TASK_NAME].strip() or work.task.name})
+    raise failure or NotCalculable("not_calculable")
+
+
 async def write(work: Work) -> Outcome:
     """« Rédiger », from everything received; without anything, « not found » and no call."""
     async with work.places:
@@ -282,19 +391,21 @@ async def _write(work: Work) -> Outcome:
     known = {document.document_id for document in noted}
     found = [d for d in work.found.documents if d.document_id not in known]
     passages = await passages_of(access, Found(tuple(found)), max_characters=PASSAGES_BYTES)
-    texts = work.texts
+    texts, calculations = work.texts, work.calculations
     names = [*(name for name, _ in texts), *work.missing]
+    tables = _of_calculations(calculations)
 
     def messages(material: Material) -> list[BaseMessage]:
         left = tuple(None for _ in work.missing)
-        return write_messages(asked, names, replace(material, texts=(*material.texts, *left)))
+        material = replace(material, texts=(*material.texts, *left))
+        return write_messages(asked, names, material, calculations)
 
-    if noted or passages or texts:
+    if noted or passages or texts or tables:
         draft = await WRITE.run(
             work.model,
             access,
             context.meter,
-            documents=[*noted, *passages],
+            documents=[*noted, *passages, *tables],
             texts=[text for _, text in texts],
             messages_of=messages,
             wanted=work.wanted,
@@ -302,13 +413,16 @@ async def _write(work: Work) -> Outcome:
     else:
         draft = Draft(NOT_FOUND, [])
     text, claims = split_claims(draft.text)
-    draft = replace(draft, text=text)
-    result = await verify(access, draft)
     given = {short_id(p.chunk_id) for d in draft.documents for p in d.passages}
-    lost = given - {short_id(p.chunk_id) for d in result.documents for p in d.passages}
+    used = _still_there(calculations, given)
+    draft = replace(draft, text=with_sources(text, by_id(used)))
+    result = await verify(access, draft)
+    readable = {short_id(p.chunk_id) for d in result.documents for p in d.passages}
+    kept = _still_there(used, readable)
+    lost = given - readable | {one.id.lower() for one in used if one not in kept}
     whole = {document.document_id for document in noted if document.reading == "full"}
     return Outcome(
-        Handed(await _label(context, found), text=to_keep(draft, result)),
+        Handed(await _label(context, found), text=to_keep(draft, result), calculations=tuple(kept)),
         readings=_readings(found, result.documents),
         answer=result.answer,
         truncated=result.truncated,
@@ -322,8 +436,40 @@ async def _write(work: Work) -> Outcome:
     )
 
 
+def _of_calculations(calculations: Sequence[NamedCalculation]) -> list[DocumentNotes]:
+    """The documents that the calculations come from, as sources of the text: their first passage
+    carries their rights, and only their name is given."""
+    users: dict[UUID, list[str]] = {}
+    first: dict[UUID, Passage] = {}
+    for one in calculations:
+        for passage in one.made.sources:
+            users.setdefault(passage.document_id, []).append(one.id)
+            first.setdefault(passage.document_id, passage)
+    return [
+        DocumentNotes(
+            document_id,
+            "full",
+            first[document_id].document_name,
+            lines=(USED_BY.format(ids=", ".join(ids)),),
+            passages=(first[document_id],),
+        )
+        for document_id, ids in users.items()
+    ]
+
+
+def _still_there(
+    calculations: Sequence[NamedCalculation], passages: Collection[str]
+) -> list[NamedCalculation]:
+    """Those of which every document is among `passages`, by the short id of its first one."""
+    return [
+        one
+        for one in calculations
+        if all(short_id(passage.chunk_id) in passages for passage in one.made.sources)
+    ]
+
+
 RUNNERS: Final[Mapping[str, Runner]] = MappingProxyType(
-    {"search": search, "read": read, "write": write}
+    {"search": search, "read": read, "table": table, "calculate": calculate, "write": write}
 )
 
 

@@ -20,13 +20,13 @@ created: 2026-12-30
 
 ## Phase 2 — Dans une Mission
 
-- [ ] **T008** `DocumentAccess.original()` : dépôt et Drive. Test : `test_document_access.py`. (FR-1)
-- [ ] **T009** Registre : `table`, `calculate` ; genres `tables`, `calculation`. Test : `test_capabilities.py`. (FR-1, FR-5)
-- [ ] **T010** Préparation : consigne v3, tâches acceptées, coût. Tests : `test_mission_plan.py`, `test_mission_prompts.py`. (FR-9)
-- [ ] **T011** Tâche « Lire un tableau ». Test : `test_mission_calculate.py`. (FR-1, FR-4, FR-17)
-- [ ] **T012** Tâche « Calculer » : consigne de la recette, un nouvel essai. (FR-6, FR-17, FR-18 ; AC-4, AC-10)
-- [ ] **T013** Rédiger depuis un calcul : `[Cn]`, documents d'origine, numéros. (FR-11)
-- [ ] **T014** Vérifier : nombres du calcul, causes nouvelles. Test : `test_mission_checks.py`. (FR-11 ; AC-7)
+- [x] **T008** `DocumentAccess.original()` : dépôt et Drive. Test : `test_document_access.py`. (FR-1)
+- [x] **T009** Registre : `table`, `calculate` ; genres `tables`, `calculation`. Test : `test_capabilities.py`. (FR-1, FR-5)
+- [x] **T010** Préparation : consigne v3, tâches acceptées, coût. Tests : `test_mission_plan.py`, `test_mission_prompts.py`. (FR-9)
+- [x] **T011** Tâche « Lire un tableau ». Test : `test_mission_calculate.py`. (FR-1, FR-4, FR-17)
+- [x] **T012** Tâche « Calculer » : consigne de la recette, un nouvel essai. (FR-6, FR-17, FR-18 ; AC-4, AC-10)
+- [x] **T013** Rédiger depuis un calcul : `[Cn]`, documents d'origine, numéros. (FR-11)
+- [x] **T014** Vérifier : nombres du calcul, causes nouvelles. Test : `test_mission_checks.py`. (FR-11 ; AC-7)
 
 ## Phase 3 — API
 

@@ -41,7 +41,8 @@ from app.agents.blocks.limits import CallFailed, LimitReached
 from app.agents.blocks.write import AccessLost, read_again, show_again
 from app.agents.capabilities.labels import Label, strictest
 from app.agents.capabilities.registry import CAPABILITIES, Registry
-from app.agents.mission.checks import check, ending_of
+from app.agents.mission.calculations import Numbered, as_passage, numbered
+from app.agents.mission.checks import check, ending_of, surely_right
 from app.agents.mission.context import (
     DocumentRead,
     Done,
@@ -73,6 +74,7 @@ from app.schemas.missions import (
     MissionRevision,
     MissionTask,
 )
+from app.services.calculations import NotCalculable
 
 NAME: Final = "mission"
 DESCRIPTION: Final = (
@@ -254,7 +256,19 @@ def _findings(
 ) -> tuple[Finding, ...]:
     plan, shown = context.plan, answer or outcome.answer
     assert shown is not None
-    return check(plan.expected_items, plan.language, shown, outcome.claims, unanswered=unanswered)
+    counted = numbered(shown, outcome.handed.calculations)
+    return check(
+        plan.expected_items,
+        plan.language,
+        counted.answer,
+        outcome.claims,
+        unanswered=unanswered,
+        calculated=_passages(counted),
+    )
+
+
+def _passages(counted: Numbered) -> dict[int, tuple[str, str]]:
+    return {n: (one.id, as_passage(one)) for n, one in counted.calculations.items()}
 
 
 async def _shown(context: Executing, progress: Progress) -> _Shown:
@@ -331,6 +345,9 @@ async def _why_unanswered(context: Executing, progress: Progress) -> MissionCaus
     not in the documents (FR-10)."""
     if progress.reached:
         return "limit"
+    for failure in progress.failures.values():
+        if isinstance(failure, NotCalculable):
+            return failure.cause
     if any(not isinstance(failure, AccessLost) for failure in progress.failures.values()):
         return "task_failed"
     unread = [one.document_id for one in _readings(progress) if one.reading == "unread"]
@@ -394,8 +411,11 @@ def _done(context: Executing, progress: Progress, shown: _Shown) -> Done:
         progress.enough,
     )
     ending: MissionEnding = ending_of(items, shown.findings, short=short)
+    counted = numbered(shown.answer, outcomes[shown.place].handed.calculations)
     return Done(
-        answer=shown.answer,
+        answer=counted.answer,
+        calculations=counted.calculations,
+        drawable=surely_right(counted.answer, _passages(counted)),
         states=tuple(progress.states),
         readings=tuple(_readings(progress, shown.place)),
         limits=progress.limits,
@@ -517,4 +537,8 @@ def _gave(outcome: Outcome | None) -> str:
         return f", {len(handed.found.documents)} documents found"
     if handed.text is not None:
         return ", a text"
+    if handed.tables:
+        return f", {len(handed.tables)} tables"
+    if handed.calculations:
+        return ", a calculation"
     return f", notes on {sum(bool(d.lines) for d in handed.notes)} documents"

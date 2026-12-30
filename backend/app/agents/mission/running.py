@@ -253,6 +253,7 @@ class Running:
                     on_limits=on_limits,
                     on_read=on_read,
                     readers=self._readers(n) if current.capability == "read" else (),
+                    place=n,
                 )
             )
         except _OVER:

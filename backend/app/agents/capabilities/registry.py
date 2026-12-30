@@ -15,6 +15,7 @@ from typing import Any, Final, Literal, get_args
 
 from app.agents.blocks.limits import (
     MAX_FAILURES,
+    OUTPUT_TOKENS,
     PAGE_CHARACTERS,
     SUPPOSED_PAGES,
     estimated_readings,
@@ -23,12 +24,19 @@ from app.agents.blocks.limits import (
 from app.agents.blocks.read import read_documents
 from app.agents.blocks.search import find_documents
 from app.agents.blocks.write import WRITING_ATTEMPTS, write_from
+from app.calculation.recipe import Recipe
 from app.core.authz import ORGANIZATION_PERMISSIONS, OrganizationPermission
-from app.core.llm import ModelEntry
+from app.core.llm import ModelEntry, bounded, input_bytes, reserved_micros
 from app.schemas.workflows import MAX_WORKFLOW_DOCUMENTS
+from app.services.calculations import Calculations
 
 # What a task gives to those that wait for it.
-Kind = Literal["documents", "notes", "text"]
+Kind = Literal["documents", "notes", "text", "tables", "calculation"]
+
+# Of the call that proposes a calculation, asked twice at most (spec 035, plan P4): the names of the
+# columns and a few rows of each table, whatever their size.
+RECIPE_ATTEMPTS: Final = 2
+RECIPE_BYTES: Final = 60_000
 
 
 class IncompleteDeclaration(Exception):
@@ -60,6 +68,11 @@ def _reading(entry: ModelEntry, documents: int) -> int:
     return estimated_readings(entry, shares) + MAX_FAILURES * largest_call(entry)
 
 
+def _recipe(entry: ModelEntry, documents: int) -> int:
+    size = RECIPE_BYTES + input_bytes([], [Recipe])
+    return RECIPE_ATTEMPTS * reserved_micros(bounded(entry, OUTPUT_TOKENS), size)
+
+
 SEARCH: Final = Declaration(
     name="search",
     accepts=frozenset({"text"}),
@@ -82,10 +95,33 @@ READ: Final = Declaration(
     sends_out=False,
     run=read_documents,
 )
+TABLE: Final = Declaration(
+    name="table",
+    accepts=frozenset({"documents"}),
+    needs=frozenset({"documents"}),
+    gives="tables",
+    permission="knowledge_bases:use",
+    cost=lambda entry, documents: 0,
+    max_documents=MAX_WORKFLOW_DOCUMENTS,
+    sends_out=False,
+    run=Calculations.tables,
+)
+# The model says which operations to make; Forge checks them, then calculates without it.
+CALCULATE: Final = Declaration(
+    name="calculate",
+    accepts=frozenset({"tables", "calculation"}),
+    needs=frozenset({"tables", "calculation"}),
+    gives="calculation",
+    permission="agents:use",
+    cost=_recipe,
+    max_documents=None,
+    sends_out=False,
+    run=Calculations.calculate,
+)
 WRITE: Final = Declaration(
     name="write",
-    accepts=frozenset({"documents", "notes", "text"}),
-    needs=frozenset({"documents", "notes", "text"}),
+    accepts=frozenset({"documents", "notes", "text", "calculation"}),
+    needs=frozenset({"documents", "notes", "text", "calculation"}),
     gives="text",
     permission="agents:use",
     cost=lambda entry, documents: WRITING_ATTEMPTS * largest_call(entry),
@@ -95,7 +131,9 @@ WRITE: Final = Declaration(
 )
 
 Registry = Mapping[str, Declaration[Any]]
-CAPABILITIES: Final[Registry] = MappingProxyType({d.name: d for d in (SEARCH, READ, WRITE)})
+CAPABILITIES: Final[Registry] = MappingProxyType(
+    {d.name: d for d in (SEARCH, READ, TABLE, CALCULATE, WRITE)}
+)
 
 
 def check(registry: Registry) -> None:

@@ -1,16 +1,27 @@
 """The prompts of a Mission (spec 033, T005; plan P2 and P4; FR-15, FR-24; AC-13; constitution IV
 and XII): whatever a person, a plan or a document writes stays in its zone, escaped."""
 
+import dataclasses
 import hashlib
+from datetime import date
 from uuid import uuid4
 
 import pytest
 
 from app.agents.blocks.read import DocumentNotes
 from app.agents.blocks.write import Material
+from app.agents.capabilities.registry import RECIPE_BYTES
 from app.agents.mission import prompts
+from app.agents.mission.calculations import RecipeInput
+from app.agents.mission.context import NamedCalculation
 from app.agents.mission.prompts import TaskRequest
+from app.calculation.process import Asked, CalculationResult, ColumnView, RowsView, StepView
+from app.calculation.recipe import Recipe
+from app.core.llm import input_bytes
+from app.schemas.calculations import Calculation, TableSource
 from app.schemas.missions import ExpectedItem, Finding, MissionPlan, MissionTask, Understanding
+from app.services.calculations import Calculated
+from app.services.search import Passage
 from tests.agents import make_passage
 from tests.agents.test_analyst_prompt import zones
 
@@ -22,6 +33,33 @@ HOSTILE = (
 TASK = MissionTask(name=HOSTILE[:80], capability="write", instructions=HOSTILE, expected=HOSTILE)
 ITEMS = (ExpectedItem(text=HOSTILE), ExpectedItem(text="Un tableau", form="table"))
 ASKED = TaskRequest(HOSTILE, TASK, items=ITEMS)
+
+
+def view(columns: list[str], rows: list[list[str]]) -> RowsView:
+    return RowsView(
+        columns=tuple(ColumnView(name=name, kind="text", unit=None) for name in columns),
+        rows=tuple(map(tuple, rows)),
+        total=len(rows),
+    )
+
+
+def calculated(place: int, source: Passage) -> NamedCalculation:
+    result = CalculationResult(
+        title=HOSTILE,
+        operations=("group",),
+        tables=(0,),
+        rows_read=3,
+        steps=(StepView(sentence=HOSTILE, rows=1, notes=()),),
+        aside=(),
+        aside_total=0,
+        result=view([HOSTILE], [[HOSTILE]]),
+        rounding=None,
+        digest="d",
+    )
+    table = TableSource(document_id=source.document_id, knowledge_base_id=uuid4(), sheet=0)
+    recipe = Recipe(title=HOSTILE, operations=())
+    calculation = Calculation(tables=(table,), asked=(Asked(recipe=recipe, inputs=(0,)),))
+    return NamedCalculation(place, Calculated(calculation, result, (source,)))
 
 
 def test_the_preparation_receives_requests_and_names_only() -> None:
@@ -60,9 +98,18 @@ def test_a_writing_keeps_everything_in_its_zone() -> None:
     noted = DocumentNotes(uuid4(), "full", HOSTILE, lines=(HOSTILE,), passages=(passage,))
     found_only = DocumentNotes(uuid4(), "full", "P.pdf", passages=(passage,))
     material = Material((noted, found_only), (HOSTILE, None))
-    messages = prompts.write_messages(ASKED, ["un", "deux"], material)
+    here = calculated(2, dataclasses.replace(passage, document_id=noted.document_id))
+    lost = calculated(3, make_passage("elsewhere"))
+    messages = prompts.write_messages(ASKED, ["un", "deux"], material, [here, lost])
     found = zones(messages, prompts.WRITE_PROMPT, prompts.WRITE_REMINDER)
-    assert set(found) == {"notes", "passages", "results", "request", "expected_items", "task"}
+    assert set(found) == {
+        *("notes", "passages", "calculations", "results"),
+        *("request", "expected_items", "task"),
+    }
+    (one,) = found["calculations"]
+    assert (one.get("id"), one.get("title")) == ("C3", HOSTILE)
+    assert [child.tag for child in one] == ["operations", "rows_set_aside"]
+    assert (one[0].text or "").strip() == HOSTILE and ORDER in (one[1].tail or "")
     (note,) = found["notes"]
     assert (note.get("name"), (note.text or "").strip()) == (HOSTILE, HOSTILE)
     assert [e.text for e in found["passages"].iter("passage")] == [f"\n{HOSTILE}\n"]
@@ -75,6 +122,26 @@ def test_a_writing_keeps_everything_in_its_zone() -> None:
         ("table", "Un tableau"),
     ]
     assert ORDER not in str(messages[0].content)
+
+
+def test_a_recipe_receives_columns_and_a_few_rows_only() -> None:
+    """Spec 035, FR-18: whatever a cell or a column holds, and however many there are."""
+    table = RecipeInput(
+        HOSTILE, view([HOSTILE, "Montant"], [[HOSTILE, f"{n} €"] for n in range(9)])
+    )
+    today = date(2026, 12, 30)
+    messages = prompts.recipe_messages(ASKED, [table], today=today, problem="unknown_column")
+    again = prompts.RECIPE_AGAIN.format(problem=prompts.RECIPE_PROBLEMS["unknown_column"])
+    found = zones(messages, prompts.RECIPE_PROMPT, again + prompts.RECIPE_REMINDER)
+    assert set(found) == {"tables", "today", "request", "expected_items", "task"}
+    (shown,) = found["tables"]
+    assert (shown.get("name"), shown.get("title"), shown.get("rows")) == ("T1", HOSTILE, "9")
+    assert [child.tag for child in shown] == ["columns", "example"]
+    assert len((shown[1].text or "").strip().split("\n")) == 5
+
+    wide = view([f"Colonne {n} {'é' * 40}" for n in range(100)], [["x" * 500] * 100] * 5)
+    messages = prompts.recipe_messages(ASKED, [RecipeInput("a", wide)] * 5, today=today)
+    assert input_bytes(messages) <= RECIPE_BYTES and "xx" not in str(messages[1].content)
 
 
 def test_a_revision_and_an_opinion_keep_everything_in_their_zones() -> None:
@@ -101,10 +168,11 @@ def test_a_revision_and_an_opinion_keep_everything_in_their_zones() -> None:
 
 # A changed text is a new version.
 FINGERPRINTS = {
-    "mission-prepare-v2": "e9a9d1c7471c8d3cfaa057f26559766bf3cfebb9891568fabd14b0519f936cd8",
+    "mission-prepare-v3": "0c7bfbfda55538389f483bd2c5e444e680cd86628c5283ac12b480e0f28fb4a5",
     "mission-read-v2": "62964e4f73374586c5c76df00ddf2d58ff445aa10bd2f3dc47580c1d5785ca4b",
-    "mission-write-v2": "e0746b8a6cef2a14955f65d4756f8138fb4ec70eebcb95ec135f8feffca28ab7",
-    "mission-revise-v1": "da26912dc90bbe6e6aa99c3225802a28b64be9a981c23d7cdbe8bdeaf03054d3",
+    "mission-write-v3": "eb2465abe1d930e79b54208093783013db2cc958742704ac77630171c7f42723",
+    "mission-recipe-v1": "c4958f513b97474d88de8d8262ed48450723a6244dd62fbdb92ce75613120203",
+    "mission-revise-v2": "e4a562b2c51ad02435f5562fb47e9a865d2f97d8504c7628e2e6ebc59187a222",
     "mission-opinion-v1": "62dbf7f054d48eb80dd050bb8779fd8d627100e86b93d655c7c959bc720f1d84",
 }
 
@@ -135,6 +203,20 @@ FINGERPRINTS = {
                 prompts.REQUEST_TEMPLATE,
                 prompts.TASK_TEMPLATE,
                 prompts.ITEM_TEMPLATE,
+                prompts.CALCULATION_TEMPLATE,
+                prompts.FEWER_ROWS,
+                prompts.USED_BY,
+            ),
+        ),
+        (
+            prompts.RECIPE_PROMPT_VERSION,
+            (
+                prompts.RECIPE_PROMPT,
+                prompts.RECIPE_TEMPLATE,
+                prompts.TABLE_TEMPLATE,
+                prompts.RECIPE_REMINDER,
+                prompts.RECIPE_AGAIN,
+                *prompts.RECIPE_PROBLEMS.values(),
             ),
         ),
         (
@@ -151,7 +233,7 @@ FINGERPRINTS = {
             (prompts.OPINION_PROMPT, prompts.OPINION_TEMPLATE, prompts.OPINION_REMINDER),
         ),
     ],
-    ids=["prepare", "read", "write", "revise", "opinion"],
+    ids=["prepare", "read", "write", "recipe", "revise", "opinion"],
 )
 def test_prompt_versions_are_pinned(version: str, texts: tuple[str, ...]) -> None:
     found = hashlib.sha256("\0".join(texts).encode()).hexdigest()

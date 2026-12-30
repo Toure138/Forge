@@ -867,6 +867,46 @@ async def read_document(
     )
 
 
+@dataclass(frozen=True)
+class OriginalFile:
+    """Spec 035: what is needed to open the file of a document again. `first`: its first passage,
+    which stands for the document in the checks of rights and in the citations. `mime_type`: of
+    the file at Google; None: uploaded."""
+
+    first: Passage
+    media_type: str
+    mime_type: str | None = field(default=None, repr=False)
+
+
+async def original_file(
+    db: RequestDb,
+    user_id: UUID,
+    kb_ids: Sequence[UUID],
+    document_id: UUID,
+    *,
+    drive: DriveReader | None = None,
+    allowed_files: Collection[str] = (),
+) -> OriginalFile | None:
+    """The document that `user_id` may read now in the bases `kb_ids`, by the same filters as its
+    passages; None: nothing to read, whatever the reason."""
+    if not kb_ids:
+        return None
+    c, d, i = tables.chunks, tables.documents, tables.drive_items
+    statement = (
+        _citable_chunks(_organization(db), user_id, drive, kb_ids=kb_ids)
+        .add_columns(
+            *_passage_columns(), literal(0.0).label("score"), d.c.media_type, i.c.mime_type
+        )
+        .where(c.c.document_id == document_id)
+        .where(_of_files(allowed_files))
+        .order_by(c.c.ordinal)
+        .limit(1)
+    )
+    for row in await _rows(db, user_id, statement):
+        return OriginalFile(_passage(row), row.media_type, row.mime_type)
+    return None
+
+
 def embedding_model_unavailable() -> ApiError:
     return ApiError(
         503,

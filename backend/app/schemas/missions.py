@@ -52,7 +52,7 @@ MissionStatus = Literal[
     "interrupted",
     "failed",
 ]
-MissionCapability = Literal["search", "read", "write"]
+MissionCapability = Literal["search", "read", "table", "calculate", "write"]
 # « avoided »: the result was already there without it.
 TaskState = Literal["waiting", "running", "done", "failed", "skipped", "avoided"]
 MissionLimit = Literal["documents", "volume", "duration", "cost"]
@@ -72,6 +72,10 @@ MissionCause = Literal[
     "limit",
     "language",
     "doubt",
+    # Spec 035: a table that cannot be read whole, none at all, or a calculation that gives nothing.
+    "table_too_large",
+    "no_table",
+    "not_calculable",
 ]
 # Why a plan was refused: our words, for the model that tries again and for the person.
 MissionProblem = Literal[
@@ -102,6 +106,9 @@ MissionErrorCode = Literal[
     "mission_access_lost",
     "mission_model_not_allowed",
     "mission_stopped",
+    "mission_table_too_large",
+    "mission_no_table",
+    "mission_not_calculable",
     "spending_limit_reached",
 ]
 

@@ -31,7 +31,7 @@ FIELDS = [field.name for field in dataclasses.fields(Declaration)]
 
 def test_the_registry_says_everything_and_cannot_be_changed() -> None:
     check(CAPABILITIES)
-    assert list(CAPABILITIES) == ["search", "read", "write"]
+    assert list(CAPABILITIES) == ["search", "read", "table", "calculate", "write"]
     assert not any(declared.sends_out for declared in CAPABILITIES.values())
     assert all(f.default is dataclasses.MISSING for f in dataclasses.fields(Declaration))
     with pytest.raises(TypeError):

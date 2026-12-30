@@ -22,13 +22,15 @@ No connection is held while Google or the embedding service answers.
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable, Collection, Sequence
-from contextlib import AbstractAsyncContextManager
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Final, Protocol
-from uuid import UUID
+from pathlib import Path
+from typing import Final, Protocol, cast, get_args
+from uuid import UUID, uuid4
 
+import anyio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -38,11 +40,23 @@ from app.core.clock import Clock
 from app.core.config import Settings
 from app.db import tables
 from app.db.context import RequestDb, organization_transaction
+from app.drive.client import DriveClient, DriveError
+from app.ingestion import drive_fetch
 from app.ingestion.embedder import Embedder
+from app.ingestion.jobs import DriveSource
+from app.ingestion.reader import ReadError
+from app.schemas.documents import MediaType
 from app.services import drive_access, search
 from app.services.drive_access import CheckBounds, CheckBudget, DriveScope
 from app.services.drive_connections import DriveConnections
-from app.services.search import DocumentText, DriveReader, ListedDocument, Passage
+from app.services.search import (
+    DocumentText,
+    DriveReader,
+    ListedDocument,
+    OriginalFile,
+    Passage,
+)
+from app.services.storage import OriginalStore
 
 MAX_LISTED_DOCUMENTS: Final = 200
 
@@ -50,6 +64,8 @@ MAX_LISTED_DOCUMENTS: Final = 200
 PREPARATION: Final = CheckBounds(files=200, seconds=20)  # the list and the searches together
 READING: Final = CheckBounds(files=1, seconds=5)  # before each reading
 WRITING: Final = CheckBounds(files=20, seconds=10)  # before the writing, then after it
+
+DOWNLOAD_SECONDS: Final = 60.0  # of an original at Google
 
 # The bases to read, asked again in the transaction of each reading.
 BasesNow = Callable[[RequestDb], Awaitable[Sequence[UUID]]]
@@ -67,6 +83,10 @@ class _ReadPassages[Found: Collection[UUID]](Protocol):
         drive: DriveReader | None = None,
         allowed_files: Collection[str] = (),
     ) -> Found: ...
+
+
+def _media_type(found: OriginalFile) -> MediaType:
+    return cast(MediaType, found.media_type)  # a CHECK of the table
 
 
 def plugged_bases(workflow_id: UUID, launched: Collection[UUID]) -> BasesNow:
@@ -105,6 +125,16 @@ class PlannedReading:
     knowledge_base_id: UUID
     planned_characters: int
     total_characters: int
+
+
+@dataclass(frozen=True)
+class Original:
+    """A document whose file is at `path`, only while `DocumentAccess.original` is open. `first`:
+    its first passage, whose identifier proves later that the person may still read it."""
+
+    first: Passage
+    media_type: MediaType
+    path: Path
 
 
 class DocumentAccess:
@@ -245,6 +275,83 @@ class DocumentAccess:
             await self._scope(READING, CheckBudget()), READING, files
         )
         return await readable(reader, allowed) if allowed else None
+
+    @asynccontextmanager
+    async def original(
+        self, document_id: UUID, *, media: Collection[str] = get_args(MediaType)
+    ) -> AsyncIterator[Original | None]:
+        """The file of a document that this person may read now, by the same filters as its
+        passages (spec 035, plan P2): the original of an upload, or the file of Drive, brought with
+        their own token into the staging area, checked like an upload and removed on the way out.
+        None: out of reach, or not one of `media`, whatever the reason."""
+
+        async def readable(
+            reader: DriveReader | None = None, allowed: Collection[str] = ()
+        ) -> OriginalFile | None:
+            async with self._transaction() as db:
+                return await search.original_file(
+                    db,
+                    self._principal.user_id,
+                    await self._bases(db),
+                    document_id,
+                    drive=reader,
+                    allowed_files=allowed,
+                )
+
+        async def files(db: RequestDb, reader: DriveReader) -> list[str]:
+            return await search.files_of(
+                db,
+                self._principal.user_id,
+                document_id=document_id,
+                kb_ids=await self._bases(db),
+                drive=reader,
+            )
+
+        store = OriginalStore.from_settings(self._settings)
+        found = await readable()
+        if found is not None:
+            path = store.path_for(self._organization_id, document_id)
+            there = found.media_type in media and await anyio.to_thread.run_sync(path.is_file)
+            yield Original(found.first, _media_type(found), path) if there else None
+            return
+        scope = await self._scope(READING, CheckBudget())
+        reader, allowed = await self._allowed(scope, READING, files)
+        found = await readable(reader, allowed) if allowed else None
+        if found is None or found.media_type not in media or scope.reader is None:
+            yield None
+            return
+        path = drive_fetch.staging_path(  # a name of its own: the worker may be reading it too
+            store.staging, self._organization_id, uuid4(), _media_type(found)
+        )
+        try:
+            brought = await self._bring(scope.reader.token.client, found, path)
+            yield Original(found.first, _media_type(found), path) if brought else None
+        finally:
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(drive_fetch.discard, path)
+
+    async def _bring(self, client: DriveClient, found: OriginalFile, path: Path) -> bool:
+        source = DriveSource(
+            item_id=found.first.document_id,  # neither is used to bring it
+            mount_id=found.first.document_id,
+            file_id=found.first.drive_file_id or "",
+            mime_type=found.mime_type or "",
+            version=None,
+            indexed_fingerprint=None,
+        )
+        try:
+            async with asyncio.timeout(DOWNLOAD_SECONDS):
+                await drive_fetch.fetch(
+                    client,
+                    source,
+                    path,
+                    _media_type(found),
+                    max_bytes=self._settings.upload_max_file_bytes,
+                    max_archive_entries=self._settings.read_max_archive_entries,
+                )
+        except (DriveError, drive_fetch.ContentRefused, ReadError, TimeoutError):
+            return False
+        return True
 
     async def still_citable(
         self, chunk_ids: Sequence[UUID], *, bounds: CheckBounds | None = None

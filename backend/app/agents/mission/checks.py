@@ -8,19 +8,22 @@ source that the check of the citations kept. Nothing written in a document chang
 A number is looked for in the sources written beside it, as a chart does (spec 027): in the same
 cell, else in its row, else in its header; on the same line of a text. When in doubt, nothing is
 said: a small number without a unit, a year, a date and the row of a total are not checked.
+
+A text written from a calculation has no such doubt (spec 035, plan P7): Forge has every number, so
+the row of a total, the small numbers of a table and a number without a source are checked too.
 """
 
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from types import MappingProxyType
 from typing import Final
 
 from app.agents.rag.citations import VerifiedAnswer, short_id
 from app.agents.rag.numbers import (
     CURRENCIES,
     Number,
-    Numbers,
     completed,
     is_among,
     numbers_in,
@@ -38,15 +41,19 @@ from app.schemas.missions import (
 from app.schemas.search import Citation
 from app.services.answer_blocks import is_total
 
-# What a writer says of an item, by its position: the short ids of the passages that answer it.
+# What a writer says of an item, by its position: the short ids of the passages that answer it, and
+# the ids of the calculations (`c3`).
 Claims = Mapping[int, frozenset[str]]
 
 _CLAIM: Final = re.compile(r"[ \t]*[*`_-]{0,3}[ \t]*@[ \t]*([0-9]{1,2})\b(.*)")
-_SHORT_ID: Final = re.compile(r"(?<![0-9a-zA-Z])[0-9a-f]{8}(?![0-9a-zA-Z])")
+_CLAIMED: Final = re.compile(r"(?<![0-9a-zA-Z])(?:[0-9a-f]{8}|c[0-9]{1,2})(?![0-9a-zA-Z])")
 _SOURCE: Final = re.compile(r"\[([0-9]{1,3})\]")
 _IN_A_LIST: Final = re.compile(r"\s*(?:[-*+]|[0-9]{1,3}[.)])\s+")
 _UNANSWERED: Final[frozenset[MissionCause]] = frozenset(
-    {"not_found", "limit", "task_failed", "not_read", "no_source"}
+    {
+        *("not_found", "limit", "task_failed", "not_read", "no_source"),
+        *("table_too_large", "no_table", "not_calculable"),
+    }
 )
 _WORD: Final = re.compile(r"[^\W\d_]+")
 _FEW_WORDS: Final = 12
@@ -62,6 +69,9 @@ _COMMON: Final[dict[Language, str]] = {
 _WORDS: Final = {language: frozenset(words.split()) for language, words in _COMMON.items()}
 
 
+_NONE: Final[Mapping[int, tuple[str, str]]] = MappingProxyType({})
+
+
 def split_claims(text: str) -> tuple[str, dict[int, frozenset[str]]]:
     """`text` as its reader gets it, and what it says of each item."""
     kept, claims = [], {}
@@ -70,7 +80,7 @@ def split_claims(text: str) -> tuple[str, dict[int, frozenset[str]]]:
         if found is None:
             kept.append(line)
         elif found[1] != "0":
-            claims[int(found[1]) - 1] = frozenset(_SHORT_ID.findall(found[2].lower()))
+            claims[int(found[1]) - 1] = frozenset(_CLAIMED.findall(found[2].lower()))
     return ("\n".join(kept).rstrip() if claims else text), claims
 
 
@@ -81,11 +91,14 @@ def check(
     claims: Claims,
     *,
     unanswered: MissionCause,
+    calculated: Mapping[int, tuple[str, str]] = _NONE,
 ) -> tuple[Finding, ...]:
     """What is wrong with `answer`: one cause at most for each item. `unanswered`: that of an item
-    which the text says nothing of."""
+    which the text says nothing of. `calculated`: by the number that the text cites it with, the id
+    of a calculation and all that its numbers may come from."""
     numbers = {short_id(citation.chunk_id): citation.n for citation in answer.citations}
-    text = _Text(answer.answer, answer.citations)
+    numbers |= {id.lower(): n for n, (id, _) in calculated.items()}
+    text = _Text(answer.answer, answer.citations, calculated)
     wrong = text.wrong_numbers()
     findings: list[Finding] = []
     blamed: set[int] = set()
@@ -109,6 +122,14 @@ def check(
     return tuple(findings)
 
 
+def surely_right(
+    answer: VerifiedAnswer, calculated: Mapping[int, tuple[str, str]]
+) -> frozenset[int]:
+    """Of the calculations, by their number, those of which every number shown in a table is right:
+    a chart may be made of them (027) without the calculation."""
+    return _Text(answer.answer, answer.citations, calculated).right()
+
+
 def ending_of(
     items: Sequence[ExpectedItem], findings: Sequence[Finding], *, short: bool
 ) -> MissionEnding:
@@ -129,15 +150,24 @@ def speaks_another(text: str, language: Language) -> bool:
 
 @dataclass(frozen=True)
 class _Beside:
-    """A number, and the sources written beside it."""
+    """A number, and the sources written beside it. `cell`: in a table, beside the names of its
+    rows."""
 
     number: Number
     sources: frozenset[int]
+    cell: bool = False
 
 
 class _Text:
-    def __init__(self, text: str, citations: Sequence[Citation]) -> None:
+    def __init__(
+        self,
+        text: str,
+        citations: Sequence[Citation],
+        calculated: Mapping[int, tuple[str, str]] = _NONE,
+    ) -> None:
         self._passages = {citation.n: citation.text for citation in citations}
+        self._passages |= {n: passage for n, (_, passage) in calculated.items()}
+        self._calculated = frozenset(calculated)
         self._tables = read_tables(text, self._passages)
         self._lines = list(_outside(text, self._tables))
 
@@ -155,21 +185,36 @@ class _Text:
         return True
 
     def wrong_numbers(self) -> list[frozenset[int]]:
-        """The sources beside each number that none of them has."""
-        beside = [found for found in self._numbers() if found.sources and _is_checked(found.number)]
-        wanted: dict[int, set[Decimal]] = {}
-        for found in beside:
-            assert found.number.value is not None
-            for n in found.sources:
-                wanted.setdefault(n, set()).add(abs(found.number.value))
-        read: dict[int, Numbers] = {
-            n: numbers_in(self._passages[n], values) for n, values in wanted.items()
-        }
-        return [
-            found.sources
-            for found in beside
-            if not any(is_among(found.number, read[n]) for n in found.sources)
+        """The sources beside each number that none of them has. From a calculation, a number
+        without a source may come from any of what the text was written from."""
+        checked = [
+            found
+            for found in self._numbers()
+            if (found.sources or self._calculated)
+            and _is_checked(found.number, small=self._is_calculated(found))
         ]
+        return [found.sources for found, right in self._judged(checked) if not right]
+
+    def right(self) -> frozenset[int]:
+        cells = [found for found in self._numbers() if self._is_calculated(found)]
+        wrong = {n for found, right in self._judged(cells) if not right for n in found.sources}
+        return self._calculated - wrong
+
+    def _is_calculated(self, found: _Beside) -> bool:
+        return found.cell and bool(found.sources & self._calculated)
+
+    def _judged(self, numbers: Sequence[_Beside]) -> Iterator[tuple[_Beside, bool]]:
+        """Each of them, and whether one of its sources has it."""
+        everything = frozenset(self._passages)
+        wanted: dict[int, set[Decimal]] = {}
+        for found in numbers:
+            for n in found.sources or everything:
+                if found.number.value is not None:
+                    wanted.setdefault(n, set()).add(abs(found.number.value))
+        read = {n: numbers_in(self._passages[n], values) for n, values in wanted.items()}
+        for found in numbers:
+            sources = found.sources or everything
+            yield found, any(is_among(found.number, read.get(n, {})) for n in sources)
 
     def _cited(self, line: str) -> frozenset[int]:
         return frozenset(int(n) for n in _SOURCE.findall(line) if int(n) in self._passages)
@@ -177,11 +222,11 @@ class _Text:
     def _numbers(self) -> Iterator[_Beside]:
         for line in self._lines:
             sources = self._cited(line)
-            if sources:
+            if sources or self._calculated:
                 for number in numbers_written(_IN_A_LIST.sub("", _SOURCE.sub(" ", line), count=1)):
                     yield _Beside(number, sources)
         for table in self._tables:
-            yield from _of_table(table)
+            yield from _of_table(table, totals=bool(self._calculated))
 
 
 def _outside(text: str, tables: Sequence[Table]) -> Iterator[str]:
@@ -193,9 +238,9 @@ def _outside(text: str, tables: Sequence[Table]) -> Iterator[str]:
     yield from text[at:].split("\n")
 
 
-def _of_table(table: Table) -> Iterator[_Beside]:
+def _of_table(table: Table, *, totals: bool) -> Iterator[_Beside]:
     for row in table.rows:
-        if is_total(row):
+        if is_total(row) and not totals:
             continue
         of_row = frozenset(n for cell in row for n in cell.sources)
         for place, cell in enumerate(row):
@@ -208,10 +253,11 @@ def _of_table(table: Table) -> Iterator[_Beside]:
             for number in found:
                 if unit is not None and len(found) == 1:
                     number = Number(number.value, completed(number.unit, unit))
-                yield _Beside(number, sources)
+                yield _Beside(number, sources, place > 0)
 
 
-def _is_checked(number: Number) -> bool:
+def _is_checked(number: Number, *, small: bool = False) -> bool:
+    """`small`: even a small number without a unit."""
     value, unit = number.value, number.unit
     if value is None:
         return False
@@ -220,4 +266,4 @@ def _is_checked(number: Number) -> bool:
     whole = value == value.to_integral_value()
     if whole and unit.what is None and 1900 <= abs(value) <= 2100:
         return False  # a year
-    return abs(value) >= 100 or not whole
+    return small or abs(value) >= 100 or not whole

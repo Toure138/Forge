@@ -60,6 +60,15 @@ def test_a_good_plan_is_put_in_the_order_it_runs() -> None:
         ("wrong_input", [task("t1", "read"), task("t2", "write", "t1")]),
         ("wrong_input", [*THREE, task("t4", "read", "t2"), task("t5", "write", "t3", "t4")]),
         ("wrong_input", [task("t1", "search", recent_days=12), *THREE[1:]]),
+        # Spec 035: rows are for a calculation only, and a calculation needs some.
+        (
+            "wrong_input",
+            [task("t1", "search"), task("t2", "calculate", "t1"), task("t3", "write", "t2")],
+        ),
+        (
+            "wrong_input",
+            [task("t1", "search"), task("t2", "table", "t1"), task("t3", "write", "t2")],
+        ),
         ("useless_task", [*THREE, task("t4", "search")]),
         ("several_results", [*THREE, task("t4", "write", "t2")]),
         ("no_result", THREE[:2]),
@@ -73,6 +82,21 @@ def test_a_wrong_plan_is_refused_whole(problem: str, tasks: list[dict[str, Any]]
     """AC-4: the plan that follows every rule but one is refused, for that reason."""
     assert isinstance(judged(THREE), Prepared)
     assert problem in judged(tasks)
+
+
+def test_a_plan_that_calculates() -> None:
+    """Spec 035, FR-1, FR-5: tables, then a calculation, one more from it, then the text."""
+    found = judged(
+        [
+            task("t1", "search"),
+            task("t2", "table", "t1"),
+            task("t3", "calculate", "t2"),
+            task("t4", "calculate", "t3", "t2"),
+            task("t5", "write", "t3", "t4"),
+        ]
+    )
+    assert isinstance(found, Prepared)
+    assert [t.capability for t in found.plan.tasks][1:4] == ["table", "calculate", "calculate"]
 
 
 def test_a_plan_says_what_to_expect() -> None:
