@@ -1,7 +1,7 @@
 ---
 id: "043"
 title: Le copilote agit sur la page
-status: draft  # draft → planned → ready → in-progress → review → done
+status: ready  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---
