@@ -15,7 +15,7 @@ Ce fichier contient les règles à respecter dans toute modification. Les détai
 | Bases de connaissances, permissions `kb:*`, agent `rag`, citations | `docs/backend/bases-de-connaissances.md` |
 | Worker, lecteur, service d'embeddings, modèles locaux | `docs/backend/ingestion.md` |
 | Limites de dépense, coût d'un appel (ADR-0015) | `docs/backend/modeles.md`, `docs/backend/base-de-donnees.md` |
-| Google Drive et Gmail | `docs/backend/drive.md` |
+| Google Drive, Gmail et Agenda | `docs/backend/drive.md` |
 | Serveurs MCP externes | `docs/backend/outils-externes.md` |
 | Recherche hybride, contexte des passages, reclassement | `docs/backend/recherche.md` |
 | Évaluations du RAG | `docs/backend/evaluations.md` |
@@ -39,8 +39,8 @@ Lis le fichier du sujet **avant** la première modification, pas après un éche
 - **Agents configurés** : un agent ne donne jamais de droit. Ses bases se relisent à chaque message avec les droits de la personne qui interroge ; une base absente se dit par un nombre, jamais par un nom.
 - **Workflows partagés** : un workflow ne donne jamais de droit. L'accès se relit sous le verrou du workflow, au lancement et à l'accord. Qui l'a reçu n'en voit pas les consignes ; son propriétaire n'apprend jamais qui l'a lancé.
 - **Serveurs externes** : seul `app/tool_servers/` les joint, par une adresse IP publique vérifiée avec le nom TLS attendu, sans redirection ni réseau pendant une transaction. Les outils externes restent dans l'assistant principal ; chaque action exige la confirmation personnelle à usage unique. Aucun paramètre ni résultat dans un journal.
-- **Drive** : seul `app/drive/` parle à Google Drive et à Gmail (`app/auth/google.py` pour la connexion). Tout chemin de lecture Drive passe par `services/drive_access.py`, avec les droits de **la personne qui lit** ; refus, erreur ou doute excluent. Sans `DriveReader`, la recherche ne rend aucun passage Drive. Rien n'indique à une personne qu'un document est exclu pour elle.
-- **Gmail** : autorisation `gmail.readonly` de la personne qui lance, réglage de l'organisation et droits sur le modèle relus ; liste validée avant lecture du contenu. Aucun identifiant Gmail en clair, adresse, objet, mot recherché, texte de courriel, référence chiffrée ni jeton dans un journal. Aucun lien, image ou pièce jointe chargé.
+- **Drive** : seul `app/drive/` parle à Google Drive, à Gmail et à Google Agenda (`app/auth/google.py` pour la connexion). Tout chemin de lecture Drive passe par `services/drive_access.py`, avec les droits de **la personne qui lit** ; refus, erreur ou doute excluent. Sans `DriveReader`, la recherche ne rend aucun passage Drive. Rien n'indique à une personne qu'un document est exclu pour elle.
+- **Gmail et Agenda** : autorisation personnelle en lecture seule de la personne qui lance (`gmail.readonly` ou `calendar.events.owned.readonly`, jamais ensemble), réglage de l'organisation et droits sur le modèle relus ; liste validée avant lecture du contenu. Aucun identifiant Google en clair, adresse, objet, titre, lieu, mot recherché, texte de courriel ou d'événement, référence chiffrée ni jeton dans un journal. Aucun lien, image ou pièce jointe chargé.
 - **Copilote du navigateur (042)** : son lien (`Authorization`) n'ouvre que les routes `/copilot/…`, par `require_copilot` ou `require_linked`. Le texte, le titre et l'adresse d'une page ne vont ni en base ni dans un journal, et n'atteignent jamais l'étape de recherche.
 - **LangSmith** : ne pas activer le traçage avec des documents réels.
 

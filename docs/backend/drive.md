@@ -25,3 +25,11 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
 - **Client** : seul `app/drive/gmail.py` utilise `gmail.googleapis.com`, via `GoogleOnlyTransport`. `messages.list` et `messages.get` en `metadata` ou `full` sont les seuls appels autorisés. Forge compose la requête à partir de mots cités et d'une période, exclut les brouillons, spam et corbeille. Les identifiants Gmail sont vérifiés avant de construire une adresse ; aucun traitement ne suit les liens, images ou pièces jointes.
 - **Droits et validation** : autorisation de la personne qui lance, réglage `mail_access` relu avant le lancement et chaque appel au modèle. Une liste d'en-têtes précède tout chargement du contenu intégral ; deux essais au plus, seuls les courriels approuvés sont lus. Toute lecture ou réouverture d'une source respecte les droits du moment. Aucun appel à Google pendant une transaction.
 - **Confidentialité et données** : un courriel est découpé en passages, 60 000 caractères au plus, en-têtes compris. Aucun contenu, adresse, objet, mot recherché, identifiant Gmail en clair, référence chiffrée ou jeton dans un journal. Les références nécessaires sont chiffrées et associées à la personne et à l'exécution ; le navigateur reçoit un identifiant opaque. Tests avec faux Gmail, essai réel différé.
+
+## Lecture de l'agenda (spec 029, ADR-0032)
+
+- **Client** : `app/drive/calendar.py`, seuls `events.list` et `events.get` sur `primary`. Pages de 100, 20 au plus, 20 s au plus. Les mots sont cherchés par Forge et jamais envoyés à Google.
+- **Périodes** : calculées en jours du calendrier dans le fuseau de l'agenda, donc justes au changement d'heure. Annulés, refusés, anniversaires et lieux de travail sont écartés.
+- **Référence** : identifiant et empreinte de l'heure, chiffrés ensemble. Une autre empreinte à la lecture : « non lu ».
+- **Texte** : 20 000 caractères au plus, sans HTML, dans `<passage>` comme un document.
+- **Noms de la 023 gardés** : `email_id`, `emails_found`, `emails_kept` portent aussi les événements ; lire `workflow_runs.source` avant d'interpréter.
