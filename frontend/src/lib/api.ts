@@ -1698,12 +1698,13 @@ export interface MissionFinal {
 
 /**
  * `app/schemas/outside.py` (spec 044). What a result cites of my mail or of my calendar; `n`: its
- * number, with those of the documents. `email` and `event` come with the result itself only: in the
+ * number, with those of the documents; `item_id`: the same for all that is cited of it. `email` and `event` come with the result itself only: in the
  * history both are null, and the source is read again at Google when it is opened.
  */
 export interface OutsideItem {
   n: number
   source: PersonalSource
+  item_id: string
   email: ApprovalEmail | null
   event: ApprovalEvent | null
 }
@@ -3679,11 +3680,12 @@ function toWebUse(value: unknown): WebUse | null {
 
 function toOutsideItem(value: unknown): OutsideItem | null {
   if (!isObject(value) || !isCount(value.n, 1)) return null
-  const { n, source } = value
+  const { n, source, item_id } = value
   if (source !== 'mail' && source !== 'calendar') return null
+  if (typeof item_id !== 'string') return null
   const email = (value.email ?? null) === null ? null : toApprovalEmail(value.email)
   const event = (value.event ?? null) === null ? null : toApprovalEvent(value.event)
-  return { n, source, email, event }
+  return { n, source, item_id, email, event }
 }
 
 function toToolSource(value: unknown): ToolSource | null {

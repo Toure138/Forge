@@ -43,9 +43,9 @@ def test_an_email_in_the_history_and_opened_again(desk: ServiceDesk) -> None:
     shown = last_answer(desk)
     assert shown["text"] == final["text"]
     assert shown["outside"]["items"] == [
-        {"n": one["n"], "source": "mail", "email": None, "event": None}
+        {"n": one["n"], "source": "mail", "item_id": item["item_id"], "email": None, "event": None}
         for one in final["outside"]["items"]
-    ]
+    ]  # one email, whatever is cited of it
     assert "Relance Durand" not in json.dumps(shown["outside"], ensure_ascii=False)
 
     opened = desk.carole.get(source_path(desk, item["n"])).json()

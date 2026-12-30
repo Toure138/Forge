@@ -518,6 +518,7 @@ class _Execution(ApprovedStream):
                     OutsideItem(
                         n=one.n,
                         source=source,
+                        item_id=one.document_id,
                         email=shown if isinstance(shown, ApprovalEmail) else None,
                         event=shown if isinstance(shown, ApprovalEvent) else None,
                     )

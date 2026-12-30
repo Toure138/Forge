@@ -57,15 +57,16 @@ const event = (id: string, title: string, isPrivate: boolean) => ({
 const EMAIL = ASKED.emails[0]
 const USE: OutsideUse = {
   items: [
-    { n: 2, source: 'mail', email: EMAIL, event: null },
-    { n: 3, source: 'calendar', email: null, event: event('v1', 'Visite Nord', false) },
+    { n: 2, source: 'mail', item_id: 'm1', email: EMAIL, event: null },
+    { n: 5, source: 'mail', item_id: 'm1', email: EMAIL, event: null },
+    { n: 3, source: 'calendar', item_id: 'v1', email: null, event: event('v1', 'Visite Nord', false) },
   ],
   tools: [
     { n: 4, server: TOOL.server, tool: TOOL.name, called_at: '2026-12-29T11:58:00Z', extract: 'Chantier Nord : ouvert.', cut: true },
   ],
   not_sent: 1,
 }
-const TEXT = '# Chantiers [1]\n\n| Ville | État |\n| --- | --- |\n| Lyon | ouvert [4] |\n\nDevis reçu [2], visite lundi [3].'
+const TEXT = '# Chantiers [1]\n\n| Ville | État |\n| --- | --- |\n| Lyon | ouvert [4] |\n\nDevis reçu [2][5], visite lundi [3].'
 const source = (n: number) => `GET /api/missions/${MISSION}/sources/${n}`
 const READ = {
   status: 'available', event: null,
@@ -240,11 +241,13 @@ it('une liste ou un appel illisible ne se fait jamais approuver', async () => {
 /** The sources of `TEXT` that are no document (FR-12). */
 async function expectSources(known: boolean) {
   expect(screen.getByText("1 appel à l'outil externe n'a pas été fait.")).toBeVisible()
-  await userEvent.click(screen.getByRole('button', { name: 'Sources (4)' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Sources (5)' }))
   const list = within(screen.getByRole('list', { name: 'Sources par document' }))
   expect(list.getByText(known ? EMAIL.subject : 'Un courriel')).toBeVisible()
   expect(list.getByText(known ? 'Visite Nord' : 'Un événement')).toBeVisible()
   expect(list.getByText('Outil externe : list_sites')).toBeVisible()
+  // Two passages of one email are under it, once.
+  expect(list.getAllByText(/devis|courriel/i)).toHaveLength(1)
   await userEvent.keyboard('{Escape}')
 
   await userEvent.click(screen.getByRole('button', { name: 'Ouvrir la source 4' }))

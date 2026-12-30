@@ -13,6 +13,7 @@ import {
   NO_OTHERS,
   type OtherSources,
   type SourceDocument,
+  groupItems,
   groupPages,
   groupSources,
   groupTools,
@@ -228,8 +229,13 @@ function SourceList({
             passageOf={passageOf}
           />
         ))}
-        {others.items.map((item) => (
-          <PersonalSource key={item.n} item={item} viewer={viewer} passageOf={passageOf} />
+        {groupItems(others.items).map((ofItem) => (
+          <PersonalSources
+            key={ofItem[0].item_id}
+            sources={ofItem}
+            viewer={viewer}
+            passageOf={passageOf}
+          />
         ))}
         {groupTools(others.tools).map((ofTool) => (
           <ToolSources key={ofTool[0].n} sources={ofTool} viewer={viewer} passageOf={passageOf} />
@@ -294,21 +300,21 @@ function PageSources({
 }
 
 /** An email or an event (spec 044). In the history, only which of the two it is. */
-function PersonalSource({
-  item,
+function PersonalSources({
+  sources,
   viewer,
   passageOf,
 }: {
-  item: OutsideItem
+  sources: readonly [OutsideItem, ...OutsideItem[]]
   viewer: CitationViewer
   passageOf: PassageOf
 }) {
-  const { title, detail } = personalTitle(item)
+  const { title, detail } = personalTitle(sources[0])
   return (
     <SourceGroup
       name={title}
       details={[detail]}
-      lines={[{ n: item.n, where: '' }]}
+      lines={sources.map(({ n }) => ({ n, where: '' }))}
       viewer={viewer}
       passageOf={passageOf}
     />

@@ -637,7 +637,7 @@ def _outside(kept: KeptOutside | None) -> OutsideUse | None:
     if kept is None:
         return None
     return OutsideUse(
-        items=[OutsideItem(n=one.n, source=one.source) for one in kept.items],
+        items=[OutsideItem(n=one.n, source=one.source, item_id=one.item_id) for one in kept.items],
         tools=kept.tools,
         not_sent=kept.not_sent,
     )

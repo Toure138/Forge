@@ -68,6 +68,11 @@ export function groupTools(sources: readonly ToolSource[]): [ToolSource, ...Tool
   return groupBy(sources, ({ server, tool }) => JSON.stringify([server, tool]))
 }
 
+/** What is cited of one email or of one event (spec 044). */
+export function groupItems(items: readonly OutsideItem[]): [OutsideItem, ...OutsideItem[]][] {
+  return groupBy(items, (item) => item.item_id)
+}
+
 function groupBy<Source>(
   sources: readonly Source[],
   keyOf: (source: Source) => string,

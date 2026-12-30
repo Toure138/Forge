@@ -95,8 +95,8 @@ export function ApprovalStep({
         </p>
       ) : personal !== null ? (
         <fieldset disabled={busy !== null}>
+          <legend className="font-semibold">{personal.words.found}</legend>
           <PersonalChoice
-            found={personal.words.found}
             items={personal.items}
             isKept={isKept}
             onToggle={toggle}

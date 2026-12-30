@@ -32,10 +32,12 @@ ServiceReason = Literal[
 
 
 class OutsideItem(BaseModel):
-    """An email or an event that a result cites. What it is, only with the result itself."""
+    """An email or an event that a result cites. What it is, only with the result itself. `item_id`:
+    the same for all that is cited of it, and of this Mission only: nothing of Google's."""
 
     n: int = Field(ge=1)
     source: PersonalKind
+    item_id: UUID
     email: ApprovalEmail | None = None
     event: ApprovalEvent | None = None
 

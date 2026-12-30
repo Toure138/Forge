@@ -202,8 +202,9 @@ function PersonalCard({ sending, ...card }: CardProps) {
       onAgree={onAgree}
     >
       <fieldset disabled={card.asked.answer === 'sending'}>
+        {/* The title of the card says it already. */}
+        <legend className="sr-only">{words.found}</legend>
         <PersonalChoice
-          found={words.found}
           items={items}
           isKept={({ id }) => kept[Number(id)]}
           onToggle={(id, keep) => toggle(Number(id), keep)}
