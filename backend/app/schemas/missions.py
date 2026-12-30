@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from app.schemas.agents import RagOutcome
 from app.schemas.analyses import DocumentReading
 from app.schemas.answer_blocks import AnswerBlocks
+from app.schemas.calculations import CalculationRef
 from app.schemas.models import ModelRef
 from app.schemas.search import CitedSource
 from app.schemas.workflows import MAX_WORKFLOW_COST_USD, MAX_WORKFLOW_DOCUMENTS
@@ -292,6 +293,7 @@ class MissionFinal(BaseModel):
     incomplete: bool
     truncated: bool  # the text itself was cut
     blocks: AnswerBlocks = []
+    calculations: list[CalculationRef] = []  # those it was written from (spec 035)
 
     @model_validator(mode="after")
     def _a_partial_result_says_so(self) -> Self:

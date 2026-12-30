@@ -162,6 +162,7 @@ class PlanStream(ABC):
             settings=state.settings,
             clock=state.clock,
             preparation_budget=run.preparation_budget,
+            store=state.store,
         )
 
     @abstractmethod

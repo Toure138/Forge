@@ -153,6 +153,7 @@ class DocumentAccess:
         settings: Settings,
         clock: Clock,
         preparation_budget: CheckBudget | None = None,
+        store: OriginalStore | None = None,
     ) -> None:
         self._engine = engine
         self._principal = principal
@@ -162,6 +163,7 @@ class DocumentAccess:
         self._embedder = embedder
         self._settings = settings
         self._clock = clock
+        self._store = store
         self._preparation = preparation_budget if preparation_budget is not None else CheckBudget()
         self._unreachable = False  # Google gave no token while preparing: not asked again
 
@@ -307,7 +309,7 @@ class DocumentAccess:
                 drive=reader,
             )
 
-        store = OriginalStore.from_settings(self._settings)
+        store = self._store or OriginalStore.from_settings(self._settings)
         found = await readable()
         if found is not None:
             path = store.path_for(self._organization_id, document_id)

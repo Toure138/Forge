@@ -18,6 +18,7 @@ from uuid import UUID
 from sse_starlette.sse import EventSourceResponse
 
 from app.agents.blocks.limits import AnalysisStopped, ApprovedRun, LimitReached, Meter
+from app.agents.mission.calculations import to_keep
 from app.agents.mission.context import DocumentRead, Done, Executing, PlanRejected, Preparing
 from app.agents.mission.plan import Prepared
 from app.api.events import sse
@@ -45,8 +46,9 @@ from app.schemas.missions import (
 )
 from app.services import galleries, knowledge_bases, missions, shown_sources
 from app.services.answer_blocks import blocks_of
+from app.services.calculations import Calculated, NotCalculable, refs_of
 from app.services.missions import Mission, Preparation
-from app.services.model_gateway import AnalysisRunUsage, TasksUsage
+from app.services.model_gateway import AnalysisRunUsage, CalculationUsage, TasksUsage
 from app.services.spending import PrepaidAccount, RunAccount
 
 CODES: Final = Codes("mission_stopped", "mission_access_lost", "mission_model_not_allowed")
@@ -55,6 +57,9 @@ MESSAGES: Final[dict[str, str]] = COMMON_MESSAGES | {
     "mission_model_not_allowed": "The model may no longer be used for these knowledge bases.",
     "mission_stopped": "The Mission was stopped.",
     "mission_not_planned": "No plan could be made for this request.",
+    "mission_table_too_large": "The tables are too large, or too many, to be read whole.",
+    "mission_no_table": "No table could be read in these documents.",
+    "mission_not_calculable": "The calculation could not be made.",
 }
 
 # A Mission as its person may see it now, with its offer: given by the route, the only caller of
@@ -88,6 +93,7 @@ def _tasks(
     states: Sequence[TaskState] | None = None,
     revisions: Sequence[MissionRevision] = (),
     ending: MissionEnding | None = None,
+    calculated: Sequence[Calculated | NotCalculable] = (),
 ) -> TasksUsage | None:
     if not plan.tasks:
         return None
@@ -99,7 +105,17 @@ def _tasks(
         avoided=None if states is None else sum(state == "avoided" for state in states),
         revisions=None if states is None else len(revisions),
         ending=ending,
+        calculation=_calculation(calculated),
     )
+
+
+def _calculation(calculated: Sequence[Calculated | NotCalculable]) -> CalculationUsage | None:
+    made = [one.result for one in calculated if isinstance(one, Calculated)]
+    if made:
+        operations = sorted({name for one in made for name in one.operations})
+        return CalculationUsage("done", operations, max(one.rows_read for one in made))
+    failed = [one for one in calculated if isinstance(one, NotCalculable)]
+    return CalculationUsage(failed[-1].cause) if failed else None
 
 
 class _Preparation(PreparationStream):
@@ -185,6 +201,7 @@ class _Execution(ApprovedStream):
         self._read: list[UUID] = []  # what the model was given, even if a right was lost since
         self._limits: list[MissionLimit] = []
         self._readings: list[MissionReading] = []
+        self._calculated: list[Calculated | NotCalculable] = []
 
     async def _keep_row(self, db: RequestDb, now: datetime) -> bool:
         return await missions.keep_running(db, self._mission.id, now=now)
@@ -209,7 +226,14 @@ class _Execution(ApprovedStream):
             names=self._names,
             parallel=settings.missions_parallel,
             verifying=settings.missions_verify,
+            calculations=self.run.state.calculations,
+            calculated=self._calculated.append,
         )
+
+    def _ending_of(self, exc: Exception) -> Ending:
+        if isinstance(exc, NotCalculable):
+            return Ending(f"mission_{exc.cause}", "stopped")
+        return super()._ending_of(exc)
 
     async def _levels(self) -> dict[UUID, str]:
         run = self.run
@@ -240,7 +264,13 @@ class _Execution(ApprovedStream):
         return super()._usage(
             limits=list(dict.fromkeys(self._limits)),
             document_ids=list(dict.fromkeys(self._read)),
-            tasks=_tasks(self._mission.plan, self._states, self._revisions, self._ended_as),
+            tasks=_tasks(
+                self._mission.plan,
+                self._states,
+                self._revisions,
+                self._ended_as,
+                self._calculated,
+            ),
             **more,
         )
 
@@ -271,6 +301,7 @@ class _Execution(ApprovedStream):
     async def _record(self, db: RequestDb, output: dict[str, Any]) -> dict[str, str]:
         done: Done = output["done"]
         answer = done.answer
+        kept = to_keep(done.calculations, done.drawable)
         message_id = await missions.finish(
             db,
             self._mission,
@@ -284,13 +315,20 @@ class _Execution(ApprovedStream):
             findings=done.findings,
             revisions=done.revisions,
             label=done.label,
+            calculations=kept,
             now=self.run.state.clock.now(),
         )
         if message_id is None:  # stopped, or replaced, during the last step
             raise AnalysisStopped
         self._ended_as = done.ending
         await self._journal(db, None, citations=(answer.citations_kept, answer.citations_removed))
-        charts = blocks_of(answer.answer, answer.citations, answer.outcome, done.truncated)
+        charts = blocks_of(
+            answer.answer,
+            answer.citations,
+            answer.outcome,
+            done.truncated,
+            {one.n: one.right for one in kept},
+        )
         gallery = await galleries.of_answer(db, self.run.ctx, answer.citations, answer.outcome)
         final = MissionFinal(
             text=answer.answer,
@@ -305,5 +343,6 @@ class _Execution(ApprovedStream):
             incomplete=done.incomplete,
             truncated=done.truncated,
             blocks=[*charts, *gallery],
+            calculations=refs_of(kept),
         )
         return sse("final", final.model_dump(mode="json"))

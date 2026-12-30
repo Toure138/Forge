@@ -189,7 +189,7 @@ def test_agent_routes_declare_agents_use() -> None:
     for name, route in analyses.items():
         assert declared_permissions(route.dependant) == {"agents:use"}, name
     of_missions = {r.name: r for r in agent_routes.values() if r.path.startswith("/api/missions")}
-    assert len(of_missions) == 5
+    assert len(of_missions) == 8
     for name, route in of_missions.items():
         assert declared_permissions(route.dependant) == {"agents:use"}, name
     citation = agent_routes["open_citation"]

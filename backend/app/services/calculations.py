@@ -28,7 +28,15 @@ from app.calculation.recipe import Recipe
 from app.calculation.sheet_reader import TableMediaType
 from app.calculation.values import MAX_TABLES, key_of
 from app.core.config import Settings
-from app.schemas.calculations import Calculation, CalculationFailure, TableSource
+from app.schemas.calculations import (
+    Calculation,
+    CalculationDocument,
+    CalculationFailure,
+    CalculationRef,
+    CalculationView,
+    KeptCalculation,
+    TableSource,
+)
 from app.services.document_access import DocumentAccess, Original
 from app.services.search import Passage
 
@@ -218,6 +226,31 @@ class Calculations:
             return await self._run(request)
         except NotCalculable:
             raise OutOfReach from None
+
+
+# --- what is shown ---
+
+
+def refs_of(kept: Iterable[KeptCalculation]) -> list[CalculationRef]:
+    return [CalculationRef(n=one.n, title=one.calculation.title) for one in kept]
+
+
+def view_of(n: int, answer: Answer, sources: Sequence[Passage]) -> CalculationView:
+    result = answer.calculations[-1]
+    return CalculationView(
+        n=n,
+        title=result.title,
+        documents=[
+            CalculationDocument(document_id=one.document_id, name=one.document_name)
+            for one in sources
+        ],
+        rows_read=result.rows_read,
+        steps=list(result.steps),
+        aside=list(result.aside),
+        aside_total=result.aside_total,
+        result=result.result,
+        rounding=result.rounding,
+    )
 
 
 def _file(original: Original, sheets: tuple[int, ...] | None = None) -> SourceFile:

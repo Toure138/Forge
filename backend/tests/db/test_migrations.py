@@ -3894,6 +3894,7 @@ def test_mission_constraints(migrated_db, pg_owner):
         *({"ending": ending} for ending in ("complete", "incomplete", "failed")),
         {"findings": Jsonb([{"item": 0, "cause": "form"}]), "revisions": Jsonb([{}, {}])},
         {"limits": ["documents", "volume", "duration", "cost"], "label": "private_confidential"},
+        {"calculations": Jsonb([{}] * 8)},
     ):
         assert not missions.rejects(Exception, good), good
     for bad in (
@@ -3907,6 +3908,9 @@ def test_mission_constraints(migrated_db, pg_owner):
         {"ending": "done"},
         {"findings": Jsonb({})},
         {"revisions": Jsonb([{}, {}, {}])},
+        {"calculations": Jsonb({})},
+        {"calculations": Jsonb([{}] * 9)},
+        {"calculations": Jsonb(["x" * 200_001])},
         {"task_states": ["approved"]},
         {"plan": Jsonb([])},
         {"readings": Jsonb({})},
@@ -3966,4 +3970,22 @@ def test_0029_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
     set_context(pg_app, user=alice, org=acme)
     kept = pg_app.execute("SELECT ending, findings, revisions FROM missions").fetchall()
     assert kept == [(None, [], [])]
+    pg_app.rollback()
+
+
+# --- Spec 035: migration 0030 (the calculations of their result) --------------------------------
+
+
+def test_0030_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """The Missions stay, without what gave their calculations again."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    set_context(pg_app, user=alice, org=acme)
+    pg_app.execute("UPDATE missions SET calculations = '[{}]'")
+    pg_app.commit()
+    try:
+        alembic_command.downgrade(migrated_db, "0029")
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, user=alice, org=acme)
+    assert pg_app.execute("SELECT calculations FROM missions").fetchall() == [([],)]
     pg_app.rollback()

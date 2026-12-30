@@ -39,6 +39,7 @@ from app.api.routes import (
 )
 from app.api.routes import models as model_rules  # `models` is create_app's model factory
 from app.auth.google import GoogleOIDCProvider
+from app.calculation.process import Calculator, CalculatorProcess
 from app.core.aio import ensure_selector_event_loop
 from app.core.clock import Clock, SystemClock
 from app.core.config import Settings, get_settings
@@ -59,6 +60,7 @@ from app.drive.transport import GoogleOnlyTransport
 from app.ingestion.embedder import Embedder
 from app.ingestion.embedding_service import EmbeddingClient
 from app.ingestion.rerank_service import RerankClient
+from app.services.calculations import Calculations
 from app.services.drive_connections import DriveConnections
 from app.services.drive_export_connections import DriveExportConnections
 from app.services.mail_connections import MailConnections
@@ -109,10 +111,12 @@ def create_app(
     mcp_resolver: Resolver = resolve_host,
     mcp_transport_factory: Callable[[], httpx.AsyncBaseTransport] | None = None,
     mcp_limits: ToolLimits | None = None,
+    calculator: Calculator | None = None,
 ) -> FastAPI:
     """App factory. Tests pass fake `models` (a factory `ModelEntry -> BaseChatModel`), a test
     `catalog`, test `settings`, a fake `clock`, an `http_transport` that simulates Google, a
-    `store` of the originals in a temporary directory, a fake `embedder` and a `reranker`.
+    `store` of the originals in a temporary directory, a fake `embedder`, a `reranker` and a
+    `calculator` that works in this process (spec 035).
     Production builds
     everything from the environment (`get_chat_model`, `PLATFORM_CATALOG`, `ORIGINALS_DIR` and
     `STAGING_DIR`, and `EmbeddingClient`: the client of the embedding service, which loads no
@@ -197,6 +201,8 @@ def create_app(
     # Nothing is read or written on disk before the lifespan (construction resolves the paths).
     app.state.store = store or OriginalStore.from_settings(settings)
     app.state.embedder = embedder if embedder is not None else EmbeddingClient(settings)
+    # One child at a time, started when something is calculated (spec 035).
+    app.state.calculations = Calculations(calculator or CalculatorProcess(), settings)
     app.state.reranker = reranker
     if reranker is None and settings.rerank_enabled:
         app.state.reranker = RerankClient(settings)

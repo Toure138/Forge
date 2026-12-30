@@ -12,6 +12,7 @@ from app.agents.mission.prompts import (
     OPINION_PROMPT,
     PREPARE_PROMPT,
     READ_PROMPT,
+    RECIPE_PROMPT,
     REVISE_PROMPT,
     WRITE_PROMPT,
 )
@@ -26,6 +27,7 @@ USAGE = (1_000, 100)
 STAGES = {
     PREPARE_PROMPT: "prepare",
     READ_PROMPT: "read",
+    RECIPE_PROMPT: "recipe",
     WRITE_PROMPT: "write",
     REVISE_PROMPT[:200]: "revise",  # it tells how many documents are left
     OPINION_PROMPT: "opinion",

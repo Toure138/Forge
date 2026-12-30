@@ -585,6 +585,26 @@ class AnalysisRunUsage:
     tasks: "TasksUsage | None" = None
 
 
+CalculationOutcome = Literal["done", "table_too_large", "no_table", "not_calculable"]
+
+
+@dataclass(frozen=True)
+class CalculationUsage:
+    """What a Mission calculated (spec 035, FR-19): the operations, by their closed names, and how
+    many rows were read, as a range. Neither a column, a value nor a recipe."""
+
+    outcome: CalculationOutcome
+    operations: Sequence[str] = ()
+    rows: int = 0
+
+    @property
+    def rows_range(self) -> str:
+        return next((name for most, name in _ROWS if self.rows < most), "<=50000")
+
+
+_ROWS: Final = ((100, "<100"), (1_000, "<1000"), (10_000, "<10000"))
+
+
 @dataclass(frozen=True)
 class TasksUsage:
     """The tasks of a Mission: the capabilities used, the number of tasks and of their links, and,
@@ -598,6 +618,7 @@ class TasksUsage:
     avoided: int | None = None
     revisions: int | None = None
     ending: str | None = None
+    calculation: CalculationUsage | None = None
 
 
 def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]:
@@ -627,6 +648,11 @@ def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]
             details["revisions"] = usage.tasks.revisions
         if usage.tasks.ending is not None:
             details["ending"] = usage.tasks.ending
+        if (made := usage.tasks.calculation) is not None:
+            details["calculation_outcome"] = made.outcome
+            if made.operations:
+                details["calculation_operations"] = AUDIT_ID_SEPARATOR.join(made.operations)
+                details["calculation_rows"] = made.rows_range
     return details
 
 

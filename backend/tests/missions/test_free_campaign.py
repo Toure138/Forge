@@ -92,6 +92,27 @@ def test_every_mode_carries_out_its_missions(kb_world: World, tmp_path: Path) ->
     assert "Quel est le préavis" in detail and "Information relevée" in detail
 
 
+def test_a_mission_calculates_from_the_files(kb_world: World, tmp_path: Path) -> None:
+    """Spec 035: a plan, a recipe, a text and an opinion; the tables are read in their files and
+    never given whole to the model."""
+    received: list[str] = []
+
+    def reply(messages: list[BaseMessage]) -> Reply:
+        received.append(messages[-1].text)
+        return free_reply(messages)
+
+    models = FakeModels(default=reply, usage=(100, 10))
+    sheet = _sheet("calculated", ("M14",), ("graph",))
+    with free_stage(kb_world, DATASET, tmp_path, models=models) as stage:
+        summary = carry_out(
+            stage, DATASET, sheet, sheet.wanted(), reports=tmp_path, details=tmp_path
+        )
+    (record,) = summary.records
+    assert (record.calls, record.stopped, record.errors) == (4, None, 0)
+    assert record.kept >= 1 and record.readings >= 1
+    assert "<example>" in received[1] and '<calculation id="C3"' in received[2]
+
+
 def test_the_limit_is_the_same_for_every_mode(kb_world: World, tmp_path: Path) -> None:
     """AC-6: an expensive model, then a slow one; the next mission always goes on."""
     now = [0.0]

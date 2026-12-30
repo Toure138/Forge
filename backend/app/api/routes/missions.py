@@ -6,6 +6,10 @@ GET  /missions/{mission_id}          -> `MissionView`, with the offer of the mom
 POST /missions/{mission_id}/approve  -> the run, as Server-Sent Events (`api/mission_runs.py`)
 POST /missions/{mission_id}/refuse   -> 204: nothing was read, and nothing will be
 POST /missions/{mission_id}/stop     -> 204, even if it is over: no other call to the model
+GET  /missions/{mission_id}/calculations/{n}            -> a calculation of the result (spec 035)
+GET  /missions/{mission_id}/calculations/{n}/rows/{row} -> the rows of the files behind one of its
+                                                           rows
+GET  /missions/{mission_id}/workbook                    -> all of them, in an Excel file
 
 The preparation is a message to the agent: `POST /agents/mission/stream`.
 
@@ -13,14 +17,17 @@ Needs `agents:use` in the active organization; 404 `agent_not_found` when the Mi
 (`MISSIONS_ENABLED`). A Mission is the current person's: that of anyone else, administrators
 included, is 404 `conversation_not_found`, like one that does not exist. The approval names the
 offer that was shown and nothing else: one that changed since then is 409 `mission_changed`, and
-nothing starts. Every refusal is a JSON error, before any stream is opened. Last of all, the
+nothing starts. A calculation is made again each time, with the rights of the moment: a document
+that is out of reach, or that changed, is 409 `calculation_unavailable`, without saying which. Every
+refusal is a JSON error, before any stream is opened. Last of all, the
 approval sets the most the run can cost aside, in one go (spec 013).
 """
 
-from typing import Annotated
+from collections.abc import Sequence
+from typing import Annotated, Final
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Path, Request, Response, status
 from sse_starlette.sse import EventSourceResponse
 
 from app.agents.mission.cost import preparation_micros
@@ -28,11 +35,34 @@ from app.api import mission_runs
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.api.plan_runs import PlanRun
 from app.api.routes.agents import AgentsUse, approved_mission, mission_view, pay_mission
+from app.calculation.process import Answer
+from app.calculation.values import MAX_ROWS
 from app.core.authz import OrgContext, agent_not_found
-from app.db.context import RequestDbDep
+from app.core.errors import ApiError
+from app.db.context import RequestDb, RequestDbDep
+from app.schemas.calculations import (
+    CalculationRows,
+    CalculationView,
+    KeptCalculation,
+    RowsOfTable,
+)
 from app.schemas.missions import ApproveMission, MissionOffer, MissionView, PreparationCost
 from app.services import missions, model_gateway
+from app.services.calculations import Calculations, OutOfReach, view_of
+from app.services.document_access import DocumentAccess
 from app.services.missions import Mission
+from app.services.search import Passage
+
+_XLSX: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def calculation_unavailable() -> ApiError:
+    return ApiError(
+        409,
+        "calculation_unavailable",
+        "This calculation cannot be made again: a document changed or is out of reach.",
+    )
+
 
 router = APIRouter(prefix="/missions", tags=["missions"])
 
@@ -71,6 +101,114 @@ async def get_mission(
     mission_id: UUID, ctx: MissionsUse, db: RequestDbDep, clock: ClockDep, request: Request
 ) -> MissionView:
     return await mission_view(db, ctx, clock, request, await missions.find(db, mission_id))
+
+
+async def _kept(
+    db: RequestDb, ctx: OrgContext, request: Request, mission_id: UUID
+) -> list[KeptCalculation]:
+    """Those of the result; the connection is then given back: calculating takes a while."""
+    state = request.app.state
+    kept = await missions.calculations_of(
+        db,
+        ctx,
+        mission_id,
+        now=state.clock.now(),
+        retention_days=state.settings.conversation_retention_days,
+    )
+    await db.release()
+    return kept
+
+
+def _access(ctx: OrgContext, request: Request, kept: Sequence[KeptCalculation]) -> DocumentAccess:
+    state = request.app.state
+    return DocumentAccess(
+        state.engine,
+        ctx.principal,
+        ctx.organization_id,
+        list({table.knowledge_base_id for one in kept for table in one.calculation.tables}),
+        drive=state.drive,
+        embedder=state.embedder,
+        settings=state.settings,
+        clock=state.clock,
+        store=state.store,
+    )
+
+
+async def _made_again(
+    ctx: OrgContext, request: Request, kept: Sequence[KeptCalculation], n: int, row: int | None
+) -> tuple[Answer, list[Passage]]:
+    one = next((one for one in kept if one.n == n), None)
+    if one is None:
+        raise calculation_unavailable()
+    calculations: Calculations = request.app.state.calculations
+    try:
+        return await calculations.again(_access(ctx, request, [one]), one.calculation, row=row)
+    except OutOfReach:
+        raise calculation_unavailable() from None
+
+
+@router.get(
+    "/{mission_id}/calculations/{n}", name="get_calculation", response_model=CalculationView
+)
+async def get_calculation(
+    mission_id: UUID, n: int, ctx: MissionsUse, db: RequestDbDep, request: Request
+) -> CalculationView:
+    kept = await _kept(db, ctx, request, mission_id)
+    return view_of(n, *await _made_again(ctx, request, kept, n, None))
+
+
+@router.get(
+    "/{mission_id}/calculations/{n}/rows/{row}",
+    name="get_calculation_rows",
+    response_model=CalculationRows,
+)
+async def get_calculation_rows(
+    mission_id: UUID,
+    n: int,
+    row: Annotated[int, Path(ge=0, le=MAX_ROWS)],
+    ctx: MissionsUse,
+    db: RequestDbDep,
+    request: Request,
+) -> CalculationRows:
+    """`row`: its place in the result, from 0."""
+    kept = await _kept(db, ctx, request, mission_id)
+    answer, _ = await _made_again(ctx, request, kept, n, row)
+    if not answer.origin:
+        raise calculation_unavailable()
+    return CalculationRows(
+        tables=[RowsOfTable(table=table, rows=rows) for table, rows in answer.origin]
+    )
+
+
+@router.get(
+    "/{mission_id}/workbook",
+    name="download_workbook",
+    response_class=Response,
+    responses={200: {"content": {_XLSX: {}}}},
+)
+async def download_workbook(
+    mission_id: UUID, ctx: MissionsUse, db: RequestDbDep, clock: ClockDep, request: Request
+) -> Response:
+    """Made again each time, and kept nowhere (FR-16)."""
+    kept = await _kept(db, ctx, request, mission_id)
+    if not kept:
+        raise calculation_unavailable()
+    calculations: Calculations = request.app.state.calculations
+    try:
+        data = await calculations.workbook(
+            _access(ctx, request, kept), [one.calculation for one in kept], now=clock.now()
+        )
+    except OutOfReach:
+        raise calculation_unavailable() from None
+    return Response(
+        data,
+        media_type=_XLSX,
+        headers={
+            "Content-Disposition": 'attachment; filename="calculs.xlsx"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/{mission_id}/approve", name="approve_mission")

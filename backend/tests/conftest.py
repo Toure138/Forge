@@ -41,6 +41,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.calculation.process import InPlace
 from app.core.aio import selector_loop_factory
 from app.core.config import Settings
 from app.core.llm import Catalog
@@ -503,6 +504,7 @@ def create_test_app(
         store=store,
         embedder=embedder if embedder is not None else FakeEmbedder(),
         reranker=reranker,
+        calculator=InPlace(),
     )
 
 

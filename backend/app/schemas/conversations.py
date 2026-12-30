@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.schemas.agents import RagOutcome
 from app.schemas.analyses import AnalysisLimit
 from app.schemas.answer_blocks import AnswerBlocks
+from app.schemas.calculations import CalculationRef
 from app.schemas.missions import MissionView
 from app.schemas.models import ModelRef
 from app.schemas.search import CitedSource
@@ -91,6 +92,7 @@ class ShownPastAnswer(ClosedModel):
     limits: list[AnalysisLimit]
     # Spec 042 (FR-23): the numbers that cite the page shared with the question, not kept.
     page_sources: list[int] = []
+    calculations: list[CalculationRef] = []  # of a Mission (spec 035)
 
 
 class UnavailablePastAnswer(ClosedModel):

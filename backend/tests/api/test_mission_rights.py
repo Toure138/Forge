@@ -42,6 +42,9 @@ def every_route(client: TestClient, mission: Any, world: World) -> list[httpx.Re
         client.post(f"{path}/approve", json={"offer": "x"}),
         client.post(f"{path}/refuse"),
         client.post(f"{path}/stop"),
+        client.get(f"{path}/calculations/1"),
+        client.get(f"{path}/calculations/1/rows/0"),
+        client.get(f"{path}/workbook"),
     ]
 
 
@@ -53,7 +56,7 @@ def test_missions_that_are_off_do_not_exist(kb_world: World) -> None:
     shown = plan_of(desk_of(world, models), world.contrats)
     off = world.client_as(world.carole, world.acme, models=models)
     assert "mission" not in [agent["name"] for agent in off.get("/api/agents").json()]
-    assert [code(r) for r in every_route(off, shown["mission_id"], world)] == [NO_AGENT] * 7
+    assert [code(r) for r in every_route(off, shown["mission_id"], world)] == [NO_AGENT] * 10
     assert len(models.received) == 1
 
 
@@ -67,7 +70,7 @@ def test_missions_are_for_owners_admins_and_members(kb_world: World) -> None:
         assert client.get("/api/missions/preparation-costs").status_code == 200
     guest = desk_of(world, FakeModels(), world.dave)
     refused = every_route(guest, uuid.uuid4(), world)
-    assert [response.status_code for response in refused] == [403] * 7
+    assert [response.status_code for response in refused] == [403] * 10
 
 
 def test_mission_of_another_person_looks_missing(kb_world: World) -> None:

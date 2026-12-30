@@ -1449,6 +1449,8 @@ missions = Table(
     Column("ending", Text),
     Column("findings", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
     Column("revisions", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
+    # Spec 035: what gives each calculation again (`schemas.calculations.KeptCalculation`).
+    Column("calculations", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
     Column("label", Text),  # of the result
     _ts("created_at"),
     _ts("expires_at"),
@@ -1482,6 +1484,11 @@ missions = Table(
     CheckConstraint(
         "jsonb_typeof(revisions) = 'array' AND jsonb_array_length(revisions) <= 2",
         name="revisions",
+    ),
+    CheckConstraint(
+        "jsonb_typeof(calculations) = 'array' AND jsonb_array_length(calculations) <= 8 "
+        "AND pg_column_size(calculations) <= 200000",
+        name="calculations",
     ),
     CheckConstraint(f"label IS NULL OR {_in('label', MISSION_LABEL_VALUES)}", name="label"),
     Index(

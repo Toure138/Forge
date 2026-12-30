@@ -25,7 +25,12 @@ from fastapi import FastAPI
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
 from app.agents.analyst.prompts import SELECT_PROMPT, UNDERSTAND_PROMPT
-from app.agents.mission.prompts import OPINION_PROMPT, PREPARE_PROMPT, WRITE_PROMPT
+from app.agents.mission.prompts import (
+    OPINION_PROMPT,
+    PREPARE_PROMPT,
+    RECIPE_PROMPT,
+    WRITE_PROMPT,
+)
 from app.agents.rag.citations import candidates, short_id
 from app.core.config import DATA_DIR, Settings
 from app.core.llm import PLATFORM_CATALOG, Catalog, ModelEntry
@@ -332,6 +337,9 @@ def describe(
 # --- the free campaign (FR-20) ---
 
 
+CALCULATED: Final = "quel est le total"  # a request of the dataset that the fake model calculates
+
+
 def free_reply(messages: list[BaseMessage]) -> Reply:
     """What a fake model answers to each prompt of the modes: it plans the smallest
     Mission, searches with the request, chooses the first documents, and cites what it received."""
@@ -349,10 +357,19 @@ def free_reply(messages: list[BaseMessage]) -> Reply:
             expected_items=[{"text": "L'information demandée"}],
             tasks=[
                 _task("t1", "search", request[:200]),
-                _task("t2", "read", request[:200], "t1"),
-                _task("t3", "write", request[:200], "t2"),
+                *(
+                    [_task("t2", "table", request, "t1"), _task("t3", "calculate", request, "t2")]
+                    if CALCULATED in request
+                    else [_task("t3", "read", request[:200], "t1")]
+                ),
+                _task("t4", "write", request[:200], "t3"),
             ],
         )
+    if system == RECIPE_PROMPT:  # how many rows for each value of the first column
+        column = asked.partition("<columns>\n")[2].partition(" (")[0]
+        measures = [{"measure": "count", "name": "Lignes"}]
+        group = {"op": "group", "by": [column], "measures": measures}
+        return _calls("Recipe", title="Lignes", operations=[group])
     if system == OPINION_PROMPT:
         return _calls("Opinion", doubts=[])
     if system == SELECT_PROMPT:
@@ -360,6 +377,8 @@ def free_reply(messages: list[BaseMessage]) -> Reply:
     if system == witness.SYSTEM_PROMPT and not isinstance(messages[-1], ToolMessage):
         return _calls("search_passages", text=request[:200])
     received = messages[-1].text
+    if system == WRITE_PROMPT and (made := re.search(r'<calculation id="(C\d+)"', received)):
+        return f"Le décompte est fait [{made[1]}]\n@1 {made[1]}"
     ids = re.findall(r'<passage id="([0-9a-f]{8})"|\[([0-9a-f]{8})\]', received)
     found = dict.fromkeys(a or b for a, b in ids)
     if not found:
@@ -426,11 +445,13 @@ def free_stage(
             text = spec.path_of(document).read_text(encoding="utf-8")
             markdown = document.file.endswith(".md")
             blocks = text_blocks(text, markdown=True) if markdown else csv_blocks(text)
-            world.indexed_document(
+            indexed = world.indexed_document(
                 bases[document.base],
                 [Block(b.text, heading_path=b.location.headings) for b in blocks],
                 name=document.upload_name,
+                content=text.encode(),
             )
+            world.original(indexed)  # a Mission reads a table in its file (spec 035)
         yield Stage(personas, built.bases, entry, recorded, embedder, meter)
 
 

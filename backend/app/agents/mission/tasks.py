@@ -16,7 +16,8 @@ it serves again, all of them must still be readable, or it is left out whole.
 
 import asyncio
 import re
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Final
@@ -304,12 +305,13 @@ async def table(work: Work) -> Outcome:
     context, documents = work.context, work.found.documents
     async with work.places:
         await context.meter.check()
-        tables = await TABLE.run(
-            _calculations(context),
-            context.open_access(None),
-            documents,
-            named=work.task.instructions,
-        )
+        with _told_why(context):
+            tables = await TABLE.run(
+                _calculations(context),
+                context.open_access(None),
+                documents,
+                named=work.task.instructions,
+            )
     used = {one.source.document_id for one in tables}
     opened = [document for document in documents if document.document_id in used]
     return Outcome(
@@ -320,20 +322,33 @@ async def table(work: Work) -> Outcome:
 
 async def calculate(work: Work) -> Outcome:
     """« Calculer »: the model proposes, Forge checks and calculates."""
+    context = work.context
     shown, inputs = inputs_of(handed for _, handed in work.given)
-    if not inputs:
-        raise NotCalculable("no_table")
-    if len(inputs) > MAX_TABLES:
-        raise NotCalculable("table_too_large")
     async with work.places:
-        recipe = await _recipe(work, shown)
-        try:
-            made: Calculated = await CALCULATE.run(
-                _calculations(work.context), work.context.open_access(None), recipe, inputs
-            )
-        except OutOfReach:
-            raise AccessLost from None
+        with _told_why(context):
+            if not inputs:
+                raise NotCalculable("no_table")
+            if len(inputs) > MAX_TABLES:
+                raise NotCalculable("table_too_large")
+            recipe = await _recipe(work, shown)
+            try:
+                made: Calculated = await CALCULATE.run(
+                    _calculations(context), context.open_access(None), recipe, inputs
+                )
+            except OutOfReach:
+                raise AccessLost from None
+    context.calculated(made)
     return Outcome(Handed("public", calculations=(NamedCalculation(work.place, made),)))
+
+
+@contextmanager
+def _told_why(context: Executing) -> Iterator[None]:
+    """For the usage log: a revision may still do without this calculation."""
+    try:
+        yield
+    except NotCalculable as failure:
+        context.calculated(failure)
+        raise
 
 
 def _calculations(context: Executing) -> Calculations:

@@ -16,12 +16,13 @@ revision, only positions and closed words: a model wrote its tasks after reading
 import hashlib
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import and_, insert, select, update
 
 from app.agents.blocks.limits import Limits
@@ -29,13 +30,14 @@ from app.agents.capabilities.labels import Label
 from app.agents.mission.context import DocumentRead
 from app.agents.mission.cost import documents_at_most, maximum_micros
 from app.agents.mission.plan import Outcome
-from app.core.authz import KbContext
+from app.core.authz import KbContext, OrgContext
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.llm import Catalog, ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.agents import RagOutcome
+from app.schemas.calculations import KeptCalculation
 from app.schemas.missions import (
     MAX_FULL_REQUEST,
     Finding,
@@ -54,7 +56,12 @@ from app.schemas.models import ModelRef
 from app.schemas.search import Citation
 from app.services import audit, person_runs
 from app.services.analyses import plan_not_pending
-from app.services.conversations import append_exchange, conversation_not_found, require_alive
+from app.services.conversations import (
+    append_exchange,
+    conversation_not_found,
+    require_alive,
+    visible,
+)
 
 AGENT_NAME: Final = person_runs.MISSION
 EARLIER_REQUESTS: Final = 3
@@ -173,6 +180,41 @@ async def find(db: RequestDb, mission_id: UUID) -> Mission:
     if not found:
         raise conversation_not_found()
     return found[0]
+
+
+async def calculations_of(
+    db: RequestDb, ctx: OrgContext, mission_id: UUID, *, now: datetime, retention_days: int
+) -> list[KeptCalculation]:
+    """What gives again those of the result of the current person's Mission, as long as the person
+    can read it in their history; 404 `conversation_not_found` for any other."""
+    m, c, answer = _missions, tables.conversations, tables.conversation_messages
+    statement = (
+        select(m.c.calculations)
+        .select_from(
+            m.join(c, c.c.id == m.c.conversation_id).join(answer, answer.c.id == m.c.message_id)
+        )
+        .where(
+            _of_person(db),
+            m.c.id == mission_id,
+            m.c.status == "completed",
+            answer.c.discarded.is_(False),
+            visible(ctx, now, retention_days),
+        )
+    )
+    kept = (await db.connection.execute(statement)).scalar_one_or_none()
+    if kept is None:
+        raise conversation_not_found()
+    return read_calculations(kept)
+
+
+def read_calculations(kept: Sequence[Any]) -> list[KeptCalculation]:
+    """Those of a row. One that the code of today cannot read is left out: a recipe is never
+    guessed, and the result is shown all the same."""
+    found = []
+    for one in kept:
+        with suppress(ValidationError):
+            found.append(KeptCalculation.model_validate(one))
+    return found
 
 
 async def next_preparation(
@@ -407,11 +449,12 @@ async def finish(
     findings: Sequence[Finding],
     revisions: Sequence[MissionRevision],
     label: Label,
+    calculations: Sequence[KeptCalculation] = (),
     now: datetime,
 ) -> UUID | None:
-    """Record the verified result, in one transaction: the exchange, the states of the tasks and how
-    each document was read. Returns the id of the answer; None, with nothing written, if the Mission
-    is not at work any more."""
+    """Record the verified result, in one transaction: the exchange, the states of the tasks, how
+    each document was read and what gives its calculations again. Returns the id of the answer;
+    None, with nothing written, if the Mission is not at work any more."""
     await person_runs.lock(db)
     await require_alive(db, mission.conversation_id)
     if (await find(db, mission.id)).status != "running":
@@ -446,6 +489,7 @@ async def finish(
         ending=ending,
         findings=_dumped(findings),
         revisions=_dumped(revisions),
+        calculations=_dumped(calculations),
         label=label,
         message_id=message_id,
     )

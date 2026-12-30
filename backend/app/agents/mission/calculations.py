@@ -10,7 +10,7 @@ The cells and the names of the columns come from documents: data, always escaped
 """
 
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final
 
@@ -19,7 +19,13 @@ from app.agents.rag.citations import VerifiedAnswer, candidates, number_marker, 
 from app.agents.rag.zones import read_zones
 from app.calculation.process import ColumnView, RowsView
 from app.calculation.values import Column
-from app.schemas.calculations import Calculation, TableSource
+from app.schemas.calculations import (
+    MAX_CALCULATIONS,
+    MAX_KEPT_BYTES,
+    Calculation,
+    KeptCalculation,
+    TableSource,
+)
 
 SHOWN_TO_WRITE: Final = 60  # rows of a result, for the model that writes
 _CELL: Final = 80  # characters of one, in what proposes a calculation
@@ -158,6 +164,25 @@ def numbered(answer: VerifiedAnswer, given: Sequence[NamedCalculation]) -> Numbe
             numbers[name] = first + len(numbers)
     shown = {n: known[name] for name, n in numbers.items()}
     return Numbered(replace(answer, answer=text.strip()), shown)
+
+
+def to_keep(
+    calculations: Mapping[int, NamedCalculation], right: Collection[int]
+) -> list[KeptCalculation]:
+    """What gives them again, by their number: the ones that the text cites come first. Beyond what
+    a Mission may keep, the last ones cannot be opened; the result is shown all the same."""
+    kept: list[KeptCalculation] = []
+    size = 0
+    for n in sorted(calculations)[:MAX_CALCULATIONS]:
+        one = calculations[n]
+        made = KeptCalculation(
+            n=n, task=one.place, calculation=one.made.calculation, right=n in right
+        )
+        size += len(made.model_dump_json().encode())
+        if size > MAX_KEPT_BYTES:
+            break
+        kept.append(made)
+    return kept
 
 
 def _outside_of_codes(text: str, change: Callable[[str], str]) -> str:

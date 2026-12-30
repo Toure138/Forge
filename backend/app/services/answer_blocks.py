@@ -69,21 +69,29 @@ _YEAR: Final = re.compile(r"(?:19|20)[0-9]{2}")
 
 
 def blocks_of(
-    text: str, citations: Sequence[Citation], outcome: str, truncated: bool
+    text: str,
+    citations: Sequence[Citation],
+    outcome: str,
+    truncated: bool,
+    calculated: Mapping[int, bool] | None = None,
 ) -> list[AnswerBlock]:
     """The blocks of a verified answer, in the order of its tables. `truncated`: rows of the last
-    one may be missing."""
+    one may be missing. `calculated`: the calculations of Forge that the text cites, by their
+    number, and whether the tables take the right numbers from them (spec 035, FR-12)."""
     if outcome != "answered" or "|" not in text or len(text) > MAX_ANSWER_LENGTH:
         return []
     try:
-        return _blocks(text, {citation.n: citation.text for citation in citations}, truncated)
+        passages = {citation.n: citation.text for citation in citations}
+        return _blocks(text, passages, truncated, calculated or {})
     except Exception as error:
         logger.warning("answer_blocks_not_made exception=%s", type(error).__name__)
         return []
 
 
-def _blocks(text: str, passages: Mapping[int, str], truncated: bool) -> list[AnswerBlock]:
-    tables = read_tables(text, passages)
+def _blocks(
+    text: str, passages: Mapping[int, str], truncated: bool, calculated: Mapping[int, bool]
+) -> list[AnswerBlock]:
+    tables = read_tables(text, passages.keys() | calculated)
     if truncated:
         tables = tables[:-1]
     drafts = [_Draft(table) for table in tables if table.is_whole][:MAX_BLOCKS]
@@ -94,11 +102,12 @@ def _blocks(text: str, passages: Mapping[int, str], truncated: bool) -> list[Ans
         for column in draft.columns:
             for value in column.values:
                 for n in value.sources:
-                    wanted.setdefault(n, set()).add(value.size)
+                    if n in passages:
+                        wanted.setdefault(n, set()).add(value.size)
     if sum(len(passages[n]) for n in wanted) > MAX_PASSAGES_LENGTH:
         return []
     found = {n: numbers_in(passages[n], sizes) for n, sizes in wanted.items()}
-    return [block for draft in drafts if (block := draft.block(found)) is not None]
+    return [block for draft in drafts if (block := draft.block(found, calculated)) is not None]
 
 
 @dataclass(frozen=True)
@@ -112,10 +121,17 @@ class _Value:
     def size(self) -> Decimal:
         return abs(self.number.value) if self.number and self.number.value is not None else _ZERO
 
-    def found_in(self, passages: Mapping[int, Numbers]) -> list[int]:
+    def found_in(
+        self, passages: Mapping[int, Numbers], calculated: Mapping[int, bool]
+    ) -> list[int]:
         if self.number is None:
             return []
-        return [n for n in self.sources if is_among(self.number, passages[n])]
+        number = self.number
+        return [
+            n
+            for n in self.sources
+            if calculated.get(n) or (n in passages and is_among(number, passages[n]))
+        ]
 
 
 _ZERO: Final = Decimal(0)
@@ -196,12 +212,14 @@ class _Draft:
         of_row = dict.fromkeys(n for other in self._table.rows[row] for n in other.sources)
         return cell.sources or tuple(of_row) or self._table.header[place].sources
 
-    def block(self, passages: Mapping[int, Numbers]) -> AnswerBlock | None:
+    def block(
+        self, passages: Mapping[int, Numbers], calculated: Mapping[int, bool]
+    ) -> AnswerBlock | None:
         """None if there is nothing to draw, nor to say."""
         not_found: list[int] = []
         columns: list[tuple[_Column, list[int]]] = []
         for column in self.columns:
-            sources = [value.found_in(passages) for value in column.values]
+            sources = [value.found_in(passages, calculated) for value in column.values]
             if all(sources):
                 columns.append((column, sorted({n for found in sources for n in found})))
             else:

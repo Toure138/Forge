@@ -30,7 +30,7 @@ from app.schemas.missions import (
     MissionRevision,
     TaskState,
 )
-from app.services.calculations import Calculated, Calculations, OpenedTable
+from app.services.calculations import Calculated, Calculations, NotCalculable, OpenedTable
 from app.services.document_access import DocumentAccess
 
 
@@ -64,7 +64,7 @@ async def _ignore(states: Sequence[TaskState], revisions: Sequence[MissionRevisi
     return None
 
 
-def _forget(readings: Sequence["DocumentRead"], limits: Sequence[MissionLimit]) -> None:
+def _forget(*_: object) -> None:
     return None
 
 
@@ -101,7 +101,8 @@ class Executing:
     """`plan`: the one that was approved. `levels`: the level of each base now, by identifier.
     `allowed`: whether the person still has a permission. `record`: told of the state of the tasks,
     and of the revisions, each time one changes. `note`: of what each task read and the limits it
-    reached, for the usage log, whatever comes of the Mission. `names`: those of the bases, for a
+    reached, for the usage log, whatever comes of the Mission; `calculated`: of each calculation, or
+    why there is none. `names`: those of the bases, for a
     revision. `parallel`: how many tasks may work together. `verifying`: whether the result is
     checked against what is expected, and the plan revised. `calculations`: what reads tables and
     calculates (spec 035)."""
@@ -115,6 +116,7 @@ class Executing:
     allowed: Callable[[OrganizationPermission], Awaitable[bool]]
     record: Callable[[Sequence[TaskState], Sequence[MissionRevision]], Awaitable[None]] = _ignore
     note: Callable[[Sequence["DocumentRead"], Sequence[MissionLimit]], None] = _forget
+    calculated: Callable[[Calculated | NotCalculable], None] = _forget
     names: Mapping[UUID, str] = field(default_factory=dict)
     parallel: int = 3
     verifying: bool = True

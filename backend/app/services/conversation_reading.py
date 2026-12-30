@@ -18,6 +18,7 @@ from app.core.llm.catalog import Catalog, ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.analyses import AnalysisLimit
+from app.schemas.calculations import KeptCalculation
 from app.schemas.conversations import (
     Continuation,
     ConversationBases,
@@ -39,6 +40,7 @@ from app.services import (
 )
 from app.services.answer_access import AnswerReferences, CitationRef, SourceKey, check_answers
 from app.services.answer_blocks import blocks_of
+from app.services.calculations import refs_of
 from app.services.drive_access import CheckBounds, CheckBudget, FileAccess
 from app.services.model_gateway import ModelChooser
 
@@ -123,6 +125,7 @@ class StoredExchange:
     limits: Sequence[AnalysisLimit]
     page_site: str | None = None  # spec 042
     mission: MissionView | None = None  # spec 033
+    calculations: Sequence[KeptCalculation] = ()  # spec 035
 
 
 def _source(reference: dict[str, Any], conversation_id: UUID) -> SourceKey:
@@ -345,6 +348,7 @@ async def _mission_page(
                 None if answer is None else _references(row.citations, conversation_id, read),
                 row.limits,
                 mission=missions.view(missions.from_row(row), names, now=now),
+                calculations=missions.read_calculations(row.calculations),
             )
         )
     return stored
@@ -432,10 +436,17 @@ async def _checked_page(
                     for citation in citations
                 ],
                 blocks=[
-                    *blocks_of(turn.answer.content, citations, turn.answer.outcome, False),
+                    *blocks_of(
+                        turn.answer.content,
+                        citations,
+                        turn.answer.outcome,
+                        False,
+                        {one.n: one.right for one in turn.calculations},
+                    ),
                     *gallery,
                 ],
                 page_sources=[ref["n"] for ref in turn.answer.citations if "page" in ref],
+                calculations=refs_of(turn.calculations),
             )
         result.append(
             Exchange(

@@ -40,6 +40,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_030,
     ROUTES_ADDED_BY_031,
     ROUTES_ADDED_BY_033,
+    ROUTES_ADDED_BY_035,
     ROUTES_ADDED_BY_042,
     ROUTES_AT_END_OF_004,
     route_inventory,
@@ -468,6 +469,7 @@ ANALYSIS_WRITES = {
         "ending",  # spec 034 (migration 0029)
         "findings",
         "revisions",
+        "calculations",  # spec 035 (migration 0030)
         "lease_expires_at",
         "finished_at",
         "message_id",
@@ -1241,6 +1243,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_030
         | ROUTES_ADDED_BY_031
         | ROUTES_ADDED_BY_033
+        | ROUTES_ADDED_BY_035
     )
     api_sources = [
         path

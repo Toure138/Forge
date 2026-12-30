@@ -30,12 +30,12 @@ created: 2026-12-30
 
 ## Phase 3 — API
 
-- [ ] **T015** Migration 0030, `tables.py`, droits. Tests : `tests/db`. (P8)
-- [ ] **T016** Enregistrer, montrer dans la Mission et l'historique, fins et graphiques. (FR-10, FR-12)
-- [ ] **T017** Routes du détail, des lignes d'un total et du classeur. Test : `test_calculation_views.py`. (FR-10, FR-13, FR-16 ; AC-6 à AC-8)
-- [ ] **T018** Droits. Test : `test_calculation_rights.py`, dans `SECURITY`. (FR-16 à FR-18 ; AC-9, AC-10)
-- [ ] **T019** Journal d'usage. Test : `test_calculation_logs.py`, dans `SECURITY`. (FR-19 ; AC-11)
-- [ ] **T020** Banc des Missions : la variante du calcul (campagne gratuite). (032)
+- [x] **T015** Migration 0030, `tables.py`, droits. Tests : `tests/db`. (P8)
+- [x] **T016** Enregistrer, montrer dans la Mission et l'historique, fins et graphiques. (FR-10, FR-12)
+- [x] **T017** Routes du détail, des lignes d'un total et du classeur. Test : `test_calculation_views.py`. (FR-10, FR-13, FR-16 ; AC-6 à AC-8)
+- [x] **T018** Droits. Test : `test_calculation_rights.py`, dans `SECURITY`. (FR-16 à FR-18 ; AC-9, AC-10)
+- [x] **T019** Journal d'usage. Test : `test_calculation_logs.py`, dans `SECURITY`. (FR-19 ; AC-11)
+- [x] **T020** Banc des Missions : la variante du calcul (campagne gratuite). (032)
 
 ## Phase 4 — Écran
 
