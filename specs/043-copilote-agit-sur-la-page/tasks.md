@@ -15,10 +15,10 @@
 
 ## Phase 3 — Les mains
 
-- [ ] **T008** `rules.ts` : interdits, valeurs, ce qui engage. Test : `rules.test.ts`. (P3 ; FR-9, FR-10 ; AC-4, AC-5)
-- [ ] **T009** `hands.ts` : regarder, nommer, visibilité. Tests : `hands.test.ts`, `runHands.mjs`. (P1 ; FR-4, FR-17 ; AC-9)
-- [ ] **T010** Entourer ; faire et relire. Tests : les mêmes. (P5 ; FR-11, FR-13 ; AC-3, AC-6, AC-7)
-- [ ] **T011** Interrompre, confirmer un clic, remettre comme avant, oublier. Tests : les mêmes. (FR-8, FR-12, FR-14 ; AC-6, AC-7)
+- [x] **T008** `rules.ts` : interdits, valeurs, ce qui engage. Test : `rules.test.ts`. (P3 ; FR-9, FR-10 ; AC-4, AC-5)
+- [x] **T009** `hands.ts` : regarder, nommer, visibilité. Tests : `hands.test.ts`, `runHands.mjs`. (P1 ; FR-4, FR-17 ; AC-9)
+- [x] **T010** Entourer ; faire et relire. Tests : les mêmes. (P5 ; FR-11, FR-13 ; AC-3, AC-6, AC-7)
+- [x] **T011** Interrompre, confirmer un clic, remettre comme avant, oublier. Tests : les mêmes. (FR-8, FR-12, FR-14 ; AC-6, AC-7)
 
 ## Phase 4 — Écrans
 

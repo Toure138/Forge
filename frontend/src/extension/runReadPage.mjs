@@ -5,19 +5,10 @@
  *
  *     node src/extension/runReadPage.mjs
  */
-import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
+import { withChrome } from './chrome.mjs'
 import { inspectPage, readPage } from './readPage.ts'
 
-const BROWSERS = [
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  '/usr/bin/google-chrome',
-  '/usr/bin/chromium',
-]
 const HIDDEN = 'position:absolute;'
 
 /** Whatever says NON must not be read; `expected` is the whole text. */
@@ -76,53 +67,14 @@ const PAGES = [
   },
 ]
 
-const path = BROWSERS.find((candidate) => existsSync(candidate))
-if (path === undefined) throw new Error('No Chrome nor Edge found.')
-const profile = mkdtempSync(join(tmpdir(), 'forge-read-'))
-const browser = spawn(
-  path,
-  [
-    '--headless=new',
-    '--remote-debugging-pipe',
-    `--user-data-dir=${profile}`,
-    '--no-first-run',
-    '--disable-extensions',
-    '--disable-background-networking',
-    '--host-resolver-rules=MAP * ~NOTFOUND', // nothing is loaded from anywhere
-    'about:blank',
-  ],
-  { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] },
-)
-const waiting = new Map()
-let received = ''
-let last = 0
-browser.stdio[4].on('data', (data) => {
-  received += data
-  for (let end = received.indexOf('\0'); end >= 0; end = received.indexOf('\0')) {
-    const { id, result, error } = JSON.parse(received.slice(0, end))
-    received = received.slice(end + 1)
-    waiting.get(id)?.(error === undefined ? result : Promise.reject(new Error(error.message)))
-    waiting.delete(id)
-  }
-})
-const send = (method, params = {}, sessionId = undefined) =>
-  new Promise((resolve) => {
-    waiting.set(++last, resolve)
-    browser.stdio[3].write(`${JSON.stringify({ id: last, method, params, sessionId })}\0`)
-  })
-
 let failed = 0
-try {
-  const { product } = await send('Browser.getVersion')
-  console.log(product)
-  const { targetId } = await send('Target.createTarget', { url: 'about:blank' })
-  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true })
+await withChrome(async (send) => {
   const run = async (expression) =>
-    (await send('Runtime.evaluate', { expression, returnByValue: true }, sessionId)).result.value
+    (await send('Runtime.evaluate', { expression, returnByValue: true })).result.value
   for (const { name, html, expected, signs } of PAGES) {
     const page = `<!doctype html><title>Témoin</title><body>${html}`
     const url = `data:text/html;charset=utf-8,${encodeURIComponent(page)}`
-    await send('Page.navigate', { url }, sessionId)
+    await send('Page.navigate', { url })
     await pause(400)
     const found = signs
       ? await run(`(${inspectPage})()`)
@@ -133,14 +85,5 @@ try {
     if (!isRight) console.log(`  read     ${JSON.stringify(found)}`)
     if (!isRight) console.log(`  expected ${JSON.stringify(signs ?? expected)}`)
   }
-  await send('Browser.close')
-} finally {
-  browser.kill()
-  await pause(500) // the browser lets go of its files
-  try {
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
-  } catch {
-    console.error(`Left behind: ${profile}`)
-  }
-}
+})
 process.exit(failed === 0 ? 0 : 1)
