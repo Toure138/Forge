@@ -147,6 +147,7 @@ FIELDS = {
         "member_limit_micros",
         "guest_limit_micros",
         "result_export_enabled",
+        "result_files_enabled",
         "mail_access",
         "copilot_access",
     },

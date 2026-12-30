@@ -46,6 +46,7 @@ ADMIN_PERMISSIONS = sorted(
         "workflows:administer",  # spec 020
         "mail:connect",
         "results:export",  # spec 022
+        "results:download",  # spec 036
         "mail:manage",
         "tool_servers:manage",  # spec 024
         "results:manage_export",
@@ -68,6 +69,7 @@ MEMBER_PERMISSIONS = sorted(
         "spending:read_own",
         "workflows:use",
         "mail:connect",
+        "results:download",
         "results:export",
         "copilot:use",
     ]
@@ -115,6 +117,7 @@ def test_get_active_organization_returns_role_and_permissions(world: World) -> N
         "mail_access": "off",
         "copilot_access": "off",
         "support_available": False,  # spec 031: the platform has no operator
+        "result_files_enabled": True,  # spec 036 (FR-15): too
         "result_export_enabled": True,  # spec 022 (FR-14): allowed by default
     }
 
@@ -309,6 +312,7 @@ def test_owner_renames_organization(world: World) -> None:
         "mail_access": "off",
         "copilot_access": "off",
         "support_available": False,  # spec 031: the platform has no operator
+        "result_files_enabled": True,  # spec 036 (FR-15): too
         "result_export_enabled": True,  # spec 022 (FR-14): allowed by default
     }
     for person in (world.bob, world.carole, world.dave):

@@ -168,9 +168,9 @@ def test_a_revision_and_an_opinion_keep_everything_in_their_zones() -> None:
 
 # A changed text is a new version.
 FINGERPRINTS = {
-    "mission-prepare-v3": "0c7bfbfda55538389f483bd2c5e444e680cd86628c5283ac12b480e0f28fb4a5",
+    "mission-prepare-v4": "d22364ff0146fe688203d249d4599c3af7d3d0aefc2816af3c7d4312eaa47fbd",
     "mission-read-v2": "62964e4f73374586c5c76df00ddf2d58ff445aa10bd2f3dc47580c1d5785ca4b",
-    "mission-write-v3": "eb2465abe1d930e79b54208093783013db2cc958742704ac77630171c7f42723",
+    "mission-write-v4": "9ec32698958169947c3c53f9bd0d542dde813438ca2bc266f3a04f8947d5e5af",
     "mission-recipe-v1": "c4958f513b97474d88de8d8262ed48450723a6244dd62fbdb92ce75613120203",
     "mission-revise-v2": "e4a562b2c51ad02435f5562fb47e9a865d2f97d8504c7628e2e6ebc59187a222",
     "mission-opinion-v1": "62dbf7f054d48eb80dd050bb8779fd8d627100e86b93d655c7c959bc720f1d84",
@@ -206,6 +206,7 @@ FINGERPRINTS = {
                 prompts.CALCULATION_TEMPLATE,
                 prompts.FEWER_ROWS,
                 prompts.USED_BY,
+                prompts.SLIDES_RULE,
             ),
         ),
         (

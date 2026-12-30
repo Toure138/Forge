@@ -350,6 +350,8 @@ organizations = Table(
     # The browser copilot (spec 042, FR-20, migration 0025): cut by default (Q4).
     Column("copilot_access", Text, nullable=False, server_default=text("'off'")),
     CheckConstraint(_in("copilot_access", COPILOT_ACCESS_VALUES), name="copilot_access"),
+    # The files made from a result (spec 036, FR-15, migration 0031): allowed by default.
+    Column("result_files_enabled", Boolean, nullable=False, server_default=text("true")),
     # Its deletion (spec 030, migration 0026): asked, then due fourteen days later. Suspended in
     # between. `deletion_started_at` belongs to the erasure: the API cannot write it.
     Column("deletion_requested_by", Uuid, ForeignKey("users.id"), nullable=True),
@@ -1367,6 +1369,7 @@ analyses = Table(
     Column("spent_micros", BigInteger, nullable=False),  # spent while preparing
     Column("max_cost_micros", BigInteger, nullable=False),  # announced
     Column("limits", ARRAY(Text), nullable=False),
+    Column("truncated", Boolean, nullable=False, server_default=text("false")),  # its text was cut
     _ts("created_at"),
     _ts("expires_at"),
     _ts("lease_expires_at", nullable=True),  # set while running, and only then

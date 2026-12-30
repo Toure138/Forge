@@ -15,6 +15,10 @@ Owner or Admin of the organization who is not a member of the base, 403
 `not_a_knowledge_base_member`, audited (FR-13, decision (a) of 2026-12-09). Only a
 passage given to the user, and cited by that answer, can be opened: no id of a passage is ever
 taken from the request.
+
+GET  /conversations/{conversation_id}/messages/{message_id}/file -> `ResultFileCheck` (spec 036)
+POST /conversations/{conversation_id}/messages/{message_id}/file -> the result of the Analyst or of
+a Mission as a Word or PowerPoint file, with the rights of the moment (`results:download`)
 """
 
 from collections.abc import Sequence
@@ -36,8 +40,9 @@ from app.schemas.conversations import (
     ExchangePage,
     RenameInput,
 )
+from app.schemas.result_files import ResultFileCheck, ResultFileRequest
 from app.schemas.search import CitationView
-from app.services import conversation_reading, conversations
+from app.services import conversation_reading, conversations, result_files
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -77,6 +82,44 @@ async def open_citation(
         now=clock.now(),
         retention_days=settings.conversation_retention_days,
         drive_check=drive_check,
+    )
+
+
+FileUser = Annotated[OrgContext, require("results:download")]
+
+
+@router.get(
+    "/{conversation_id}/messages/{message_id}/file",
+    name="check_result_file",
+    response_model=ResultFileCheck,
+)
+async def check_result_file(
+    conversation_id: UUID,
+    message_id: UUID,
+    ctx: FileUser,
+    db: RequestDbDep,
+    clock: ClockDep,
+    files: FileAccessDep,
+) -> ResultFileCheck:
+    return await result_files.check_answer(db, ctx, conversation_id, message_id, clock.now(), files)
+
+
+@router.post(
+    "/{conversation_id}/messages/{message_id}/file",
+    name="download_result_file",
+    response_class=Response,
+)
+async def download_result_file(
+    conversation_id: UUID,
+    message_id: UUID,
+    body: ResultFileRequest,
+    ctx: FileUser,
+    db: RequestDbDep,
+    clock: ClockDep,
+    files: FileAccessDep,
+) -> Response:
+    return await result_files.answer_file(
+        db, ctx, conversation_id, message_id, body, clock.now(), files
     )
 
 

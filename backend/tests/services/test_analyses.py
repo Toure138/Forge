@@ -455,6 +455,7 @@ async def finish(desk: Desk, analysis: analyses.Analysis) -> uuid.UUID | None:
             citations=[],
             readings={full: "full", partial: "partial", uuid.uuid4(): "full"},
             limits=["volume", "cost"],
+            truncated=True,
             now=desk.world.now,
         )
 

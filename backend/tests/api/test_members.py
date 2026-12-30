@@ -104,6 +104,7 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "spending:read_own",
             "workflows:use",
             "mail:connect",
+            "results:download",
             "results:export",
             "copilot:use",
         ]
@@ -132,6 +133,7 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "tool_servers:manage",
             "workflows:administer",
             "mail:connect",
+            "results:download",
             "results:export",
             "mail:manage",
             "results:manage_export",

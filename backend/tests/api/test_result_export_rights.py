@@ -158,13 +158,13 @@ def test_a_base_become_confidential_is_never_sent(
     if when == "after the launch":
         world.execute(world.acme, confidential, world.contrats.id)
     else:
-        checked = result_exports._cited_titles
+        checked = result_exports.source_titles
 
         def meanwhile(*args: Any) -> Awaitable[dict[int, str] | None]:
             world.execute(world.acme, confidential, world.contrats.id)
             return checked(*args)
 
-        monkeypatch.setattr(result_exports, "_cited_titles", meanwhile)
+        monkeypatch.setattr(result_exports, "source_titles", meanwhile)
 
     refused = story.send()
 

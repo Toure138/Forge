@@ -35,6 +35,7 @@ logged or put in an error (FR-26). The authorization to send itself never reache
 
 import hashlib
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final, NoReturn
@@ -223,28 +224,42 @@ async def _enabled(db: RequestDb, organization_id: UUID) -> bool:
     return bool((await db.connection.execute(statement)).scalar_one())
 
 
-async def _confidential(db: RequestDb, run: Run) -> bool:
-    """Whether a base of the run is confidential now, whoever may read it."""
+async def any_confidential(db: RequestDb, knowledge_base_ids: Sequence[UUID]) -> bool:
+    """Whether one of these bases is confidential now, whoever may read it."""
     kb = tables.knowledge_bases
     statement = (
         select(kb.c.id)
         .where(kb.c.organization_id == db.organization_id)
-        .where(kb.c.id.in_(list(run.knowledge_base_ids)))
+        .where(kb.c.id.in_(list(knowledge_base_ids)))
         .where(kb.c.level == "confidential")
         .limit(1)
     )
     return (await db.connection.execute(statement)).first() is not None
 
 
+async def _mail_open(db: RequestDb) -> bool:
+    return (
+        await organizations.mail_access_now(db) == "standard"
+        and mail_connections.status_of(await mail_connections.read_mine(db)) == "active"
+    )
+
+
+async def still_readable(db: RequestDb, ctx: OrgContext, run: Run) -> bool:
+    """Whether the person can still read what the run was launched on: every base, or their mail.
+    What the result cites is checked apart (`source_titles`)."""
+    if run.source == "mail":
+        return await _mail_open(db)
+    readable = await knowledge_bases.readable_now(db, ctx, run.knowledge_base_ids)
+    return len(readable) == len(set(run.knowledge_base_ids))
+
+
 async def _block(db: RequestDb, run: Run) -> ResultExportBlock | None:
     if db.organization_id is None or not await _enabled(db, db.organization_id):
         return "result_export_disabled"
     if run.source == "mail":
-        if await organizations.mail_access_now(db) != "standard":
+        if not await _mail_open(db):
             return "result_access_lost"
-        if mail_connections.status_of(await mail_connections.read_mine(db)) != "active":
-            return "result_access_lost"
-    elif await _confidential(db, run):
+    elif await any_confidential(db, run.knowledge_base_ids):
         return "result_confidential"
     return None
 
@@ -289,7 +304,7 @@ async def check_export(
 # --- sending ---
 
 
-def _sealed(final: WorkflowFinal, settings: Settings, ctx: OrgContext, run: Run) -> bool:
+def is_sealed(final: WorkflowFinal, settings: Settings, ctx: OrgContext, run: Run) -> bool:
     key = SealKey.from_settings(settings)
     return key is not None and check(
         final,
@@ -337,7 +352,7 @@ async def send(
             details=journal.details(code),
         )
 
-    if not _sealed(final, services.settings, ctx, run):  # 3
+    if not is_sealed(final, services.settings, ctx, run):  # 3
         await deny("result_not_recognized")
     if not await _enabled(db, ctx.organization_id):  # 4
         await deny("result_export_disabled")
@@ -354,22 +369,13 @@ async def send(
         if block is not None:
             await deny(block)
     else:
-        if await _confidential(db, run):  # 6
+        if await any_confidential(db, run.knowledge_base_ids):  # 6
             await deny("result_confidential")
-        readable = await knowledge_bases.readable_now(db, ctx, run.knowledge_base_ids)  # 7
-        if len(readable) != len(set(run.knowledge_base_ids)):
+        if not await still_readable(db, ctx, run):  # 7
             await deny("result_access_lost")
     await db.release()  # Google may be asked about the cited documents or the mail grant
 
-    if run.source == "mail":
-        if not await _mail_authorized(ctx, services):
-            await _deny_apart(services, ctx, journal, "result_access_lost", now)
-        titles: dict[int, str] | None = {
-            email.n: f"{email.subject} — {email.sender}, {email.date.isoformat()}"
-            for email in final.email_sources
-        }
-    else:
-        titles = await _cited_titles(ctx, run, final, services)
+    titles = await source_titles(ctx, run, final, services)
     if titles is None:
         await _deny_apart(services, ctx, journal, "result_access_lost", now)
     html = ""
@@ -396,11 +402,19 @@ async def send(
     return await _finish(ctx, export_id, body.kind, journal, exported, services)
 
 
-async def _cited_titles(
+async def source_titles(
     ctx: OrgContext, run: Run, final: WorkflowFinal, services: Services
 ) -> dict[int, str] | None:
     """{n: title of its document} of every source of the result, read now with the person's
-    rights (live check of Drive included); None when one of them is out of reach or in doubt."""
+    rights (live check of Drive included); None when one of them is out of reach or in doubt. Of a
+    run on the mail, {n: subject, sender and date}, once Google confirms the authorization."""
+    if run.source == "mail":
+        if not await _mail_authorized(ctx, services):
+            return None
+        return {
+            email.n: f"{email.subject} — {email.sender}, {email.date.isoformat()}"
+            for email in final.email_sources
+        }
     if not final.citations:
         return {}
     access = DocumentAccess(

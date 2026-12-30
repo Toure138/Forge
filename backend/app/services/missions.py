@@ -592,6 +592,7 @@ def view(
         ],
         not_possible=list(plan.not_possible),
         expected_items=list(plan.expected_items),
+        slides=plan.slides,
         revisions=list(mission.revisions),
         added=states[len(plan.tasks) :],
         ending=mission.ending,

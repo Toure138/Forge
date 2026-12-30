@@ -203,6 +203,7 @@ class _Analysis(ApprovedStream):
             citations=answer.citations,
             readings=result.readings,
             limits=result.limits,
+            truncated=result.truncated,
             now=self.run.state.clock.now(),
         )
         if message_id is None:  # stopped, or replaced, during the last step

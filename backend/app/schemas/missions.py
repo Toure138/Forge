@@ -175,7 +175,8 @@ class MissionTask(_Strict):
 class MissionPlan(_Strict):
     """What the preparation gave, checked (`agents/mission/plan.py`). `tasks`, in the order they
     run, the last one giving the result: none unless there is a plan to approve. `expected_items`:
-    what the result must hold; `language`: the one it is written in, if it is known."""
+    what the result must hold; `language`: the one it is written in, if it is known; `slides`: it is
+    a presentation (spec 036)."""
 
     understanding: Understanding
     questions: Annotated[tuple[Sentence, ...], Field(max_length=MAX_QUESTIONS)] = ()
@@ -183,6 +184,7 @@ class MissionPlan(_Strict):
     not_possible: Sentences = ()
     expected_items: Annotated[tuple[ExpectedItem, ...], Field(max_length=MAX_ITEMS)] = ()
     language: Language | None = None
+    slides: bool = False
 
     @model_validator(mode="after")
     def _each_task_waits_for_those_before(self) -> Self:
@@ -235,6 +237,7 @@ class MissionView(BaseModel):
     tasks: list[MissionTaskView]
     not_possible: list[str]
     expected_items: list[ExpectedItem]
+    slides: bool
     revisions: list[MissionRevision]
     added: list[TaskState]
     ending: MissionEnding | None

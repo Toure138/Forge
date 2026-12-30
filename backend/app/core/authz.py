@@ -120,7 +120,10 @@ OrganizationPermission = Literal[
     # Spec 022 (FR-15): send the result of one's own run to Google Docs or Sheets. A Guest has
     # none. The rights on the bases and the documents of the run are read again at each sending.
     "results:export",
-    # Spec 022 (FR-14): allow or stop the sending to Google for the whole organization.
+    # Spec 036 (FR-1, FR-15): download the result of one's own request as a file. A Guest has none.
+    "results:download",
+    # Spec 022 (FR-14), spec 036 (FR-15): allow or stop, for the whole organization, the sending to
+    # Google and the files made from a result.
     "results:manage_export",
     # Spec 023: personal mail authorization and organization-level access setting.
     "mail:connect",
@@ -223,6 +226,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "spending:manage",
             "workflows:use",
             "workflows:administer",
+            "results:download",
             "results:export",
             "mail:connect",
             "results:manage_export",
@@ -256,6 +260,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "spending:manage",
             "workflows:use",
             "workflows:administer",
+            "results:download",
             "results:export",
             "mail:connect",
             "results:manage_export",
@@ -279,6 +284,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "configured_agents:create",
             "spending:read_own",
             "workflows:use",
+            "results:download",
             "results:export",
             "mail:connect",
             "copilot:use",
@@ -628,6 +634,7 @@ class OrgContext:
     result_export_enabled: bool = True
     mail_access: MailAccessMode = "off"
     copilot_access: CopilotAccess = "off"  # spec 042 (FR-20)
+    result_files_enabled: bool = True  # spec 036 (FR-15)
     # Spec 031: whether the person may learn of the support accesses, on a platform that has
     # operators.
     support_available: bool = False
@@ -653,6 +660,7 @@ async def _membership(db: RequestDb, organization_id: UUID, user_id: UUID) -> An
             o.c.result_export_enabled,
             o.c.mail_access,
             o.c.copilot_access,
+            o.c.result_files_enabled,
             o.c.deletion_due_at,
         )
         .join(o, o.c.id == m.c.organization_id)
@@ -718,6 +726,7 @@ async def _organization_context(
         membership.result_export_enabled,
         membership.mail_access,
         membership.copilot_access,
+        membership.result_files_enabled,
         "support:read" in permissions and bool(request.app.state.settings.support_operators),
     )
 

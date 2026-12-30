@@ -122,6 +122,8 @@ SECURITY: Final = (
     "api/test_analyst_rights.py",
     "agents/test_mission_calculate.py",
     "api/test_calculation_logs.py",
+    "api/test_result_file_logs.py",
+    "api/test_result_file_rights.py",
     "api/test_calculation_rights.py",
     "api/test_mission_logs.py",
     "api/test_mission_rights.py",

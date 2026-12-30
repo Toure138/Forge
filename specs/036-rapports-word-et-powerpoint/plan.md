@@ -86,12 +86,12 @@ Seulement les blocs « prêts » de la 027 et de la 035 : un nombre non retrouv�
 | `PUT /organization/result-files` | `enabled` | `ActiveOrganization` |
 
 - Permissions : `results:download` (Propriétaire, Admin, Membre), `results:manage_export` pour le réglage. Coupé : 403 `result_files_disabled`. Le classeur de la 035 suit la même règle.
-- Titre proposé : premier titre du texte, sinon « Résultat » et la date. Jamais la demande. Nom du fichier : le titre, sans `\ / : * ? " < > |`, sans point final ni nom réservé par Windows, 120 caractères.
+- Titre proposé : premier titre du texte, sinon « Résultat » et la date. Jamais la demande. Pour un workflow, dont Forge n'a pas le résultat, `title` est vide et l'écran propose le nom du workflow et la date. Nom du fichier : le titre, sans `\ / : * ? " < > |`, sans point final ni nom réservé par Windows, 120 caractères.
 - Les propriétés du fichier restent vides.
 
 ### P9. Données
 
-Migration **0031** : `organizations.result_files_enabled boolean NOT NULL DEFAULT true`. `forge_app` a déjà `UPDATE` sur la table ; la fiche de support (031) montre le réglage.
+Migration **0031** : `organizations.result_files_enabled boolean NOT NULL DEFAULT true`. Depuis la 0026, `forge_app` a `UPDATE` colonne par colonne : la migration le lui donne pour celle-ci, et `SELECT` à `forge_support`, dont la fiche (031) montre le réglage. `analyses.truncated boolean NOT NULL DEFAULT false` : un texte coupé avant la fin est dit dans le fichier, y compris relu dans l'historique.
 
 ### P10. Journal
 

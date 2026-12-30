@@ -95,3 +95,14 @@ def test_numbers_and_absence_are_read_as_written() -> None:
     assert not present(("#5",), "5,2 jours")
     assert says_absent("Rien n'est dit.\nLe bilan de novembre manque.", ("novembre",))
     assert not says_absent("Le bilan de novembre est là. Mai manque.", ("novembre",))
+
+
+def test_a_presentation_is_graded_as_any_other_text() -> None:
+    """Spec 036 (T018): the same facts, written as slides, in points or in a table."""
+    slides = (
+        "# Pénalités de nettoyage\n\n"
+        "## Clair & Net\n\n- Une pénalité de 80 € par jour [1]\n- Une facture tous les mois\n\n"
+        "## Préavis\n\n| Contrat | Préavis |\n|---|---|\n| Nettoyage | trois mois [1] |\n"
+    )
+    assert _graded("M01", slides) == ("success", "complete")
+    assert _graded("M05", slides) == _graded("M05", "Clair & Net : 80 € par jour.")

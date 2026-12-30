@@ -191,7 +191,9 @@ def test_agent_routes_declare_agents_use() -> None:
     of_missions = {r.name: r for r in agent_routes.values() if r.path.startswith("/api/missions")}
     assert len(of_missions) == 8
     for name, route in of_missions.items():
-        assert declared_permissions(route.dependant) == {"agents:use"}, name
+        # Spec 036: a workbook is a file made from a result.
+        expected = "results:download" if name == "download_workbook" else "agents:use"
+        assert declared_permissions(route.dependant) == {expected}, name
     citation = agent_routes["open_citation"]
     assert (set(citation.methods), citation.path) == (
         {"GET"},
@@ -679,6 +681,35 @@ def test_result_export_routes_declare_expected_permissions() -> None:
         assert declared_permissions(route.dependant) == permissions, name
 
 
+# Spec 036 (plan P8): a result as a file, and the organization's setting.
+RESULT_FILE_ROUTES: dict[str, tuple[str, str, set[str]]] = {
+    "check_result_file": (
+        "GET",
+        "/api/conversations/{conversation_id}/messages/{message_id}/file",
+        {"results:download"},
+    ),
+    "download_result_file": (
+        "POST",
+        "/api/conversations/{conversation_id}/messages/{message_id}/file",
+        {"results:download"},
+    ),
+    "check_run_file": ("GET", "/api/workflow-runs/{run_id}/file", {"results:download"}),
+    "download_run_file": ("POST", "/api/workflow-runs/{run_id}/file", {"results:download"}),
+    "download_workbook": ("GET", "/api/missions/{mission_id}/workbook", {"results:download"}),
+    "set_result_files": ("PUT", "/api/organization/result-files", {"results:manage_export"}),
+}
+
+
+def test_result_file_routes_declare_expected_permissions() -> None:
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    ends = ("/file", "/workbook", "/result-files")
+    assert {n for n, r in routes.items() if n and r.path.endswith(ends)} == set(RESULT_FILE_ROUTES)
+    for name, (method, path, permissions) in RESULT_FILE_ROUTES.items():
+        route = routes[name]
+        assert (set(route.methods), route.path) == ({method}, path), name
+        assert declared_permissions(route.dependant) == permissions, name
+
+
 def test_mail_setting_declares_expected_permission() -> None:
     routes = {route.name: route for route in iter_route_contexts(real_app().routes)}
     route = routes["set_mail_access"]
@@ -760,6 +791,10 @@ def test_knowledge_base_routes_declare_expected_permissions() -> None:
     expected = (
         KNOWLEDGE_BASE_ROUTES
         | DRIVE_MOUNT_ROUTES
+        | {
+            name: (*RESULT_FILE_ROUTES[name], False)
+            for name in ("check_result_file", "download_result_file")
+        }
         | {
             "upload_attachment": (
                 "POST",
@@ -931,6 +966,10 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         # the sending of a result (its body: a sealed result, never a model), and the setting
         ("POST", "/api/workflow-runs/{run_id}/exports"),
         ("PUT", "/api/organization/result-export"),
+        # Spec 036: a result as a file (never a model), and the setting.
+        ("POST", "/api/conversations/{conversation_id}/messages/{message_id}/file"),
+        ("POST", "/api/workflow-runs/{run_id}/file"),
+        ("PUT", "/api/organization/result-files"),
         ("PUT", "/api/organization/mail-access"),
         # Spec 042: the browser copilot (its links, its setting), never the model catalog.
         ("POST", "/api/copilot/links"),

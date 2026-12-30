@@ -163,6 +163,25 @@ async def set_result_export(db: RequestDb, *, enabled: bool, now: datetime) -> N
     )
 
 
+async def set_result_files(db: RequestDb, *, enabled: bool, now: datetime) -> None:
+    """Allow or stop the files made from a result in the active organization (spec 036, FR-15)."""
+    if db.organization_id is None:
+        raise RuntimeError("the setting needs the active organization (set_organization)")
+    o = tables.organizations
+    await db.connection.execute(
+        update(o).where(o.c.id == db.organization_id).values(result_files_enabled=enabled)
+    )
+    await audit.record(
+        db,
+        action="organization.result_files_changed",
+        outcome="success",
+        now=now,
+        target_type="organization",
+        target_id=str(db.organization_id),
+        details={"enabled": enabled},
+    )
+
+
 async def mail_access_now(db: RequestDb, *, lock: bool = False) -> MailAccessMode:
     if db.organization_id is None:
         raise RuntimeError("an active organization is required")

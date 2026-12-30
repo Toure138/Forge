@@ -67,6 +67,7 @@ class ActiveOrganization(_Organization):
 
     permissions: list[Permission]
     result_export_enabled: bool
+    result_files_enabled: bool  # spec 036 (FR-15): may its results be downloaded as files
     mail_access: MailAccessMode
     copilot_access: CopilotAccess
     support_available: bool  # spec 031: the interface asks for the open accesses

@@ -57,7 +57,7 @@ EARLIER_CHARACTERS: Final = 500  # of each
 # always does.
 PREPARE_BYTES: Final = 72_000
 
-PREPARE_PROMPT_VERSION: Final = "mission-prepare-v3"
+PREPARE_PROMPT_VERSION: Final = "mission-prepare-v4"
 
 PREPARE_PROMPT: Final = f"""\
 You prepare a mission for a person: you say what you understood of their request, then you propose \
@@ -89,10 +89,12 @@ is waited for by at least one task.
 5. {MAX_WORKFLOW_DOCUMENTS} documents at most for the whole plan. If the request needs more, stay \
 within this limit and say so in not_possible.
 6. Any total, count, average, ranking or comparison of the rows of a file needs table then \
-calculate: read and write never calculate. Under every calculated result, the person finds a \
-button that gives it as an Excel file: when they ask for that file, plan the calculation, and put \
-the file neither in not_possible nor in expected_items. Forge cannot do anything else yet: neither \
-send a message, nor search the web, nor forecast, nor make another kind of file, nor act in \
+calculate: read and write never calculate. Under the result, the person finds buttons that give \
+it as a Word file, the calculations as an Excel file, and a presentation as a PowerPoint file. \
+When the person wants a presentation or slides, set slides to true: Forge lays out what the final \
+write gives. When they ask for one of these files, plan its content, and put the file neither in \
+not_possible nor in expected_items. Forge cannot do anything else yet: neither send a message, nor \
+search the web, nor forecast, nor make another kind of file, nor draw a picture, nor act in \
 another application. Never promise it: say it in not_possible, and plan what remains.
 7. Give one of four outcomes:
 - plan: the request needs several steps. Write in assumptions what you assume;
@@ -178,7 +180,7 @@ READ_TEMPLATE: Final = (
     "<results>\n{results}\n</results>\n{request}\n{reminder}"
 )
 
-WRITE_PROMPT_VERSION: Final = "mission-write-v3"
+WRITE_PROMPT_VERSION: Final = "mission-write-v4"
 
 WRITE_PROMPT: Final = """\
 You write the text of one task of a mission, from what the earlier tasks give: <notes> taken on \
@@ -218,6 +220,16 @@ WRITE_REMINDER: Final = (
     "request, follow each piece of information with its id in square brackets, use only headings, "
     "lists, tables and bold, say what is missing, and end with one line per expected item: "
     "@1 and its ids, or @1 none."
+)
+
+# Before the reminder, for the text that gives a presentation (spec 036, FR-4). A text that does not
+# follow it is laid out all the same (`result_files/layout.py`).
+SLIDES_RULE: Final = (
+    "The text you write is a presentation. Start with its title, after one #. Then write each "
+    "slide as a heading, after ##, followed either by a list of 1 to 6 short points or by one "
+    "table, and by nothing else. A point is one short sentence with its id. As many slides as the "
+    "request asks for, 20 at most; neither a slide for the title nor one for the sources: Forge "
+    "adds them.\n"
 )
 
 WRITE_TEMPLATE: Final = (
@@ -373,12 +385,13 @@ OPINION_TEMPLATE: Final = (
 class TaskRequest:
     """What one task is asked: the request of the person, and the task as they approved it. For a
     reading, `others`: the tasks that may receive the same document, read once for all of them.
-    `items`: what the final result must hold."""
+    `items`: what the final result must hold. `slides`: its text is a presentation."""
 
     request: str
     task: MissionTask
     others: tuple[MissionTask, ...] = ()
     items: tuple[ExpectedItem, ...] = ()
+    slides: bool = False
 
 
 def prepare_messages(
@@ -426,6 +439,7 @@ def prepare_messages(
 def _plan_lines(plan: MissionPlan) -> list[str]:
     lines = [f"goal: {plan.understanding.goal}", f"deliverable: {plan.understanding.deliverable}"]
     lines += [f"constraint: {text}" for text in plan.understanding.constraints]
+    lines += ["slides: true"] if plan.slides else []
     for n, task in enumerate(plan.tasks):
         after = ", ".join(f"t{waited + 1}" for waited in task.after) or "none"
         lines += [
@@ -509,7 +523,7 @@ def write_messages(
         calculations=_calculations(shown),
         results=_results(list(zip(tasks, material.texts, strict=True))),
         request=_request(asked),
-        reminder=WRITE_REMINDER,
+        reminder=(SLIDES_RULE if asked.slides else "") + WRITE_REMINDER,
     )
     return [SystemMessage(WRITE_PROMPT), HumanMessage(content)]
 

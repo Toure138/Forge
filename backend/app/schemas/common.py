@@ -36,6 +36,7 @@ Permission = Literal[
     "workflows:use",  # spec 018 (plan P7)
     "workflows:administer",  # spec 020 (plan, « Droits »)
     "results:export",  # spec 022 (FR-15)
+    "results:download",  # spec 036 (FR-1)
     "results:manage_export",  # spec 022 (FR-14)
     "mail:connect",  # spec 023 (FR-20)
     "mail:manage",  # spec 023 (FR-22)

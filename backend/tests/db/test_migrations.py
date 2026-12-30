@@ -2427,12 +2427,14 @@ def test_0012_downgrade_and_upgrade(
         }
         assert removed == {
             # `result_export_enabled`: migration 0018, `mail_access`: 0019,
-            # `copilot_access`: 0025, the deletion: 0026, on the way down to 0011.
+            # `copilot_access`: 0025, the deletion: 0026, `result_files_enabled`: 0031, on the way
+            # down to 0011.
             "organizations": {
                 *LIMIT_COLUMNS,
                 "result_export_enabled",
                 "mail_access",
                 "copilot_access",
+                "result_files_enabled",
                 "deletion_requested_by",
                 "deletion_requested_at",
                 "deletion_due_at",
@@ -3988,4 +3990,38 @@ def test_0030_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
         alembic_command.upgrade(migrated_db, "head")
     set_context(pg_app, user=alice, org=acme)
     assert pg_app.execute("SELECT calculations FROM missions").fetchall() == [([],)]
+    pg_app.rollback()
+
+
+# --- Spec 036: migration 0031 (the files made from a result) -----------------------------------
+
+
+def test_0031_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """Allowed by default; the support sheet knows the setting with the column, and only then."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+
+    def sheet():
+        found = pg_owner.execute(
+            "SELECT pg_get_functiondef(p.oid), r.rolname FROM pg_proc p"
+            " JOIN pg_roles r ON r.oid = p.proowner WHERE proname = 'app_read_support_sheet'"
+        ).fetchone()
+        pg_owner.rollback()
+        return found
+
+    newest = sheet()
+    assert "o.result_files_enabled" in newest[0] and newest[1] == "forge_support"
+    set_context(pg_app, user=alice, org=acme)
+    pg_app.execute("UPDATE organizations SET result_files_enabled = false")
+    pg_app.commit()
+    try:
+        alembic_command.downgrade(migrated_db, "0030")
+        before = sheet()
+        assert "result_files_enabled" not in before[0] and before[1] == "forge_support"
+        assert "'mail_access', o.mail_access" in before[0]
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    assert sheet() == newest
+    set_context(pg_app, user=alice, org=acme)
+    kept = pg_app.execute("SELECT result_files_enabled FROM organizations").fetchall()
+    assert kept == [(True,)]
     pg_app.rollback()

@@ -47,6 +47,7 @@ ORG_PERMISSIONS = {
     "workflows:administer",
     # spec 022 (plan, « Applicabilité vérifiée »)
     "results:export",
+    "results:download",  # spec 036: Owner, Admin and Member, never Guest
     "results:manage_export",
     "mail:connect",
     "mail:manage",
@@ -116,6 +117,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "configured_agents:create",
         "spending:read_own",
         "workflows:use",
+        "results:download",
         "results:export",
         "mail:connect",
         "attachments:add",
@@ -141,6 +143,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "spending:manage",
         "workflows:use",
         "workflows:administer",
+        "results:download",
         "results:export",
         "results:manage_export",
         "mail:connect",

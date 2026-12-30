@@ -120,6 +120,10 @@ class PrepareMission(_Flat):
         description="plan only: the language of the result, fr, en, es, de, it or pt; empty for "
         "another one.",
     )
+    slides: bool | None = Field(
+        default=None,
+        description="plan only: true when the person wants a presentation or slides.",
+    )
     not_possible: list[str] | None = Field(
         default=None,
         description="plan and impossible: what the request asks for that Forge cannot do yet, 0 "
@@ -173,6 +177,7 @@ def checked(answer: PrepareMission, bases: Sequence[UUID], *, may_ask: bool) -> 
             not_possible=not_possible,
             expected_items=items,
             language=cast(Language, language) if language in get_args(Language) else None,
+            slides=bool(answer.slides),
         ),
     )
 

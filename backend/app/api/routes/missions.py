@@ -13,9 +13,10 @@ GET  /missions/{mission_id}/workbook                    -> all of them, in an Ex
 
 The preparation is a message to the agent: `POST /agents/mission/stream`.
 
-Needs `agents:use` in the active organization; 404 `agent_not_found` when the Missions are off
-(`MISSIONS_ENABLED`). A Mission is the current person's: that of anyone else, administrators
-included, is 404 `conversation_not_found`, like one that does not exist. The approval names the
+Needs `agents:use` in the active organization, or `results:download` for the Excel file; 404
+`agent_not_found` when the Missions are off (`MISSIONS_ENABLED`). A Mission is the current person's:
+that of anyone else, administrators included, is 404 `conversation_not_found`, like one that does
+not exist. The approval names the
 offer that was shown and nothing else: one that changed since then is 409 `mission_changed`, and
 nothing starts. A calculation is made again each time, with the rights of the moment: a document
 that is out of reach, or that changed, is 409 `calculation_unavailable`, without saying which. Every
@@ -37,7 +38,7 @@ from app.api.plan_runs import PlanRun
 from app.api.routes.agents import AgentsUse, approved_mission, mission_view, pay_mission
 from app.calculation.process import Answer
 from app.calculation.values import MAX_ROWS
-from app.core.authz import OrgContext, agent_not_found
+from app.core.authz import OrgContext, agent_not_found, require
 from app.core.errors import ApiError
 from app.db.context import RequestDb, RequestDbDep
 from app.schemas.calculations import (
@@ -47,7 +48,7 @@ from app.schemas.calculations import (
     RowsOfTable,
 )
 from app.schemas.missions import ApproveMission, MissionOffer, MissionView, PreparationCost
-from app.services import missions, model_gateway
+from app.services import missions, model_gateway, result_files
 from app.services.calculations import Calculations, OutOfReach, view_of
 from app.services.document_access import DocumentAccess
 from app.services.missions import Mission
@@ -73,7 +74,14 @@ def _missions_exist(ctx: AgentsUse, request: Request) -> OrgContext:
     return ctx
 
 
+def _files_of_missions(
+    ctx: Annotated[OrgContext, require("results:download")], request: Request
+) -> OrgContext:
+    return _missions_exist(ctx, request)
+
+
 MissionsUse = Annotated[OrgContext, Depends(_missions_exist)]
+MissionFiles = Annotated[OrgContext, Depends(_files_of_missions)]
 
 
 @router.get(
@@ -187,19 +195,27 @@ async def get_calculation_rows(
     responses={200: {"content": {_XLSX: {}}}},
 )
 async def download_workbook(
-    mission_id: UUID, ctx: MissionsUse, db: RequestDbDep, clock: ClockDep, request: Request
+    mission_id: UUID, ctx: MissionFiles, db: RequestDbDep, clock: ClockDep, request: Request
 ) -> Response:
-    """Made again each time, and kept nowhere (FR-16)."""
+    """Made again each time, and kept nowhere (FR-16). Like the other files made from a result, the
+    organization may stop it (spec 036, FR-15)."""
     kept = await _kept(db, ctx, request, mission_id)
     if not kept:
         raise calculation_unavailable()
+    journal = result_files.Journal(
+        request.app.state.engine, ctx, "excel", "agent", missions.AGENT_NAME, clock.now()
+    )
+    if not ctx.result_files_enabled:
+        await journal.deny("result_files_disabled")
     calculations: Calculations = request.app.state.calculations
     try:
         data = await calculations.workbook(
             _access(ctx, request, kept), [one.calculation for one in kept], now=clock.now()
         )
     except OutOfReach:
+        await journal.write("denied", "calculation_unavailable")
         raise calculation_unavailable() from None
+    await journal.write("success", counts={"tables": len(kept)})
     return Response(
         data,
         media_type=_XLSX,

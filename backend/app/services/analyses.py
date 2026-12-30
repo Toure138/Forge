@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, insert, select, update
+from sqlalchemy import and_, func, insert, or_, select, update
 
 from app.agents.rag.citations import strip_citation_markers
 from app.core.errors import ApiError
@@ -473,6 +473,7 @@ async def finish(
     citations: Sequence[Citation],
     readings: Mapping[UUID, DocumentReading],
     limits: Sequence[AnalysisLimit],
+    truncated: bool,
     now: datetime,
 ) -> UUID | None:
     """Record the verified result, in one transaction: the exchange, how each document was read
@@ -500,6 +501,7 @@ async def finish(
         lease_expires_at=None,
         finished_at=now,
         limits=list(limits),
+        truncated=truncated,
         message_id=message_id,
     )
     by_reading: dict[DocumentReading, list[UUID]] = {"full": [], "partial": [], "unread": []}
@@ -508,6 +510,24 @@ async def finish(
     for reading, document_ids in by_reading.items():
         await _set_reading(db, analysis.id, document_ids, reading)
     return message_id
+
+
+async def is_incomplete(db: RequestDb, message_id: UUID) -> bool:
+    """Whether the result with this answer said so: a limit, its text cut, or a document that was
+    not read whole (spec 012, FR-12)."""
+    organization_id, user_id = _owner(db)
+    a, d = _analyses, tables.analysis_documents
+    not_whole = select(d.c.document_id).where(
+        d.c.analysis_id == a.c.id, d.c.reading.in_(("partial", "unread"))
+    )
+    statement = select(
+        or_(func.cardinality(a.c.limits) > 0, a.c.truncated, not_whole.exists())
+    ).where(
+        a.c.organization_id == organization_id,
+        a.c.user_id == user_id,
+        a.c.message_id == message_id,
+    )
+    return bool((await db.connection.execute(statement)).scalar_one())
 
 
 async def record_empty(

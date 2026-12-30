@@ -41,6 +41,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_031,
     ROUTES_ADDED_BY_033,
     ROUTES_ADDED_BY_035,
+    ROUTES_ADDED_BY_036,
     ROUTES_ADDED_BY_042,
     ROUTES_AT_END_OF_004,
     route_inventory,
@@ -351,6 +352,7 @@ ORGANIZATION_WRITES = (
     "result_export_enabled",
     "mail_access",
     "copilot_access",
+    "result_files_enabled",  # spec 036 (migration 0031)
     "deletion_requested_by",
     "deletion_requested_at",
     "deletion_due_at",
@@ -394,7 +396,7 @@ SUPPORT_WRITES = {
 # Spec 031 (FR-9, FR-10): the columns of the sheet. Adding one here is a decision of the spec.
 SUPPORT_PRIVILEGES = {"support_requests": {"SELECT", "INSERT"}}
 SUPPORT_READS = {
-    "organizations": ("id", "name", "created_at", *ORGANIZATION_WRITES[1:10], "deletion_due_at"),
+    "organizations": ("id", "name", "created_at", *ORGANIZATION_WRITES[1:11], "deletion_due_at"),
     "memberships": ("organization_id", "user_id", "role"),
     "knowledge_bases": ("organization_id", "id", "created_at"),
     "documents": ("organization_id", "knowledge_base_id", "status", "error_reason"),
@@ -457,7 +459,10 @@ DRAFT_WRITES = (
 )
 # Spec 012 (FR-5): the progress of an analysis, never its request, its maximum nor its documents.
 ANALYSIS_WRITES = {
-    "analyses": ("status", "limits", "lease_expires_at", "finished_at", "message_id"),
+    "analyses": (
+        *("status", "limits", "lease_expires_at", "finished_at", "message_id"),
+        "truncated",  # spec 036 (migration 0031)
+    ),
     "analysis_documents": ("reading",),
     # Spec 033: where its tasks are, never what was asked nor the plan.
     "missions": (
@@ -1244,6 +1249,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_031
         | ROUTES_ADDED_BY_033
         | ROUTES_ADDED_BY_035
+        | ROUTES_ADDED_BY_036
     )
     api_sources = [
         path

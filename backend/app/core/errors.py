@@ -37,6 +37,7 @@ class ApiError(Exception):
         used_bytes: int | None = None,
         limit_bytes: int | None = None,
         deletion_due_at: datetime | None = None,
+        slides: int | None = None,
     ) -> None:
         if retry_after_seconds is not None and (
             type(retry_after_seconds) is not int or retry_after_seconds < 0
@@ -54,6 +55,7 @@ class ApiError(Exception):
         self.used_bytes = used_bytes
         self.limit_bytes = limit_bytes
         self.deletion_due_at = deletion_due_at
+        self.slides = slides
 
 
 async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
@@ -69,6 +71,7 @@ async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
         used_bytes=exc.used_bytes,
         limit_bytes=exc.limit_bytes,
         deletion_due_at=exc.deletion_due_at,
+        slides=exc.slides,
     )
     content = body.model_dump(mode="json", exclude_none=True)
     return JSONResponse(status_code=exc.status_code, content=content)

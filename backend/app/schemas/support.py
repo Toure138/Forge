@@ -108,6 +108,7 @@ class SettingsSheet(_Closed):
     member_limit_micros: int | None
     guest_limit_micros: int | None
     result_export_enabled: bool
+    result_files_enabled: bool
     mail_access: MailAccessMode
     copilot_access: CopilotAccess
 

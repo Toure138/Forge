@@ -88,7 +88,8 @@ class Work:
     `missing`: the names of those that gave nothing. `documents`: how many this search may take;
     `characters`: how much this reading may read: both set before anything runs, so that they do not
     depend on which task ends first. `readers`: the tasks for which a document is read, this one
-    included. `places`: those of the parts that work together, one for each document read.
+    included. `places`: those of the parts that work together, one for each document read. `last`:
+    this task gives the result.
     `on_limits` and `on_read` are told at once."""
 
     model: BaseChatModel
@@ -103,11 +104,13 @@ class Work:
     on_read: Callable[[int, int], None]
     readers: Sequence[MissionTask] = ()
     place: int = 0  # of the task
+    last: bool = False
 
     @property
     def request(self) -> TaskRequest:
         items = self.context.plan.expected_items if self.context.verifying else ()
-        return TaskRequest(self.context.request, self.task, tuple(self.readers), items)
+        slides = self.last and self.context.plan.slides
+        return TaskRequest(self.context.request, self.task, tuple(self.readers), items, slides)
 
     @property
     def wanted(self) -> frozenset[str]:

@@ -32,6 +32,7 @@ from app.schemas.missions import MissionView
 from app.schemas.models import ModelRef
 from app.schemas.search import CitedSource
 from app.services import (
+    analyses,
     configured_agents,
     conversations,
     galleries,
@@ -229,8 +230,13 @@ async def _shown_rag_page(
 
 
 async def _analyst_page(
-    db: RequestDb, conversation_id: UUID, before: int | None, limit: int = PAGE_SIZE + 1
+    db: RequestDb,
+    conversation_id: UUID,
+    before: int | None,
+    limit: int = PAGE_SIZE + 1,
+    only: UUID | None = None,
 ) -> list[StoredExchange]:
+    """`only`: the exchange of this answer alone."""
     a, m, d = tables.analyses, tables.conversation_messages, tables.analysis_documents
     ranked = (
         select(
@@ -267,6 +273,8 @@ async def _analyst_page(
     )
     if before is not None:
         statement = statement.where(ranked.c.position < before)
+    if only is not None:
+        statement = statement.where(ranked.c.message_id == only)
     rows = (
         await db.connection.execute(statement.order_by(ranked.c.position.desc()).limit(limit))
     ).all()
@@ -296,10 +304,15 @@ async def _analyst_page(
 
 
 async def _mission_page(
-    db: RequestDb, ctx: OrgContext, conversation_id: UUID, before: int | None, now: datetime
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    before: int | None,
+    now: datetime,
+    only: UUID | None = None,
 ) -> list[StoredExchange]:
     """One exchange for each message that prepared something (spec 033). The result is shown only
-    if every document read is still readable, as for an analysis."""
+    if every document read is still readable, as for an analysis. `only`: that of this answer."""
     t, m, c = tables.missions, tables.conversation_messages, tables.conversations
     position = (func.row_number().over(order_by=(t.c.created_at, t.c.id)) - 1).label("position")
     ranked = select(t, position).where(t.c.conversation_id == conversation_id).subquery()
@@ -328,6 +341,8 @@ async def _mission_page(
     )
     if before is not None:
         statement = statement.where(ranked.c.position < before)
+    if only is not None:
+        statement = statement.where(ranked.c.message_id == only)
     rows = (await db.connection.execute(statement)).all()
     recorded = await conversations.knowledge_bases_of(db, conversation_id)
     readable = await knowledge_bases.readable_now(db, ctx, recorded)
@@ -474,6 +489,56 @@ async def _history_row(
     if row is None:
         raise conversations.conversation_not_found()
     return row
+
+
+@dataclass(frozen=True)
+class PastResult:
+    """A result of the Analyst or of a Mission, read again with the rights of the moment. `answer`:
+    None when something that it says is out of reach. `slides`: its plan is a presentation."""
+
+    agent_name: str
+    answer: ShownPastAnswer | None
+    incomplete: bool
+    slides: bool
+    knowledge_base_ids: Sequence[UUID]
+
+
+async def read_result(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    message_id: UUID,
+    now: datetime,
+    retention_days: int,
+    access: FileAccess,
+) -> PastResult:
+    """The result that the current person got with this answer (spec 036, FR-13); 404
+    `conversation_not_found` for anything else. Gives the connection back."""
+    row = await _history_row(db, ctx, conversation_id, now, retention_days)
+    stored: list[StoredExchange] = []
+    if row.agent_name == analyses.AGENT_NAME:
+        stored = await _analyst_page(db, row.id, None, only=message_id)
+    elif row.agent_name == missions.AGENT_NAME:
+        stored = await _mission_page(db, ctx, row.id, None, now, only=message_id)
+    turn = stored[0] if stored else None
+    if turn is None or turn.answer is None or turn.answer.outcome != "answered":
+        raise conversations.conversation_not_found()
+    recorded = await conversations.knowledge_bases_of(db, row.id)
+    incomplete = (
+        await analyses.is_incomplete(db, message_id)
+        if turn.mission is None
+        else turn.mission.ending != "complete"
+    )
+    (shown,) = (await _checked_page(db, ctx, [turn], access)).exchanges
+    if not db.connection.closed:
+        await db.release()
+    return PastResult(
+        agent_name=row.agent_name,
+        answer=shown.answer if isinstance(shown.answer, ShownPastAnswer) else None,
+        incomplete=incomplete,
+        slides=turn.mission is not None and turn.mission.slides,
+        knowledge_base_ids=recorded,
+    )
 
 
 async def _exchanges(

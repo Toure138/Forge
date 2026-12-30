@@ -7,6 +7,7 @@ PATCH /organization  -> rename it (`organization:rename`)
 POST /organization/leave -> the user leaves it, unless last Owner (`organization:leave`)
 PUT  /organization/result-export -> allow or stop the sending of results to Google (spec 022,
                                     `results:manage_export`)
+PUT  /organization/result-files -> allow or stop the files made from a result (spec 036, same)
 
 GET, POST, DELETE /organization/deletion -> what would be erased, ask for it, take it back (spec
                                             030, `organization:delete`)
@@ -35,6 +36,7 @@ from app.schemas.organizations import (
     OrganizationSummary,
 )
 from app.schemas.result_exports import ResultExportSetting
+from app.schemas.result_files import ResultFilesSetting
 from app.services import copilot_sites, memberships, organization_deletion, organizations
 
 router = APIRouter(tags=["organizations"])
@@ -63,6 +65,7 @@ def active_organization(ctx: OrgContext, name: str | None = None) -> ActiveOrgan
         result_export_enabled=ctx.result_export_enabled,
         mail_access=ctx.mail_access,
         copilot_access=ctx.copilot_access,
+        result_files_enabled=ctx.result_files_enabled,
         support_available=ctx.support_available,
     )
 
@@ -138,6 +141,19 @@ async def set_result_export(
 ) -> ActiveOrganization:
     await organizations.set_result_export(db, enabled=body.enabled, now=clock.now())
     return active_organization(ctx).model_copy(update={"result_export_enabled": body.enabled})
+
+
+@router.put(
+    "/organization/result-files", name="set_result_files", response_model=ActiveOrganization
+)
+async def set_result_files(
+    body: ResultFilesSetting,
+    ctx: Annotated[OrgContext, require("results:manage_export")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> ActiveOrganization:
+    await organizations.set_result_files(db, enabled=body.enabled, now=clock.now())
+    return active_organization(ctx).model_copy(update={"result_files_enabled": body.enabled})
 
 
 @router.put("/organization/mail-access", name="set_mail_access", response_model=ActiveOrganization)

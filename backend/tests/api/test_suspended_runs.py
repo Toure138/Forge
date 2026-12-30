@@ -171,13 +171,13 @@ def test_nothing_leaves_for_google(drive_world: World, monkeypatch: pytest.Monke
     authorize_export(world, world.carole)
     run = finished_run(world, world.carole, [world.contrats])
     carole = world.client_as(world.carole, world.acme)
-    suspending, titles = Suspending(world, cites), result_exports._cited_titles
+    suspending, titles = Suspending(world, cites), result_exports.source_titles
 
     async def then(*args: Any) -> Any:
         await asyncio.to_thread(suspending.suspend)
         return await titles(*args)
 
-    monkeypatch.setattr(result_exports, "_cited_titles", then)
+    monkeypatch.setattr(result_exports, "source_titles", then)
     answer = carole.post(f"{RUNS}/{run.id}/exports", json=sending(final(run)))
     assert code_of(answer) == (409, "organization_suspended")
     assert creation_requests(world) == []

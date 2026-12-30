@@ -376,6 +376,16 @@ ROUTES_ADDED_BY_035: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/missions/{mission_id}/workbook"),
     }
 )
+# Spec 036 (plan P8): a result as a Word or PowerPoint file, and the setting of the organization.
+ROUTES_ADDED_BY_036: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/conversations/{conversation_id}/messages/{message_id}/file"),
+        ("POST", "/api/conversations/{conversation_id}/messages/{message_id}/file"),
+        ("GET", "/api/workflow-runs/{run_id}/file"),
+        ("POST", "/api/workflow-runs/{run_id}/file"),
+        ("PUT", "/api/organization/result-files"),
+    }
+)
 
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
@@ -478,6 +488,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_031
         | ROUTES_ADDED_BY_033
         | ROUTES_ADDED_BY_035
+        | ROUTES_ADDED_BY_036
     )
     assert routes == expected_routes, (
         "the routes differ from those of the end of spec 004, 006, 009, 012, 013, 018, 020, 021 "

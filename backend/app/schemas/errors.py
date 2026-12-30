@@ -36,6 +36,8 @@ class ErrorBody(BaseModel):
     Spec 018 (FR-5), on `invalid_workflow` only: `workflow`, the rule broken and the step to change.
 
     Spec 030 (FR-4), on `organization_suspended` only: `deletion_due_at`, when it is erased.
+
+    Spec 036 (FR-6), on `presentation_too_long` only: `slides`, how many there would be.
     """
 
     code: str
@@ -48,3 +50,4 @@ class ErrorBody(BaseModel):
     used_bytes: Annotated[int, Field(ge=0, strict=True)] | None = None
     limit_bytes: Annotated[int, Field(gt=0, strict=True)] | None = None
     deletion_due_at: datetime | None = None
+    slides: Annotated[int, Field(gt=0, strict=True)] | None = None

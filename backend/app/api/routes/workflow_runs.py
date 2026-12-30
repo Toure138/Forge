@@ -7,10 +7,13 @@ POST /workflow-runs/{run_id}/refuse       -> 204: it is over
 POST /workflow-runs/{run_id}/stop         -> 204: no other call to the model
 GET  /workflow-runs/{run_id}/exports/check -> may its result be sent to Google (spec 022)
 POST /workflow-runs/{run_id}/exports       -> 201: a file created in my Google Drive (spec 022)
+GET  /workflow-runs/{run_id}/file          -> does it come from a confidential base (spec 036)
+POST /workflow-runs/{run_id}/file          -> its result as a Word file (spec 036)
 
 Every route requires `workflows:use`, but those of the sending to Google (spec 022, plan P3):
-`results:export` (`services/result_exports.py`). A run is the current person's: that of anyone else,
-administrators included, answers 404 `not_found`, like one that does not exist (FR-33).
+`results:export` (`services/result_exports.py`), and those of the file: `results:download`. A run is
+the current person's: that of anyone else, administrators included, answers 404 `not_found`, like
+one that does not exist (FR-33).
 
 An approval serves once, for what was shown (`workflow_runs.approve`). Out of time, or without the
 rights it needs, it is refused AND the run ends, in one transaction (R5). Any other refusal, or a
@@ -41,9 +44,10 @@ from app.core.errors import ApiError
 from app.db.context import RequestDbDep, organization_transaction
 from app.schemas.mail import EmailPassage, EmailSourceView
 from app.schemas.result_exports import ResultExportCheck, ResultExportDone, ResultExportRequest
+from app.schemas.result_files import ResultFileCheck, RunFileRequest
 from app.schemas.search import CitationView
 from app.schemas.workflows import ApprovalRequest, WorkflowRun
-from app.services import result_exports, shown_sources, workflow_runs
+from app.services import result_exports, result_files, shown_sources, workflow_runs
 from app.services.mail_access import MailAccess, MailUnavailable, mail_level_now
 from app.services.spending import PrepaidAccount
 from app.services.workflow_runs import Run
@@ -51,6 +55,7 @@ from app.services.workflow_runs import Run
 router = APIRouter(prefix="/workflow-runs", tags=["workflows"])
 
 ExportUser = Annotated[OrgContext, require("results:export")]
+FileUser = Annotated[OrgContext, require("results:download")]
 
 
 @router.get("/{run_id}", name="get_workflow_run", response_model=WorkflowRun)
@@ -209,3 +214,16 @@ async def export_result(
     """One file per confirmation, in the person's Google Drive (FR-2 to FR-6)."""
     services = result_exports.Services.of(request.app.state)
     return await result_exports.send(db, ctx, run_id, body, services)
+
+
+@router.get("/{run_id}/file", name="check_run_file", response_model=ResultFileCheck)
+async def check_run_file(run_id: UUID, ctx: FileUser, db: RequestDbDep) -> ResultFileCheck:
+    return await result_files.check_run(db, ctx, run_id)
+
+
+@router.post("/{run_id}/file", name="download_run_file", response_class=Response)
+async def download_run_file(
+    run_id: UUID, body: RunFileRequest, ctx: FileUser, db: RequestDbDep, request: Request
+) -> Response:
+    services = result_exports.Services.of(request.app.state)
+    return await result_files.run_file(db, ctx, run_id, body, services)
