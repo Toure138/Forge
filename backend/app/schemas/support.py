@@ -15,6 +15,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
+from app.schemas.calendar import CalendarAccessMode
 from app.schemas.common import Role
 from app.schemas.copilot import CopilotAccess
 from app.schemas.mail import MailAccessMode
@@ -110,6 +111,7 @@ class SettingsSheet(_Closed):
     result_export_enabled: bool
     result_files_enabled: bool
     mail_access: MailAccessMode
+    calendar_access: CalendarAccessMode
     copilot_access: CopilotAccess
     web_enabled: bool
 

@@ -27,6 +27,7 @@ from app.auth.dependencies import Principal
 from app.core.authz import OrgContext, permissions_for, require, require_authenticated
 from app.core.config import Settings
 from app.db.context import RequestDbDep
+from app.schemas.calendar import CalendarAccessSetting
 from app.schemas.copilot import CopilotSetting, CopilotSites
 from app.schemas.mail import MailAccessSetting
 from app.schemas.organizations import (
@@ -76,6 +77,7 @@ def active_organization(
         permissions=sorted(ctx.permissions),
         result_export_enabled=ctx.result_export_enabled,
         mail_access=ctx.mail_access,
+        calendar_access=ctx.calendar_access,
         copilot_access=ctx.copilot_access,
         result_files_enabled=ctx.result_files_enabled,
         support_available=ctx.support_available,
@@ -186,6 +188,20 @@ async def set_mail_access(
 ) -> ActiveOrganization:
     await organizations.set_mail_access(db, mode=body.mode, now=clock.now())
     return active_organization(ctx, settings).model_copy(update={"mail_access": body.mode})
+
+
+@router.put(
+    "/organization/calendar-access", name="set_calendar_access", response_model=ActiveOrganization
+)
+async def set_calendar_access(
+    body: CalendarAccessSetting,
+    ctx: Annotated[OrgContext, require("calendar:manage")],
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+) -> ActiveOrganization:
+    await organizations.set_calendar_access(db, mode=body.mode, now=clock.now())
+    return active_organization(ctx, settings).model_copy(update={"calendar_access": body.mode})
 
 
 @router.put("/organization/copilot", name="set_copilot_access", response_model=ActiveOrganization)

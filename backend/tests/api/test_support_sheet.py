@@ -149,6 +149,7 @@ FIELDS = {
         "result_export_enabled",
         "result_files_enabled",
         "mail_access",
+        "calendar_access",
         "copilot_access",
         "web_enabled",
     },

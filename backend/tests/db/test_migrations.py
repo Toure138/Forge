@@ -115,6 +115,8 @@ EXPECTED_TABLES = {
     "support_requests",
     # Spec 033 (migration 0028).
     "missions",
+    # Spec 029 (migration 0036).
+    "calendar_connections",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -136,7 +138,9 @@ TABLES_ADDED_BY_0025 = {"copilot_links", "copilot_forbidden_sites"}
 # to come.
 TABLES_ADDED_BY_0027 = {"support_codes", "support_requests"}
 TABLES_ADDED_BY_0028 = {"missions"}
-TABLES_ADDED_SINCE_0027 = TABLES_ADDED_BY_0027 | TABLES_ADDED_BY_0028
+TABLES_ADDED_BY_0036 = {"calendar_connections"}
+TABLES_ADDED_SINCE_0028 = TABLES_ADDED_BY_0028 | TABLES_ADDED_BY_0036
+TABLES_ADDED_SINCE_0027 = TABLES_ADDED_BY_0027 | TABLES_ADDED_SINCE_0028
 TABLES_ADDED_SINCE_0026 = {"erased_organizations"} | TABLES_ADDED_SINCE_0027
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
 
@@ -2434,11 +2438,12 @@ def test_0012_downgrade_and_upgrade(
         assert removed == {
             # `result_export_enabled`: migration 0018, `mail_access`: 0019,
             # `copilot_access`: 0025, the deletion: 0026, `result_files_enabled`: 0031, the web:
-            # 0032, the ranks: 0033, on the way down to 0011.
+            # 0032, the ranks: 0033, `calendar_access`: 0036, on the way down to 0011.
             "organizations": {
                 *LIMIT_COLUMNS,
                 "result_export_enabled",
                 "mail_access",
+                "calendar_access",
                 "copilot_access",
                 "result_files_enabled",
                 "web_enabled",
@@ -3336,7 +3341,7 @@ def test_mail_reading_constraints(migrated_db: AlembicConfig, pg_owner: psycopg.
     of the authorization to read the mail, those of the Drive connection, one per person; the
     setting of an organization, cut by default (Q7); a run is on bases unless told."""
     requests = TempTable(pg_owner, "drive_authorization_requests")
-    for purpose in ("read", "export", "mail"):
+    for purpose in ("read", "export", "mail", "calendar"):
         assert not requests.rejects(Exception, {"purpose": purpose}), purpose
     for purpose in ("gmail", "Mail", ""):
         assert requests.rejects(errors.CheckViolation, {"purpose": purpose}), purpose
@@ -3952,7 +3957,7 @@ def test_0028_downgrade_and_upgrade(migrated_db, pg_owner):
     pg_owner.rollback()
     try:
         alembic_command.downgrade(migrated_db, "0027")
-        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_BY_0028) | {
+        assert public_tables(pg_owner) == (EXPECTED_TABLES - TABLES_ADDED_SINCE_0028) | {
             "alembic_version"
         }
         assert pg_owner.execute(named).fetchone() == (False,)
@@ -4210,3 +4215,82 @@ def test_0035_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
     set_context(pg_app, user=alice, org=acme)
     left = {row[0] for row in pg_app.execute("SELECT id FROM conversations").fetchall()}
     assert rag["id"] in left and forge["id"] not in left
+
+
+# --- Spec 029: migration 0036 (reading one's calendar) -------------------------------------------
+
+
+def test_calendar_reading_constraints(migrated_db, pg_owner):
+    connections = TempTable(pg_owner, "calendar_connections")
+    assert not connections.rejects(Exception, {"status": "reconnect_required"})
+    assert connections.rejects(errors.CheckViolation, {"status": "active"})
+    user = {"user_id": uuid.uuid4()}
+    assert connections.rejects(errors.UniqueViolation, user, user)
+
+    organizations = TempTable(pg_owner, "organizations")
+    assert not organizations.rejects(Exception, {"calendar_access": "confidential"})
+    assert organizations.rejects(errors.CheckViolation, {"calendar_access": "on"})
+
+    runs = TempTable(pg_owner, "workflow_runs")
+    row = base_row("workflow_runs")
+    del row["id"]
+    calendar = row | {"source": "calendar", "knowledge_base_ids": []}
+    for good in (calendar, calendar | {"emails_found": 3, "emails_kept": 2}):
+        assert not runs.rejects(Exception, good), good
+    for bad in (
+        calendar | {"source": "agenda"},
+        calendar | {"knowledge_base_ids": row["knowledge_base_ids"]},
+        calendar | {"emails_found": 1, "emails_kept": 2},
+        row | {"emails_found": 1},
+    ):
+        assert runs.rejects(errors.CheckViolation, bad), bad
+
+
+def test_0036_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """Off by default. The runs on a calendar and the requests for it go; the rest stays, and the
+    support sheet comes back as it was."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+
+    def sheet():
+        found = pg_owner.execute(
+            "SELECT pg_get_functiondef(p.oid), r.rolname FROM pg_proc p"
+            " JOIN pg_roles r ON r.oid = p.proowner WHERE proname = 'app_read_support_sheet'"
+        ).fetchone()
+        pg_owner.rollback()
+        return found
+
+    newest = sheet()
+    assert "o.calendar_access" in newest[0] and newest[1] == "forge_support"
+    set_context(pg_app, user=alice, org=acme)
+    run = org_row(
+        "workflow_runs",
+        acme,
+        alice,
+        workflow_id=two_orgs.acme_workflow,
+        source="calendar",
+        knowledge_base_ids=[],
+        emails_found=4,
+    )
+    insert(pg_app, "workflow_runs", run)
+    insert(pg_app, "calendar_connections", personal_row("calendar_connections", alice))
+    for purpose in ("mail", "calendar"):
+        request = personal_row("drive_authorization_requests", alice, purpose=purpose)
+        insert(pg_app, "drive_authorization_requests", request)
+    pg_app.execute("UPDATE organizations SET calendar_access = 'standard'")
+    pg_app.commit()
+    try:
+        alembic_command.downgrade(migrated_db, "0035")
+        before = sheet()
+        assert "calendar_access" not in before[0] and before[1] == "forge_support"
+        assert "calendar_access" not in table_columns(pg_owner, "public", "organizations")
+        assert "calendar_connections" not in public_tables(pg_owner)
+        pg_owner.rollback()
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    assert sheet() == newest
+    set_context(pg_app, user=alice, org=acme)
+    assert pg_app.execute("SELECT calendar_access FROM organizations").fetchall() == [("off",)]
+    assert pg_app.execute("SELECT id FROM workflow_runs").fetchall() == [(two_orgs.acme_run,)]
+    left = pg_app.execute("SELECT purpose FROM drive_authorization_requests").fetchall()
+    assert ("mail",) in left and ("calendar",) not in left
+    pg_app.rollback()

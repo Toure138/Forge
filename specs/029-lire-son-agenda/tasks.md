@@ -7,9 +7,9 @@ created: 2026-12-30
 
 ## Phase 1 — Autorisation et réglage
 
-- [ ] **T001** Migration 0036, tables, droits. Test : `test_migrations.py`, `test_isolation.py`, `test_db_roles.py`. (P1, P2, P10)
-- [ ] **T002** But `calendar`, service, routes, permissions. Test : `test_calendar_connection.py`. (FR-1, FR-15 ; AC-1)
-- [ ] **T003** Réglage, audit, fiche de support. Test : `test_calendar_setting.py`. (FR-14 ; AC-9)
+- [x] **T001** Migration 0036, tables, droits. Test : `test_migrations.py`, `test_isolation.py`, `test_db_roles.py`. (P1, P2, P10)
+- [x] **T002** But `calendar`, service, routes, permissions. Test : `test_calendar_connection.py`. (FR-1, FR-15 ; AC-1)
+- [x] **T003** Réglage, audit, fiche de support. Test : `test_calendar_setting.py`. (FR-14 ; AC-9)
 
 ## Phase 2 — Google et accès
 

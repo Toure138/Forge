@@ -198,6 +198,8 @@ TABLES_ADDED_BY_020 = frozenset({"workflow_shares"})
 TABLES_ADDED_BY_022 = frozenset({"drive_export_connections", "result_exports"})
 # Spec 023 (lecture des courriels, migration 0019): the evaluation uses none of them.
 TABLES_ADDED_BY_023 = frozenset({"gmail_connections"})
+# Spec 029 (lecture de l'agenda, migration 0036): the evaluation uses none of them.
+TABLES_ADDED_BY_029 = frozenset({"calendar_connections"})
 # Spec 024 (external MCP servers): the evaluation uses none of them.
 TABLES_ADDED_BY_024 = frozenset({"tool_servers", "tool_server_tools", "tool_confirmations"})
 # Spec 015 (versions, draft and trial of an agent, migration 0024).
@@ -275,6 +277,12 @@ ROUTES_ADDED_BY_023: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/drive/mail-authorizations"),
         ("GET", "/api/drive/mail-authorize"),
         ("PUT", "/api/organization/mail-access"),
+        # Spec 029.
+        ("GET", "/api/drive/calendar-connection"),
+        ("DELETE", "/api/drive/calendar-connection"),
+        ("POST", "/api/drive/calendar-authorizations"),
+        ("GET", "/api/drive/calendar-authorize"),
+        ("PUT", "/api/organization/calendar-access"),
     }
 )
 
@@ -483,6 +491,16 @@ def observability_dependencies(pyproject: Path, package_json: Path) -> list[str]
     return [name for name in names if _is_observability_package(name.split(": ", 1)[1])]
 
 
+ROUTES_ADDED_BY_040: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/forge"),
+        ("POST", "/api/forge/actions"),
+        ("POST", "/api/forge/answers"),
+        ("POST", "/api/copilot/choice"),
+    }
+)
+
+
 def test_evaluation_stays_out_of_the_platform() -> None:
     references = platform_references(PLATFORM_DIRS)
     assert not references, (
@@ -516,6 +534,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_037
         | ROUTES_ADDED_BY_038
         | ROUTES_ADDED_BY_039
+        | ROUTES_ADDED_BY_040
     )
     assert routes == expected_routes, (
         "the routes differ from those of the end of spec 004, 006, 009, 012, 013, 018, 020, 021 "
@@ -536,6 +555,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_020
         | TABLES_ADDED_BY_022
         | TABLES_ADDED_BY_023
+        | TABLES_ADDED_BY_029
         | TABLES_ADDED_BY_024
         | TABLES_ADDED_BY_028
         | TABLES_ADDED_BY_015

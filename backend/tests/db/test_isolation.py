@@ -1407,6 +1407,8 @@ PERSONAL_UPDATES = {
     "drive_export_connections": "status = 'reconnect_required'",
     # Spec 023: the authorization to read one's mail, likewise.
     "gmail_connections": "status = 'reconnect_required'",
+    # Spec 029: the authorization to read one's calendar, likewise.
+    "calendar_connections": "status = 'reconnect_required'",
 }
 assert PERSONAL_UPDATES.keys() == set(PERSONAL_TABLES)
 
@@ -1597,21 +1599,23 @@ def test_worker_never_reaches_the_sendings(
         pg_worker.rollback()
 
 
-def test_only_the_api_reaches_the_mail_authorization(
-    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection
+@pytest.mark.parametrize("table", ["gmail_connections", "calendar_connections"])
+def test_only_the_api_reaches_a_reading_authorization(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection, table: str
 ) -> None:
-    """Spec 023 (ADR-0019, FR-6, AC-3): the authorization to read Carole's mail is used by her own
-    requests only. The worker, under the context of her organization, and forge_expiry reach it
-    in no way; nor does anyone else through forge_app (`test_personal_tables_are_private`)."""
+    """Spec 023 (ADR-0019, FR-6, AC-3), spec 029 (AC-1): the authorization to read Carole's mail,
+    or her calendar, is used by her own requests only. The worker, under the context of her
+    organization, and forge_expiry reach it in no way; nor does anyone else through forge_app
+    (`test_personal_tables_are_private`)."""
     acme, alice = two_orgs.acme, two_orgs.alice
     set_context(pg_app, user=alice)  # Alice holds Acme's mount
-    insert(pg_app, "gmail_connections", personal_row("gmail_connections", alice))
+    insert(pg_app, table, personal_row(table, alice))
     pg_app.commit()
 
     statements = (
-        "SELECT user_id FROM gmail_connections",
-        "UPDATE gmail_connections SET status = 'reconnect_required'",
-        "DELETE FROM gmail_connections",
+        f"SELECT user_id FROM {table}",
+        f"UPDATE {table} SET status = 'reconnect_required'",
+        f"DELETE FROM {table}",
     )
     for statement in statements:
         set_context(pg_worker, org=acme, user=alice)
@@ -1620,7 +1624,7 @@ def test_only_the_api_reaches_the_mail_authorization(
         pg_worker.rollback()
     set_context(pg_worker, org=acme, user=alice)
     with pytest.raises(errors.InsufficientPrivilege, match="permission denied"):
-        insert(pg_worker, "gmail_connections", personal_row("gmail_connections", alice))
+        insert(pg_worker, table, personal_row(table, alice))
     pg_worker.rollback()
 
     with connect_test_database("TEST_DATABASE_OWNER_URL") as owner:

@@ -128,6 +128,14 @@ MAIL_023 = """
   | Régler la lecture des courriels pour l'organisation | ✅ | ✅ | ❌ | ❌ |
 """
 
+# specs/029-lire-son-agenda/spec.md, FR-14 and FR-15 (rows added to the matrix).
+CALENDAR_029 = """
+  | Action | Propriétaire | Admin | Membre | Invité |
+  |---|:-:|:-:|:-:|:-:|
+  | Autoriser la lecture de son agenda | ✅ | ✅ | ✅ | ❌ |
+  | Régler la lecture de l'agenda pour l'organisation | ✅ | ✅ | ❌ | ❌ |
+"""
+
 # specs/031-acces-de-support/spec.md, FR-5, FR-7 and FR-8 (rows added to the matrix).
 SUPPORT_031 = """
   | Action | Propriétaire | Admin | Membre | Invité |
@@ -170,6 +178,7 @@ MATRIX = (
     | parse_matrix(WORKFLOWS_020)
     | parse_matrix(RESULTS_022)
     | parse_matrix(MAIL_023)
+    | parse_matrix(CALENDAR_029)
     | parse_matrix(SUPPORT_031)
 )
 
@@ -501,6 +510,14 @@ ACTIONS: dict[str, dict[str, Action]] = {
             "/api/organization/mail-access", json={"mode": "off"}
         ),
     },
+    "Autoriser la lecture de son agenda": {
+        "connect_calendar": lambda c, _: c.post("/api/drive/calendar-authorizations"),
+    },
+    "Régler la lecture de l'agenda pour l'organisation": {
+        "set_calendar_access": lambda c, _: c.put(
+            "/api/organization/calendar-access", json={"mode": "off"}
+        ),
+    },
     "Savoir qu'un accès de support est ouvert": {
         "list_open_support": lambda c, _: c.get("/api/organization/support"),
     },
@@ -547,8 +564,8 @@ def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
     # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006, 3 of spec 009,
     # 2 of spec 013, 1 of spec 018 (two actions of spec 021 in it), 1 of spec 020, 2 of spec 022,
-    # 2 of spec 031
-    assert len(MATRIX) == 33
+    # 2 of spec 031, 2 of spec 029
+    assert len(MATRIX) == 35
     assert all(ACTIONS[label] for label in MATRIX)
     assert len(CASES) == len(set(CASES)) == 268  # 67 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE

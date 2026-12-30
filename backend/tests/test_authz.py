@@ -50,7 +50,9 @@ ORG_PERMISSIONS = {
     "results:download",  # spec 036: Owner, Admin and Member, never Guest
     "results:manage_export",
     "mail:connect",
+    "calendar:connect",
     "mail:manage",
+    "calendar:manage",
     "tool_servers:manage",
     "conversations:manage_own",
     "attachments:add",  # spec 017: Owner, Admin and Member, never Guest
@@ -122,6 +124,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "results:download",
         "results:export",
         "mail:connect",
+        "calendar:connect",
         "attachments:add",
         "copilot:use",
         "web:use",
@@ -150,7 +153,9 @@ EXPECTED_ROLE_PERMISSIONS = {
         "results:export",
         "results:manage_export",
         "mail:connect",
+        "calendar:connect",
         "mail:manage",
+        "calendar:manage",
         "tool_servers:manage",
         "attachments:add",
         "copilot:use",

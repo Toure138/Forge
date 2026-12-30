@@ -41,15 +41,28 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import RedirectResponse
 
-from app.api.dependencies import ClockDep, DriveDep, DriveExportDep, MailDep, SettingsDep
+from app.api.dependencies import (
+    CalendarDep,
+    ClockDep,
+    DriveDep,
+    DriveExportDep,
+    MailDep,
+    SettingsDep,
+)
 from app.auth.people import SessionPrincipal
-from app.core.authz import holds_somewhere, require_authenticated, require_somewhere
+from app.core.authz import (
+    OrganizationPermission,
+    holds_somewhere,
+    require_authenticated,
+    require_somewhere,
+)
 from app.core.clock import Clock
 from app.core.config import Settings
 from app.core.security_log import SecurityEventName, security_event
 from app.db.context import RequestDb, RequestDbDep
 from app.drive.client import DriveError
 from app.drive.oauth import DrivePurpose
+from app.schemas.calendar import CalendarConnection
 from app.schemas.drive import (
     DriveCallbackResult,
     DriveConnection,
@@ -59,7 +72,13 @@ from app.schemas.drive import (
     DriveId,
 )
 from app.schemas.mail import MailConnection
-from app.services import drive_connections, drive_export_connections, mail_connections
+from app.services import (
+    calendar_connections,
+    drive_connections,
+    drive_export_connections,
+    mail_connections,
+)
+from app.services.calendar_connections import CalendarConnections
 from app.services.drive_connections import (
     AUTHORIZATION_TTL,
     DriveConnections,
@@ -80,6 +99,14 @@ _GOOGLE_ERRORS: Final[dict[str, DriveCallbackResult]] = {
 }
 
 
+# What the person must still hold when Google answers, and the event of a refusal.
+_TO_CONNECT: Final[dict[DrivePurpose, tuple[OrganizationPermission, SecurityEventName]]] = {
+    "read": ("drive:connect", "drive_connect_denied"),
+    "mail": ("mail:connect", "mail_connect_denied"),
+    "calendar": ("calendar:connect", "calendar_connect_denied"),
+}
+
+
 OwnDrive = Annotated[SessionPrincipal, require_authenticated("drive:manage_own")]
 
 
@@ -88,6 +115,7 @@ _RESULT_PARAMETERS: Final[dict[DrivePurpose, str]] = {
     "read": "drive",
     "export": "drive_export",
     "mail": "mail",
+    "calendar": "calendar",
 }
 
 
@@ -214,6 +242,7 @@ async def _complete(
     drive: DriveConnections,
     exports: DriveExportConnections,
     mail: MailConnections,
+    calendar: CalendarConnections,
     clock: Clock,
     code: str | None,
     state: str | None,
@@ -223,9 +252,8 @@ async def _complete(
     pending, purpose = await drive_connections.consume_authorization(
         db, principal, request.cookies.get(AUTH_COOKIE), now=clock.now()
     )
-    may_connect = await holds_somewhere(
-        db, "mail:connect" if purpose == "mail" else "drive:connect"
-    )
+    permission, denied_event = _TO_CONNECT.get(purpose, _TO_CONNECT["read"])
+    may_connect = await holds_somewhere(db, permission)
     google_sub = await drive_connections.my_google_sub(db)
     await db.release()  # the request is consumed before anything is asked of Google
     refusal = _refused_by(pending, state, error)
@@ -238,13 +266,13 @@ async def _complete(
     if pending.purpose == "export":  # spec 022: `drive:manage_own`, held by everyone signed in
         return await exports.complete(principal, pending, code=code, google_sub=google_sub), purpose
     if not may_connect:  # no longer, since the departure (FR-1, constitution XI)
-        denied_event: SecurityEventName = (
-            "mail_connect_denied" if purpose == "mail" else "drive_connect_denied"
-        )
         security_event(denied_event, user_id=principal.user_id)
         return "error", purpose
     if pending.purpose == "mail":
         return await mail.complete(principal, pending, code=code, google_sub=google_sub), purpose
+    if pending.purpose == "calendar":
+        done = await calendar.complete(principal, pending, code=code, google_sub=google_sub)
+        return done, purpose
     return await drive.complete(principal, pending, code=code, google_sub=google_sub), purpose
 
 
@@ -256,6 +284,7 @@ async def drive_callback(
     drive: DriveDep,
     exports: DriveExportDep,
     mail: MailDep,
+    calendar: CalendarDep,
     settings: SettingsDep,
     clock: ClockDep,
     code: str | None = None,
@@ -263,10 +292,10 @@ async def drive_callback(
     error: str | None = None,
 ) -> RedirectResponse:
     """Google's answer, then the interface with its closed result; the cookie is cleared. An
-    answer to an authorization to send goes back with `?drive_export=` (spec 022), or `?mail=`
-    for the mail grant (spec 023)."""
+    answer to an authorization to send goes back with `?drive_export=` (spec 022), `?mail=`
+    for the mail grant (spec 023) or `?calendar=` for that of the calendar (spec 029)."""
     result, purpose = await _complete(
-        request, principal, db, drive, exports, mail, clock, code, state, error
+        request, principal, db, drive, exports, mail, calendar, clock, code, state, error
     )
     response = _to_application(settings, result, purpose)
     response.delete_cookie(
@@ -427,3 +456,72 @@ async def authorize_mail(
     clock: ClockDep,
 ) -> RedirectResponse:
     return await _to_consent_page(request, principal, db, drive, settings, clock, "mail")
+
+
+# --- authorization to read one's calendar (spec 029) ---
+
+
+@router.get(
+    "/calendar-connection", name="get_calendar_connection", response_model=CalendarConnection
+)
+async def get_calendar_connection(
+    principal: OwnDrive, db: RequestDbDep, calendar: CalendarDep
+) -> CalendarConnection:
+    return calendar_connections.view(
+        await calendar_connections.read_mine(db),
+        can_connect=await holds_somewhere(db, "calendar:connect"),
+        available=calendar.available,
+    )
+
+
+@router.delete(
+    "/calendar-connection",
+    name="remove_calendar_connection",
+    status_code=204,
+    response_class=Response,
+)
+async def remove_calendar_connection(
+    principal: OwnDrive, db: RequestDbDep, calendar: CalendarDep
+) -> Response:
+    if not await calendar.remove(db, principal):
+        raise drive_unreachable()
+    return Response(status_code=204)
+
+
+@router.post(
+    "/calendar-authorizations",
+    name="start_calendar_authorization",
+    status_code=204,
+    response_class=Response,
+)
+async def start_calendar_authorization(
+    principal: Annotated[SessionPrincipal, require_somewhere("calendar:connect")],
+    db: RequestDbDep,
+    drive: DriveDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> Response:
+    drive.require_available()
+    token = await drive_connections.start_authorization(
+        db, principal, now=clock.now(), purpose="calendar"
+    )
+    response = Response(status_code=204)
+    _set_authorization_cookie(response, settings, token)
+    return response
+
+
+@router.get(
+    "/calendar-authorize",
+    name="authorize_calendar",
+    response_class=RedirectResponse,
+    status_code=302,
+)
+async def authorize_calendar(
+    request: Request,
+    principal: OwnDrive,
+    db: RequestDbDep,
+    drive: DriveDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> RedirectResponse:
+    return await _to_consent_page(request, principal, db, drive, settings, clock, "calendar")

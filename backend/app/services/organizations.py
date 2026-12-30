@@ -12,6 +12,7 @@ from app.core.authz import CREATOR_ROLE, OrganizationSuspended, Role
 from app.core.llm import ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
+from app.schemas.calendar import CalendarAccessMode
 from app.schemas.copilot import CopilotAccess
 from app.schemas.mail import MailAccessMode
 from app.services import audit
@@ -209,6 +210,42 @@ async def set_mail_access(db: RequestDb, *, mode: MailAccessMode, now: datetime)
     await audit.record(
         db,
         action="organization.mail_access_changed",
+        outcome="success",
+        now=now,
+        target_type="organization",
+        target_id=str(db.organization_id),
+        details={"before": before, "after": mode},
+    )
+
+
+async def calendar_access_now(db: RequestDb, *, lock: bool = False) -> CalendarAccessMode:
+    """Spec 029 (FR-14): what the organization allows of the calendars of its people, read now."""
+    if db.organization_id is None:
+        raise RuntimeError("an active organization is required")
+    o = tables.organizations
+    statement = select(o.c.calendar_access).where(o.c.id == db.organization_id)
+    if lock:
+        statement = statement.with_for_update(read=True)
+    mode: CalendarAccessMode = (await db.connection.execute(statement)).scalar_one()
+    return mode
+
+
+async def set_calendar_access(db: RequestDb, *, mode: CalendarAccessMode, now: datetime) -> None:
+    """Change the setting and audit both values under the row lock."""
+    if db.organization_id is None:
+        raise RuntimeError("the setting needs the active organization (set_organization)")
+    o = tables.organizations
+    before = (
+        await db.connection.execute(
+            select(o.c.calendar_access).where(o.c.id == db.organization_id).with_for_update()
+        )
+    ).scalar_one()
+    await db.connection.execute(
+        update(o).where(o.c.id == db.organization_id).values(calendar_access=mode)
+    )
+    await audit.record(
+        db,
+        action="organization.calendar_access_changed",
         outcome="success",
         now=now,
         target_type="organization",

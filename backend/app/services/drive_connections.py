@@ -283,6 +283,8 @@ async def consume_authorization(
         purpose = "export"
     elif row.purpose == "mail":
         purpose = "mail"
+    elif row.purpose == "calendar":
+        purpose = "calendar"
     if row.expires_at <= now:
         return None, purpose
     if not hmac.compare_digest(bytes(row.session_token_hash), principal.session_token_hash):

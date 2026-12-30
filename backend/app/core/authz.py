@@ -51,6 +51,7 @@ from app.core.errors import ApiError
 from app.core.security_log import SecurityEventName, security_event
 from app.db import tables
 from app.db.context import RequestDb, RequestDbDep
+from app.schemas.calendar import CalendarAccessMode
 from app.schemas.copilot import CopilotAccess
 from app.schemas.mail import MailAccessMode
 
@@ -128,6 +129,9 @@ OrganizationPermission = Literal[
     # Spec 023: personal mail authorization and organization-level access setting.
     "mail:connect",
     "mail:manage",
+    # Spec 029: the same for one's calendar, apart.
+    "calendar:connect",
+    "calendar:manage",
     "tool_servers:manage",
     "conversations:manage_own",
     "attachments:add",  # spec 017: upload to one's own RAG or configured-agent conversation
@@ -232,8 +236,10 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "results:download",
             "results:export",
             "mail:connect",
+            "calendar:connect",
             "results:manage_export",
             "mail:manage",
+            "calendar:manage",
             "tool_servers:manage",
             "copilot:use",
             "copilot:manage",
@@ -268,8 +274,10 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "results:download",
             "results:export",
             "mail:connect",
+            "calendar:connect",
             "results:manage_export",
             "mail:manage",
+            "calendar:manage",
             "tool_servers:manage",
             "copilot:use",
             "copilot:manage",
@@ -294,6 +302,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "results:download",
             "results:export",
             "mail:connect",
+            "calendar:connect",
             "copilot:use",
             "web:use",
         }
@@ -549,6 +558,7 @@ def require_operator() -> Any:
 SOMEWHERE_DENIAL_EVENTS: Final[dict[OrganizationPermission, SecurityEventName]] = {
     "drive:connect": "drive_connect_denied",
     "mail:connect": "mail_connect_denied",
+    "calendar:connect": "calendar_connect_denied",
     "copilot:use": "copilot_link_denied",
 }
 
@@ -641,6 +651,7 @@ class OrgContext:
     # membership. Shown to the interface only: the sending reads it again, in its transaction.
     result_export_enabled: bool = True
     mail_access: MailAccessMode = "off"
+    calendar_access: CalendarAccessMode = "off"  # spec 029 (FR-14)
     copilot_access: CopilotAccess = "off"  # spec 042 (FR-20)
     result_files_enabled: bool = True  # spec 036 (FR-15)
     # Spec 031: whether the person may learn of the support accesses, on a platform that has
@@ -667,6 +678,7 @@ async def _membership(db: RequestDb, organization_id: UUID, user_id: UUID) -> An
             m.c.role,
             o.c.result_export_enabled,
             o.c.mail_access,
+            o.c.calendar_access,
             o.c.copilot_access,
             o.c.result_files_enabled,
             o.c.deletion_due_at,
@@ -733,6 +745,7 @@ async def _organization_context(
         permissions,
         membership.result_export_enabled,
         membership.mail_access,
+        membership.calendar_access,
         membership.copilot_access,
         membership.result_files_enabled,
         "support:read" in permissions and bool(request.app.state.settings.support_operators),

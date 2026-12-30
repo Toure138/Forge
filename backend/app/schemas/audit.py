@@ -105,6 +105,7 @@ AuditAction = Literal[
     "result.file_made",
     "organization.result_files_changed",
     "organization.mail_access_changed",  # spec 023 (FR-22)
+    "organization.calendar_access_changed",  # spec 029 (FR-14)
     "organization.copilot_access_changed",  # spec 042 (FR-20)
     "organization.copilot_sites_changed",  # spec 042 (FR-21): how many, never which ones
     "organization.web_changed",  # spec 037 (FR-18): how many sites, never which ones

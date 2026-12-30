@@ -45,6 +45,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_037,
     ROUTES_ADDED_BY_038,
     ROUTES_ADDED_BY_039,
+    ROUTES_ADDED_BY_040,
     ROUTES_ADDED_BY_042,
     ROUTES_AT_END_OF_004,
     route_inventory,
@@ -332,6 +333,7 @@ APP_PRIVILEGES = {
     "result_exports": {"SELECT", "INSERT"},
     # Spec 023 (migration 0019): a person's authorization to read her mail, likewise.
     "gmail_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "calendar_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},  # spec 029 (migration 0036)
     "tool_servers": {"SELECT", "INSERT", "DELETE"},
     "tool_server_tools": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "tool_confirmations": {"SELECT", "INSERT"},
@@ -354,6 +356,7 @@ ORGANIZATION_WRITES = (
     "guest_limit_micros",
     "result_export_enabled",
     "mail_access",
+    "calendar_access",  # spec 029 (migration 0036)
     "copilot_access",
     "result_files_enabled",  # spec 036 (migration 0031)
     "web_enabled",  # spec 037 (migration 0032)
@@ -405,7 +408,7 @@ SUPPORT_WRITES = {
 # Spec 031 (FR-9, FR-10): the columns of the sheet. Adding one here is a decision of the spec.
 SUPPORT_PRIVILEGES = {"support_requests": {"SELECT", "INSERT"}}
 SUPPORT_READS = {
-    "organizations": ("id", "name", "created_at", *ORGANIZATION_WRITES[1:12], "deletion_due_at"),
+    "organizations": ("id", "name", "created_at", *ORGANIZATION_WRITES[1:13], "deletion_due_at"),
     "memberships": ("organization_id", "user_id", "role"),
     "knowledge_bases": ("organization_id", "id", "created_at"),
     "documents": ("organization_id", "knowledge_base_id", "status", "error_reason"),
@@ -1271,6 +1274,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_037
         | ROUTES_ADDED_BY_038
         | ROUTES_ADDED_BY_039
+        | ROUTES_ADDED_BY_040
     )
     api_sources = [
         path

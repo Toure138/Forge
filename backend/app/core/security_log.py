@@ -53,6 +53,7 @@ SecurityEventName = Literal[
     "drive_wrong_account",
     "drive_connect_denied",
     "mail_connect_denied",
+    "calendar_connect_denied",
     "drive_callback_rejected",
     # Spec 042 (ADR-0027): the links of the browser copilot. Never a name, a code nor a token.
     "copilot_link_created",
@@ -102,6 +103,7 @@ _WARNINGS: Final = frozenset(
         "drive_wrong_account",
         "drive_connect_denied",
         "mail_connect_denied",
+        "calendar_connect_denied",
         "drive_callback_rejected",
         "copilot_claim_rejected",
         "copilot_link_rejected",

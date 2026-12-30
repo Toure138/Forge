@@ -401,6 +401,19 @@ PERSONAL_DRIVE_ROUTES: dict[str, tuple[str, str, set[str]]] = {
     "remove_mail_connection": ("DELETE", "/api/drive/mail-connection", {"drive:manage_own"}),
     "start_mail_authorization": ("POST", "/api/drive/mail-authorizations", {"mail:connect"}),
     "authorize_mail": ("GET", "/api/drive/mail-authorize", {"drive:manage_own"}),
+    # Spec 029: the same for one's calendar.
+    "get_calendar_connection": ("GET", "/api/drive/calendar-connection", {"drive:manage_own"}),
+    "remove_calendar_connection": (
+        "DELETE",
+        "/api/drive/calendar-connection",
+        {"drive:manage_own"},
+    ),
+    "start_calendar_authorization": (
+        "POST",
+        "/api/drive/calendar-authorizations",
+        {"calendar:connect"},
+    ),
+    "authorize_calendar": ("GET", "/api/drive/calendar-authorize", {"drive:manage_own"}),
 }
 
 
@@ -715,6 +728,9 @@ def test_mail_setting_declares_expected_permission() -> None:
     route = routes["set_mail_access"]
     assert (set(route.methods), route.path) == ({"PUT"}, "/api/organization/mail-access")
     assert declared_permissions(route.dependant) == {"mail:manage"}
+    route = routes["set_calendar_access"]
+    assert (set(route.methods), route.path) == ({"PUT"}, "/api/organization/calendar-access")
+    assert declared_permissions(route.dependant) == {"calendar:manage"}
 
 
 # Spec 042 (ADR-0027): the setting and the sites are those of the organization, with the session.
@@ -987,6 +1003,8 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/drive/export-connection"),
         ("POST", "/api/drive/mail-authorizations"),
         ("DELETE", "/api/drive/mail-connection"),
+        ("POST", "/api/drive/calendar-authorizations"),  # spec 029
+        ("DELETE", "/api/drive/calendar-connection"),
         # the sending of a result (its body: a sealed result, never a model), and the setting
         ("POST", "/api/workflow-runs/{run_id}/exports"),
         ("PUT", "/api/organization/result-export"),
@@ -995,6 +1013,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/workflow-runs/{run_id}/file"),
         ("PUT", "/api/organization/result-files"),
         ("PUT", "/api/organization/mail-access"),
+        ("PUT", "/api/organization/calendar-access"),  # spec 029
         # Spec 042: the browser copilot (its links, its setting), never the model catalog.
         ("POST", "/api/copilot/links"),
         ("DELETE", "/api/copilot/links/{link_id}"),

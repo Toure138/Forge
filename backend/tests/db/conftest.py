@@ -146,6 +146,8 @@ PERSONAL_TABLES = (
     # Spec 023 (migration 0019, ADR-0019): the authorization to read one's mail, never mixed with
     # the two others.
     "gmail_connections",
+    # Spec 029 (migration 0036, ADR-0032): likewise for one's calendar.
+    "calendar_connections",
 )
 # Tables the generic tests of `forge_app` cannot exercise (it may not INSERT, or not SELECT, or
 # the organization column is generated).
@@ -760,6 +762,17 @@ def personal_row(table: str, user: uuid.UUID, **overrides: Any) -> dict[str, Any
             "connection_id": uuid.uuid4(),
             "google_sub": f"sub-{user}",
             "google_email": f"mail-{seed.hex[:8]}@example.com",
+            "refresh_token_ciphertext": b"gAAAAA-not-a-real-token-" + seed.bytes,
+            "status": "connected",
+            "granted_at": NOW,
+            "updated_at": NOW,
+        },
+        # Spec 029 (migration 0036): the authorization to read one's calendar, the same columns.
+        "calendar_connections": {
+            "user_id": user,
+            "connection_id": uuid.uuid4(),
+            "google_sub": f"sub-{user}",
+            "google_email": f"calendar-{seed.hex[:8]}@example.com",
             "refresh_token_ciphertext": b"gAAAAA-not-a-real-token-" + seed.bytes,
             "status": "connected",
             "granted_at": NOW,

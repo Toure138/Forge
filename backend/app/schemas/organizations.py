@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
+from app.schemas.calendar import CalendarAccessMode
 from app.schemas.common import Permission, Role
 from app.schemas.copilot import CopilotAccess
 from app.schemas.mail import MailAccessMode
@@ -69,6 +70,7 @@ class ActiveOrganization(_Organization):
     result_export_enabled: bool
     result_files_enabled: bool  # spec 036 (FR-15): may its results be downloaded as files
     mail_access: MailAccessMode
+    calendar_access: CalendarAccessMode  # spec 029
     copilot_access: CopilotAccess
     support_available: bool  # spec 031: the interface asks for the open accesses
     forge_home: bool  # spec 040: the chat opens with « Forge » (`FORGE_HOME`)

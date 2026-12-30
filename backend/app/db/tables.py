@@ -132,8 +132,8 @@ DRIVE_SKIP_REASON_VALUES = (
 )
 DRIVE_CONNECTION_STATUS_VALUES = ("connected", "reconnect_required")
 # Spec 022 (migration 0018): what an authorization in progress is for (plan P2). Spec 023
-# (migration 0019): reading one's mail.
-DRIVE_AUTHORIZATION_PURPOSE_VALUES = ("read", "export", "mail")
+# (migration 0019): reading one's mail. Spec 029 (migration 0036): reading one's calendar.
+DRIVE_AUTHORIZATION_PURPOSE_VALUES = ("read", "export", "mail", "calendar")
 
 # Configured agents (spec 009, migration 0010): the kinds open to creation (FR-3), and the name
 # that marks a conversation with a configured agent (reserved: no agent of the registry has it).
@@ -199,6 +199,10 @@ WORKFLOW_ENDED_REASON_VALUES = (
     "mail_disabled",
     "mail_not_authorized",
     "mail_unreachable",
+    # Spec 029 (migration 0036): the same for the calendar.
+    "calendar_disabled",
+    "calendar_not_authorized",
+    "calendar_unreachable",
 )
 WORKFLOW_LIMIT_VALUES = ("documents", "volume", "duration", "cost")
 
@@ -210,7 +214,7 @@ RESULT_EXPORT_OUTCOME_VALUES = ("created", "refused", "unreachable", "uncertain"
 # Reading one's mail (spec 023, migration 0019): mirrors of the literals of `app/schemas/mail.py`
 # and `app/schemas/workflows.py`.
 MAIL_ACCESS_VALUES = ("off", "standard", "confidential")
-WORKFLOW_RUN_SOURCE_VALUES = ("bases", "mail")
+WORKFLOW_RUN_SOURCE_VALUES = ("bases", "mail", "calendar")  # `calendar`: spec 029
 
 # The browser copilot (spec 042, migration 0025): mirrors of the literals of
 # `app/schemas/copilot.py`. A site: a host name, never an address.
@@ -350,6 +354,9 @@ organizations = Table(
     # Reading the mail of the people (spec 023, FR-22, migration 0019): cut by default (Q7).
     Column("mail_access", Text, nullable=False, server_default=text("'off'")),
     CheckConstraint(_in("mail_access", MAIL_ACCESS_VALUES), name="mail_access"),
+    # Reading the calendar of the people (spec 029, FR-14, migration 0036): a setting apart.
+    Column("calendar_access", Text, nullable=False, server_default=text("'off'")),
+    CheckConstraint(_in("calendar_access", MAIL_ACCESS_VALUES), name="calendar_access"),
     # The browser copilot (spec 042, FR-20, migration 0025): cut by default (Q4).
     Column("copilot_access", Text, nullable=False, server_default=text("'off'")),
     CheckConstraint(_in("copilot_access", COPILOT_ACCESS_VALUES), name="copilot_access"),
@@ -1192,6 +1199,22 @@ gmail_connections = Table(
     CheckConstraint(_in("status", DRIVE_CONNECTION_STATUS_VALUES), name="status"),
 )
 
+# The authorization to read the calendar of a person (spec 029, ADR-0032, migration 0036): the same
+# columns and the same rules.
+calendar_connections = Table(
+    "calendar_connections",
+    metadata,
+    Column("user_id", Uuid, ForeignKey("users.id"), primary_key=True),
+    Column("connection_id", Uuid, nullable=False, unique=True),
+    Column("google_sub", Text, nullable=False),
+    Column("google_email", Text, nullable=False),
+    Column("refresh_token_ciphertext", LargeBinary, nullable=False),
+    Column("status", Text, nullable=False),
+    _ts("granted_at"),
+    _ts("updated_at"),
+    CheckConstraint(_in("status", DRIVE_CONNECTION_STATUS_VALUES), name="status"),
+)
+
 # --- Configured agents (spec 009, migration 0010, ADR-0012) -------------------------------------
 
 # A configured agent: a row run by the `rag` graph with the rights of the person who asks, never
@@ -1824,7 +1847,8 @@ workflow_runs = Table(
     _ts("finished_at", nullable=True),
     Column("deleted_workflow_id", Uuid),
     # Spec 023 (migration 0019): where Chercher looked, written at the launch; how many emails it
-    # found, then how many the person kept (numbers only; none for a run on bases).
+    # found, then how many the person kept (numbers only; none for a run on bases). Of a run on the
+    # calendar (spec 029, plan P8): its events.
     Column("source", Text, nullable=False, server_default=text("'bases'")),
     Column("emails_found", Integer),
     Column("emails_kept", Integer),
@@ -1848,7 +1872,7 @@ workflow_runs = Table(
     ),
     CheckConstraint(_in("source", WORKFLOW_RUN_SOURCE_VALUES), name="source"),
     CheckConstraint(
-        "(source = 'mail' OR (emails_found IS NULL AND emails_kept IS NULL)) "
+        "(source <> 'bases' OR (emails_found IS NULL AND emails_kept IS NULL)) "
         "AND (emails_found IS NULL OR emails_found >= 0) "
         "AND (emails_kept IS NULL OR (emails_found IS NOT NULL "
         "AND emails_kept BETWEEN 0 AND emails_found))",

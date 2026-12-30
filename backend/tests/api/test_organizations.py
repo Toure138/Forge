@@ -45,9 +45,11 @@ ADMIN_PERMISSIONS = sorted(
         "workflows:use",  # spec 018
         "workflows:administer",  # spec 020
         "mail:connect",
+        "calendar:connect",
         "results:export",  # spec 022
         "results:download",  # spec 036
         "mail:manage",
+        "calendar:manage",
         "tool_servers:manage",  # spec 024
         "results:manage_export",
         "copilot:use",  # spec 042
@@ -71,6 +73,7 @@ MEMBER_PERMISSIONS = sorted(
         "spending:read_own",
         "workflows:use",
         "mail:connect",
+        "calendar:connect",
         "results:download",
         "results:export",
         "copilot:use",
@@ -118,6 +121,7 @@ def test_get_active_organization_returns_role_and_permissions(world: World) -> N
         "role": "admin",
         "permissions": ADMIN_PERMISSIONS,
         "mail_access": "off",
+        "calendar_access": "off",  # spec 029
         "copilot_access": "off",
         "support_available": False,  # spec 031: the platform has no operator
         "forge_home": False,  # spec 040
@@ -314,6 +318,7 @@ def test_owner_renames_organization(world: World) -> None:
         "role": "owner",
         "permissions": sorted(OWNER_PERMISSIONS),
         "mail_access": "off",
+        "calendar_access": "off",  # spec 029
         "copilot_access": "off",
         "support_available": False,  # spec 031: the platform has no operator
         "forge_home": False,  # spec 040

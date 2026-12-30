@@ -346,7 +346,7 @@ def test_audit_literals_include_knowledge_base_actions() -> None:
         | SPENDING_AUDIT_ACTIONS
         | WORKFLOW_AUDIT_ACTIONS
         | RESULT_EXPORT_AUDIT_ACTIONS
-        | {"organization.mail_access_changed"}
+        | {"organization.mail_access_changed", "organization.calendar_access_changed"}
         | {
             "tool_server.created",
             "tool_server.updated",

@@ -65,6 +65,7 @@ from app.ingestion.embedder import Embedder
 from app.ingestion.embedding_service import EmbeddingClient
 from app.ingestion.rerank_service import RerankClient
 from app.services.calculations import Calculations
+from app.services.calendar_connections import CalendarConnections
 from app.services.drive_connections import DriveConnections
 from app.services.drive_export_connections import DriveExportConnections
 from app.services.mail_connections import MailConnections
@@ -175,6 +176,9 @@ def create_app(
                 app.state.engine, settings, app.state.drive.oauth, app.state.clock
             )
             app.state.mail = MailConnections(
+                app.state.engine, settings, app.state.drive.oauth, app.state.clock
+            )
+            app.state.calendar = CalendarConnections(
                 app.state.engine, settings, app.state.drive.oauth, app.state.clock
             )
             # Spec 022 (plan P5): the creations of the sending of a result, on the same client.
