@@ -78,8 +78,8 @@ async def web_read(work: Work) -> Outcome:
                 return error
 
     while left and len(pages) < asked:
-        batch, left = left[: asked - len(pages)], left[asked - len(pages) :]
-        allowed = await cleared(work, Proposed("pages", tuple(batch)))
+        together, left = left[: asked - len(pages)], left[asked - len(pages) :]
+        allowed = await cleared(work, Proposed("pages", tuple(together)))
         for found in await asyncio.gather(*map(open_one, allowed)):
             if isinstance(found, WebError):
                 failure = found
