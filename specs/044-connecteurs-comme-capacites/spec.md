@@ -1,7 +1,7 @@
 ---
 id: "044"
 title: Gmail, Agenda, Google Docs et outils externes dans l'agent unique
-status: draft  # draft → planned → ready → in-progress → review → done
+status: in-progress  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---
@@ -15,7 +15,7 @@ owner: utilisateur
 > - les specs [022](../022-envoyer-vers-google/spec.md), [023](../023-lire-ses-courriels/spec.md), [024](../024-serveurs-mcp/spec.md) et [029](../029-lire-son-agenda/spec.md), dont les autorisations, réglages et protections **ne changent pas** ;
 > - les specs [033](../033-missions-plan-en-graphe/spec.md) (étiquettes) et [040](../040-agent-unique/spec.md) (agent unique).
 >
-> **Un ADR est nécessaire avant le code** : la 024 (FR-14) interdit aujourd'hui de réunir documents de Forge et outils externes.
+> **Décision d'architecture** : [ADR-0033](../../docs/adr/0033-sources-personnelles-et-outils-externes-dans-les-missions.md), qui amende l'ADR-0020 : la 024 (FR-14) interdit de réunir documents de Forge et outils externes. Cette règle reste celle de la Discussion ; elle change pour les Missions seulement.
 
 ## Contexte et objectif
 
@@ -45,16 +45,17 @@ Cette séparation protégeait d'une fuite : un agent qui lit des documents priv�
   | Chercher et lire dans mes courriels | Entrée | Privé, au niveau du réglage de l'organisation (023) |
   | Lire mon agenda | Entrée | Privé, au niveau du réglage de l'organisation (029) |
   | Appeler un outil externe | **Sortie** et entrée | Privé, au niveau du serveur (024) |
-  | Déposer dans Google Docs ou Sheets | **Sortie** | — |
+  | Déposer dans Google Docs ou Sheets | **Sortie**, écrite dans le plan, faite après le résultat (Q6) | — |
 
 - **FR-2** : Chaque capacité DOIT garder ses conditions d'aujourd'hui : autorisation Google de la personne, réglage de l'organisation, serveur approuvé, outil ouvert et inchangé, permission. Une condition absente la rend indisponible, avec la raison habituelle.
 - **FR-3** : Le plan DOIT nommer les services utilisés, et le serveur externe avec son hôte. Au plus un serveur externe par Mission (Q1).
 
 ### Lire
 
-- **FR-4** : Pour les courriels et l'agenda, la liste trouvée DOIT être montrée et approuvée avant toute lecture par un modèle (023, FR-13). La Mission attend, 24 heures au plus ; les tâches indépendantes continuent.
+- **FR-4** : Pour les courriels et l'agenda, la liste trouvée DOIT être montrée et approuvée avant toute lecture par un modèle (023, FR-13). La Mission attend, 10 minutes au plus (Q5) ; les tâches indépendantes continuent.
 - **FR-5** : La période, les mots et le nombre DOIVENT être écrits dans le plan approuvé. Un modèle NE DOIT pas les changer ensuite.
 - **FR-6** : Les courriels et l'agenda sont toujours ceux de la personne qui demande.
+- **FR-6 bis** : Une révision du plan (034) NE DOIT ajouter ni lecture de courriels ou d'agenda, ni appel d'outil (Q7).
 
 ### Sortir
 
@@ -129,3 +130,14 @@ Google et serveur externe factices.
 | Q2 | Accord groupé, tout affiché | Vingt accords identiques ne seraient plus lus | Un par un ; « toujours autoriser » |
 | Q3 | Un outil « lecture » compte comme une sortie | Une recherche « Dupont, 1 240 € » donne déjà l'information | Croire le classement |
 | Q4 | Une spec à part de la 040 | L'agent unique est utile sans elle, et le risque est différent | Tout dans la 040 |
+
+## Décisions prises en écrivant le plan (2026-12-30)
+
+| N° | Décision | Raison | Écarté |
+|---|---|---|---|
+| Q5 | La liste se valide pendant que la Mission est ouverte, 10 minutes au plus | Une Mission dure 30 minutes et ne garde aucun texte en base (ADR-0026) | 24 heures, comme un workflow |
+| Q6 | Le dépôt est une propriété du plan ; sa confirmation vient après le résultat | La personne confirme un texte qu'elle a lu | Une tâche de dépôt, confirmée avant lecture |
+| Q7 | Une révision n'ouvre ni boîte, ni agenda, ni outil | Elle est écrite par un modèle qui a lu | Demander un accord de plus |
+| Q8 | Dans « Forge », rien d'extérieur n'est proposé si la discussion tient quelque chose de confidentiel | Même règle que le web (040) : la demande peut en parler | Proposer, puis refuser |
+| Q9 | Un calcul fait sur un tableau d'outil n'est pas gardé : ni fichier Excel, ni détail, une fois la page fermée | Rien de la réponse n'est gardé (FR-14), donc il ne peut pas être refait | Garder le tableau |
+| Q10 | Un événement marqué « privé » est décoché au départ dans la liste | Comme la 029 | Coché |

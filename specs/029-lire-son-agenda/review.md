@@ -12,7 +12,7 @@ Chemins : `A` = `backend/tests/api/`, `F` = `frontend/src/features/`.
 | AC-4 | `A/test_calendar_runs.py` ; `F/workflows/ApprovalStep.test.tsx` ; parcours : événement privé décoché, puis remis | Prouvé |
 | AC-5 | `test_event_text.py`, `test_calendar_client.py`, `A/test_calendar_runs.py` | Prouvé |
 | AC-6 | `A/test_calendar_runs.py` ; `F/workflows/PersonalSources.test.tsx` ; parcours : événement supprimé après l'accord, source ouverte | Prouvé |
-| AC-7 | `A/test_calendar_injection.py` (`SECURITY`) | Prouvé |
+| AC-7 | `agents/test_calendar_injection.py` (`SECURITY`) | Prouvé |
 | AC-8 | `A/test_calendar_rights.py`, `db/test_isolation.py` (`SECURITY`) | Prouvé |
 | AC-9 | `A/test_calendar_rights.py`, `A/test_calendar_setting.py` ; `F/organizations/OrganizationSettings.test.tsx` | Prouvé |
 | AC-10 | `A/test_calendar_logs.py` (`SECURITY`) ; tests d'écran ; parcours au clavier | Prouvé |
