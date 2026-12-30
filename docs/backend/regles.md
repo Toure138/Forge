@@ -46,6 +46,11 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
   - Changer `choose()` impose de changer `RULES_VERSION` : le journal dit quelle règle a servi.
   - Un rang n'est qu'une demande à `decide()`. Ne jamais remplacer en silence un modèle refusé.
   - Dans une Mission, le modèle d'une tâche vient de `Crew` et `strength_of` ; un coût se calcule avec l'équipe, second essai compris.
+- **Méthodes** (spec 039) :
+  - Une ligne de `workflows` a des étapes **ou** une méthode, jamais les deux. Toute requête sur un workflow ordinaire écarte les méthodes, et l'inverse.
+  - Le corps d'une création ou d'un changement ne porte que des textes, des variables et des bases. Capacités, dépendances et limites viennent du plan gardé.
+  - Un nouveau texte de tâche rejoint `method_texts` (nettoyage) et `services/missions.view` (caché à qui a reçu la méthode).
+  - Une réponse se met à sa place par `method_plans`, jamais par un modèle.
 - **Workflows** (specs 018 et 020, ADR-0013 et ADR-0016) :
   - L'agent `workflow` a `listed=False` : absent de `/agents`, et `invoke` ou `stream` y répondent comme pour un agent inconnu. Il ne se lance que par `routes/workflows.py` et `routes/workflow_runs.py` ; ses flux sont dans `api/workflow_streams.py`.
   - Une nouvelle étape réutilise `agents/blocks/` : tout appel passe par `Meter.call`, toute lecture par `DocumentAccess`. Jamais de copie d'un bloc.

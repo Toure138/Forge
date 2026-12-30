@@ -69,6 +69,11 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Aides** : `tests/fakes/catalog.py` (`FREE_CATALOG`, trois modèles gratuits rangés). Les faits d'une demande se donnent au faux modèle, jamais au vrai.
 - **Banc** : modes `automatic*` et `single-*` (`tests/missions/modes.py`), 40 demandes (`requests`) et 5 longues conversations (`conversations`).
 
+## Tests des méthodes (spec 039)
+- **Aides** : `tests/api/methods.py` (une Mission réussie, son brouillon, `launched`).
+- **Sécurité**, dans `SECURITY` : `test_method_rights.py` (méthode reçue, droits perdus), `test_method_logs.py`.
+- **Banc** : mode `replayed`, une Mission `multi` rejouée sans nouvelle préparation, à partir des textes du brouillon tels quels.
+
 ## Tests des workflows (specs 018, 019 et 020)
 - **Aides** : `tests/api/workflow.py` pour les tests d'API ; `tests/agents/bench.py` pour les étapes, sans API.
 - **Partage** (sous `tests/api/`) : `test_workflow_sharing.py` (partager, lancer, ce que voit chacun), `test_workflow_withdrawal.py` (perte de l'accès), `test_workflow_administration.py` (gestion), `test_workflow_departures.py` (départ et retour), `test_workflow_crashes.py` (arrêt du serveur).

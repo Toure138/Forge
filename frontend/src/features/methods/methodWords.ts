@@ -12,5 +12,6 @@ export const MISSIONS_MAY_STOP = "Des missions lancées avec cette méthode peuv
 
 /** FR-10: all of them are needed, and none that is missing is named. */
 export function missingBasesMessage(readable: number, total: number): string {
+  if (total === 1) return "Vous n'avez pas accès à la base de cette méthode."
   return `Vous n'avez pas accès à ${total - readable} des ${total} bases de cette méthode. Elles sont toutes nécessaires.`
 }

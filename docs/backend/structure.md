@@ -60,6 +60,8 @@ app/
 │                          (DriveClient), transport.py (GoogleOnlyTransport), log.py (forge.drive, champs fermés)
 ├── calculation/           spec 035, paquet pur : sheet_reader et values (tableaux), recipe (recette contrôlée), engine (calcul),
 │                          words (phrases), workbook (Excel relu avant l'envoi), process (enfant sans réseau, InPlace pour les tests)
+├── agents/method/         spec 039 : variables (aide, un appel) ; agents/mission/frozen (plan qui a servi) ;
+│                          services : methods (configuration, lancement), method_plans (contrôle, réponses), method_texts (nettoyage)
 ├── agents/choice/         spec 038 : facts (champs fermés), rules (règle pure et versionnée), reader (un appel, borné) ;
 │                          agents/mission/crew (modèle de chaque tâche) ; services/usage (totaux du mois) ; routes/choices
 ├── result_files/          spec 036, paquet pur : content (blocs), word, layout et slides (PowerPoint), charts (natifs), names,

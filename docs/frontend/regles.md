@@ -43,6 +43,12 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 - **Gestion** : agents et workflows sont deux lectures ; la panne de l'une ne cache pas l'autre. `kind` choisit la route de chaque action.
 - **Tests** : données communes dans `src/test/workflowRun.ts` et `src/test/proposal.ts`.
 
+## Méthodes (spec 039)
+- **Rien n'est remplacé par le modèle** : `methodForm.ts` met `{{nom}}` à la place d'une valeur, à l'endroit choisi et accepté par la personne.
+- **Relire** : une case, sans laquelle « Créer » s'arrête et y ramène. Un changement ensuite est relu par qui l'écrit : pas de nouvelle case.
+- **Lancer** n'appelle aucun modèle : la conversation s'ouvre avec son plan, et l'accord est celui d'une Mission.
+- **Méthode reçue** : une consigne vide se dit « cachée », sans dire de qui. Les mots d'une recherche web restent montrés.
+
 ## Style (spec 009, P7)
 - **Couleurs** : seulement les variables de `src/index.css` (`bg-page`, `text-ink`, `text-muted`, `border-line`, `border-edge`, `bg-control`, `text-warn`, `text-danger`, `bg-brand`…). `text-ok` dit un succès. Aucune couleur en dur : `src/styles.test.ts` échoue sinon, et calcule les contrastes. Seule exception : le voile noir derrière une fenêtre. Chaque variable porte sa valeur claire et sa valeur sombre (`light-dark()`) : pas de préfixe `dark:`.
 - **Couleurs à deux valeurs** : elles restent dans `@theme inline` et s'emploient par une classe ou `@apply`, jamais par `var(--color-…)`. Sinon, `theme-dark` (le menu) marche avec `pnpm dev` mais plus dans la version construite (menu illisible). Aucun test ne le voit : après une modification de `index.css`, regarde aussi la version de `pnpm build`, dans les deux thèmes.

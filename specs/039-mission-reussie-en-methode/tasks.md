@@ -40,6 +40,6 @@ created: 2026-12-30
 
 ## Phase 5 — Fin
 
-- [ ] **T019** Documentation.
-- [ ] **T020** Parcours au navigateur, 360 px et sombre.
-- [ ] **T021** `review.md`, statut `review`.
+- [x] **T019** Documentation.
+- [x] **T020** Parcours au navigateur, 360 px et sombre.
+- [x] **T021** `review.md`, statut `review`.
