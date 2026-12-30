@@ -54,16 +54,36 @@ def test_loopback_is_allowed() -> None:
         assert conn.execute("SELECT 1").fetchone() == (1,)
 
 
-def test_mcp_client_construction_stays_in_tool_servers() -> None:
-    app = Path(__file__).resolve().parents[1] / "app"
-    for path in app.rglob("*.py"):
-        if path.is_relative_to(app / "tool_servers"):
-            continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Call):
-                name = (
-                    node.func.id
-                    if isinstance(node.func, ast.Name)
-                    else (node.func.attr if isinstance(node.func, ast.Attribute) else "")
-                )
-                assert name not in {"PinnedTransport", "open_pinned_client"}, path
+APP = Path(__file__).resolve().parents[1] / "app"
+
+
+def _called(path: Path) -> set[str]:
+    """The names of what the module `path` calls or passes on."""
+    names = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Call):
+            for one in (node.func, *node.args, *(keyword.value for keyword in node.keywords)):
+                if isinstance(one, ast.Name):
+                    names.add(one.id)
+                elif isinstance(one, ast.Attribute):
+                    names.add(one.attr)
+    return names
+
+
+@pytest.mark.parametrize(
+    ("name", "allowed"),
+    [
+        ("PinnedTransport", {"tool_servers"}),
+        # The search engine (spec 037): one address, written in the code.
+        ("open_pinned_client", {"tool_servers", "web/engine.py"}),
+        # The web: only a run of a Mission has a session, and only the session reads a page.
+        ("BraveEngine", {"main.py"}),
+        ("Fetcher", {"main.py"}),
+        ("WebSession", {"api/mission_runs.py"}),
+    ],
+)
+def test_what_opens_a_connection_is_built_in_one_place(name: str, allowed: set[str]) -> None:
+    for path in APP.rglob("*.py"):
+        place = path.relative_to(APP).as_posix()
+        if not any(place == one or place.startswith(f"{one}/") for one in allowed):
+            assert name not in _called(path), place

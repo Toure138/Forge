@@ -10,11 +10,11 @@ created: 2026-12-30
 
 ## Phase 1 — Le paquet `app/web`
 
-- [ ] **T001** `addresses.py` : adresses permises, site, adresses de la demande. Test : `tests/web/test_addresses.py`. (FR-2, FR-4 ; AC-2, AC-3)
-- [ ] **T002** `page.py` : texte sans script ni texte caché, passages, limites. Test : `test_page.py`. (FR-3, FR-10 ; AC-8)
-- [ ] **T003** `fetch.py` : adresse épinglée, redirections, `robots.txt`, tailles. Test : `test_fetch.py`, dans `SECURITY`. (FR-3, FR-4 ; AC-3)
-- [ ] **T004** `engine.py` : Brave et moteur factice, erreurs fermées. Test : `test_engine.py`. (FR-1, FR-16 ; AC-11)
-- [ ] **T005** `session.py` : adresses connues, compteurs, réglage du moment, paiement. Test : `test_session.py`, dans `SECURITY`. (FR-2, FR-8, FR-14 ; AC-2, AC-6, AC-10)
+- [x] **T001** `addresses.py` : adresses permises, site, adresses de la demande. Test : `tests/web/test_addresses.py`. (FR-2, FR-4 ; AC-2, AC-3)
+- [x] **T002** `page.py` : texte sans script ni texte caché, passages, limites. Test : `test_page.py`. (FR-3, FR-10 ; AC-8)
+- [x] **T003** `fetch.py` : adresse épinglée, redirections, `robots.txt`, tailles. Test : `test_fetch.py`, dans `SECURITY`. (FR-3, FR-4 ; AC-3)
+- [x] **T004** `engine.py` : Brave et moteur factice, erreurs fermées. Test : `test_engine.py`. (FR-1, FR-16 ; AC-11)
+- [x] **T005** `session.py` : adresses connues, compteurs, réglage du moment, paiement. Test : `test_session.py`, dans `SECURITY`. (FR-2, FR-8, FR-14 ; AC-2, AC-6, AC-10)
 
 ## Phase 2 — Organisation, droits, données
 

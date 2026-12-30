@@ -46,6 +46,7 @@ SECURITY: Final = (
     "test_seal.py",
     "test_security_log.py",
     "test_single_model_path.py",
+    "web",
     "agents/test_analyst_prompt.py",
     "agents/test_assistant_external_tools.py",
     "agents/test_external_injection.py",
