@@ -34,11 +34,13 @@ Place = Annotated[int, Path(ge=1, le=MAX_BATCH)]
 
 @router.get("", name="get_mission_emails", response_model=EmailBatchView)
 async def get_emails(
-    mission_id: UUID, ctx: MissionsUse, db: RequestDbDep, request: Request
+    mission_id: UUID,
+    ctx: MissionsUse,
+    db: RequestDbDep,
+    files: FileAccessDep,
+    request: Request,
 ) -> EmailBatchView:
-    state = request.app.state
-    kept = await email_batches.find(db, ctx, state, mission_id)
-    return await email_batches.view(db, ctx, state, kept)
+    return await email_batches.shown(db, ctx, request.app.state, mission_id, files)
 
 
 @router.put("/messages/{n}", name="correct_mission_email", response_model=EmailBatchView)

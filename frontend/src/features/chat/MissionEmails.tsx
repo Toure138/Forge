@@ -5,7 +5,7 @@ import {
   BATCH_REASON_LABELS,
   FLAG_LABELS,
   STATE_LABELS,
-  isBlocked,
+  isBlocking,
   messages,
   outcome,
   preventing,
@@ -96,7 +96,8 @@ function Card({ batch, emails }: { batch: EmailBatch; emails: Emails }) {
       </div>
 
       <Following batch={batch} over={over} total={shown.length} />
-      {batch.reason !== null && (
+      {/* « Envoi arrêté » is already the title. */}
+      {batch.reason !== null && batch.reason !== 'person' && (
         <p className="text-pretty text-warn">{BATCH_REASON_LABELS[batch.reason]}</p>
       )}
       {batch.status === 'expired' && (
@@ -113,9 +114,10 @@ function Card({ batch, emails }: { batch: EmailBatch; emails: Emails }) {
         </button>
       )}
       <ol aria-label="Messages" className="space-y-2">
-        {shown.map((email) => (
+        {shown.map((email, place) => (
           <Message
             key={email.n}
+            place={place + 1}
             email={email}
             isDraft={isDraft}
             isOpen={opened.has(email.n)}
@@ -129,7 +131,7 @@ function Card({ batch, emails }: { batch: EmailBatch; emails: Emails }) {
       </ol>
       <Aside batch={batch} />
 
-      {error !== null && (
+      {error !== null && corrected === null && (
         <p role="alert" className="text-pretty text-danger">
           {error}
         </p>
@@ -177,13 +179,20 @@ function Following({ batch, over, total }: { batch: EmailBatch; over: number; to
     <div role="status" className="space-y-2 empty:hidden">
       {told !== '' && <p className="font-semibold">{told}</p>}
       {batch.status === 'sending' && (
-        <progress aria-label="Messages traités" value={over} max={total} className="w-full" />
+        // The text above says the same.
+        <progress
+          aria-hidden="true"
+          value={over}
+          max={total}
+          className="block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-control [&::-moz-progress-bar]:bg-ink [&::-webkit-progress-bar]:bg-control [&::-webkit-progress-value]:bg-ink"
+        />
       )}
     </div>
   )
 }
 
-function Message({ email, isDraft, isOpen, onToggle, isCorrected, onCorrect, emails, onRemoved }: {
+function Message({ place, email, isDraft, isOpen, onToggle, isCorrected, onCorrect, emails, onRemoved }: {
+  place: number
   email: PreparedEmail
   isDraft: boolean
   isOpen: boolean
@@ -200,15 +209,16 @@ function Message({ email, isDraft, isOpen, onToggle, isCorrected, onCorrect, ema
     if (wasCorrected.current && !isCorrected) correct.current?.focus()
     wasCorrected.current = isCorrected
   }, [isCorrected])
-  const name = to ?? `Message ${n}`
-  const status = <span className="shrink-0 text-sm text-muted">{STATE_LABELS[state]}</span>
+  const name = to ?? `Message ${place}`
   const warnings = flags.length > 0 && (
     <ul
       aria-label={`À vérifier : ${name}`}
-      className={`space-y-1 px-4 pb-3 text-sm ${isBlocked(email) ? 'text-danger' : 'text-warn'}`}
+      className="space-y-1 px-4 pb-3 text-sm"
     >
       {flags.map((flag) => (
-        <li key={flag}>{FLAG_LABELS[flag]}</li>
+        <li key={flag} className={isBlocking(flag) ? 'text-danger' : 'text-warn'}>
+          {FLAG_LABELS[flag]}
+        </li>
       ))}
     </ul>
   )
@@ -216,7 +226,7 @@ function Message({ email, isDraft, isOpen, onToggle, isCorrected, onCorrect, ema
     return (
       <li className="flex min-h-11 items-center justify-between gap-3 rounded-lg border border-line px-4 py-2">
         <span>{name}</span>
-        {status}
+        <span className="shrink-0 text-sm text-muted">{STATE_LABELS[state]}</span>
       </li>
     )
   }
@@ -231,8 +241,8 @@ function Message({ email, isDraft, isOpen, onToggle, isCorrected, onCorrect, ema
         <span className="min-w-0 flex-1">
           <span className="block font-semibold break-all">{to}</span>
           <span className="block wrap-anywhere text-sm">{subject}</span>
+          {!isDraft && <span className="block text-sm font-semibold">{STATE_LABELS[state]}</span>}
         </span>
-        {!isDraft && status}
         <Icon name="down" className={`size-4 shrink-0 ${isOpen ? 'rotate-180' : ''}`} />
       </button>
       {warnings}
@@ -339,6 +349,11 @@ function Correction({ email, emails, onDone }: {
           className={FIELD}
         />
       </div>
+      {emails.error !== null && (
+        <p role="alert" className="text-pretty text-danger">
+          {emails.error}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         <button type="submit" aria-disabled={emails.isBusy} className={DARK_BUTTON}>
           Enregistrer

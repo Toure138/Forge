@@ -266,6 +266,18 @@ def test_what_changed_since_is_read_again(desk: EmailDesk, why: str) -> None:
     assert desk.google.gmail.requests == []
 
 
+def test_who_lost_a_source_reads_the_emails_no_more(desk: EmailDesk) -> None:
+    """Like the result: the texts came from there. The states stay, and nothing can be changed."""
+    before = desk.prepared()
+    leave(desk.world, desk.world.contrats, desk.world.carole)
+    for after in (desk.batch(), desk.carole.post(f"{desk.path}/stop").json()):
+        assert (after["status"], desk.states(after)) == ("draft", ["ready", "ready"])
+        assert {e[key] for e in after["emails"] for key in ("to", "subject", "text")} == {None}
+        assert after["aside"] == []
+    for refused in (desk.correct(before, 1), desk.remove(before, 1)):
+        assert code(refused) == (409, "emails_access_lost")
+
+
 def test_nothing_left_to_send_and_a_domain_that_is_allowed(
     drive_world: World, fake_google: FakeGoogle
 ) -> None:

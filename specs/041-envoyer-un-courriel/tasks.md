@@ -41,6 +41,6 @@ Pendant une tâche : ses tests, ruff et mypy, ou lint et typecheck. Fin de phase
 
 ## Phase 5 — Fin
 
-- [ ] **T021** Documentation, `.env.example` si besoin.
-- [ ] **T022** Parcours au navigateur, 360 px et sombre.
-- [ ] **T023** Relecture de sécurité à part, `review.md`, statut `review`.
+- [x] **T021** Documentation, `.env.example` si besoin.
+- [x] **T022** Parcours au navigateur, 360 px et sombre.
+- [x] **T023** Relecture de sécurité à part, `review.md`, statut `review`.

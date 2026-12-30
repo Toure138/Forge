@@ -70,6 +70,10 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Toutes les paires** entrée privée et sortie : `tests/agents/test_mission_exits.py`. `test_what_leaves_forge_is_known` échoue si une capacité qui envoie n'y est pas.
 - **Sécurité**, dans `SECURITY` : sorties, conditions perdues, sources, dépôt, injection et journaux.
 
+## Tests des courriels (spec 041)
+- **Aide** : `EmailDesk` (`tests/api/emails.py`), une Mission faite et son lot, avec le faux Gmail. `delivered` dit ce qui est vraiment arrivé, `row` ce qui reste en base, `journal` ce qui est journalisé.
+- **Sécurité**, dans `SECURITY` : lot, envoi, expiration, journaux. Une nouvelle condition d'envoi rejoint `REFUSED` (confirmation) et `test_what_is_lost_on_the_way_stops_the_rest` (en route).
+
 ## Tests du choix automatique (spec 038)
 - **Aides** : `tests/fakes/catalog.py` (`FREE_CATALOG`, trois modèles gratuits rangés). Les faits d'une demande se donnent au faux modèle, jamais au vrai.
 - **Banc** : modes `automatic*` et `single-*` (`tests/missions/modes.py`), 40 demandes (`requests`) et 5 longues conversations (`conversations`).

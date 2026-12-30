@@ -418,6 +418,10 @@ async def connection_now(db: RequestDb) -> GrantConnection | None:
 
 
 async def view(db: RequestDb, ctx: OrgContext, state: State, kept: Kept) -> EmailBatchView:
+    """Every answer goes through here: whoever may no longer read a base that the emails come from
+    sees their states only."""
+    if kept.content is not None and (await held_back(db, ctx, state, kept) == "emails_access_lost"):
+        kept = replace(kept, content=None)
     setting, now = await setting_now(db, ctx, state), state.clock.now()
     mine = await connection_now(db)
     sender = None if mine is None else mine.google_email
@@ -454,15 +458,48 @@ async def view(db: RequestDb, ctx: OrgContext, state: State, kept: Kept) -> Emai
     )
 
 
+async def shown(
+    db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID, files: FileAccess
+) -> EmailBatchView:
+    """What the person opens: as `view`, once each source of the result was read again, live."""
+    kept = await find(db, ctx, state, mission_id)
+    if kept.content is None:
+        return await view(db, ctx, state, kept)
+    lost = await _lost(db, ctx, state, kept, files)
+    async with organization_transaction(state.engine, ctx.principal, ctx.organization_id) as tx:
+        kept = await find(tx, ctx, state, mission_id)
+        return await view(tx, ctx, state, replace(kept, content=None) if lost else kept)
+
+
+async def _lost(
+    db: RequestDb, ctx: OrgContext, state: State, kept: Kept, files: FileAccess
+) -> bool:
+    """Whether a source of the result can no longer be read, Drive included, live. The connection
+    of `db` is given back."""
+    lost = False
+    if kept.answered:
+        now, days = state.clock.now(), state.settings.conversation_retention_days
+        past = await conversation_reading.read_result(
+            db, ctx, kept.conversation_id, kept.message_id, now, days, files
+        )
+        lost = past.answer is None
+    if not db.connection.closed:
+        await db.release()
+    return lost
+
+
 # --- what the person changes ---
 
 
 async def _draft(
     db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID, version: int
 ) -> tuple[Kept, Content]:
-    """The batch, locked, that is on the screen of the person."""
+    """The batch, locked, that is on the screen of the person, and that they may still read."""
     kept = await find(db, ctx, state, mission_id, lock=True)
-    return kept, _on_screen(kept, version)
+    content = _on_screen(kept, version)
+    if await held_back(db, ctx, state, kept) == "emails_access_lost":
+        raise refusal("emails_access_lost")
+    return kept, content
 
 
 def _on_screen(kept: Kept, version: int) -> Content:
@@ -519,16 +556,7 @@ async def confirm(
     leaves here: the browser asks for each email in turn (`email_sending.send_next`)."""
     kept = await find(db, ctx, state, mission_id)
     _on_screen(kept, body.version)
-    lost = False
-    if kept.answered:  # gives the connection back
-        now, days = state.clock.now(), state.settings.conversation_retention_days
-        past = await conversation_reading.read_result(
-            db, ctx, kept.conversation_id, kept.message_id, now, days, files
-        )
-        lost = past.answer is None
-    if not db.connection.closed:
-        await db.release()
-    if lost:
+    if await _lost(db, ctx, state, kept, files):
         raise refusal("emails_access_lost")
     async with organization_transaction(state.engine, ctx.principal, ctx.organization_id) as tx:
         return await _confirm(tx, ctx, state, mission_id, body)

@@ -6,7 +6,6 @@ import type {
   EmailState,
   MailSendingMode,
   NoEmails,
-  PreparedEmail,
 } from './api'
 
 /** The words of the emails that a Mission prepares (spec 041). */
@@ -69,7 +68,7 @@ export const BATCH_REASON_LABELS: Readonly<Record<EmailBatchReason | 'expired', 
   expired: 'Ces messages ont expiré.',
 }
 
-export const isBlocked = ({ flags }: PreparedEmail) => flags.some((flag) => BLOCKING.includes(flag))
+export const isBlocking = (flag: EmailFlag) => BLOCKING.includes(flag)
 
 export const messages = (count: number) => `${count} ${count > 1 ? 'messages' : 'message'}`
 
@@ -94,7 +93,7 @@ export function preventing(batch: EmailBatch): string | null {
   const waiting = batch.emails.filter(({ state }) => state === 'ready')
   if (waiting.length === 0) return 'emails_none'
   if (!batch.allowed) return 'emails_disabled'
-  if (waiting.some(isBlocked)) return 'emails_incomplete'
+  if (waiting.some(({ flags }) => flags.some(isBlocking))) return 'emails_incomplete'
   if (waiting.length > batch.batch_limit) return 'emails_too_many'
   if (waiting.length > batch.left) return 'emails_day_limit'
   return null

@@ -47,6 +47,11 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
   - Rien n'est lu avant l'accord sur la liste. En base ne vont que l'extrait cité d'un outil et la référence scellée d'un courriel ou d'un événement (`KeptOutside`).
   - Une nouvelle sortie, ou une nouvelle source privée, rejoint `tests/agents/test_mission_exits.py`, qui essaie toutes les paires.
   - Les consignes « web » sont des variantes à part (`mission-*-web-v1`) : sans web, le modèle reçoit exactement les anciennes.
+- **Courriels** (spec 041, ADR-0034) :
+  - Seul `email_batches.confirm` fait passer un lot à « sending », et seul `email_sending` appelle `GmailSend.send`. Ne jamais répéter un appel, ni envoyer avant d'avoir validé la réservation en base.
+  - Le modèle n'écrit qu'un texte à compléter. Une adresse, un nom ou un montant vient de `outgoing/batch.py`, jamais d'une réponse du modèle.
+  - Toute condition d'envoi se relit dans `_why_not`, avant chaque message ; une nouvelle condition va là **et** dans `_confirm`.
+  - Toute réponse passe par `view` : elle cache les textes à qui ne lit plus une base du plan.
 - **Choix automatique** (spec 038, ADR-0030) :
   - Le modèle relève des faits, le code choisit. Ne jamais ajouter à `RecordFacts` un champ de texte, de mode ou de modèle.
   - Changer `choose()` impose de changer `RULES_VERSION` : le journal dit quelle règle a servi.

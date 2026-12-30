@@ -74,6 +74,9 @@ app/
 │                          spec 044 : services/outside (ce que l'exécution prend hors de Forge), mission_services (services
 │                          ouverts), mission_exports (dépôt) ; agents/mission/services (tâches), offered (offre au plan) ;
 │                          tool_servers/arguments (paramètres), tables (tableau d'une réponse)
+│                          spec 041 : outgoing/ (adresses, un texte à compléter → un message par ligne), drive/gmail_send
+│                          (seul appel d'envoi), core/email_seal (lot chiffré, empreintes), services/email_batches (lire,
+│                          corriger, confirmer), email_sending (le suivant), email_journal ; ingestion/email_expiry (worker)
 ├── ingestion/             worker.py (python -m app.ingestion.worker, rôle forge_worker), jobs.py (réservation, bail, écriture
 │                          tout ou rien), reader.py (DocumentReader, ParsedDocument, ReadError), reader_process.py (enfant spawn),
 │                          docling_reader.py, archive_limits.py, sentences.py, chunker.py, embedder.py (Embedder, TokenCounter,

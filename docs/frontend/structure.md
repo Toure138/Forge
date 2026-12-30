@@ -100,6 +100,8 @@ src/
 ├── (spec 044)                    dans chat/ : ToolCalls (appels et paramètres), OutsidePassage (source d'un service) ; dans
 │                                 workflows/ : PersonalChoice (lignes à garder) et ResultExport (dépôt), partagés avec les
 │                                 missions ; lib/personalSources
+├── (spec 041)                    dans chat/ : MissionEmails et useMissionEmails (lire, corriger, confirmer, suivre) ; dans
+│                                 organizations/ : MailSendingSettings ; lib/emails (mots, défauts, états)
 ├── lib/choice.ts                 spec 038 : mots du choix. Dans chat/ : ChoiceLine (« Changer », « Détails »), ModeAndModel ;
 │                                 spending/UsageByMode (totaux du mois) ; models/ModelsPanel (rangs)
 ├── lib/forge.ts                  spec 040 : mots des actions ; lib/forgeNavigation (où une carte mène). Dans chat/ : ForgeConversation

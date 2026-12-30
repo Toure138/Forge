@@ -154,7 +154,7 @@ describe('le lot préparé (AC-4)', () => {
     expect(send()).toHaveAttribute('aria-disabled', 'true')
     await userEvent.clear(to)
     await userEvent.type(to, 'parent{Enter}')
-    expect(await card.findByRole('alert')).toHaveTextContent("Ce n'est pas l'adresse d'une personne.")
+    expect(await within(card.getByRole('form')).findByRole('alert')).toHaveTextContent("Ce n'est pas l'adresse d'une personne.")
     expect(to).toHaveValue('parent')
     await userEvent.type(to, '@famille.example{Enter}')
     const again = await card.findByRole('button', { name: 'Corriger le message à parent@famille.example' })
@@ -243,7 +243,7 @@ describe("l'envoi (FR-13, FR-14)", () => {
       [STOP]: json(at(['sending', 'ready', 'ready'])),
     })
     await userEvent.click(send())
-    expect(await screen.findByRole('progressbar', { name: 'Messages traités' })).toBeVisible()
+    expect(await screen.findByText('0 sur 3')).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Arrêter' }))
     answer(jsonResponse(stopped))
     expect(await screen.findByRole('heading', { name: 'Envoi arrêté' })).toBeVisible()
