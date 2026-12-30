@@ -62,6 +62,9 @@ app/
 │                          words (phrases), workbook (Excel relu avant l'envoi), process (enfant sans réseau, InPlace pour les tests)
 ├── result_files/          spec 036, paquet pur : content (blocs), word, layout et slides (PowerPoint), charts (natifs), names,
 │                          check (fichier rouvert et comparé)
+├── web/                   spec 037, SEUL accès au web : addresses, fetch (Fetcher : adresse vérifiée, robots.txt), page (texte
+│                          visible), engine (Brave), session (WebSession : règles, compteurs, paiement), errors ;
+│                          services : web_settings (réglage), web_access (pages servies comme des documents)
 ├── ingestion/             worker.py (python -m app.ingestion.worker, rôle forge_worker), jobs.py (réservation, bail, écriture
 │                          tout ou rien), reader.py (DocumentReader, ParsedDocument, ReadError), reader_process.py (enfant spawn),
 │                          docling_reader.py, archive_limits.py, sentences.py, chunker.py, embedder.py (Embedder, TokenCounter,

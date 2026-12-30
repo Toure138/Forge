@@ -91,7 +91,7 @@ function SendingCard({
           tabIndex={-1}
           className="scroll-my-10 font-semibold outline-none"
         >
-          {isSearch ? 'Envoyer cette recherche sur le web ?' : 'Ouvrir ces pages sur le web ?'}
+          {isSearch ? 'Envoyer cette recherche sur le web\u00a0?' : 'Ouvrir ces pages sur le web\u00a0?'}
         </h3>
         <p className="text-sm text-pretty text-warn">
           {isSearch

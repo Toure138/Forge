@@ -23,7 +23,7 @@ Migration 0031 : aller et retour, droits des rôles (`tests/db`).
 
 - Le titre proposé est le premier titre du texte : il était écrit deux fois en tête du Word.
 - Le journal affichait « Motif : — » pour une réussite.
-- La fenêtre s'ouvrait en partie sous la zone de message : elle défile maintenant jusqu'à être visible. Corrigé après le parcours, à revoir au prochain.
+- La fenêtre s'ouvrait en partie sous la zone de message : elle défile maintenant jusqu'à être visible. Corrigé après le parcours ; revu pendant celui de la 037 : elle s'affiche entière à 360 px.
 
 ## Pas vu
 

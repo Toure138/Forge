@@ -48,5 +48,5 @@ created: 2026-12-30
 
 ## Phase 6 — Fin
 
-- [ ] **T024** Documentation : architecture, règles, structure, commandes, tests.
-- [ ] **T025** Parcours au clavier dans le navigateur, puis `review.md`. Revoir la fenêtre des fichiers de la 036.
+- [x] **T024** Documentation : architecture, règles, structure, commandes, tests.
+- [x] **T025** Parcours au clavier dans le navigateur, puis `review.md`. Revoir la fenêtre des fichiers de la 036.

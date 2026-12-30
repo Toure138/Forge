@@ -94,6 +94,9 @@ src/
 │                                 charts/, chargé à la demande : Chart (cadre), Bars, Curve, Indicators, scale, signs, parts
 ├── features/files/               spec 036 : ResultFiles (boutons Word et PowerPoint sous un résultat), ResultFileDialog (titre,
 │                                 sources, niveau), allowed (contexte : permission et réglage, posé par App, suivi par l'Excel)
+├── features/web/                 spec 037 : WebSettings (web permis, sites) ; la liste est organizations/SiteList, partagée avec le
+│                                 copilote ; dans chat/ : SendingCard (accord avant un envoi), SentToWeb (ce qui est parti),
+│                                 WebPassage (page citée) et PassageFrame (cadre commun à une source)
 ├── features/copilot/             spec 042 : MyBrowsers (« Mes navigateurs » : relier, couper), CopilotSettings (réglage et sites
 │                                 interdits de l'organisation) ; lib/copilotExtension.ts parle à l'extension
 ├── extension/                    spec 042, l'extension (construite à part, `vite.extension.config.ts`) : manifest, service +

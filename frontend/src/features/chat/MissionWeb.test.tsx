@@ -80,7 +80,7 @@ async function running(routes: Record<string, Handler | Handler[]> = {}) {
     act(() => stream.push(ev('sending', { ...ASKED, ...sending })))
   return { spy, stream, ask }
 }
-const card = () => screen.findByRole('region', { name: 'Envoyer cette recherche sur le web ?' })
+const card = () => screen.findByRole('region', { name: /^Envoyer cette recherche/ })
 
 beforeEach(() => setCsrfToken('csrf-carole'))
 afterEach(() => {
@@ -143,7 +143,7 @@ it('tel quel, refusé, ou sans réponse : ce qui est dit est ce qui est arrivé 
   await screen.findByText('Accord donné.')
 
   ask({ sending_id: 'second', kind: 'pages', texts: [PAGE] })
-  const pages = await screen.findByRole('region', { name: 'Ouvrir ces pages sur le web ?' })
+  const pages = await screen.findByRole('region', { name: /^Ouvrir ces pages/ })
   expect(within(pages).getByRole('list', { name: 'Adresses' })).toHaveTextContent(PAGE)
   expect(within(pages).queryByRole('textbox')).toBeNull()
   await userEvent.click(within(pages).getByRole('button', { name: 'Ne pas ouvrir' }))

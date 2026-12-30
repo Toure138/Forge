@@ -35,6 +35,12 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
   - Aucun fichier n'est gardé. `services/result_files.py` relit le résultat et ses sources avec les droits du moment ; un accès perdu refuse tout le fichier, sans dire lequel.
   - Un fichier est rouvert et comparé avant d'être rendu. Un défaut donne `result_file_failed`, jamais un fichier incomplet.
   - Toute route qui rend un tel fichier déclare `results:download`, suit `result_files_enabled` et écrit `result.file_made`. Un résultat d'un niveau inconnu est confidentiel : la mention est sur chaque page.
+- **Web** (spec 037, ADR-0029) :
+  - Seul `app/web/session.py` appelle le moteur et ouvre une page. Avant chaque appel, il relit le réglage, la permission et les sites, vérifie que l'adresse est connue, compte et paie.
+  - Une capacité qui fait sortir quelque chose passe par `cleared` (`agents/mission/web.py`), avec les textes exacts. Ne jamais envoyer un texte qui n'est pas celui montré, ni l'écrire en base avant la fin : `missions.sending` ne tient que l'identifiant et la réponse.
+  - Une page porte `WEB_BASE` et l'étiquette `public`. Toute liste de documents (lectures, journal, citations) l'écarte par `is_web`.
+  - Une erreur du web porte un mot d'une liste fermée. Ni un mot cherché, ni une adresse, ni un site ne vont dans un journal ou une erreur.
+  - Les consignes « web » sont des variantes à part (`mission-*-web-v1`) : sans web, le modèle reçoit exactement les anciennes.
 - **Workflows** (specs 018 et 020, ADR-0013 et ADR-0016) :
   - L'agent `workflow` a `listed=False` : absent de `/agents`, et `invoke` ou `stream` y répondent comme pour un agent inconnu. Il ne se lance que par `routes/workflows.py` et `routes/workflow_runs.py` ; ses flux sont dans `api/workflow_streams.py`.
   - Une nouvelle étape réutilise `agents/blocks/` : tout appel passe par `Meter.call`, toute lecture par `DocumentAccess`. Jamais de copie d'un bloc.

@@ -60,6 +60,11 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Aides** : `tests/api/result_files.py` (`mission_result`, `analyst_result`, `word_of`, `deck_of`). Les fichiers s'ouvrent avec `python-docx` et `python-pptx` ; Word et PowerPoint ne sont essayés qu'à la main.
 - **Droits et journaux** : `test_result_file_rights.py` et `test_result_file_logs.py`, dans `SECURITY`. Une route de fichier rejoint `RESULT_FILE_ROUTES` (`test_route_protection.py`).
 
+## Tests du web (spec 037)
+- **Rien ne sort** : `tests/web/sites.py` donne un moteur (`FakeEngine`) et des sites (`Sites`) qui n'existent pas, avec leur DNS. `asked` et `opened` disent ce qui est vraiment parti : c'est eux qu'un test compare, pas l'écran.
+- **Par l'API** : `open_the_web` (`tests/api/missions.py`). L'accord se joue avec `Stage` (`test_mission_sending.py`).
+- **Sécurité**, dans `SECURITY` : adresses et pages (`tests/web/`), accord, réglage, journaux (`test_web_logs.py`). Une nouvelle sortie rejoint ces tests.
+
 ## Tests des workflows (specs 018, 019 et 020)
 - **Aides** : `tests/api/workflow.py` pour les tests d'API ; `tests/agents/bench.py` pour les étapes, sans API.
 - **Partage** (sous `tests/api/`) : `test_workflow_sharing.py` (partager, lancer, ce que voit chacun), `test_workflow_withdrawal.py` (perte de l'accès), `test_workflow_administration.py` (gestion), `test_workflow_departures.py` (départ et retour), `test_workflow_crashes.py` (arrêt du serveur).
