@@ -163,6 +163,55 @@ async def test_towards_the_web(bench: Bench, source: str, agreed: bool) -> None:
     assert all(WITNESS not in str(sent) for sent in around.tools.sent)
 
 
+@pytest.mark.parametrize("way", ["tool", "web_search"])
+async def test_a_base_that_becomes_confidential_while_it_waits(bench: Bench, way: str) -> None:
+    """The person agreed to a text of a standard base; when it would leave, it is confidential."""
+    world = bench.world
+    world.indexed_document(world.contrats, [f"préavis {WITNESS}"], name="Contrat.pdf")
+    around, level = around_of("base"), ["standard"]
+    asked: list[Any] = []
+
+    async def levels() -> dict[UUID, str]:
+        return {world.contrats.id: level[0]}
+
+    async def approve(listed: Any) -> frozenset[int]:
+        asked.append(listed)
+        level[0] = "confidential"
+        return frozenset(range(listed.lines))
+
+    async def agree(proposed: Any) -> tuple[str, ...]:
+        asked.append(proposed)
+        level[0] = "confidential"
+        return tuple(proposed.texts)
+
+    engine = FakeEngine(default=["https://regles.example.com/a"])
+    if way == "tool":
+        plan = settled(
+            approved(("search", ()), ("tool", (0,)), ("write", (0, 1)), bases=[world.contrats]),
+            tool_of(),
+        )
+        context = with_services(bench, plan, around, levels=levels)
+        object.__setattr__(context, "approve", approve)
+    else:
+        plan = approved(
+            ("search", ()),
+            ("read", (0,)),
+            ("write", (1,)),
+            ("web_search", ()),
+            ("web_read", (3,)),
+            ("write", (2, 4)),
+            bases=[world.contrats],
+            items=["Le préavis", "La loi"],
+        )
+        page = site({"a": "<p>La loi</p>"})
+        context = online(bench, plan, engine, page, agree=agree, levels=levels)
+    await run(FakeModels(default=worker), context)
+    assert len(asked) == 1
+    assert around.tools.sent == [] and WITNESS not in engine.asked
+    if way == "tool":
+        assert around.outside.counts.not_sent == 1
+
+
 @pytest.mark.parametrize("level", ["standard", "confidential"])
 async def test_a_confidential_server_only_hears_of_itself(bench: Bench, level: str) -> None:
     """FR-7: what it answered may go back to it, once shown; the same server become standard is

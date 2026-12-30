@@ -77,6 +77,7 @@ class Progress:
     reached: set[MissionLimit] = field(default_factory=set)
     first: int = 0
     floor: Label = "public"
+    levels: dict[UUID, str] | None = None  # when it started, if something may leave
     revisions: list[MissionRevision] = field(default_factory=list)
     finals: list[int] = field(default_factory=list)  # the task that gives the result, each time
     enough: int | None = None  # the text that already holds all that was expected
@@ -156,13 +157,25 @@ class Running:
         planned = range(len(self.context.plan.tasks))
         return {other for other in planned if tasks[other].capability in WEB}
 
+    def _read_by_the_plan(self) -> set[UUID]:
+        """The bases, and the services."""
+        tasks = self.context.plan.tasks
+        bases = {b for task in tasks for b in task.knowledge_base_ids}
+        return bases | {BASES[task.capability] for task in tasks if task.capability in BASES}
+
+    async def _raised(self) -> Label:
+        """Of what the plan reads whose level went up, or is out of reach, since the start."""
+        before, now = self.progress.levels or {}, await self.context.levels()
+        return strictest(
+            label_of(now.get(base))
+            for base in self._read_by_the_plan() & before.keys()
+            if now.get(base) != before[base]
+        )
+
     async def _read_until_now(self) -> Label:
         """Of all that a revision may owe something to: every result, the bases and the services of
         the plan."""
-        levels = await self.context.levels()
-        tasks = self.context.plan.tasks
-        bases = {b for task in tasks for b in task.knowledge_base_ids}
-        bases |= {BASES[task.capability] for task in tasks if task.capability in BASES}
+        levels, bases = await self.context.levels(), self._read_by_the_plan()
         return strictest(
             [
                 *(outcome.handed.label for outcome in self.progress.outcomes.values()),
@@ -202,6 +215,9 @@ class Running:
         progress, meter = self.progress, self.context.meter
         running: dict[asyncio.Task[None], int] = {}
         over: BaseException | None = None
+        sends = self.context.web is not None or self.context.outside is not None
+        if sends and progress.levels is None:
+            progress.levels = dict(await self.context.levels())
         try:
             while True:
                 for n in self._ready(running.values()) if over is None else ():
@@ -300,6 +316,7 @@ class Running:
                     last=last,
                     label=strictest(labels),
                     added=added,
+                    raised=self._raised,
                 )
             )
         except _OVER:

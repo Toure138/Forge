@@ -24,7 +24,7 @@ from app.agents.blocks.ask_model import ask
 from app.agents.blocks.limits import CallFailed
 from app.agents.blocks.search import Found, FoundDocument, passages_of
 from app.agents.blocks.write import PASSAGES_BYTES, AccessLost, Gathered, Material, gathered
-from app.agents.capabilities.labels import label_of, may_call
+from app.agents.capabilities.labels import Call, label_of, may_call
 from app.agents.capabilities.registry import (
     CALENDAR,
     CALLS_ATTEMPTS,
@@ -123,15 +123,20 @@ async def tool(work: Work) -> Outcome:
         raise ServiceNotUsed
 
     counts = outside.counts
-    said = may_call(
-        work.label,
-        action=planned.kind == "action",
-        confidential_server=level == "confidential",
-    )
-    if said == "refused":
-        counts.refused += 1
-        counts.not_sent += len(calls)
-        raise ServiceNotUsed
+
+    async def rule() -> Call:
+        said = may_call(
+            await work.label_now(),
+            action=planned.kind == "action",
+            confidential_server=level == "confidential",
+        )
+        if said == "refused":
+            counts.refused += 1
+            counts.not_sent += len(calls)
+            raise ServiceNotUsed
+        return said
+
+    said = await rule()
     if said == "asks":
         shown = Listed("calls", tool=planned.model_copy(update={"calls": tuple(calls)}))
         try:
@@ -141,6 +146,7 @@ async def tool(work: Work) -> Outcome:
             raise
         counts.not_sent += len(calls) - len(chosen)
         calls = [calls[n] for n in chosen]
+        await rule()  # a level may have gone up while the person was reading
     if given is not None:  # what they were written from is still this person's to read
         await _still_theirs(work, given)
     async with work.places:

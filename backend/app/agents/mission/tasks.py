@@ -97,7 +97,8 @@ class Work:
     depend on which task ends first. `readers`: the tasks for which a document is read, this one
     included. `places`: those of the parts that work together, one for each document read. `last`:
     this task gives the result. `label`: that of all that was read to write or to choose what this
-    task may send out; `added`: by a revision (spec 037).
+    task may send out; `added`: by a revision (spec 037); `raised`: the strictest of the levels that
+    went up since the Mission started.
     `on_limits` and `on_read` are told at once."""
 
     model: BaseChatModel
@@ -115,6 +116,14 @@ class Work:
     last: bool = False
     label: Label = "public"
     added: bool = False
+    raised: Callable[[], Awaitable[Label]] | None = None
+
+    async def label_now(self) -> Label:
+        """`label`, stricter once a base or a service that the Mission reads became so: asked again
+        after each agreement, which may have waited (ADR-0033)."""
+        if self.label == "public" or self.raised is None:
+            return self.label
+        return strictest([self.label, await self.raised()])
 
     @property
     def request(self) -> TaskRequest:

@@ -37,10 +37,10 @@ async def cleared(work: Work, proposed: Proposed) -> tuple[str, ...]:
     if may_leave(work.label, agreed=False):
         return proposed.texts
     web = _web(work.context)
-    if may_leave(work.label, agreed=True):
+    if may_leave(await work.label_now(), agreed=True):
         web.sent.asked += 1
         answer = await work.context.agree(proposed)
-        if answer is not None:
+        if answer is not None and may_leave(await work.label_now(), agreed=True):
             return answer
     web.sent.refused += 1
     raise SendingNotAgreed
