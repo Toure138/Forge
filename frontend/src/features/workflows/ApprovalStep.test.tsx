@@ -268,3 +268,24 @@ it('permet de retirer un courriel de la liste à approuver', async () => {
   await userEvent.click(button('Approuver'))
   expect(callsTo(fetch, APPROVE_RUN).map(call => call.body)).toEqual([{ step_index: 2, document_ids: ['mail-2'] }])
 })
+
+it("retire d'office un événement privé, que je peux remettre au clavier (spec 029, FR-9)", async () => {
+  const stream = controlledStream()
+  const day = { start_date: '2027-01-04', end_date: '2027-01-04' }
+  const { fetch } = await open({ ...LIST_APPROVAL, kind: 'events', documents: [], events: [
+    { event_id: 'event-1', title: 'Point Acme', private: false, ...day, start_time: '10:00', end_time: '11:00' },
+    { event_id: 'event-2', title: 'Médecin', private: true, ...day, start_time: null, end_time: null },
+  ] }, { [APPROVE_RUN]: stream.handler })
+  expect(screen.getByRole('heading', { name: 'Événements à approuver' })).toBeInTheDocument()
+  expect(screen.getByRole('checkbox', { name: /Point Acme.*lundi 4 janvier 2027, de 10:00 à 11:00/ })).toBeChecked()
+  const hidden = screen.getByRole('checkbox', { name: /Médecin.*toute la journée.*Privé/ })
+  expect(hidden).not.toBeChecked()
+  expect(screen.getByText('1 sur 2 événements gardés.')).toBeInTheDocument()
+  hidden.focus()
+  await userEvent.keyboard(' ')
+  expect(hidden).toBeChecked()
+  expect(screen.getByText('2 sur 2 événements gardés.')).toBeInTheDocument()
+  await userEvent.keyboard(' ')
+  await userEvent.click(button('Approuver'))
+  expect(callsTo(fetch, APPROVE_RUN).map(call => call.body)).toEqual([{ step_index: 2, document_ids: ['event-1'] }])
+})

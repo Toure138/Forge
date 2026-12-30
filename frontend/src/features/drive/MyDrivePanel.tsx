@@ -5,7 +5,7 @@ import { DRIVE_RESULT_MESSAGES, messageFor } from '../../lib/errors'
 import { MoreAbout } from '../layout/MoreAbout'
 import { ConfirmDialog } from './ConfirmDialog'
 import { ExportAuthorizationRow } from './ExportAuthorizationRow'
-import { MailAuthorizationRow } from './MailAuthorizationRow'
+import { PersonalAuthorizationRow } from './PersonalAuthorizationRow'
 import type { MyDrive } from './useDriveConnection'
 
 interface Props {
@@ -146,7 +146,8 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
       )}
       {/* Spec 022: apart from the connection above; withdrawing one leaves the other. */}
       <ExportAuthorizationRow />
-      <MailAuthorizationRow onChanged={() => void drive.reload()} />
+      <PersonalAuthorizationRow source="mail" onChanged={() => void drive.reload()} />
+      <PersonalAuthorizationRow source="calendar" onChanged={() => void drive.reload()} />
     </section>
   )
 }

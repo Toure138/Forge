@@ -1,6 +1,7 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import type { Owned } from '../../lib/agents'
-import { MAIL_AUTHORIZE_URL, type LaunchPreview, type LaunchRequest } from '../../lib/api'
+import type { LaunchPreview, LaunchRequest } from '../../lib/api'
+import { CALENDAR_PERIODS, PERSONAL_SOURCES } from '../../lib/personalSources'
 import { messageFor, workflowPartialAccessMessage } from '../../lib/errors'
 import { formatSpending, modelRefLabel } from '../../lib/models'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
@@ -45,7 +46,8 @@ export function WorkflowLaunch({
 }: Props) {
   const { screen, models, pendingModel, launching, refusal, answer, chooseModel, launch, refreshAuthorization } =
     useLaunch(orgId, workflowId, onLaunch, given)
-  const authorization = useGoogleAuthorization('mail', () => void refreshAuthorization())
+  const source = screen.status === 'ready' ? personalOf(screen.preview)?.source : undefined
+  const authorization = useGoogleAuthorization(source ?? 'mail', () => void refreshAuthorization())
   const [checked, setChecked] = useState(false)
   /** A launch asked for with a wrong answer: counted, to take the focus back to it each time. */
   const [attempts, setAttempts] = useState(0)
@@ -111,9 +113,10 @@ export function WorkflowLaunch({
   const { preview, answers, outdated } = screen
   const { questions } = preview
   const changed = refusal?.code === 'launch_changed'
-  const needsMail = preview.mail !== null && preview.mail.authorization !== 'active'
+  const personal = personalOf(preview)
+  const unauthorized = personal !== null && personal.authorization !== 'active'
   const onAsk = () => {
-    if (needsMail) return
+    if (unauthorized) return
     if (questions.some((question, i) => answerMistake(question, answers[i]) !== null)) {
       setChecked(true)
       setAttempts((count) => count + 1)
@@ -139,28 +142,28 @@ export function WorkflowLaunch({
           checked={checked}
           onAnswer={answer}
         />
-        {preview.mail !== null && (
-          <section aria-labelledby="mail-launch-title" className="space-y-3 rounded-lg border border-line p-4">
-            <h2 id="mail-launch-title" className="text-xl font-bold">Vos courriels</h2>
-            <p>Courriels reçus depuis {preview.mail.days} jours. Jusqu'à {preview.mail.max_emails} courriels.</p>
-            <p>Mots à chercher : {preview.mail.words || 'aucun filtre de mots'}</p>
-            {preview.mail.question_indexes.length > 0 && (
-              <p>Réponses ajoutées : {preview.mail.question_indexes.map(index => questions[index]?.text).join(', ')}</p>
+        {personal !== null && (
+          <section aria-labelledby="personal-launch-title" className="space-y-3 rounded-lg border border-line p-4">
+            <h2 id="personal-launch-title" className="text-xl font-bold">{personal.title}</h2>
+            <p>{personal.scope}</p>
+            <p>Mots à chercher : {personal.words || 'aucun filtre de mots'}</p>
+            {personal.question_indexes.length > 0 && (
+              <p>Réponses ajoutées : {personal.question_indexes.map(index => questions[index]?.text).join(', ')}</p>
             )}
-            <p>Vous verrez la liste avant toute lecture. Seuls les courriels que vous gardez seront lus.</p>
-            <p>Modèle : {modelRefLabel(preview.model)}. {preview.mail.level === 'confidential' ? 'Niveau confidentiel.' : 'Niveau standard.'}</p>
-            {needsMail && (
+            <p>Vous verrez la liste avant toute lecture. Seuls les {PERSONAL_SOURCES[personal.source].many} que vous gardez seront lus.</p>
+            <p>Modèle : {modelRefLabel(preview.model)}. {personal.level === 'confidential' ? 'Niveau confidentiel.' : 'Niveau standard.'}</p>
+            {unauthorized && (
               <div className="space-y-3">
-                <p>Forge demande un accès en lecture seule. Il ne modifie ni n'envoie vos courriels et ne lit pas leurs pièces jointes.</p>
-                {preview.mail.authorization === 'reconnect_required' && <p>Votre autorisation est à renouveler.</p>}
+                <p>{personal.promise}</p>
+                {personal.authorization === 'reconnect_required' && <p>Votre autorisation est à renouveler.</p>}
                 <button type="button" className={BUTTON} onClick={() => void authorization.start()}
                   disabled={authorization.state.status === 'starting' || authorization.state.status === 'waiting'}>
-                  Autoriser la lecture de mes courriels
+                  {PERSONAL_SOURCES[personal.source].authorize}
                 </button>
                 {authorization.state.status === 'waiting' && (
                   <div role="status">
                     Autorisation en attente.
-                    {authorization.state.blocked && <a href={MAIL_AUTHORIZE_URL} target="_blank" rel="noreferrer">Ouvrir Google</a>}
+                    {authorization.state.blocked && <a href={PERSONAL_SOURCES[personal.source].authorizeUrl} target="_blank" rel="noreferrer">Ouvrir Google</a>}
                     <button type="button" className={BUTTON} onClick={authorization.cancel}>Annuler</button>
                   </div>
                 )}
@@ -196,7 +199,7 @@ export function WorkflowLaunch({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              aria-disabled={launching || pendingModel !== null || needsMail}
+              aria-disabled={launching || pendingModel !== null || unauthorized}
               onClick={onAsk}
               className={`${DARK_BUTTON} aria-disabled:bg-control aria-disabled:text-muted`}
             >
@@ -210,6 +213,29 @@ export function WorkflowLaunch({
   )
 }
 
+/** The source of mine that the launch searches, in words; null for bases. */
+function personalOf({ mail, calendar }: LaunchPreview) {
+  if (mail !== null) {
+    return {
+      ...mail,
+      source: 'mail' as const,
+      title: 'Vos courriels',
+      scope: `Courriels reçus depuis ${mail.days} jours. Jusqu'à ${mail.max_emails} courriels.`,
+      promise:
+        "Forge demande un accès en lecture seule. Il ne modifie ni n'envoie vos courriels et ne lit pas leurs pièces jointes.",
+    }
+  }
+  if (calendar === null) return null
+  return {
+    ...calendar,
+    source: 'calendar' as const,
+    title: 'Votre agenda',
+    scope: `${CALENDAR_PERIODS[calendar.period]}. Jusqu'à ${calendar.max_events} événements.`,
+    promise:
+      'Forge demande un accès en lecture seule à votre agenda principal. Il ne crée, ne modifie et ne supprime aucun événement.',
+  }
+}
+
 /** What the person agrees to (FR-9); the names in it are plain text. */
 function Recap({ preview, children }: { preview: LaunchPreview; children: ReactNode }) {
   const { steps, knowledge_bases: bases, total_knowledge_bases: total } = preview
@@ -219,7 +245,7 @@ function Recap({ preview, children }: { preview: LaunchPreview; children: ReactN
         Ce qui sera fait
       </h2>
       <StepList steps={steps} />
-      {preview.mail === null && <div>
+      {personalOf(preview) === null && <div>
         <h3 className="font-semibold">Bases</h3>
         <p className="wrap-anywhere">{bases.map((base) => base.name).join(', ')}</p>
         {bases.length < total && (
@@ -228,7 +254,7 @@ function Recap({ preview, children }: { preview: LaunchPreview; children: ReactN
           </p>
         )}
       </div>}
-      {preview.mail === null && <div>
+      {personalOf(preview) === null && <div>
         <h3 className="font-semibold">Documents</h3>
         <p>
           {preview.max_documents === 1

@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ApiError,
-  getMailConnection,
   type MailAccessMode,
+  type PersonalSource,
   WORKFLOW_AGENT,
   type WorkflowBlock,
   type WorkflowDetail,
@@ -14,6 +14,7 @@ import {
 import { sharingLabel } from '../../lib/agents'
 import { WORKFLOW_RULE_MESSAGES, errorMessage, messageFor } from '../../lib/errors'
 import { useLeaveGuard } from '../../lib/leaveGuard'
+import { PERSONAL_SOURCES } from '../../lib/personalSources'
 import { BLOCK_LABELS } from '../../lib/workflows'
 import { DefaultModelField } from '../agents/DefaultModelField'
 import { UnsavedAgentBox } from '../agents/UnsavedAgentBox'
@@ -45,12 +46,13 @@ import {
   missingIn,
   newStep,
   placeOf,
-  searchesMail,
+  personalSource,
 } from './workflowDraft'
 
 interface Props {
   orgId: string
-  mailAccess?: MailAccessMode
+  /** What the organization allows of each source of mine; nothing by default. */
+  access?: Readonly<Record<PersonalSource, MailAccessMode>>
   /** Null: a new workflow. */
   workflowId: string | null
   /** What a new workflow is a copy of (spec 019); none: it starts from scratch. */
@@ -67,6 +69,8 @@ interface Props {
   onLaunch: (workflowId: string) => void
   onClose: () => void
 }
+
+const NO_ACCESS = { mail: 'off', calendar: 'off' } as const
 
 type Loaded =
   | { status: 'loading' }
@@ -135,7 +139,7 @@ const BLOCKS: readonly { block: WorkflowBlock; note: string }[] = [
  */
 function WorkflowForm({
   orgId,
-  mailAccess = 'off',
+  access = NO_ACCESS,
   workflow,
   example,
   proposal,
@@ -145,12 +149,12 @@ function WorkflowForm({
   onClose,
 }: Omit<Props, 'workflowId'> & { workflow: WorkflowDetail | null }) {
   const [saved, setSaved] = useState(workflow)
-  const source = proposal ?? example
+  const start = proposal ?? example
   const [draft, setDraft] = useState<WorkflowDraft>(() =>
     workflow !== null
       ? draftOf(workflow)
-      : source !== undefined
-        ? draftFrom(source)
+      : start !== undefined
+        ? draftFrom(start)
         : emptyDraft(),
   )
   /** By step: each reason follows its own, and goes away with it. */
@@ -168,18 +172,24 @@ function WorkflowForm({
   const root = useRef<HTMLDivElement>(null)
 
   const { steps } = draft
-  const mail = searchesMail(steps)
-  const [mailAvailable, setMailAvailable] = useState(false)
+  const source = personalSource(steps)
+  const { mail: mailAccess, calendar: calendarAccess } = access
+  const [personal, setPersonal] = useState<readonly PersonalSource[]>([])
   useEffect(() => {
-    if (mailAccess === 'off') return
     let mounted = true
-    getMailConnection().then(
-      connection => { if (mounted) setMailAvailable(connection.available && connection.can_connect) },
-      () => { if (mounted) setMailAvailable(false) },
-    )
+    const allowed: PersonalSource[] = []
+    if (mailAccess !== 'off') allowed.push('mail')
+    if (calendarAccess !== 'off') allowed.push('calendar')
+    void Promise.all(
+      allowed.map((one) =>
+        PERSONAL_SOURCES[one].read().then(
+          (mine) => (mine.available && mine.can_connect ? [one] : []),
+          () => [],
+        ),
+      ),
+    ).then((found) => { if (mounted) setPersonal(found.flat()) })
     return () => { mounted = false }
-  }, [mailAccess, orgId])
-  const mayChooseMail = mailAccess !== 'off' && mailAvailable
+  }, [mailAccess, calendarAccess, orgId])
   const dirty = JSON.stringify(inputOf(draft)) !== reference
   const unchanged = saved !== null && !dirty
   /** Until it is saved, a proposal was paid for: leaving loses it, even unchanged (FR-9). */
@@ -198,7 +208,7 @@ function WorkflowForm({
   const usable = useUsableModels(
     orgId,
     WORKFLOW_MODELS,
-    mail ? [] : draft.knowledgeBaseIds.filter((id) => mine?.includes(id)),
+    source !== null ? [] : draft.knowledgeBaseIds.filter((id) => mine?.includes(id)),
   ).state
 
   /** What to focus once it is shown: what is wrong, or a part of the card of a step. */
@@ -253,10 +263,10 @@ function WorkflowForm({
   /** The first thing that the server would refuse. */
   const check = (): Failure | null => {
     if (draft.name.trim() === '') return { at: 'name', message: 'Donnez un nom à ce workflow.' }
-    if (!mail && draft.knowledgeBaseIds.length === 0) {
+    if (source === null && draft.knowledgeBaseIds.length === 0) {
       return { at: 'bases', message: 'Choisissez au moins une base.' }
     }
-    const broken = brokenRule(steps.map((step) => step.block), mail, inputOf(draft).knowledge_base_ids)
+    const broken = brokenRule(steps.map((step) => step.block), source, inputOf(draft).knowledge_base_ids)
     if (broken !== null) {
       return misplaced(steps, broken.step_index, WORKFLOW_RULE_MESSAGES[broken.rule])
     }
@@ -322,7 +332,7 @@ function WorkflowForm({
   }
 
   const messageAt = (at: Failure['at']) => (failure?.at === at ? failure.message : null)
-  const copying = saved === null && source !== undefined
+  const copying = saved === null && start !== undefined
   const status =
     dirty || copying
       ? saved === null
@@ -387,7 +397,7 @@ function WorkflowForm({
               onChange={(description) => edit({ description })}
             />
           </div>
-          {!mail && <div>
+          {source === null && <div>
             <FailureText message={messageAt('bases')} />
             <KnowledgeBasePicker
               purpose="workflow"
@@ -426,7 +436,7 @@ function WorkflowForm({
                   onMove={(by) => move(i, by)}
                   onDelete={() => remove(i)}
                   onAddApproval={() => add('approve', i)}
-                  mayChooseMail={mayChooseMail}
+                  personal={personal}
                   why={explained && reasons.get(step.key)}
                 />
               ))}

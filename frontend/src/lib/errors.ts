@@ -265,6 +265,11 @@ const MESSAGES: Readonly<Record<string, string>> = {
   mail_not_authorized: "Autorisez la lecture de vos courriels pour lancer ou relancer ce workflow.",
   mail_reconnect_required: "Renouvelez l'autorisation de lecture de vos courriels puis relancez le workflow.",
   mail_unreachable: 'Google ne répond pas. Relancez le workflow plus tard.',
+  calendar_disabled: "La lecture de l'agenda est coupée dans votre organisation.",
+  calendar_not_authorized: 'Autorisez la lecture de votre agenda pour lancer ou relancer ce workflow.',
+  calendar_reconnect_required:
+    "Renouvelez l'autorisation de lecture de votre agenda puis relancez le workflow.",
+  calendar_unreachable: 'Google Agenda ne répond pas. Relancez le workflow plus tard.',
   // Spec 021: a request for a proposal. Rejected or down: the same words (FR-15).
   proposal_rejected: PROPOSAL_FAILED,
   proposal_cost_changed:
@@ -336,6 +341,9 @@ export const WORKFLOW_RULE_MESSAGES: Readonly<Record<WorkflowRule, string>> = {
   mail_alone: "Choisissez une seule source : des bases ou vos courriels.",
   mail_approval:
     "Ajoutez Faire valider puis Lire après Chercher : vous verrez la liste de vos courriels avant que Forge ne les lise.",
+  calendar_alone: 'Choisissez une seule source : des bases ou votre agenda.',
+  calendar_approval:
+    'Ajoutez Faire valider puis Lire après Chercher : vous verrez la liste de vos événements avant que Forge ne les lise.',
 }
 
 /** Spec 039, FR-5: why a method cannot be saved; for `wrong_plan`, see `MISSION_PROBLEM_MESSAGES`. */

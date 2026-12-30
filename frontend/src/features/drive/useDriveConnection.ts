@@ -5,9 +5,9 @@ import {
   type DriveConnection,
   disconnectDrive,
   getDriveConnection,
-  getMailConnection,
   startDriveAuthorization,
 } from '../../lib/api'
+import { PERSONAL_SOURCES } from '../../lib/personalSources'
 
 export type DriveConnectionView =
   | { status: 'loading' }
@@ -27,7 +27,8 @@ function codeOf(error: unknown): string {
  */
 export function useDriveConnection() {
   const [state, setState] = useState<DriveConnectionView>({ status: 'loading' })
-  const [hasMail, setHasMail] = useState(false)
+  /** An authorization to read a source of mine is left (specs 023 and 029). */
+  const [hasPersonal, setHasPersonal] = useState(false)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const mounted = useRef(true)
@@ -43,8 +44,12 @@ export function useDriveConnection() {
         .then(async (connection) => {
           show({ status: 'ready', connection })
           if (!connection.can_connect && connection.state === 'not_connected') {
-            const mail = await getMailConnection().catch(() => null)
-            if (mounted.current) setHasMail(mail !== null && mail.status !== 'none')
+            const left = await Promise.all(
+              Object.values(PERSONAL_SOURCES).map(({ read }) =>
+                read().then((mine) => mine.status !== 'none', () => false),
+              ),
+            )
+            if (mounted.current) setHasPersonal(left.includes(true))
           }
         })
         .catch((error: unknown) => show({ status: 'error', code: codeOf(error) })),
@@ -93,5 +98,5 @@ export function useDriveConnection() {
     [run, reload],
   )
 
-  return { state, hasMail, busy, actionError, reload, connect, disconnect }
+  return { state, hasPersonal, busy, actionError, reload, connect, disconnect }
 }

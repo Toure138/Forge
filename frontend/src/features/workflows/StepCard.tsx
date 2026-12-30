@@ -1,4 +1,6 @@
 import { type ReactNode, useId, useState } from 'react'
+import type { CalendarPeriod, PersonalSource } from '../../lib/api'
+import { CALENDAR_PERIODS, PERSONAL_SOURCES } from '../../lib/personalSources'
 import { BLOCK_LABELS } from '../../lib/workflows'
 import { BUTTON, FIELD, FIELD_HINT } from '../agents/styles'
 import { TextField } from './TextField'
@@ -39,7 +41,8 @@ interface Props {
    * Why a step of a proposal is there (spec 021): written by a model, plain text. Null: Forge added
    * the step. None: nothing to say.
    */
-  mayChooseMail?: boolean
+  /** The sources of mine that I may choose (specs 023 and 029). */
+  personal?: readonly PersonalSource[]
   why?: string | null
 }
 
@@ -59,7 +62,7 @@ const CARD_BUTTON =
  * An error on its place is read with its title; one on a setting, with its field.
  */
 export function StepCard(props: Props) {
-  const { steps, index, failure, onChange, onMove, onDelete, onAddApproval, mayChooseMail, why } = props
+  const { steps, index, failure, onChange, onMove, onDelete, onAddApproval, personal, why } = props
   const id = useId()
   const step = steps[index]
   const flow = flowOf(steps, index)
@@ -140,7 +143,7 @@ export function StepCard(props: Props) {
           error={failure?.field === 'name' ? failure.message : null}
           onChange={(name) => onChange({ ...step, name })}
         />
-        <Settings step={step} steps={steps} failure={failure} onChange={onChange} mayChooseMail={mayChooseMail} />
+        <Settings step={step} steps={steps} failure={failure} onChange={onChange} personal={personal} />
       </div>
       {readsUnchecked(steps, index) && (
         <div className="mt-5 space-y-3 rounded-lg border border-line px-4 py-3.5 text-[0.9375rem]">
@@ -160,7 +163,7 @@ export function StepCard(props: Props) {
 }
 
 interface SettingsProps<T extends StepDraft> {
-  mayChooseMail?: boolean
+  personal?: readonly PersonalSource[]
   step: T
   steps: readonly StepDraft[]
   failure: StepFailure | null
@@ -293,9 +296,15 @@ function AskSettings({ step, failure, onChange }: SettingsProps<AskDraft>) {
 }
 
 const RECENT_DAYS = [7, 30, 90] as const
+const SOURCES: readonly PersonalSource[] = ['mail', 'calendar']
+const PERIODS = Object.entries(CALENDAR_PERIODS) as [CalendarPeriod, string][]
 const DOCUMENTS = Array.from({ length: MAX_DOCUMENTS }, (_, i) => i + 1)
 
-function SearchSettings({ step, steps, failure, onChange, mayChooseMail }: SettingsProps<SearchDraft>) {
+function SearchSettings({ step, steps, failure, onChange, personal = [] }: SettingsProps<SearchDraft>) {
+  const chosen = step.mode === 'mail' || step.mode === 'calendar' ? step.mode : null
+  const words = chosen === null ? null : PERSONAL_SOURCES[chosen]
+  /** A source that I may no longer choose stays shown while it is the one of the step. */
+  const offered = SOURCES.filter((source) => personal.includes(source) || source === chosen)
   const name = useId()
   const short = questionsOf(steps).flatMap((question, i) =>
     question.kind === 'short' ? [{ ...question, number: i + 1 }] : [],
@@ -318,22 +327,24 @@ function SearchSettings({ step, steps, failure, onChange, mayChooseMail }: Setti
 
   return (
     <div className="space-y-5">
-      {(mayChooseMail || step.mode === 'mail') && (
+      {offered.length > 0 && (
         <fieldset>
           <legend className="mb-1 font-semibold">Où chercher</legend>
           <label className={CHECK}>
-            <input type="radio" name={`${name}-source`} checked={step.mode !== 'mail'}
+            <input type="radio" name={`${name}-source`} checked={chosen === null}
               onChange={() => onChange({ ...step, mode: step.baseMode })} className={BOX} />
             Dans des bases
           </label>
-          <label className={CHECK}>
-            <input type="radio" name={`${name}-source`} checked={step.mode === 'mail'}
-              disabled={!mayChooseMail} onChange={() => onChange({ ...step, mode: 'mail' })} className={BOX} />
-            Dans mes courriels
-          </label>
+          {offered.map((source) => (
+            <label key={source} className={CHECK}>
+              <input type="radio" name={`${name}-source`} checked={source === chosen}
+                disabled={!personal.includes(source)} onChange={() => onChange({ ...step, mode: source })} className={BOX} />
+              {PERSONAL_SOURCES[source].where}
+            </label>
+          ))}
         </fieldset>
       )}
-      {step.mode !== 'mail' && <fieldset>
+      {chosen === null && <fieldset>
         <legend className="mb-1 font-semibold">Comment chercher</legend>
         {mode('topic', 'Par sujet', 'Exemple : les contrats de nettoyage.')}
         {mode('recent', 'Documents récents', 'Exemple : les procédures ajoutées depuis 30 jours.')}
@@ -341,7 +352,7 @@ function SearchSettings({ step, steps, failure, onChange, mayChooseMail }: Setti
       {step.mode !== 'recent' ? (
         <>
           <TextField
-            label={step.mode === 'mail' ? 'Mots à chercher (facultatif)' : 'Texte à chercher'}
+            label={chosen === null ? 'Texte à chercher' : 'Mots à chercher (facultatif)'}
             value={step.text}
             max={SEARCH_TEXT_MAX}
             hint="Exemple : contrat de nettoyage, préavis et pénalités"
@@ -405,8 +416,21 @@ function SearchSettings({ step, steps, failure, onChange, mayChooseMail }: Setti
           {failure?.field === 'period' && <p role="alert" data-failure="" className="text-danger">{failure.message}</p>}
         </div>
       )}
+      {step.mode === 'calendar' && (
+        <div>
+          <Select
+            label="Période de l'agenda"
+            value={step.period ?? ''}
+            onChange={(period) => onChange({
+              ...step, period: PERIODS.find(([known]) => known === period)?.[0] ?? null,
+            })}
+            options={[['', 'Choisir une période'], ...PERIODS]}
+          />
+          {failure?.field === 'period' && <p role="alert" data-failure="" className="text-danger">{failure.message}</p>}
+        </div>
+      )}
       <Select
-        label={step.mode === 'mail' ? 'Nombre de courriels au plus' : 'Nombre de documents au plus'}
+        label={words?.atMost ?? 'Nombre de documents au plus'}
         value={String(step.max_documents)}
         onChange={(count) => onChange({ ...step, max_documents: Number(count) })}
         options={DOCUMENTS.map((count) => [String(count), String(count)])}

@@ -456,6 +456,7 @@ describe('workflow stream events', () => {
     deadline: '2026-12-25T09:12:00Z',
     documents: [{ document_id: CITATION.document_id, name: 'Contrat.pdf', pages: 12 }],
     emails: [],
+    events: [],
     text: null,
     citations: [],
     spent_usd: 1,
@@ -480,6 +481,7 @@ describe('workflow stream events', () => {
     citations: [CITATION],
     source: 'bases',
     email_sources: [],
+    event_sources: [],
     readings: [{ document_id: CITATION.document_id, name: 'Contrat.pdf', reading: 'partial' }],
     limits: ['cost'],
     incomplete: true,
@@ -510,7 +512,7 @@ describe('workflow stream events', () => {
     const hidden = { ...RUN, approval: { ...TEXT, text: null } }
     expect(readEvent('approval', hidden)).toEqual({ type: 'approval', ...hidden })
     expect(readEvent('final', { ...DONE, ...extra })).toEqual({ type: 'final', ...DONE })
-    expect(readEvent('final', { ...DONE, source: undefined, email_sources: undefined, seal: undefined })).toEqual({ type: 'final', ...DONE })
+    expect(readEvent('final', { ...DONE, source: undefined, email_sources: undefined, event_sources: undefined, seal: undefined })).toEqual({ type: 'final', ...DONE })
     expect(readEvent('error', { code: 'access_lost', message: 'x', step_index: 3 })).toEqual({
       type: 'error',
       code: 'access_lost',
@@ -551,7 +553,7 @@ describe('workflow stream events', () => {
       ['approval', { ...RUN, approval: { ...TEXT, text: null, citations: [CITATION] } }],
       // Older results may omit blocks, the source, email sources and the seal.
       ...Object.keys(DONE)
-        .filter((key) => !['blocks', 'source', 'email_sources', 'seal'].includes(key))
+        .filter((key) => !['blocks', 'source', 'email_sources', 'event_sources', 'seal'].includes(key))
         .map((key): [string, unknown] => ['final', { ...DONE, [key]: undefined }]),
       ['final', { ...DONE, source: 'unknown' }],
       ['final', { ...DONE, source: 'mail' }],

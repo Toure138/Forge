@@ -333,6 +333,7 @@ const NEW_ACTION_LABELS = [
   ['result.file_made', "Fichier fait d'un résultat"],
   ['organization.result_files_changed', "Fichiers faits d'un résultat modifiés pour l'organisation"],
   ['organization.mail_access_changed', "Lecture des courriels modifiée pour l'organisation"],
+  ['organization.calendar_access_changed', "Lecture de l'agenda modifiée pour l'organisation"],
   // Spec 042 (FR-20, FR-21).
   ['organization.copilot_access_changed', "Copilote modifié pour l'organisation"],
   ['organization.copilot_sites_changed', 'Sites interdits au copilote modifiés'],
@@ -1313,4 +1314,18 @@ it('courriels : le réglage et les compteurs sans contenu des courriels', () => 
     'Source : courriels', 'Courriels trouvés : 5', 'Courriels gardés : 2',
   ]))
   expect(detailLines(run).join(' ')).not.toContain('Secret')
+})
+
+it("agenda : le réglage et les compteurs, avec les mots de l'agenda (spec 029, FR-18)", () => {
+  const details = { before: 'standard', after: 'confidential' }
+  expect(detailLines(event(1, { action: 'organization.calendar_access_changed', details }))).toEqual([
+    "Lecture de l'agenda : permise → confidentielle",
+  ])
+  const run = event(2, {
+    action: 'workflow.run',
+    details: { source: 'calendar', emails_found: 5, emails_unread: 1 },
+  })
+  expect(detailLines(run)).toEqual(
+    expect.arrayContaining(['Source : agenda', 'Événements trouvés : 5', 'Événements non lus : 1']),
+  )
 })

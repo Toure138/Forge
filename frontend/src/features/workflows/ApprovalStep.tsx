@@ -1,6 +1,7 @@
 import { type ReactNode, useId, useState } from 'react'
 import type { ApprovalDocument, WorkflowApproval } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
+import { eventWhen } from '../../lib/personalSources'
 import { formatSpending } from '../../lib/models'
 import { waitingLabel } from '../../lib/workflows'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
@@ -44,14 +45,18 @@ export function ApprovalStep({
   const moneyId = useId()
   const messageId = useId()
   const title = useArrival<HTMLHeadingElement>()
-  const [removed, setRemoved] = useState<readonly string[]>([])
+  /** What I ticked or unticked, by ID; the rest is as proposed. */
+  const [chosen, setChosen] = useState<Readonly<Record<string, boolean>>>({})
   const { documents, text } = approval
-  const isEmails = approval.kind === 'emails'
   const isList = approval.kind !== 'text'
-  const keptEmails = approval.emails.filter(email => !removed.includes(email.email_id))
-  const kept = documents.filter((d) => !removed.includes(d.document_id))
+  const personal = personalListOf(approval)
+  const listed =
+    personal?.items ?? documents.map((d) => ({ id: d.document_id, proposed: true }))
+  const isKept = ({ id, proposed }: { id: string; proposed: boolean }) => chosen[id] ?? proposed
+  const kept = listed.filter(isKept).map((item) => item.id)
+  const toggle = (id: string, keep: boolean) => setChosen((given) => ({ ...given, [id]: keep }))
   // Never why: a right taken away and a Drive that does not answer are not told apart (FR-28).
-  const hidden = isEmails ? approval.emails.length === 0 : isList ? documents.length === 0 : text === null
+  const hidden = isList ? listed.length === 0 : text === null
 
   return (
     <section
@@ -65,7 +70,7 @@ export function ApprovalStep({
           tabIndex={-1}
           className="scroll-my-10 text-xl leading-snug font-bold outline-none"
         >
-          {isEmails ? 'Courriels à approuver' : isList ? 'Documents à approuver' : 'Texte à approuver'}
+          {personal !== null ? personal.title : isList ? 'Documents à approuver' : 'Texte à approuver'}
         </h2>
         <p className="mt-1 text-sm text-pretty text-muted">
           {waitingLabel(approval)}. Vous pouvez fermer cette page : l'exécution vous attend dans
@@ -87,25 +92,27 @@ export function ApprovalStep({
           {isList ? 'La liste' : 'Le texte'} ne peut pas être {isList ? 'montrée' : 'montré'} pour le
           moment, donc pas approuvé{isList && 'e'}. Réessayez dans un instant.
         </p>
-      ) : isEmails ? (
+      ) : personal !== null ? (
         <fieldset disabled={busy !== null}>
-          <legend className="font-semibold">Courriels trouvés</legend>
+          <legend className="font-semibold">{personal.found}</legend>
           <ul className="mt-2 border-t border-line">
-            {approval.emails.map(email => (
-              <li key={email.email_id} className="border-b border-line py-3">
+            {personal.items.map(item => (
+              <li key={item.id} className="border-b border-line py-3">
                 <label className="flex items-start gap-3">
-                  <input type="checkbox" checked={!removed.includes(email.email_id)}
-                    onChange={event => setRemoved(ids => event.target.checked ? ids.filter(id => id !== email.email_id) : [...ids, email.email_id])} />
+                  <input type="checkbox" checked={isKept(item)}
+                    onChange={event => toggle(item.id, event.target.checked)} />
                   <span className="min-w-0 wrap-anywhere">
-                    <span className="block font-semibold">{email.subject || '(sans objet)'}</span>
-                    <span className="block">{email.sender}</span>
-                    <span className="block text-sm text-muted">{new Date(email.date).toLocaleString('fr-FR')}</span>
+                    <span className="block font-semibold">{item.title}</span>
+                    {item.from !== undefined && <span className="block">{item.from}</span>}
+                    <span className="block text-sm text-muted">{item.when}</span>
+                    {/* Unticked until I say otherwise (spec 029, FR-9). */}
+                    {!item.proposed && <span className="block text-sm text-warn">Privé</span>}
                   </span>
                 </label>
               </li>
             ))}
           </ul>
-          <p role="status">{keptEmails.length === 0 ? 'Gardez au moins un courriel, ou refusez.' : `${keptEmails.length} sur ${approval.emails.length} courriels gardés.`}</p>
+          <p role="status">{kept.length === 0 ? personal.none : `${kept.length} sur ${listed.length} ${personal.kept}`}</p>
         </fieldset>
       ) : isList ? (
         <fieldset disabled={busy !== null}>
@@ -113,16 +120,14 @@ export function ApprovalStep({
           <ul className="mt-2 border-t border-line">
             {documents.map((document) => {
               const { document_id: id, name } = document
-              const isKept = kept.includes(document)
+              const keeps = kept.includes(id)
               return (
                 <DocumentChoice
                   key={id}
                   name={name}
-                  note={isKept ? pagesOf(document) : 'ne sera pas utilisé'}
-                  kept={isKept}
-                  onToggle={(keep) =>
-                    setRemoved((ids) => (keep ? ids.filter((other) => other !== id) : [...ids, id]))
-                  }
+                  note={keeps ? pagesOf(document) : 'ne sera pas utilisé'}
+                  kept={keeps}
+                  onToggle={(keep) => toggle(id, keep)}
                 />
               )
             })}
@@ -165,9 +170,9 @@ export function ApprovalStep({
         ) : (
           <ReplyButton
             busy={busy}
-            disabled={isEmails ? keptEmails.length === 0 : isList && kept.length === 0}
+            disabled={isList && kept.length === 0}
             describedBy={moneyId}
-            onClick={() => onApprove(isEmails ? keptEmails.map(email => email.email_id) : isList ? kept.map((d) => d.document_id) : null)}
+            onClick={() => onApprove(isList ? kept : null)}
             className={DARK_BUTTON}
           >
             Approuver
@@ -182,6 +187,39 @@ export function ApprovalStep({
       </p>
     </section>
   )
+}
+
+/** The emails or the events found, in words; null for documents and for a text. */
+function personalListOf(approval: WorkflowApproval) {
+  if (approval.kind === 'emails') {
+    return {
+      title: 'Courriels à approuver',
+      found: 'Courriels trouvés',
+      none: 'Gardez au moins un courriel, ou refusez.',
+      kept: 'courriels gardés.',
+      items: approval.emails.map((email) => ({
+        id: email.email_id,
+        proposed: true,
+        title: email.subject || '(sans objet)',
+        from: email.sender,
+        when: new Date(email.date).toLocaleString('fr-FR'),
+      })),
+    }
+  }
+  if (approval.kind !== 'events') return null
+  return {
+    title: 'Événements à approuver',
+    found: 'Événements trouvés',
+    none: 'Gardez au moins un événement, ou refusez.',
+    kept: 'événements gardés.',
+    items: approval.events.map((event) => ({
+      id: event.event_id,
+      proposed: !event.private,
+      title: event.title,
+      from: undefined,
+      when: eventWhen(event),
+    })),
+  }
 }
 
 function ReplyButton({

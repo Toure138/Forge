@@ -2,12 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ApiError,
   DRIVE_EXPORT_AUTHORIZE_URL,
-  MAIL_AUTHORIZE_URL,
-  getMailConnection,
-  startMailAuthorization,
+  type PersonalSource,
   getDriveExportConnection,
   startDriveExportAuthorization,
 } from '../../lib/api'
+import { PERSONAL_SOURCES } from '../../lib/personalSources'
 
 export type GoogleAuthorizationState =
   | { status: 'idle' }
@@ -27,7 +26,7 @@ const AT_MOST_MS = 5 * 60_000
  * goes to the FIXED address of Forge that redirects to Google. My authorization is read again every
  * 2 seconds, 5 minutes at most; once given, `onAuthorized` is called once. Leaving stops it.
  */
-export function useGoogleAuthorization(kind: 'export' | 'mail', onAuthorized: () => void) {
+export function useGoogleAuthorization(kind: 'export' | PersonalSource, onAuthorized: () => void) {
   const [state, setState] = useState<GoogleAuthorizationState>({ status: 'idle' })
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** Each start, cancel or departure makes the previous reading obsolete. */
@@ -50,7 +49,7 @@ export function useGoogleAuthorization(kind: 'export' | 'mail', onAuthorized: ()
     const mine = round.current
     setState({ status: 'starting' })
     try {
-      await (kind === 'mail' ? startMailAuthorization() : startDriveExportAuthorization())
+      await (kind === 'export' ? startDriveExportAuthorization() : PERSONAL_SOURCES[kind].start())
     } catch (error) {
       if (round.current === mine) {
         setState({ status: 'failed', code: error instanceof ApiError ? error.code : 'unknown' })
@@ -58,13 +57,13 @@ export function useGoogleAuthorization(kind: 'export' | 'mail', onAuthorized: ()
       return
     }
     if (round.current !== mine) return
-    const opened = window.open(kind === 'mail' ? MAIL_AUTHORIZE_URL : DRIVE_EXPORT_AUTHORIZE_URL, 'forge-google-authorization', 'popup')
+    const opened = window.open(kind === 'export' ? DRIVE_EXPORT_AUTHORIZE_URL : PERSONAL_SOURCES[kind].authorizeUrl, 'forge-google-authorization', 'popup')
     setState({ status: 'waiting', blocked: opened === null })
     const deadline = Date.now() + AT_MOST_MS
 
     const poll = () => {
       timer.current = setTimeout(() => {
-        void (kind === 'mail' ? getMailConnection() : getDriveExportConnection())
+        void (kind === 'export' ? getDriveExportConnection() : PERSONAL_SOURCES[kind].read())
           .then((connection) => connection.status === 'active')
           // A reading that fails is tried again at the next turn.
           .catch(() => false)

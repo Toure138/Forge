@@ -48,6 +48,7 @@ import type {
   DriveCallbackResult,
   ForgeScreen,
   Permission,
+  PersonalSource,
   User,
 } from './lib/api'
 import { OpenMyDriveProvider } from './lib/driveNavigation'
@@ -61,12 +62,12 @@ export default function App() {
   const [exportReturn] = useState(readExportReturn)
   useEffect(() => {
     const url = new URL(window.location.href)
-    if (exportReturn !== null || (!url.searchParams.has(EXPORT_PARAM) && !url.searchParams.has('mail'))) return
-    url.searchParams.delete(EXPORT_PARAM)
-    url.searchParams.delete('mail')
+    const given = RETURN_PARAMS.filter((name) => url.searchParams.has(name))
+    if (exportReturn !== null || given.length === 0) return
+    for (const name of given) url.searchParams.delete(name)
     window.history.replaceState(window.history.state, '', url)
   }, [exportReturn])
-  if (exportReturn !== null) return <ExportReturn result={exportReturn.result} mail={exportReturn.mail} />
+  if (exportReturn !== null) return <ExportReturn {...exportReturn} />
   return (
     <AuthProvider>
       <Root />
@@ -74,24 +75,30 @@ export default function App() {
   )
 }
 
-const EXPORT_PARAM = 'drive_export'
+type ReturnParam = 'drive_export' | PersonalSource
+const RETURN_PARAMS: readonly ReturnParam[] = ['drive_export', 'mail', 'calendar']
+const GIVEN: Readonly<Record<ReturnParam, string>> = {
+  drive_export:
+    "L'autorisation est donnée : l'envoi reprend dans Forge. Vous pouvez fermer cette fenêtre.",
+  mail: 'La lecture de vos courriels est autorisée. Vous pouvez fermer cette fenêtre.',
+  calendar: 'La lecture de votre agenda est autorisée. Vous pouvez fermer cette fenêtre.',
+}
 
 /**
  * Spec 022 (FR-17): back from Google in the window that Forge opened for the authorization to
- * send, `?drive_export=<result>`. That window has nothing else to show: the page that opened it
+ * send, `?drive_export=<result>`, or to read (`mail`, `calendar`). That window has nothing else to show: the page that opened it
  * reads the authorization again by itself. Out of such a window, the value is dropped from the
  * address and the application shows as usual. Only `connected` is read; any other value is a
  * failure, said without its reason.
  */
-function readExportReturn(): { result: 'connected' | 'failed'; mail: boolean } | null {
+function readExportReturn(): { result: 'connected' | 'failed'; param: ReturnParam } | null {
   const params = new URLSearchParams(window.location.search)
-  const mail = params.has('mail')
-  const value = params.get(mail ? 'mail' : EXPORT_PARAM)
-  if (value === null || !window.opener) return null
-  return { result: value === 'connected' ? 'connected' : 'failed', mail }
+  const param = RETURN_PARAMS.findLast((name) => params.has(name))
+  if (param === undefined || !window.opener) return null
+  return { result: params.get(param) === 'connected' ? 'connected' : 'failed', param }
 }
 
-function ExportReturn({ result, mail }: { result: 'connected' | 'failed'; mail: boolean }) {
+function ExportReturn({ result, param }: { result: 'connected' | 'failed'; param: ReturnParam }) {
   useLayoutEffect(() => {
     if (result === 'connected') window.close()
   }, [result])
@@ -99,7 +106,7 @@ function ExportReturn({ result, mail }: { result: 'connected' | 'failed'; mail: 
     <main className="min-h-dvh p-6">
       <p role="status" className="max-w-xl text-pretty">
         {result === 'connected'
-          ? mail ? "La lecture de vos courriels est autorisée. Vous pouvez fermer cette fenêtre." : "L'autorisation est donnée : l'envoi reprend dans Forge. Vous pouvez fermer cette fenêtre."
+          ? GIVEN[param]
           : "L'autorisation n'a pas été donnée. Vous pouvez fermer cette fenêtre et réessayer depuis Forge."}
       </p>
     </main>
@@ -259,8 +266,8 @@ function BareFrame({ account, children }: { account: ReactNode; children: ReactN
 }
 
 /** Whether « Mon Drive » has something for me: I may connect, or I have a connection left. */
-function hasDrive({ state, hasMail }: MyDrive): boolean {
-  if (hasMail) return true
+function hasDrive({ state, hasPersonal }: MyDrive): boolean {
+  if (hasPersonal) return true
   if (state.status !== 'ready') return false
   return state.connection.can_connect || state.connection.state !== 'not_connected'
 }

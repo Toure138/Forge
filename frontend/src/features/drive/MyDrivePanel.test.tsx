@@ -31,7 +31,7 @@ function Host() {
 }
 
 async function open(connection: DriveConnection, routes: Parameters<typeof mockFetch>[0] = {}) {
-  const spy = mockFetch({ [CONNECTION]: json(connection), [EXPORT]: NO_EXPORT, 'GET /api/drive/mail-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }), ...routes })
+  const spy = mockFetch({ [CONNECTION]: json(connection), [EXPORT]: NO_EXPORT, 'GET /api/drive/mail-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }), 'GET /api/drive/calendar-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }), ...routes })
   const view = render(<Host />)
   await screen.findByText(/^Statut :/)
   await screen.findByText(/^État :/)
@@ -188,7 +188,7 @@ describe('MyDrivePanel', () => {
     mockFetch({
       [CONNECTION]: [apiError(500, 'http_error'), json(DRIVE_CONNECTED)],
       [EXPORT]: NO_EXPORT,
-      'GET /api/drive/mail-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }),
+      'GET /api/drive/mail-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }), 'GET /api/drive/calendar-connection': json({ status: 'none', google_email: null, can_connect: false, available: false }),
     })
     render(<Host />)
     expect(screen.getByText('Chargement de votre connexion Drive…')).toBeInTheDocument()
@@ -324,4 +324,20 @@ it('retire seulement l’autorisation de lecture des courriels après confirmati
   expect(callsTo(spy, 'DELETE /api/drive/mail-connection')).toHaveLength(1)
   expect(callsTo(spy, 'DELETE /api/drive/connection')).toHaveLength(0)
   expect(callsTo(spy, 'DELETE /api/drive/export-connection')).toHaveLength(0)
+})
+
+it("autorise puis retire la lecture de l'agenda, à part de celle des courriels (spec 029)", async () => {
+  const none = { status: 'none', google_email: null, can_connect: true, available: true }
+  const active = { ...none, status: 'active', google_email: 'agenda@example.test' }
+  const { spy } = await open(DRIVE_CONNECTED, {
+    'GET /api/drive/calendar-connection': [json(active), json(none)],
+    'DELETE /api/drive/calendar-connection': noContent(),
+  })
+  const row = await screen.findByRole('region', { name: 'Lecture de votre agenda' })
+  expect(within(row).getByText('Compte Google : agenda@example.test')).toBeInTheDocument()
+  await userEvent.click(within(row).getByRole('button', { name: "Retirer la lecture de l'agenda" }))
+  await userEvent.click(screen.getByRole('button', { name: 'Confirmer le retrait' }))
+  expect(await within(row).findByRole('button', { name: 'Autoriser la lecture de mon agenda' })).toBeInTheDocument()
+  expect(callsTo(spy, 'DELETE /api/drive/calendar-connection')).toHaveLength(1)
+  expect(callsTo(spy, 'DELETE /api/drive/mail-connection')).toHaveLength(0)
 })

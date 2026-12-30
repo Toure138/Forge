@@ -223,6 +223,7 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'result.file_made': "Fichier fait d'un résultat",
   'organization.result_files_changed': "Fichiers faits d'un résultat modifiés pour l'organisation",
   'organization.mail_access_changed': "Lecture des courriels modifiée pour l'organisation",
+  'organization.calendar_access_changed': "Lecture de l'agenda modifiée pour l'organisation",
   'organization.copilot_access_changed': "Copilote modifié pour l'organisation",
   'organization.copilot_sites_changed': 'Sites interdits au copilote modifiés',
   'organization.web_changed': "Accès au web modifié pour l'organisation",
@@ -313,10 +314,12 @@ const PERMISSION_LABELS: Readonly<
   'results:manage_export': "permettre ou couper l'envoi vers Google et les fichiers",
   'results:download': 'télécharger un résultat en fichier',
   'mail:connect': 'autoriser la lecture de ses courriels',
+  'calendar:connect': 'autoriser la lecture de son agenda',
   'conversations:manage_own': 'gérer ses conversations',
   'attachments:add': 'joindre des fichiers',
   'tool_servers:manage': 'gérer les serveurs MCP',
   'mail:manage': 'gérer la lecture des courriels dans l’organisation',
+  'calendar:manage': "gérer la lecture de l'agenda dans l’organisation",
   'copilot:use': 'utiliser le copilote',
   'copilot:manage': 'régler le copilote de l’organisation',
   'web:use': 'utiliser le web',
@@ -417,6 +420,9 @@ const WORKFLOW_REASON_LABELS: Readonly<Record<string, string>> = {
   mail_disabled: 'lecture des courriels coupée',
   mail_not_authorized: 'autorisation de lecture absente ou retirée',
   mail_unreachable: 'Google injoignable',
+  calendar_disabled: "lecture de l'agenda coupée",
+  calendar_not_authorized: "autorisation de lecture de l'agenda absente ou retirée",
+  calendar_unreachable: 'Google injoignable',
   launch_changed: "workflow, bases ou coût changés depuis l'affichage",
   invalid_answers: 'réponse manquante ou trop longue',
   answers_too_long: 'réponses trop longues ensemble',
@@ -898,7 +904,7 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (isWorkflowAction(action)) return WORKFLOW_KEYS
   if (action === 'workflow_run.result_exported') return RESULT_EXPORT_KEYS
   if (action === 'result.file_made') return RESULT_FILE_KEYS
-  if (action === 'organization.mail_access_changed' || action === 'organization.copilot_access_changed') {
+  if (action.startsWith('organization.') && action.endsWith('_access_changed')) {
     return new Set(['before', 'after'])
   }
   if (action === 'organization.copilot_sites_changed') return new Set(['added', 'removed'])
@@ -1001,7 +1007,10 @@ export function detailLines(event: AuditEntry): string[] {
     delete rest[key]
     return value
   }
-  if (event.action === 'organization.mail_access_changed') {
+  if (
+    event.action === 'organization.mail_access_changed' ||
+    event.action === 'organization.calendar_access_changed'
+  ) {
     const labels: Readonly<Record<string, string>> = {
       off: 'coupée',
       standard: 'permise',
@@ -1009,7 +1018,9 @@ export function detailLines(event: AuditEntry): string[] {
     }
     const label = (value: AuditDetailValue | undefined) =>
       typeof value === 'string' && Object.hasOwn(labels, value) ? labels[value] : 'inconnu'
-    return [`Lecture des courriels : ${label(take('before'))} → ${label(take('after'))}`]
+    const what =
+      event.action === 'organization.mail_access_changed' ? 'des courriels' : "de l'agenda"
+    return [`Lecture ${what} : ${label(take('before'))} → ${label(take('after'))}`]
   }
   if (event.action === 'organization.copilot_access_changed') {
     const labels: Readonly<Record<string, string>> = {
@@ -1055,19 +1066,21 @@ export function detailLines(event: AuditEntry): string[] {
   }
   if (isWorkflowAction(event.action)) {
     const source = take('source')
-    if (source === 'mail' || source === 'bases') {
-      lines.push(`Source : ${source === 'mail' ? 'courriels' : 'bases'}`)
+    if (source === 'mail' || source === 'calendar' || source === 'bases') {
+      lines.push(`Source : ${{ mail: 'courriels', calendar: 'agenda', bases: 'bases' }[source]}`)
     }
-    const mailCounts = {
-      emails_found: 'Courriels trouvés',
-      emails_kept: 'Courriels gardés',
-      emails_read: 'Courriels lus',
-      emails_partial: 'Courriels lus en partie',
-      emails_unread: 'Courriels non lus',
+    // The counts of an agenda have the names of those of the mail (spec 029, plan P8).
+    const items = source === 'calendar' ? 'Événements' : 'Courriels'
+    const itemCounts = {
+      emails_found: 'trouvés',
+      emails_kept: 'gardés',
+      emails_read: 'lus',
+      emails_partial: 'lus en partie',
+      emails_unread: 'non lus',
     }
-    for (const [key, label] of Object.entries(mailCounts)) {
+    for (const [key, label] of Object.entries(itemCounts)) {
       const count = take(key)
-      if (typeof count === 'number') lines.push(`${label} : ${count}`)
+      if (typeof count === 'number') lines.push(`${items} ${label} : ${count}`)
     }
   }
   const isTarget = (type: AuditTargetType, value: AuditDetailValue | undefined) =>

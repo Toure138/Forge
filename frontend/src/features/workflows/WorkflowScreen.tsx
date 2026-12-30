@@ -98,7 +98,7 @@ export function WorkflowScreen({ organization, initial, onChanged, onClose }: Pr
     return (
       <WorkflowEditor
         orgId={organization.id}
-        mailAccess={organization.mail_access}
+        access={{ mail: organization.mail_access, calendar: organization.calendar_access }}
         workflowId={view.screen === 'edit' ? view.workflowId : null}
         example={view.screen === 'create' ? view.example : undefined}
         proposal={proposal}

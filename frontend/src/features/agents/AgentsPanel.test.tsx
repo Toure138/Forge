@@ -890,6 +890,18 @@ describe('workflows (spec 018)', () => {
       ).not.toBeInTheDocument()
     })
 
+    it("cherche dans l'agenda : aucune base à demander, et se lance (spec 029)", async () => {
+      await openReceived({
+        ...RECEIVED_WORKFLOW,
+        source: 'calendar',
+        readable_knowledge_bases: 0,
+        total_knowledge_bases: 0,
+      })
+      expect(workflowSheet()).toHaveTextContent('votre agenda')
+      expect(workflowSheet()).not.toHaveTextContent(/aucune (des )?base/i)
+      expect(within(workflowSheet()).getByRole('button', { name: 'Lancer' })).toBeInTheDocument()
+    })
+
     it('se lance depuis la fiche, sans jamais mener à l’éditeur', async () => {
       await openReceived(RECEIVED_WORKFLOW, {
         [`GET /api/workflows/${WORKFLOW.id}/launch`]: json({ ...LAUNCH_PREVIEW, questions: [] }),

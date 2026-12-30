@@ -15,6 +15,7 @@ const { steps, model, workflow_id } = LAUNCH_PREVIEW
 export const LIST_APPROVAL: WorkflowApproval = {
   kind: 'documents',
   emails: [],
+  events: [],
   message: 'Retirez les contrats inutiles.',
   // Local time, in a time zone or another: « 25/12/2026 09:12 » or « demain 9 h 12 ».
   deadline: new Date(2026, 11, 25, 9, 12).toISOString(),
@@ -73,6 +74,7 @@ export const RUN_RESULT: WorkflowFinal = {
   outcome: 'answered',
   source: 'bases',
   email_sources: [],
+  event_sources: [],
   citations: [CITATION],
   readings: [
     { document_id: NORD.document_id, name: NORD.name, reading: 'full' },

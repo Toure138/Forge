@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { WorkflowBlock, WorkflowDetail, WorkflowProposal, WorkflowStep } from '../../lib/api'
+import type { MailAccessMode, WorkflowBlock, WorkflowDetail, WorkflowProposal, WorkflowStep } from '../../lib/api'
 import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
 import {
   ALICE,
@@ -52,7 +52,7 @@ function show(
   routes: Record<string, Handler | Handler[]> = {},
   example?: WorkflowExample,
   proposal?: WorkflowProposal,
-  mailAccess: 'off' | 'standard' | 'confidential' = 'off',
+  access?: { mail: MailAccessMode; calendar: MailAccessMode },
 ) {
   const fetch = mockFetch({
     [DETAIL]: json(workflow),
@@ -72,7 +72,7 @@ function show(
   render(
     <WorkflowEditor
       orgId="org-acme"
-      mailAccess={mailAccess}
+      access={access}
       workflowId={workflow === null ? null : ID}
       example={example}
       proposal={proposal}
@@ -723,7 +723,7 @@ describe('Recherche dans les courriels', () => {
   const connection = { status: 'none', google_email: null, can_connect: true, available: true }
 
   it('propose les courriels quand la lecture est disponible et garde les choix', async () => {
-    show(WORKFLOW_DETAIL, { 'GET /api/drive/mail-connection': json(connection) }, undefined, undefined, 'standard')
+    show(WORKFLOW_DETAIL, { 'GET /api/drive/mail-connection': json(connection) }, undefined, undefined, { mail: 'standard', calendar: 'off' })
     await userEvent.click(await screen.findByRole('radio', { name: 'Dans mes courriels' }))
     const period = screen.getByRole('combobox', { name: 'Courriels reçus depuis' })
     expect(period).toHaveValue('')
@@ -740,7 +740,7 @@ describe('Recherche dans les courriels', () => {
   })
 
   it('ne propose pas les courriels quand le service est indisponible', async () => {
-    show(WORKFLOW_DETAIL, { 'GET /api/drive/mail-connection': json({ ...connection, available: false }) }, undefined, undefined, 'standard')
+    show(WORKFLOW_DETAIL, { 'GET /api/drive/mail-connection': json({ ...connection, available: false }) }, undefined, undefined, { mail: 'standard', calendar: 'off' })
     await screen.findByRole('radio', { name: /Par sujet/ })
     expect(screen.queryByRole('radio', { name: 'Dans mes courriels' })).not.toBeInTheDocument()
   })
@@ -748,8 +748,40 @@ describe('Recherche dans les courriels', () => {
 
 
 it('valide la source unique et la validation obligatoire pour les courriels', () => {
-  expect(brokenRule(['search', 'approve', 'read', 'write'], true, ['kb-1'])?.rule).toBe('mail_alone')
-  expect(brokenRule(['search', 'read', 'write'], true)?.rule).toBe('mail_approval')
-  expect(brokenRule(['search', 'approve', 'write'], true)?.rule).toBe('mail_approval')
-  expect(brokenRule(['search', 'approve', 'read', 'write'], true)).toBeNull()
+  expect(brokenRule(['search', 'approve', 'read', 'write'], 'mail', ['kb-1'])?.rule).toBe('mail_alone')
+  expect(brokenRule(['search', 'read', 'write'], 'mail')?.rule).toBe('mail_approval')
+  expect(brokenRule(['search', 'approve', 'write'], 'mail')?.rule).toBe('mail_approval')
+  expect(brokenRule(['search', 'approve', 'read', 'write'], 'mail')).toBeNull()
+})
+
+it("cherche dans l'agenda : période obligatoire, sans base, jamais lu sans accord (spec 029)", async () => {
+  const connection = { status: 'none', google_email: null, can_connect: true, available: true }
+  const { fetch } = show(
+    { ...WORKFLOW_DETAIL, steps: [STEPS.search, STEPS.approve, STEPS.read, STEPS.write] },
+    { 'GET /api/drive/calendar-connection': json(connection) },
+    undefined,
+    undefined,
+    { mail: 'off', calendar: 'standard' },
+  )
+  const mine = await screen.findByRole('radio', { name: 'Dans mon agenda' })
+  expect(screen.queryByRole('radio', { name: 'Dans mes courriels' })).not.toBeInTheDocument()
+  mine.focus()
+  await userEvent.keyboard(' ')
+  expect(screen.queryByRole('checkbox', { name: /Contrats/ })).not.toBeInTheDocument()
+  await press('Enregistrer')
+  expect(screen.getByRole('alert')).toHaveTextContent("Choisissez une période pour l'agenda.")
+  expect(callsTo(fetch, UPDATE)).toHaveLength(0)
+
+  const period = screen.getByRole('combobox', { name: "Période de l'agenda" })
+  expect(within(period).getAllByRole('option')).toHaveLength(7)
+  await userEvent.selectOptions(period, 'Les 7 prochains jours')
+  await press('Enregistrer')
+  expect(callsTo(fetch, UPDATE)[0].body).toMatchObject({
+    knowledge_base_ids: [],
+    steps: [{ block: 'search', mode: 'calendar', period: 'next_7' }, {}, {}, {}],
+  })
+
+  expect(brokenRule(['search', 'approve', 'read', 'write'], 'calendar', ['kb-1'])).toEqual({ rule: 'calendar_alone', step_index: 0 })
+  expect(brokenRule(['search', 'read', 'write'], 'calendar')).toEqual({ rule: 'calendar_approval', step_index: 1 })
+  expect(brokenRule(['search', 'approve', 'write'], 'calendar')).toEqual({ rule: 'calendar_approval', step_index: 2 })
 })

@@ -68,7 +68,6 @@ from app.schemas.workflows import (
     WorkflowInput,
     WorkflowShareAdd,
     WorkflowSharingUpdate,
-    WorkflowSource,
     WorkflowSummary,
 )
 from app.services import (
@@ -294,12 +293,6 @@ async def _personal_launch(
     )
 
 
-def _source_of(search: SearchStep | None) -> WorkflowSource:
-    if search is None:
-        return "bases"
-    return "mail" if search.mode == "mail" else "calendar"
-
-
 async def _offer(
     db: RequestDb,
     ctx: OrgContext,
@@ -427,7 +420,7 @@ async def launch_workflow(
             answers=body.answers,
             knowledge_base_ids=[base.knowledge_base_id for base in offer.knowledge_bases],
             max_cost_micros=offer.max_cost_micros,
-            source=_source_of(workflow.personal_search),
+            source=workflows.source_of(workflow.personal_search),
         )
         run = await workflow_runs.create(db, new, catalog=request.app.state.catalog, now=now)
         account = await _pay(db, request, run, clock)

@@ -9,6 +9,7 @@ import {
 } from '../../lib/api'
 import { OUTCOME_MESSAGES, limitsSentence, messageFor } from '../../lib/errors'
 import { formatSpending } from '../../lib/models'
+import { PERSONAL_SOURCES } from '../../lib/personalSources'
 import { stepTitle } from '../../lib/workflows'
 import { Answer } from '../answer/Answer'
 import { AnswerCopy } from '../answer/AnswerCopy'
@@ -19,8 +20,8 @@ import { useRunSourceViewer } from '../chat/useCitationViewer'
 import { ResultFiles } from '../files/ResultFiles'
 import { BUTTON } from '../agents/styles'
 import { ExportDialog } from './ExportDialog'
-import { EmailSources } from './EmailSources'
-import { useEmailSources } from './useEmailSources'
+import { PersonalSources } from './PersonalSources'
+import { personalSourcesOf, usePersonalSources } from './usePersonalSources'
 import { KIND_NAMES, TITLE_MAX, useExport } from './useExport'
 
 interface Props {
@@ -43,9 +44,11 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
   const titleId = useId()
   const title = useArrival<HTMLHeadingElement>()
   const viewer = useRunSourceViewer(orgId, runId, final.citations)
-  const mail = final.source === 'mail'
-  const emailViewer = useEmailSources(orgId, runId)
-  const numbers = (mail ? final.email_sources : final.citations).map((c) => c.n)
+  const personal = final.source === 'bases' ? null : final.source
+  const words = personal === null ? null : PERSONAL_SOURCES[personal]
+  const personalItems = personalSourcesOf(final)
+  const personalViewer = usePersonalSources(final.source, orgId, runId)
+  const numbers = (personal === null ? final.citations : personalItems).map((c) => c.n)
   const text = final.text.trim() === '' ? null : final.text
 
   return (
@@ -58,7 +61,7 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
           className={`scroll-my-6 text-xl leading-snug font-bold outline-none ${final.incomplete ? 'text-warn' : ''}`}
         >
           {final.outcome === 'no_documents'
-            ? mail ? 'Aucun courriel ne correspond' : 'Aucun document trouvé'
+            ? (words?.noneFound ?? 'Aucun document trouvé')
             : final.incomplete
               ? 'Résultat incomplet'
               : 'Résultat'}
@@ -78,12 +81,18 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
           </p>
         )}
         {final.readings.length > 0 && (
-          <Readings heading={mail ? "Courriels" : "Documents"} label={mail ? "Courriels lus" : "Documents lus"} documents={final.readings} open={final.incomplete} />
+          <Readings
+            heading={words === null ? 'Documents' : capitalized(words.many)}
+            label={`${words === null ? 'Documents' : capitalized(words.many)} lus`}
+            // Without a name: gone from Google since the list was approved.
+            documents={final.readings.map((one) => (one.name === '' && words !== null ? { ...one, name: `Un ${words.one}` } : one))}
+            open={final.incomplete}
+          />
         )}
       </div>
 
       {text === null ? (
-        <p className="text-pretty">{mail && final.outcome === 'no_documents' ? "Aucun courriel ne correspond. L’exécution s’est arrêtée sans lecture ni rédaction." : NO_TEXT[final.outcome]}</p>
+        <p className="text-pretty">{words !== null && final.outcome === 'no_documents' ? `${words.noneFound}. L’exécution s’est arrêtée sans lecture ni rédaction.` : NO_TEXT[final.outcome]}</p>
       ) : (
         <>
           <div className="text-[1.0625rem] leading-[1.75]">
@@ -91,8 +100,8 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
               text={text}
               blocks={final.blocks}
               citationNumbers={numbers}
-              openNumber={mail ? emailViewer.opened?.n : viewer.opened?.n}
-              onCite={(n, marker) => mail ? void emailViewer.open(n, marker) : viewer.open(n, { returnTo: marker, moveFocus: true })}
+              openNumber={personal === null ? viewer.opened?.n : personalViewer.opened?.n}
+              onCite={(n, marker) => personal === null ? viewer.open(n, { returnTo: marker, moveFocus: true }) : void personalViewer.open(n, marker)}
             />
           </div>
           <AnswerCopy text={text} citationNumbers={numbers} />
@@ -115,7 +124,7 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
         </>
       )}
       {/* `Sources` lies over the frame: nothing around it may be positioned. */}
-      {mail ? <EmailSources sources={final.email_sources} viewer={emailViewer} /> : <Sources
+      {personal !== null ? <PersonalSources source={personal} items={personalItems} viewer={personalViewer} /> : <Sources
         orgId={orgId}
         sources={final.citations}
         viewer={viewer}
@@ -129,6 +138,8 @@ export function WorkflowResult({ organization, workflowName, runId, steps, final
     </section>
   )
 }
+
+const capitalized = (word: string) => word[0].toUpperCase() + word.slice(1)
 
 /** Instead of a text: a fixed sentence, which says nothing of a document out of reach. */
 const NO_TEXT: Readonly<Record<WorkflowFinal['outcome'], string>> = {

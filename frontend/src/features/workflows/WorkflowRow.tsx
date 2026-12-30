@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { accessLabel } from '../../lib/agents'
+import { PERSONAL_SOURCES } from '../../lib/personalSources'
 import type { WaitingRun, WorkflowSummary } from '../../lib/api'
 import { messageFor, workflowPartialAccessMessage } from '../../lib/errors'
 import {
@@ -77,6 +78,8 @@ export function WorkflowSheet({ workflow, onLaunch, onEdit, onAnswer, onDelete }
   const { is_owner: isMine, owner_name: ownerName } = workflow
   const readable = workflow.readable_knowledge_bases
   const total = workflow.total_knowledge_bases
+  const personal = workflow.source !== 'bases'
+  const mayLaunch = personal || readable > 0
   return (
     <div className="space-y-6">
       <div>
@@ -109,9 +112,9 @@ export function WorkflowSheet({ workflow, onLaunch, onEdit, onAnswer, onDelete }
           ))}
         </ul>
       )}
-      {(readable > 0 || isMine) && (
+      {(mayLaunch || isMine) && (
         <div className="flex flex-wrap gap-2">
-          {readable > 0 && (
+          {mayLaunch && (
             <button type="button" onClick={onLaunch} className={MAIN_BUTTON}>
               Lancer
             </button>
@@ -123,7 +126,7 @@ export function WorkflowSheet({ workflow, onLaunch, onEdit, onAnswer, onDelete }
           )}
         </div>
       )}
-      {(readable === 0 || (!isMine && readable < total)) && (
+      {!personal && (readable === 0 || (!isMine && readable < total)) && (
         <p className="rounded-lg bg-page px-4 py-3.5 text-pretty wrap-anywhere">
           {readable === 0
             ? messageFor('no_readable_knowledge_base', { purpose: 'workflow', owner: workflow })
@@ -139,7 +142,9 @@ export function WorkflowSheet({ workflow, onLaunch, onEdit, onAnswer, onDelete }
                 value: ownerName ?? 'Sans propriétaire',
                 warn: ownerName === null,
               },
-              { term: 'Vos accès', value: accessLabel(workflow), warn: readable === 0 },
+              workflow.source !== 'bases'
+                ? { term: 'Cherche dans', value: PERSONAL_SOURCES[workflow.source].mine }
+                : { term: 'Vos accès', value: accessLabel(workflow), warn: readable === 0 },
             ]}
           />
           <Contents workflow={workflow} />

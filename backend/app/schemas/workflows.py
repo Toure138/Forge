@@ -386,6 +386,8 @@ class WorkflowSummary(BaseModel):
     questions: list[Question]
     readable_knowledge_bases: int = Field(ge=0)
     total_knowledge_bases: int = Field(ge=0)
+    # Not "bases": it has none, and reads that source of whoever launches it.
+    source: WorkflowSource = "bases"
     waiting_runs: list[WaitingRun]  # mine; the first to expire first
     # For its owner only; null for anyone else, whom it would tell that others were named.
     scope: ConfiguredAgentScope | None

@@ -3,6 +3,7 @@
   "outcome": "answered",
   "source": "bases",
   "email_sources": [],
+  "event_sources": [],
   "citations": [
     {
       "n": 1,

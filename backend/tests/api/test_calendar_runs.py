@@ -108,6 +108,8 @@ def test_the_launch_tells_what_will_be_searched(drive_world, fake_google):
     world = drive_world
     alice, carole, workflow, models = setup(world, shared=True)
     assert refused(carole.get(launch_path(workflow))) == (403, "calendar_disabled")
+    (listed,) = carole.get(WORKFLOWS).json()
+    assert (listed["source"], listed["total_knowledge_bases"]) == ("calendar", 0)
     set_mode(alice, "standard")
     shown = preview(carole, workflow, GEMINI)
     assert shown["calendar"] == {

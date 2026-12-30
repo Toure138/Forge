@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Owned } from '../../lib/agents'
-import type { LaunchPreview, Permission } from '../../lib/api'
+import type { CalendarLaunch, LaunchPreview, Permission } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { controlledStream, ev } from '../../test/analysis'
 import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
@@ -495,4 +495,22 @@ it('reprend le lancement après autorisation Gmail avec les réponses intactes',
   await userEvent.click(screen.getByRole('button', { name: 'Autoriser la lecture de mes courriels' }))
   await waitFor(async () => expect(await launchButton()).toHaveAttribute('aria-disabled', 'false'), { timeout: 5000 })
   await expectAnswersKept()
+})
+
+it("présente la recherche dans l'agenda, et reprend après l'autorisation (spec 029)", async () => {
+  const calendar: CalendarLaunch = { period: 'next_7', words: '', question_indexes: [], max_events: 12, level: 'standard', authorization: 'none' }
+  const base = { knowledge_bases: [], total_knowledge_bases: 0, drive_notice: null }
+  show({
+    [PREVIEW]: [preview({ ...base, calendar }), preview({ ...base, calendar: { ...calendar, authorization: 'active' } })],
+    'POST /api/drive/calendar-authorizations': noContent(),
+    'GET /api/drive/calendar-connection': json({ status: 'active', google_email: 'test@example.test', available: true, can_connect: true }),
+  })
+  const popup = vi.spyOn(window, 'open').mockReturnValue({} as Window)
+  expect(await screen.findByRole('heading', { name: 'Votre agenda' })).toBeInTheDocument()
+  expect(screen.getByText("Les 7 prochains jours. Jusqu'à 12 événements.")).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Bases' })).not.toBeInTheDocument()
+  expect(await launchButton()).toHaveAttribute('aria-disabled', 'true')
+  await userEvent.click(screen.getByRole('button', { name: 'Autoriser la lecture de mon agenda' }))
+  await waitFor(async () => expect(await launchButton()).toHaveAttribute('aria-disabled', 'false'), { timeout: 5000 })
+  expect(popup.mock.calls[0][0]).toBe('/api/drive/calendar-authorize')
 })

@@ -139,6 +139,7 @@ def test_each_person_does_only_what_the_scope_allows(
             "questions": STEPS[0]["questions"],
             "readable_knowledge_bases": 1 if key in ("carole", "eve", "alice") else 0,
             "total_knowledge_bases": 2,
+            "source": "bases",
             "waiting_runs": [],
             "scope": SCOPE.get(scope, "organization") if owns else None,
             "method": None,

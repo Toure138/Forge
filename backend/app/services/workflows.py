@@ -70,6 +70,7 @@ from app.schemas.workflows import (
     WorkflowDetail,
     WorkflowInput,
     WorkflowKnowledgeBase,
+    WorkflowSource,
     WorkflowStep,
     WorkflowSummary,
     broken_rule,
@@ -248,6 +249,20 @@ async def list_mine(db: RequestDb, ctx: OrgContext) -> list[WorkflowSummary]:
     ]
 
 
+def personal_search_of(steps: Sequence[WorkflowStep]) -> SearchStep | None:
+    """The search in a source of the person, their mail or their calendar, if there is one."""
+    return next(
+        (s for s in steps if isinstance(s, SearchStep) and s.mode in PERSONAL_MODES),
+        None,
+    )
+
+
+def source_of(search: SearchStep | None) -> WorkflowSource:
+    if search is None:
+        return "bases"
+    return "mail" if search.mode == "mail" else "calendar"
+
+
 def _use(runs: audit.MethodRuns | None) -> MethodUse:
     if runs is None:
         return MethodUse(launches=0, complete=0)
@@ -281,6 +296,7 @@ def _summary(
         else [q for step in steps if isinstance(step, AskStep) for q in step.questions],
         readable_knowledge_bases=readable,
         total_knowledge_bases=total,
+        source=source_of(personal_search_of(steps)),
         waiting_runs=waiting,
         scope=_scope(row) if is_owner else None,
         method=MethodSummary(steps=steps_of(method.plan), use=_use(runs) if is_owner else None)
@@ -401,10 +417,7 @@ class Launchable:
 
     @property
     def personal_search(self) -> SearchStep | None:
-        return next(
-            (s for s in self.steps if isinstance(s, SearchStep) and s.mode in PERSONAL_MODES),
-            None,
-        )
+        return personal_search_of(self.steps)
 
 
 async def to_launch(

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ActiveOrganization } from '../../lib/api'
@@ -23,6 +23,7 @@ const OWNER: ActiveOrganization = {
   result_export_enabled: true,
   result_files_enabled: true,
   mail_access: 'off',
+  calendar_access: 'off',
   copilot_access: 'off',
   support_available: false,
   forge_home: false,
@@ -243,4 +244,17 @@ it('le réglage mail est réservé à la permission mail:manage', async () => {
   await userEvent.click(screen.getByRole('radio', { name: 'Permise, avec les modèles du confidentiel' }))
   expect(callsTo(fetch, 'PUT /api/organization/mail-access')[0].body).toEqual({ mode: 'confidential' })
   expect(screen.getByRole('radio', { name: 'Permise, avec les modèles du confidentiel' })).toBeChecked()
+})
+
+it("le réglage de l'agenda est à part de celui des courriels (spec 029, FR-14)", async () => {
+  const permissions: ActiveOrganization['permissions'] = [...OWNER.permissions, 'mail:manage', 'calendar:manage']
+  const organization: ActiveOrganization = { ...OWNER, permissions }
+  const fetch = mockFetch({ 'PUT /api/organization/calendar-access': json({ ...organization, calendar_access: 'standard' }) })
+  render(<OrganizationSettings organization={organization} onChanged={vi.fn()} />)
+  const calendar = within(screen.getByRole('group', { name: "Accès à l'agenda dans les workflows" }))
+  const mail = within(screen.getByRole('group', { name: 'Accès aux courriels dans les workflows' }))
+  await userEvent.click(calendar.getByRole('radio', { name: 'Permise' }))
+  expect(callsTo(fetch, 'PUT /api/organization/calendar-access')[0].body).toEqual({ mode: 'standard' })
+  expect(calendar.getByRole('radio', { name: 'Permise' })).toBeChecked()
+  expect(mail.getByRole('radio', { name: 'Coupée' })).toBeChecked()
 })

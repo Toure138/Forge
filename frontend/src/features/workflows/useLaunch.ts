@@ -21,6 +21,16 @@ const CHOOSE_A_MODEL: ReadonlySet<string> = new Set([
   'model_not_confidential',
 ])
 
+/** The refusals that say that what is shown is no longer true. */
+const SHOWN_AGAIN: readonly string[] = [
+  'launch_changed',
+  ...['mail', 'calendar'].flatMap((source) => [
+    `${source}_not_authorized`,
+    `${source}_reconnect_required`,
+    `${source}_disabled`,
+  ]),
+]
+
 /**
  * What a launch shows, and the agreement to it (FR-9 to FR-13). The agreement is about what is on
  * the screen: it carries its fingerprint, and never that of a screen replaced since. After any
@@ -143,7 +153,7 @@ export function useLaunch(
       })
     } catch (error) {
       const refused = refusalOf(error, 'unknown')
-      if (['launch_changed', 'mail_not_authorized', 'mail_reconnect_required', 'mail_disabled'].includes(refused.code)) await showAgain(refused)
+      if (SHOWN_AGAIN.includes(refused.code)) await showAgain(refused)
       else setRefusal(refused)
       if (CHOOSE_A_MODEL.has(refused.code)) reloadModels()
     } finally {

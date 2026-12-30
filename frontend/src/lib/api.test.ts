@@ -30,6 +30,7 @@ import {
   setToolServerTool,
   DRIVE_AUTHORIZE_URL,
   DRIVE_EXPORT_AUTHORIZE_URL,
+  CALENDAR_AUTHORIZE_URL,
   MAIL_AUTHORIZE_URL,
   LOGIN_URL,
   type CatalogModel,
@@ -95,6 +96,7 @@ import {
   getConfiguredAgent,
   getDriveConnection,
   getDriveExportConnection,
+  getCalendarConnection,
   getMailConnection,
   getDriveLink,
   getKnowledgeBase,
@@ -129,11 +131,13 @@ import {
   openCitation,
   openWorkflowSource,
   openEmailSource,
+  openEventSource,
   prepareAnalysis,
   previewLaunch,
   refuseAnalysis,
   refuseWorkflowRun,
   removeDriveExportConnection,
+  removeCalendarConnection,
   removeMailConnection,
   removeKnowledgeBaseMember,
   removeMember,
@@ -145,6 +149,7 @@ import {
   setOnOrganizationSuspended,
   setOnUnauthenticated,
   setResultExport,
+  setCalendarAccess,
   setMailAccess,
   createCopilotLink,
   cutCopilotLink,
@@ -157,6 +162,7 @@ import {
   shareWorkflow,
   startDriveAuthorization,
   startDriveExportAuthorization,
+  startCalendarAuthorization,
   startMailAuthorization,
   stopAnalysis,
   stopWorkflowRun,
@@ -1453,7 +1459,7 @@ describe('api client: spending limits (spec 013)', () => {
         { code: 'invalid_workflow', workflow: { rule: 'step_count' } },
         { rule: 'step_count', step_index: null },
       ],
-      ...['mail_alone', 'mail_approval'].map((rule): [object, unknown] => [
+      ...['mail_alone', 'mail_approval', 'calendar_alone', 'calendar_approval'].map((rule): [object, unknown] => [
         { code: 'invalid_workflow', workflow: { rule, step_index: 1 } },
         { rule, step_index: 1 },
       ]),
@@ -1905,6 +1911,7 @@ describe('api client: workflows (spec 018)', () => {
     approval: {
       kind: 'documents',
       emails: [],
+      events: [],
       message: 'Retirez les contrats inutiles.',
       deadline: '2026-12-25T08:12:00Z',
       documents: [{ document_id: 'doc-nord', name: 'Contrat Nord.pdf', pages: 12 }],
@@ -1921,6 +1928,7 @@ describe('api client: workflows (spec 018)', () => {
     outcome: 'answered',
     source: 'bases',
     email_sources: [],
+    event_sources: [],
     citations: [analyst.SOURCE],
     readings: [{ document_id: 'doc-nord', name: 'Contrat Nord.pdf', reading: 'full' }],
     limits: [],
@@ -2268,6 +2276,39 @@ describe('api client: courriels (spec 023)', () => {
     expect(toWorkflowEvent('final', JSON.stringify(final))).toMatchObject(final)
     expect(toWorkflowEvent('final', JSON.stringify({ ...final, citations: RUN_RESULT.citations }))).toBeNull()
     expect(toWorkflowEvent('error', JSON.stringify({ code: 'mail_not_authorized', message: '', step_index: 0 }))).toMatchObject({ code: 'mail_not_authorized' })
+  })
+
+  it('agenda : autorisation personnelle, réglage, liste et source (spec 029)', async () => {
+    const event = { event_id: RUN, title: '<b>Point</b>', private: true, start_date: '2027-01-04', start_time: '10:00', end_date: '2027-01-04', end_time: '11:00' }
+    const connection = { status: 'active', google_email: 'a@example.test', can_connect: true, available: true }
+    const { event_id: _, private: __, ...shown } = event
+    const source = { status: 'available', source: { ...shown, text: 'Passage' } }
+    const spy = mockFetch({
+      'GET /api/drive/calendar-connection': json(connection),
+      'POST /api/drive/calendar-authorizations': noContent(),
+      'DELETE /api/drive/calendar-connection': noContent(),
+      'PUT /api/organization/calendar-access': json({ calendar_access: 'standard' }),
+      [`GET /api/workflow-runs/${RUN}/event-sources/1`]: json(source),
+    })
+    setCsrfToken('csrf-1')
+    expect(await getCalendarConnection()).toEqual(connection)
+    await startCalendarAuthorization()
+    await removeCalendarConnection()
+    expect(CALENDAR_AUTHORIZE_URL).toBe('/api/drive/calendar-authorize')
+    expect(await setCalendarAccess(ORG, 'standard')).toMatchObject({ calendar_access: 'standard' })
+    expect(callsTo(spy, 'PUT /api/organization/calendar-access')[0].body).toEqual({ mode: 'standard' })
+    expect(await openEventSource(ORG, RUN, 1)).toEqual(source)
+    const run = waitingRun()
+    const approval = { ...run.approval!, kind: 'events', documents: [], events: [event] }
+    const told = (events: object[]) => toWorkflowEvent('approval', JSON.stringify({ ...run, approval: { ...approval, events } }))
+    expect(told([event])).toMatchObject({ approval })
+    // A private event is never kept without a word; a wrong date shows nothing at all.
+    for (const wrong of [{ private: undefined }, { start_date: '4 janvier' }, { end_time: '11h' }]) {
+      expect(told([{ ...event, ...wrong }])).toBeNull()
+    }
+    const final = { ...RUN_RESULT, source: 'calendar', citations: [], event_sources: [{ ...event, n: 1 }] }
+    expect(toWorkflowEvent('final', JSON.stringify(final))).toMatchObject(final)
+    expect(toWorkflowEvent('final', JSON.stringify({ ...final, source: 'bases' }))).toBeNull()
   })
 })
 

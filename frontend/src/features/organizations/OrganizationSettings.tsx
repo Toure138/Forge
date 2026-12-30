@@ -4,8 +4,10 @@ import {
   renameOrganization,
   setResultExport,
   setResultFiles,
+  setCalendarAccess,
   setMailAccess,
   type MailAccessMode,
+  type PersonalSource,
 } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { ROLE_LABELS } from '../../lib/roles'
@@ -90,7 +92,8 @@ export function OrganizationSettings({
           </AllowSetting>
         </>
       )}
-      {organization.permissions.includes('mail:manage') && <MailAccessSetting organization={organization} onSet={onChanged} />}
+      {organization.permissions.includes('mail:manage') && <PersonalAccessSetting source="mail" organization={organization} onSet={onChanged} />}
+      {organization.permissions.includes('calendar:manage') && <PersonalAccessSetting source="calendar" organization={organization} onSet={onChanged} />}
       {organization.permissions.includes('copilot:manage') && (
         <CopilotSettings organization={organization} onSet={onChanged} />
       )}
@@ -275,8 +278,25 @@ function AllowSetting({
   )
 }
 
-function MailAccessSetting({ organization, onSet }: { organization: ActiveOrganization; onSet: () => void }) {
-  const [mode, setMode] = useState(organization.mail_access)
+const PERSONAL_ACCESS = {
+  mail: {
+    title: 'Lecture des courriels',
+    legend: 'Accès aux courriels dans les workflows',
+    set: setMailAccess,
+    of: (organization: ActiveOrganization) => organization.mail_access,
+  },
+  calendar: {
+    title: "Lecture de l'agenda",
+    legend: "Accès à l'agenda dans les workflows",
+    set: setCalendarAccess,
+    of: (organization: ActiveOrganization) => organization.calendar_access,
+  },
+}
+
+/** What the organization allows of a source of each person (specs 023 and 029). */
+function PersonalAccessSetting({ source, organization, onSet }: { source: PersonalSource; organization: ActiveOrganization; onSet: () => void }) {
+  const access = PERSONAL_ACCESS[source]
+  const [mode, setMode] = useState(access.of(organization))
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
   const [error, setError] = useState<string | null>(null)
@@ -286,8 +306,8 @@ function MailAccessSetting({ organization, onSet }: { organization: ActiveOrgani
     setBusy(true)
     setError(null)
     try {
-      const updated = await setMailAccess(organization.id, next)
-      setMode(updated.mail_access)
+      const updated = await access.set(organization.id, next)
+      setMode(access.of(updated))
       onSet()
     } catch (failure) {
       setError(errorMessage(failure))
@@ -298,12 +318,12 @@ function MailAccessSetting({ organization, onSet }: { organization: ActiveOrgani
   }
   return (
     <section className="space-y-2">
-      <h3 className="font-semibold">Lecture des courriels</h3>
+      <h3 className="font-semibold">{access.title}</h3>
       <fieldset className="space-y-2">
-        <legend className="text-sm">Accès aux courriels dans les workflows</legend>
+        <legend className="text-sm">{access.legend}</legend>
         {([['off', 'Coupée'], ['standard', 'Permise'], ['confidential', 'Permise, avec les modèles du confidentiel']] as const).map(([value, label]) => (
           <label key={value} className="flex items-center gap-2 text-sm">
-            <input type="radio" name="mail-access" value={value} checked={mode === value} aria-disabled={busy} onChange={() => void update(value)} />
+            <input type="radio" name={`${source}-access`} value={value} checked={mode === value} aria-disabled={busy} onChange={() => void update(value)} />
             {label}
           </label>
         ))}

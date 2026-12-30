@@ -48,7 +48,7 @@ async function finished(
     />,
   )
   await userEvent.click(await screen.findByRole('button', { name: 'Approuver' }))
-  const region = await screen.findByRole('region', { name: /Résultat|Aucun document|Aucun courriel/ })
+  const region = await screen.findByRole('region', { name: /Résultat|Aucun document|Aucun courriel|Aucun événement/ })
   return { fetch, region, title: within(region).getByRole('heading', { level: 2 }) }
 }
 /** Whether `text` is said before the table of the result. */
@@ -248,4 +248,15 @@ it('nomme les courriels lus en partie', async () => {
     readings: [{ document_id: 'mail-1', name: 'Contrat', reading: 'partial' }], incomplete: true, seal: null })
   expect(within(region).getByText('Courriels :')).toBeInTheDocument()
   expect(within(region).getByText('1 lu en partie')).toBeInTheDocument()
+})
+
+it("agenda : rien trouvé, puis un événement disparu depuis l'accord (spec 029, FR-10)", async () => {
+  const empty: Partial<WorkflowFinal> = { source: 'calendar', citations: [], event_sources: [], seal: null }
+  const { title } = await finished({ ...empty, text: '', outcome: 'no_documents', readings: [] })
+  expect(title).toHaveTextContent('Aucun événement ne correspond')
+  cleanup()
+  const { region } = await finished({ ...empty, incomplete: true,
+    readings: [{ document_id: 'event-1', name: '', reading: 'unread' }, { document_id: 'event-2', name: 'Point Acme', reading: 'full' }] })
+  const list = within(region).getByRole('list', { name: 'Événements lus' })
+  expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Un événement non lu', 'Point Acme lu en entier'])
 })

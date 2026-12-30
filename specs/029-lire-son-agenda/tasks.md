@@ -27,13 +27,13 @@ created: 2026-12-30
 
 ## Phase 4 — Écran
 
-- [ ] **T012** `lib/api.ts`, mots, erreurs, journal.
-- [ ] **T013** Ligne d'autorisation et réglage. (FR-1, FR-14)
-- [ ] **T014** Éditeur, lancement. (FR-3, FR-5, FR-13 ; AC-3)
-- [ ] **T015** Validation (privé retiré), résultat et sources. (FR-6, FR-9, FR-11, FR-19 ; AC-4, AC-10)
+- [x] **T012** `lib/api.ts`, mots, erreurs, journal.
+- [x] **T013** Ligne d'autorisation et réglage. (FR-1, FR-14)
+- [x] **T014** Éditeur, lancement. (FR-3, FR-5, FR-13 ; AC-3)
+- [x] **T015** Validation (privé retiré), résultat et sources. (FR-6, FR-9, FR-11, FR-19 ; AC-4, AC-10)
 
 ## Phase 5 — Fin
 
 - [ ] **T016** Documentation.
-- [ ] **T017** Parcours au navigateur, 360 px et sombre.
+- [x] **T017** Parcours au navigateur, 360 px et sombre.
 - [ ] **T018** `review.md`, statut `review`.

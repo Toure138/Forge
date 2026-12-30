@@ -52,6 +52,9 @@ export type Permission =
   | 'results:download'
   | 'mail:connect'
   | 'mail:manage'
+  // Spec 029: read one's own calendar; decide what the organization allows of it.
+  | 'calendar:connect'
+  | 'calendar:manage'
   | 'tool_servers:manage'
   | 'conversations:manage_own'
   | 'attachments:add'
@@ -119,6 +122,7 @@ export interface ActiveOrganization extends OrganizationIdentity {
   /** Spec 036 (FR-15): may its results be downloaded as files. */
   result_files_enabled: boolean
   mail_access: MailAccessMode
+  calendar_access: CalendarAccessMode
   copilot_access: CopilotAccess
   /** Spec 031: the platform has operators, and I may know of the open accesses. */
   support_available: boolean
@@ -244,6 +248,7 @@ export type AuditAction =
   | 'result.file_made'
   | 'organization.result_files_changed'
   | 'organization.mail_access_changed'
+  | 'organization.calendar_access_changed'
   // Spec 042: what is allowed of the copilot; how many forbidden sites, never which ones.
   | 'organization.copilot_access_changed'
   | 'organization.copilot_sites_changed'
@@ -919,6 +924,11 @@ export interface MailConnection {
 export interface MailAccessSetting {
   mode: MailAccessMode
 }
+/** Spec 029: the same view, for the authorization to read one's calendar. */
+export type CalendarConnection = MailConnection
+export type CalendarAccessMode = MailAccessMode
+/** What Forge reads of the person's own, with an authorization for each. */
+export type PersonalSource = 'mail' | 'calendar'
 /** My own connection (FR-8): nobody else ever sees it. */
 export interface DriveConnection {
   state: DriveConnectionState
@@ -1753,6 +1763,9 @@ export type WorkflowEndedReason =
   | 'mail_disabled'
   | 'mail_not_authorized'
   | 'mail_unreachable'
+  | 'calendar_disabled'
+  | 'calendar_not_authorized'
+  | 'calendar_unreachable'
 export type WorkflowLimit = Exclude<AnalysisLimit, 'searches'>
 /** The rules of FR-5, in the order in which they are checked. */
 export type WorkflowRule =
@@ -1764,6 +1777,8 @@ export type WorkflowRule =
   | 'write_last'
   | 'mail_alone'
   | 'mail_approval'
+  | 'calendar_alone'
+  | 'calendar_approval'
 /** Which rule is broken, and the step to change; null: the number of steps. */
 export interface WorkflowRefusal {
   rule: WorkflowRule
@@ -1787,12 +1802,14 @@ export interface AskStep extends StepBase {
 export interface SearchStep extends StepBase {
   block: 'search'
   /** Each mode ignores the settings of the other. */
-  mode: 'topic' | 'recent' | 'mail'
+  mode: 'topic' | 'recent' | PersonalSource
   /** By topic: 1 to 300 characters, then the short answers to these questions (positions). */
   text: string
   question_indexes: number[]
   /** By date of addition to the base. */
   recent_days: 7 | 30 | 90
+  /** Spec 029: in the calendar only, where it is required. */
+  period?: CalendarPeriod | null
   /** 1 to 20. */
   max_documents: number
 }
@@ -1891,6 +1908,8 @@ export interface WorkflowSummary {
   questions: WorkflowQuestion[]
   readable_knowledge_bases: number
   total_knowledge_bases: number
+  /** Not `bases`: it has none, and reads that source of whoever launches it. */
+  source: 'bases' | PersonalSource
   /** Mine. The first to expire first; 3 at most in the whole organization. */
   waiting_runs: WaitingRun[]
   /** Null for anyone but its owner. */
@@ -2057,6 +2076,13 @@ export interface MethodLaunchRequest {
   answers: string[]
   model_id: string | null
 }
+export type CalendarPeriod =
+  | 'today_tomorrow'
+  | 'next_7'
+  | 'next_30'
+  | 'last_7'
+  | 'last_30'
+  | 'last_90'
 /** What the screens of a run show of a step. */
 export interface WorkflowRunStep {
   block: WorkflowBlock
@@ -2071,6 +2097,15 @@ export interface MailLaunch {
   level: Exclude<MailAccessMode, 'off'>
   authorization: MailConnectionStatus
 }
+/** Spec 029: the same for a search in the calendar. */
+export interface CalendarLaunch {
+  period: CalendarPeriod
+  words: string
+  question_indexes: number[]
+  max_events: number
+  level: Exclude<CalendarAccessMode, 'off'>
+  authorization: MailConnectionStatus
+}
 /** `GET /api/workflows/{id}/launch`: what the person agrees to (FR-9). */
 export interface LaunchPreview {
   workflow_id: string
@@ -2081,6 +2116,7 @@ export interface LaunchPreview {
   knowledge_bases: { id: string; name: string }[]
   total_knowledge_bases: number
   mail: MailLaunch | null
+  calendar: CalendarLaunch | null
   max_documents: number
   /** The model, with the provider that will receive the texts. */
   model: ModelRef
@@ -2123,14 +2159,38 @@ export interface EmailSourceView {
   status: 'available' | 'unavailable'
   source: EmailPassage | null
 }
+/**
+ * Spec 029: when an event is, as the person's calendar shows it, in its own time zone (`2027-01-04`,
+ * `10:00`). `end_date` is its last day, included; both times are null when it lasts whole days.
+ */
+export interface EventTime {
+  start_date: string
+  start_time: string | null
+  end_date: string
+  end_time: string | null
+}
+/** The title is untrusted text; an event ID is opaque and specific to the run. */
+export interface ApprovalEvent extends EventTime {
+  event_id: string
+  title: string
+  private: boolean
+}
+export interface EventSource extends ApprovalEvent {
+  n: number
+}
+export interface EventSourceView {
+  status: 'available' | 'unavailable'
+  source: (EventTime & { title: string; text: string }) | null
+}
 /** What waits for my answer, read again with my rights of the moment. */
 export interface WorkflowApproval {
-  kind: 'documents' | 'text' | 'emails'
+  kind: 'documents' | 'text' | 'emails' | 'events'
   /** Of the step, written by a user; empty if none. */
   message: string
   deadline: string
   documents: ApprovalDocument[]
   emails: ApprovalEmail[]
+  events: ApprovalEvent[]
   /** Null for a list, and for a text that can no longer be shown (never why). */
   text: string | null
   citations: CitedSource[]
@@ -2167,12 +2227,15 @@ export type WorkflowErrorCode =
   | 'mail_disabled'
   | 'mail_not_authorized'
   | 'mail_unreachable'
+  | 'calendar_disabled'
+  | 'calendar_not_authorized'
+  | 'calendar_unreachable'
 /** `data` of an SSE `step` event of a workflow (FR-15); the counts for `read` only. */
 export type WorkflowProgress =
   | { step_index: number; block: 'search' | 'write' }
   | { step_index: number; block: 'read'; documents_read: number; documents_total: number }
 export interface WorkflowReading extends DocumentReadingResult {
-  /** Untrusted: plain text only. */
+  /** Untrusted: plain text only. Empty: an email or an event that Google no longer gives. */
   name: string
 }
 /** `data` of the SSE `final` event of a workflow. It cannot be read again once the page closed. */
@@ -2181,8 +2244,9 @@ export interface WorkflowFinal {
   /** `no_documents`: nothing was found, no model was called (FR-25). */
   outcome: RagOutcome
   citations: CitedSource[]
-  source: 'bases' | 'mail'
+  source: 'bases' | PersonalSource
   email_sources: EmailSource[]
+  event_sources: EventSource[]
   readings: WorkflowReading[]
   limits: WorkflowLimit[]
   incomplete: boolean
@@ -2323,6 +2387,8 @@ const WORKFLOW_RULES: readonly WorkflowRule[] = [
   'write_last',
   'mail_alone',
   'mail_approval',
+  'calendar_alone',
+  'calendar_approval',
 ]
 const METHOD_RULES: readonly MethodRule[] = [
   'duplicate_variable',
@@ -2343,6 +2409,9 @@ const WORKFLOW_ERRORS: readonly WorkflowErrorCode[] = [
   'mail_disabled',
   'mail_not_authorized',
   'mail_unreachable',
+  'calendar_disabled',
+  'calendar_not_authorized',
+  'calendar_unreachable',
 ]
 const PROPOSAL_ERRORS: readonly ProposalErrorCode[] = [
   'organization_suspended',
@@ -2437,6 +2506,7 @@ export const DRIVE_AUTHORIZE_URL = `${BASE}/drive/authorize`
 /** The same for the authorization to send a result to Google (spec 022), opened in a window apart. */
 export const DRIVE_EXPORT_AUTHORIZE_URL = `${BASE}/drive/export-authorize`
 export const MAIL_AUTHORIZE_URL = `${BASE}/drive/mail-authorize`
+export const CALENDAR_AUTHORIZE_URL = `${BASE}/drive/calendar-authorize`
 
 let csrfToken: string | null = null
 let onUnauthenticated: (() => void) | null = null
@@ -3601,6 +3671,29 @@ function toEmailSource(value: unknown): EmailSource | null {
   return { ...email, n: value.n }
 }
 
+const isTime = (value: unknown): value is string =>
+  typeof value === 'string' && /^\d{2}:\d{2}$/.test(value)
+
+function toApprovalEvent(value: unknown): ApprovalEvent | null {
+  if (!isObject(value)) return null
+  const { event_id, title, start_date, end_date } = value
+  if (typeof event_id !== 'string' || typeof title !== 'string') return null
+  // Without it, a private event would be kept without a word (FR-9).
+  if (typeof value.private !== 'boolean') return null
+  if (!isDay(start_date) || !isDay(end_date)) return null
+  const start_time = value.start_time ?? null
+  const end_time = value.end_time ?? null
+  if (start_time !== null && !isTime(start_time)) return null
+  if (end_time !== null && !isTime(end_time)) return null
+  return { event_id, title, private: value.private, start_date, start_time, end_date, end_time }
+}
+
+function toEventSource(value: unknown): EventSource | null {
+  const event = toApprovalEvent(value)
+  if (event === null || !isObject(value) || !isCount(value.n, 1)) return null
+  return { ...event, n: value.n }
+}
+
 /** Mirror of `WorkflowApproval` and of its rules: a list, or a text with its sources. */
 function toWorkflowApproval(value: unknown): WorkflowApproval | null {
   if (!isObject(value)) return null
@@ -3609,6 +3702,8 @@ function toWorkflowApproval(value: unknown): WorkflowApproval | null {
   const documents = toList(value.documents, toApprovalDocument)
   const emails =
     value.emails === undefined && kind !== 'emails' ? [] : toList(value.emails, toApprovalEmail)
+  const events =
+    value.events === undefined && kind !== 'events' ? [] : toList(value.events, toApprovalEvent)
   const citations = toList(value.citations, toCitedSource)
   const spent = toAmount(value.spent_usd) ?? null
   const reserved = toAmount(value.reserved_usd) ?? null
@@ -3616,8 +3711,9 @@ function toWorkflowApproval(value: unknown): WorkflowApproval | null {
   if (typeof message !== 'string' || typeof may_stop_early !== 'boolean') return null
   if (typeof deadline !== 'string' || Number.isNaN(Date.parse(deadline))) return null
   if (text !== null && typeof text !== 'string') return null
-  if (kind !== 'documents' && kind !== 'text' && kind !== 'emails') return null
+  if (kind !== 'documents' && kind !== 'text' && kind !== 'emails' && kind !== 'events') return null
   if (emails === null || (kind !== 'emails' && emails.length > 0)) return null
+  if (events === null || (kind !== 'events' && events.length > 0)) return null
   if (kind !== 'text' && text !== null) return null
   if (kind !== 'documents' && documents.length > 0) return null
   if (text === null && citations.length > 0) return null
@@ -3627,6 +3723,7 @@ function toWorkflowApproval(value: unknown): WorkflowApproval | null {
     deadline,
     documents,
     emails,
+    events,
     text,
     citations,
     spent_usd: spent,
@@ -3666,16 +3763,24 @@ function toWorkflowFinal(payload: Record<string, unknown>): WorkflowFinal | null
   const citations = toList(payload.citations, toCitedSource)
   const source = payload.source === undefined ? 'bases' : payload.source
   const email_sources =
-    payload.email_sources === undefined && source === 'bases'
+    payload.email_sources === undefined && source !== 'mail'
       ? []
       : toList(payload.email_sources, toEmailSource)
+  const event_sources =
+    payload.event_sources === undefined && source !== 'calendar'
+      ? []
+      : toList(payload.event_sources, toEventSource)
   const readings = toList(payload.readings, toWorkflowReading)
   const limits = toList(payload.limits, (item) => WORKFLOW_LIMITS.find((l) => l === item) ?? null)
   const cost = toAmount(payload.cost_usd) ?? null
   if (typeof text !== 'string' || outcome === undefined || cost === null) return null
-  if (citations === null || readings === null || limits === null || email_sources === null) return null
-  if (source !== 'bases' && source !== 'mail') return null
-  if (source === 'mail' ? citations.length > 0 : email_sources.length > 0) return null
+  if (citations === null || readings === null || limits === null) return null
+  if (email_sources === null || event_sources === null) return null
+  if (source !== 'bases' && source !== 'mail' && source !== 'calendar') return null
+  // Each source has its own citations, never those of another.
+  if (source !== 'bases' && citations.length > 0) return null
+  if (source !== 'mail' && email_sources.length > 0) return null
+  if (source !== 'calendar' && event_sources.length > 0) return null
   if (typeof incomplete !== 'boolean' || typeof truncated !== 'boolean') return null
   if (failed_step !== null && !isCount(failed_step)) return null
   if ((limits.length > 0 || failed_step !== null) && !incomplete) return null
@@ -3685,6 +3790,7 @@ function toWorkflowFinal(payload: Record<string, unknown>): WorkflowFinal | null
     citations,
     source,
     email_sources,
+    event_sources,
     readings,
     limits,
     incomplete,
@@ -3763,7 +3869,7 @@ function toWorkflowStep(value: unknown): WorkflowStep | null {
       const { mode, text, max_documents } = value
       const question_indexes = toList(value.question_indexes, (i) => (isCount(i) ? i : null))
       const recent_days = ([7, 30, 90] as const).find((days) => days === value.recent_days)
-      // Proposals (spec 021) cannot search mail, even though saved workflows can.
+      // Proposals (spec 021) cannot search a personal source, even though saved workflows can.
       if (mode !== 'topic' && mode !== 'recent') return null
       if (typeof text !== 'string' || !isCount(max_documents, 1)) return null
       if (question_indexes === null || recent_days === undefined) return null
@@ -4681,6 +4787,11 @@ export function openEmailSource(orgId: string, runId: string, n: number): Promis
   return requestJson(`${runPath(runId)}/email-sources/${id(String(n))}`, { orgId })
 }
 
+/** The same for an event (spec 029). */
+export function openEventSource(orgId: string, runId: string, n: number): Promise<EventSourceView> {
+  return requestJson(`${runPath(runId)}/event-sources/${id(String(n))}`, { orgId })
+}
+
 // --- Sending a result to Google (spec 022) ------------------------------------------------------
 
 /**
@@ -4781,6 +4892,13 @@ export function setResultFiles(orgId: string, enabled: boolean): Promise<ActiveO
 export function setMailAccess(orgId: string, mode: MailAccessMode): Promise<ActiveOrganization> {
   const body: MailAccessSetting = { mode }
   return requestJson('/organization/mail-access', { method: 'PUT', orgId, body })
+}
+
+export function setCalendarAccess(
+  orgId: string,
+  mode: CalendarAccessMode,
+): Promise<ActiveOrganization> {
+  return requestJson('/organization/calendar-access', { method: 'PUT', orgId, body: { mode } })
 }
 
 // --- The web (spec 037, ADR-0029) --------------------------------------------------------------
@@ -5111,6 +5229,18 @@ export function startMailAuthorization(): Promise<void> {
 
 export function removeMailConnection(): Promise<void> {
   return requestVoid('/drive/mail-connection', { method: 'DELETE' })
+}
+
+export function getCalendarConnection(): Promise<CalendarConnection> {
+  return requestJson('/drive/calendar-connection')
+}
+
+export function startCalendarAuthorization(): Promise<void> {
+  return requestVoid('/drive/calendar-authorizations', { method: 'POST' })
+}
+
+export function removeCalendarConnection(): Promise<void> {
+  return requestVoid('/drive/calendar-connection', { method: 'DELETE' })
 }
 
 /**
@@ -5591,6 +5721,7 @@ export type SupportSheet =
       result_export_enabled: boolean
       result_files_enabled: boolean
       mail_access: MailAccessMode
+      calendar_access: CalendarAccessMode
       copilot_access: CopilotAccess
       web_enabled: boolean
     }

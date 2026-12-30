@@ -5,6 +5,8 @@
 import type {
   ApproveStep,
   AskStep,
+  CalendarPeriod,
+  PersonalSource,
   ReadStep,
   SearchStep,
   WorkflowBlock,
@@ -37,9 +39,11 @@ interface Keyed {
 export type QuestionDraft = WorkflowQuestion & Keyed
 export type AskDraft = Omit<AskStep, 'questions'> & Keyed & { questions: QuestionDraft[] }
 /** The answers searched are kept by question: moving or deleting one never searches another. */
-export type SearchDraft = Omit<SearchStep, 'question_indexes'> & Keyed & {
+export type SearchDraft = Omit<SearchStep, 'question_indexes' | 'period'> & Keyed & {
   questionKeys: number[]
   mailDays: SearchStep['recent_days'] | null
+  /** In the calendar; null: not chosen yet. */
+  period: CalendarPeriod | null
   baseMode: 'topic' | 'recent'
 }
 export type StepDraft =
@@ -80,6 +84,7 @@ export function newStep(block: WorkflowBlock): StepDraft {
         text: '',
         questionKeys: [],
         mailDays: null,
+        period: null,
         baseMode: 'topic',
         recent_days: 30,
         max_documents: 10,
@@ -115,7 +120,7 @@ function stepDrafts(steps: readonly WorkflowStep[]): StepDraft[] {
     if (step.block !== 'search') return { ...step, key }
     const { question_indexes: indexes, ...search } = step
     const questionKeys = questions.filter((_, i) => indexes.includes(i)).map((q) => q.key)
-    return { ...search, key, questionKeys, mailDays: search.mode === 'mail' ? search.recent_days : null, baseMode: search.mode === 'recent' ? 'recent' : 'topic' }
+    return { ...search, key, questionKeys, mailDays: search.mode === 'mail' ? search.recent_days : null, period: search.period ?? null, baseMode: search.mode === 'recent' ? 'recent' : 'topic' }
   })
 }
 
@@ -172,6 +177,7 @@ function stepInput(step: StepDraft, questions: readonly QuestionDraft[]): Workfl
           question.kind === 'short' && step.questionKeys.includes(question.key) ? [i] : [],
         ),
         recent_days: step.mode === 'mail' ? step.mailDays ?? step.recent_days : step.recent_days,
+        ...(step.mode === 'calendar' && { period: step.period }),
         max_documents: step.max_documents,
       }
     case 'read':
@@ -189,17 +195,21 @@ export function inputOf(draft: WorkflowDraft): WorkflowInput {
     name: draft.name.trim(),
     description: draft.description.trim(),
     default_model_id: draft.defaultModelId,
-    knowledge_base_ids: searchesMail(draft.steps) ? [] : draft.knowledgeBaseIds,
+    knowledge_base_ids: personalSource(draft.steps) !== null ? [] : draft.knowledgeBaseIds,
     steps: draft.steps.map((step) => stepInput(step, questions)),
   }
 }
 
-export function searchesMail(steps: readonly StepDraft[]): boolean {
-  return steps.some(step => step.block === 'search' && step.mode === 'mail')
+/** The source of the person that the steps search instead of bases, if any. */
+export function personalSource(steps: readonly StepDraft[]): PersonalSource | null {
+  for (const step of steps) {
+    if (step.block === 'search' && (step.mode === 'mail' || step.mode === 'calendar')) return step.mode
+  }
+  return null
 }
 
 /** Mirror of `broken_rule`: the first rule of FR-5 that the blocks break, in its order. */
-export function brokenRule(blocks: readonly WorkflowBlock[], mail = false, knowledgeBaseIds: readonly string[] = []): WorkflowRefusal | null {
+export function brokenRule(blocks: readonly WorkflowBlock[], source: PersonalSource | null = null, knowledgeBaseIds: readonly string[] = []): WorkflowRefusal | null {
   const at = (rule: WorkflowRule, index: number): WorkflowRefusal => ({ rule, step_index: index })
   if (blocks.length < MIN_STEPS || blocks.length > MAX_STEPS) {
     return { rule: 'step_count', step_index: null }
@@ -221,10 +231,10 @@ export function brokenRule(blocks: readonly WorkflowBlock[], mail = false, knowl
   )
   if (approve !== -1) return at('approve_before_step', approve)
   if (blocks[last] !== 'write') return at('write_last', last)
-  if (mail) {
-    if (knowledgeBaseIds.length > 0) return at('mail_alone', search)
-    if (blocks[search + 1] !== 'approve') return at('mail_approval', search + 1)
-    if (blocks[search + 2] !== 'read') return at('mail_approval', search + 2)
+  if (source !== null) {
+    if (knowledgeBaseIds.length > 0) return at(`${source}_alone`, search)
+    if (blocks[search + 1] !== 'approve') return at(`${source}_approval`, search + 1)
+    if (blocks[search + 2] !== 'read') return at(`${source}_approval`, search + 2)
   }
   return null
 }
@@ -267,6 +277,13 @@ export function readsUnchecked(steps: readonly StepDraft[], index: number): bool
 }
 
 /** FR-4: what a step receives and gives back, from what comes before it. */
+const SEARCH_GIVES: Readonly<Record<SearchStep['mode'], string>> = {
+  topic: 'une liste de documents et leurs passages utiles',
+  recent: 'une liste de documents et leurs passages utiles',
+  mail: 'une liste de courriels à valider',
+  calendar: "une liste d'événements à valider",
+}
+
 export function flowOf(
   steps: readonly StepDraft[],
   index: number,
@@ -284,7 +301,7 @@ export function flowOf(
       const searched = step.mode !== 'recent' && searchesAnswers(step, before)
       return {
         receives: searched ? 'les réponses courtes choisies' : 'rien',
-        gives: step.mode === 'mail' ? 'une liste de courriels à valider' : 'une liste de documents et leurs passages utiles',
+        gives: SEARCH_GIVES[step.mode],
       }
     }
     case 'read':
@@ -356,6 +373,9 @@ export function missingIn(steps: readonly StepDraft[]): StepFailure | null {
     }
     if (step.block === 'search' && step.mode === 'mail' && step.mailDays === null) {
       return { key, field: 'period', message: 'Choisissez une période pour les courriels.' }
+    }
+    if (step.block === 'search' && step.mode === 'calendar' && step.period === null) {
+      return { key, field: 'period', message: "Choisissez une période pour l'agenda." }
     }
     if (step.block === 'search' && step.mode === 'topic' && isBlank(step.text)) {
       return { key, field: 'text', message: "Écrivez ce qu'il faut chercher." }
