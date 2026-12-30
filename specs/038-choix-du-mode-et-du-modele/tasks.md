@@ -45,6 +45,6 @@ created: 2026-12-30
 
 ## Phase 5 — Fin
 
-- [ ] **T024** Documentation, `.env.example`.
+- [x] **T024** Documentation, `.env.example`.
 - [ ] **T025** Parcours au navigateur, 360 px et sombre.
 - [ ] **T026** `review.md`, statut `review`.

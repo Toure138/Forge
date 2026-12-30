@@ -51,6 +51,9 @@ uv run python -m tests.missions run --free           # toute la chaîne, faux mo
 uv run python -m tests.missions plan --part tuning|measured [--modes alone,question,analyst,witness,graph,graph-one-by-one,graph-unverified,graph-plain] [--budget equal|capped] [--completes <campagne>]
 uv run python -m tests.missions run --real … --confirm <code donné par l'utilisateur>   # campagne réelle (forge_eval)
 uv run python -m tests.missions report <campagne> [<campagne> …]   # comparaison et décision face au témoin
+uv run python -m tests.missions plan --modes single-balanced,single-strong,automatic[,automatic-cache,automatic-shares] [--model …] [--fast …] [--strong …]   # spec 038 : un modèle, deux rangs, le choix automatique
+uv run python -m tests.missions requests plan|run [--model …] [--confirm <code>]        # 40 demandes dont le mode est connu
+uv run python -m tests.missions conversations plan|run [--model …] [--tokens N] [--confirm <code>]   # 5 longues conversations, avec et sans résumé
 uv run python -m tests.missions show|review <campagne> <mission> <mode> <série> …   # réponse gardée, verdict d'une personne
 
 # Frontend (dans frontend/)

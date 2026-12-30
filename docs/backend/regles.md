@@ -41,6 +41,11 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
   - Une page porte `WEB_BASE` et l'étiquette `public`. Toute liste de documents (lectures, journal, citations) l'écarte par `is_web`.
   - Une erreur du web porte un mot d'une liste fermée. Ni un mot cherché, ni une adresse, ni un site ne vont dans un journal ou une erreur.
   - Les consignes « web » sont des variantes à part (`mission-*-web-v1`) : sans web, le modèle reçoit exactement les anciennes.
+- **Choix automatique** (spec 038, ADR-0030) :
+  - Le modèle relève des faits, le code choisit. Ne jamais ajouter à `RecordFacts` un champ de texte, de mode ou de modèle.
+  - Changer `choose()` impose de changer `RULES_VERSION` : le journal dit quelle règle a servi.
+  - Un rang n'est qu'une demande à `decide()`. Ne jamais remplacer en silence un modèle refusé.
+  - Dans une Mission, le modèle d'une tâche vient de `Crew` et `strength_of` ; un coût se calcule avec l'équipe, second essai compris.
 - **Workflows** (specs 018 et 020, ADR-0013 et ADR-0016) :
   - L'agent `workflow` a `listed=False` : absent de `/agents`, et `invoke` ou `stream` y répondent comme pour un agent inconnu. Il ne se lance que par `routes/workflows.py` et `routes/workflow_runs.py` ; ses flux sont dans `api/workflow_streams.py`.
   - Une nouvelle étape réutilise `agents/blocks/` : tout appel passe par `Meter.call`, toute lecture par `DocumentAccess`. Jamais de copie d'un bloc.
