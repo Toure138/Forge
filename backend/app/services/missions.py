@@ -23,7 +23,7 @@ from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import and_, insert, null, select, update
+from sqlalchemy import and_, func, insert, null, select, update
 
 from app.agents.blocks.limits import Limits
 from app.agents.capabilities.labels import Label
@@ -61,11 +61,13 @@ from app.schemas.models import ModelRef
 from app.schemas.search import Citation
 from app.schemas.web import WebUse
 from app.services import audit, person_runs
-from app.services.analyses import plan_not_pending
+from app.services.analyses import PreparedBy, plan_not_pending
 from app.services.conversations import (
     append_exchange,
+    asked,
     conversation_not_found,
     knowledge_bases_of,
+    requests_of,
     require_alive,
     visible,
 )
@@ -90,7 +92,7 @@ _missions = tables.missions
 class Mission:
     id: UUID
     conversation_id: UUID
-    model_id: str  # the one of its conversation
+    model_id: str  # its own or, before the spec 040, the one of its conversation
     status: MissionStatus
     request: str
     full_request: str
@@ -107,6 +109,7 @@ class Mission:
     executed: MissionPlan | None = None  # what gave the result, when it is not `plan` (spec 039)
     method_id: UUID | None = None  # the method that it comes from, unless it was deleted
     from_method: MissionOrigin | None = None
+    automatic: bool = False  # Forge chose its model, and may use the strong one
 
     @property
     def is_received(self) -> bool:
@@ -160,7 +163,7 @@ async def _select(db: RequestDb, *conditions: Any) -> list[Mission]:
     """The Missions of the current person in the active organization that meet `conditions`."""
     m, c = _missions, tables.conversations
     statement = (
-        select(m, c.c.model_id)
+        select(m, *model_of(m))
         .join(
             c,
             and_(
@@ -175,12 +178,22 @@ async def _select(db: RequestDb, *conditions: Any) -> list[Mission]:
     return [from_row(row) for row in (await db.connection.execute(statement)).all()]
 
 
+def model_of(m: Any) -> tuple[Any, Any]:
+    """The model of a Mission `m`, joined with its conversation, for `from_row`."""
+    c = tables.conversations
+    return (
+        func.coalesce(m.c.model_id, c.c.model_id).label("used_model_id"),
+        func.coalesce(m.c.automatic, c.c.automatic).label("was_automatic"),
+    )
+
+
 def from_row(row: Any) -> Mission:
-    """A row of `missions`, with the model of its conversation."""
+    """A row of `missions`, with its model (`model_of`)."""
     return Mission(
         id=row.id,
         conversation_id=row.conversation_id,
-        model_id=row.model_id,
+        model_id=row.used_model_id,
+        automatic=row.was_automatic,
         status=row.status,
         request=row.request,
         full_request=row.full_request,
@@ -264,7 +277,7 @@ async def finished(
     FR-12)."""
     m, c, answer = _missions, tables.conversations, tables.conversation_messages
     statement = (
-        select(m, c.c.model_id, answer.c.citations.label("cited"))
+        select(m, *model_of(m), answer.c.citations.label("cited"))
         .select_from(
             m.join(c, c.c.id == m.c.conversation_id).join(answer, answer.c.id == m.c.message_id)
         )
@@ -308,12 +321,27 @@ def read_web(kept: Any) -> WebUse | None:
     return None
 
 
+async def waits(db: RequestDb, conversation_id: UUID, *, now: datetime) -> bool:
+    """Whether a message goes on with something in this conversation: questions, or a plan that is
+    not that of a method (`next_preparation`)."""
+    m = _missions
+    statement = select(m.c.id).where(
+        _of_person(db),
+        m.c.conversation_id == conversation_id,
+        m.c.status.in_(_WAITING),
+        m.c.expires_at > now,
+        m.c.from_method.is_(None),
+    )
+    return (await db.connection.execute(statement.limit(1))).first() is not None
+
+
 async def next_preparation(
-    db: RequestDb, conversation_id: UUID, message: str, *, now: datetime
+    db: RequestDb, conversation_id: UUID, message: str, *, forge: bool = False, now: datetime
 ) -> Preparation:
     """What `message` prepares in its conversation: the answer to the questions, or the correction
     of the plan, that still waits there; a new Mission otherwise. Nothing changes until something is
-    prepared (`record`)."""
+    prepared (`record`). `forge` (spec 040): the other requests are those of the whole discussion,
+    whatever their mode. Never an answer: a plan holds nothing of a document."""
     m = _missions
     waiting = await _select(
         db, m.c.conversation_id == conversation_id, m.c.status.in_(_WAITING), m.c.expires_at > now
@@ -334,7 +362,11 @@ async def next_preparation(
         .order_by(m.c.created_at.desc(), m.c.id)
         .limit(_LOOKED_BACK)
     )
-    rows = (await db.connection.execute(others)).scalars().all()
+    rows: Sequence[str] = (
+        await requests_of(db, conversation_id, _LOOKED_BACK)
+        if forge
+        else (await db.connection.execute(others)).scalars().all()
+    )
     earlier = [text for text in dict.fromkeys(rows) if text not in prepared.full_request]
     return replace(prepared, earlier=tuple(reversed(earlier[:EARLIER_REQUESTS])))
 
@@ -396,9 +428,11 @@ async def record(
     *,
     catalog: Catalog,
     now: datetime,
+    by: PreparedBy | None = None,
 ) -> Mission:
     """What the preparation gave, about to be shown. What waited in the conversation until now is
-    abandoned; a plan or questions then wait for `APPROVAL_LIFETIME`."""
+    abandoned; a plan or questions then wait for `APPROVAL_LIFETIME`. `by`: without it, the model of
+    the conversation."""
     await person_runs.lock(db)
     await require_alive(db, conversation_id)
     m = _missions
@@ -408,6 +442,7 @@ async def record(
         await _close_waiting(db, before, "abandoned", catalog=catalog, now=now)
     organization_id, user_id = person_runs.owner(db)
     mission_id, status = uuid4(), _STATUS[outcome]
+    await asked(db, conversation_id, preparation.request)
     await db.connection.execute(
         insert(m).values(
             id=mission_id,
@@ -427,6 +462,8 @@ async def record(
             finished_at=None if status in _WAITING else now,
             method_id=preparation.method_id,
             from_method=preparation.from_method,
+            model_id=None if by is None else by.model_id,
+            automatic=None if by is None else by.automatic,
         )
     )
     return await find(db, mission_id)

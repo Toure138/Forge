@@ -652,7 +652,11 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
             | {
                 "organizations": ORGANIZATION_WRITES,
                 "configured_agent_drafts": DRAFT_WRITES,
-                "conversations": ("title", "title_key", "last_message_at", "unasked_until"),
+                "conversations": (
+                    *("title", "title_key", "last_message_at", "unasked_until"),
+                    "confidential",  # spec 040: never back to false, a trigger refuses it
+                ),
+                "conversation_knowledge_bases": ("active",),
                 "conversation_messages": ("discarded",),
                 "copilot_links": ("token_hash", "claimed_at", "last_used_at", "revoked_at"),
             }

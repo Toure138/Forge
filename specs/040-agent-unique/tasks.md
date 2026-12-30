@@ -7,14 +7,14 @@ created: 2026-12-30
 
 ## Phase 1 — Une discussion
 
-- [ ] **T001** Migration 0035, tables, droits. Test : `tests/db/test_migrations.py`, `test_isolation.py`. (P2)
-- [ ] **T002** Trouver, créer, bases actives, étiquette qui reste. (FR-5, FR-6 ; AC-3)
-- [ ] **T003** Mémoire commune et page d'historique. (FR-1, FR-21 ; AC-1)
-- [ ] **T004** Message `forge` : réponse directe et question. Test : `tests/api/test_forge_discussion.py`. (FR-1, FR-2 ; AC-1)
-- [ ] **T005** Message `forge` : analyse et Mission, modèle du plan, zone `<earlier>`. (FR-1, FR-16 ; AC-1)
-- [ ] **T006** Message `forge` : agent partagé. (FR-8)
-- [ ] **T007** Fichiers joints, citations, résultats et suppression d'une discussion `forge`. (FR-3, FR-21 ; AC-2)
-- [ ] **T008** `GET /forge`, autre base proposée. Test : `test_forge_bases.py` dans `SECURITY`. (FR-5 à FR-7, FR-17 ; AC-3, AC-8)
+- [x] **T001** Migration 0035, tables, droits. Test : `tests/db/test_migrations.py`, `test_isolation.py`. (P2)
+- [x] **T002** Trouver, créer, bases actives, étiquette qui reste. (FR-5, FR-6 ; AC-3)
+- [x] **T003** Mémoire commune et page d'historique. (FR-1, FR-21 ; AC-1)
+- [x] **T004** Message `forge` : réponse directe et question. Test : `tests/api/test_forge_discussion.py`. (FR-1, FR-2 ; AC-1)
+- [x] **T005** Message `forge` : analyse et Mission, modèle du plan, demandes précédentes de tous les modes. (FR-1, FR-16 ; AC-1)
+- [x] **T006** Message `forge` : agent partagé. (FR-8)
+- [x] **T007** Fichiers joints, citations, résultats et suppression d'une discussion `forge`. (FR-3, FR-21 ; AC-2)
+- [x] **T008** `GET /forge`, autre base proposée. Test : `test_forge_bases.py` dans `SECURITY`. (FR-5 à FR-7, FR-17 ; AC-3, AC-8)
 
 ## Phase 2 — Les actions
 

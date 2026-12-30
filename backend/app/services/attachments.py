@@ -201,6 +201,7 @@ class Target:
     agent_name: str = "rag"
     configured_agent_id: UUID | None = None
     knowledge_base_ids: Sequence[UUID] = ()
+    forge: bool = False  # a discussion with « Forge », which a confidential file marks (spec 040)
 
 
 # Checks the rights again and decides the model, given by the route: only the agent routes decide
@@ -255,6 +256,10 @@ async def add(
                 d.c.uploaded_by == user,
                 d.c.conversation_id == conversation_id,
             )
+            if target.forge:
+                await conversations.keep_scope(
+                    db, conversation_id, confidential=upload.level == "confidential"
+                )
             same_name = (
                 await db.connection.execute(
                     existing.where(d.c.name_key == name_key(upload.file.name))

@@ -105,7 +105,7 @@ transaction that creates the conversation (`_open_account`): 409 `spending_limit
 
 import logging
 from collections.abc import AsyncGenerator, AsyncIterator, Iterable, Iterator, Sequence
-from contextlib import aclosing, asynccontextmanager, contextmanager
+from contextlib import aclosing, asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
@@ -132,6 +132,7 @@ from sse_starlette.sse import EventSourceResponse
 from app.agents.analyst.prompts import HISTORY_TURNS, first_call_bytes
 from app.agents.assistant.external import ExternalTools, ExternalUsage, reserved_external_bytes
 from app.agents.assistant.graph import INSTRUCTIONS_BYTES
+from app.agents.assistant.graph import NAME as ASSISTANT_NAME
 from app.agents.blocks.write import AccessLost
 from app.agents.checkpoints import conversation_checkpointer, kept_messages
 from app.agents.mission.cost import first_call_bytes as first_mission_call_bytes
@@ -140,7 +141,7 @@ from app.agents.proposal import agent as proposal
 from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext, RunClosed
 from app.agents.rag.graph import NAME as RAG_NAME
 from app.agents.rag.page import SharedPage, shared_page
-from app.agents.rag.prompts import answer_bytes
+from app.agents.rag.prompts import UNANSWERED_ANSWER, answer_bytes
 from app.agents.registry import AgentRegistry, AgentSpec
 from app.agents.workflow import graph as workflow
 from app.agents.workflow.context import Held
@@ -193,6 +194,7 @@ from app.schemas.agents import (
     AgentInfo,
     AttachmentsNotReady,
     IncompleteReason,
+    NamedBase,
     PartialAccess,
     RagFinal,
     RagResult,
@@ -234,6 +236,7 @@ from app.services import (
     tool_confirmations,
     web_settings,
 )
+from app.services import forge as forge_bases
 from app.services.analyses import Analysis
 from app.services.answer_blocks import blocks_of
 from app.services.configured_agents import RunConfiguration
@@ -339,6 +342,7 @@ class RunAgent:
 
     name: str
     configured: RunConfiguration | None = None
+    forge: bool = False  # asked in a discussion with « Forge » (spec 040)
 
     @property
     def target_id(self) -> str:
@@ -366,6 +370,8 @@ class RunAgent:
     @property
     def conversation_key(self) -> tuple[str, UUID | None]:
         """What its conversations carry (`conversations.find`): (agent name, configured agent)."""
+        if self.forge:
+            return conversations.FORGE, None
         if self.configured is None:
             return self.name, None
         # A trial does not name the agent: no one finds it as a conversation with it (spec 015).
@@ -436,6 +442,69 @@ class KnowledgeBaseScope:
     def partial_access(self) -> PartialAccess | None:
         readable = len(self.knowledge_base_ids)
         return PartialAccess(readable=readable, total=self.total) if readable < self.total else None
+
+
+@dataclass(frozen=True)
+class ForgeMessage:
+    """What a message changes of its discussion with « Forge » (spec 040, `keep_scope`). `chosen`:
+    the bases sent with it, all of them; None: those of the discussion. `used`: those of the
+    shared agent that it goes to."""
+
+    chosen: Sequence[UUID] | None
+    confidential: bool
+    used: Sequence[UUID] = ()
+
+    async def keep(self, db: RequestDb, conversation_id: UUID) -> None:
+        await conversations.keep_scope(
+            db,
+            conversation_id,
+            active=self.chosen,
+            used=self.used,
+            confidential=self.confidential,
+        )
+
+
+async def forge_scope(
+    db: RequestDb,
+    ctx: OrgContext,
+    clock: Clock,
+    request: Request,
+    conversation_id: UUID | None,
+    knowledge_base_ids: list[UUID] | None,
+) -> KnowledgeBaseScope:
+    """The scope of a message to « Forge » (spec 040, FR-5, FR-6), whatever its mode: the bases sent
+    with it (none is allowed, each must be readable), else those of its discussion that the person
+    can read now. 404 `conversation_not_found` for any conversation that is not one of theirs with
+    « Forge ». Confidential as soon as anything of the discussion is, or was: its earlier exchanges
+    go to the model too."""
+    settings: Settings = request.app.state.settings
+    files, discussion = NO_FILES, None
+    if conversation_id is not None:
+        await conversations.find(
+            db,
+            conversation_id,
+            conversations.FORGE,
+            ctx=ctx,
+            now=clock.now(),
+            retention_days=settings.conversation_retention_days,
+        )
+        discussion = await conversations.discussion_of(db, conversation_id)
+        files = await conversations.files_of(db, conversation_id)
+    if knowledge_base_ids is not None:
+        check_knowledge_base_ids(knowledge_base_ids, settings, with_file=True)
+        total = len(knowledge_base_ids)
+        readable = await knowledge_bases.require_readable(
+            db, ctx, knowledge_base_ids, now=clock.now()
+        )
+    else:
+        active = [] if discussion is None else discussion.active
+        total = len(active)
+        readable = await knowledge_bases.readable_now(db, ctx, active)
+    scope = _readable_scope(readable, total, files)
+    if not scope.confidential and conversation_id is not None and discussion is not None:
+        held = await conversations.holds_confidential(db, ctx, conversation_id, discussion)
+        scope = replace(scope, confidential=held)
+    return scope
 
 
 def too_many_agent_knowledge_bases() -> ApiError:
@@ -742,6 +811,29 @@ class RagRun:
     answer_id: UUID = field(default_factory=uuid4)
     # Spec 042: what a question of the browser copilot has besides; None: from Forge.
     copilot: "CopilotRun | None" = field(default=None, repr=False)
+    # Spec 040: in a discussion with « Forge », what is kept of who answered.
+    given_by: conversations.GivenBy | None = None
+
+
+@dataclass(frozen=True)
+class DirectRun:
+    """A direct answer in a discussion with « Forge » (spec 040): the assistant gets the earlier
+    exchanges, whatever their mode, as messages, and keeps nothing itself."""
+
+    question: str
+    history: list[tuple[str, str]] = field(repr=False)
+    answer_id: UUID = field(default_factory=uuid4)
+
+    def messages(self) -> list[BaseMessage]:
+        past = [
+            message
+            for question, answer in self.history
+            for message in (HumanMessage(question), AIMessage(answer or UNANSWERED_ANSWER))
+        ]
+        messages: list[BaseMessage] = [*past, HumanMessage(self.question)]
+        for message in messages:  # LangGraph streams a message that it has not seen
+            message.id = str(uuid4())
+        return messages
 
 
 @dataclass(frozen=True)
@@ -792,6 +884,10 @@ class PreparedRun:
     rag: RagRun | None = None
     tool_selection: ToolSelection | None = field(default=None, repr=False)
     confirmation_usage: ExternalUsage | None = None
+    # Spec 040, in a discussion with « Forge » only. `confidential`: its model must stay permitted
+    # for what is confidential.
+    direct: DirectRun | None = field(default=None, repr=False)
+    confidential: bool = False
 
     @property
     def entry(self) -> ModelEntry:
@@ -992,6 +1088,7 @@ class Asked:
     thread_id: UUID | None
     scope: KnowledgeBaseScope | None
     tool_selection: ToolSelection | None = field(default=None, repr=False)
+    forge: ForgeMessage | None = None  # of a discussion with « Forge » (spec 040)
 
 
 async def _prepare(
@@ -1020,6 +1117,8 @@ async def _prepare(
     Spec 013: the spending limits come last of all, with the conversation (`_open_account`)."""
     asked = await _ask(name, body, ctx, db, clock, request, mode)
     thread_id = asked.thread_id
+    if asked.forge is not None and name == ASSISTANT_NAME:
+        return await _start_direct(db, ctx, clock, request, asked, body.stopped_answer_ids or ())
     if asked.scope is None:
         agent, entry = RunAgent(name), asked.decided.entry
         with _opening(ctx, agent, mode, entry):
@@ -1058,7 +1157,7 @@ async def _prepare(
         clock,
         request,
         mode,
-        RunAgent(name),
+        RunAgent(name, forge=body.forge),
         asked.decided,
         asked.question,
         asked.scope,
@@ -1066,6 +1165,65 @@ async def _prepare(
         conversation_bases=asked.scope.knowledge_base_ids,
         stopped_answer_ids=body.stopped_answer_ids or (),
         as_table=body.as_table,
+        forge=asked.forge,
+    )
+
+
+async def _start_direct(
+    db: RequestDb,
+    ctx: OrgContext,
+    clock: Clock,
+    request: Request,
+    asked: Asked,
+    stopped_answer_ids: Sequence[UUID],
+) -> PreparedRun:
+    """The end of the preparation of a direct answer in a discussion with « Forge », its model
+    decided, like `_start_rag`: the earlier exchanges are checked again, Google being asked with no
+    connection held, then the discussion, its bases and the first call go together."""
+    assert asked.forge is not None and asked.scope is not None  # `_ask_forge`
+    agent, decided, thread_id = RunAgent(ASSISTANT_NAME, forge=True), asked.decided, asked.thread_id
+    state = request.app.state
+    await db.release()
+    history: list[tuple[str, str]] = []
+    if thread_id is not None:
+        async with organization_transaction(state.engine, ctx.principal, ctx.organization_id) as tx:
+            checked = await conversation_reading.checked_history(
+                tx,
+                ctx,
+                thread_id,
+                state.settings.rag_history_turns,
+                FileAccess(state.engine, state.drive, state.settings, clock),
+                CheckBudget(),
+                forge=clock.now(),
+                stopped=stopped_answer_ids,
+            )
+        history = [(question, answer or "") for question, answer in checked]
+    direct = DirectRun(asked.question, history)
+    size = INSTRUCTIONS_BYTES + input_bytes(direct.messages())
+    with _opening(ctx, agent, "stream", decided.entry):
+        async with organization_transaction(state.engine, ctx.principal, ctx.organization_id) as tx:
+            if thread_id is None:
+                thread_id = await conversations.create(
+                    tx,
+                    conversations.FORGE,
+                    decided.entry.id,
+                    clock.now(),
+                    question=asked.question,
+                    automatic=decided.automatic,
+                )
+            account = await _open_account(
+                tx, ctx, clock, request, "stream", agent, decided, size, answer=False
+            )
+            await conversations.mark_discarded(tx, thread_id, stopped_answer_ids)
+            await conversations.touch(tx, thread_id, clock.now())
+            await asked.forge.keep(tx, thread_id)
+    return PreparedRun(
+        decided,
+        thread_id,
+        {},
+        account,
+        direct=direct,
+        confidential=asked.forge.confidential,
     )
 
 
@@ -1080,6 +1238,8 @@ async def _ask(
 ) -> Asked:
     """The checks of a message to a built-in agent, in the order of `_prepare`."""
     spec = _spoken_to(request, name)
+    if body.forge:
+        return await _ask_forge(name, body, ctx, db, clock, request, mode)
     if body.tool_server_id is not None and name != "assistant":
         raise ApiError(
             422,
@@ -1147,13 +1307,72 @@ async def _ask(
     automatic = (
         body.automatic if thread_id is None else await conversations.is_automatic(db, thread_id)
     )
+    confidential = scope is not None and scope.confidential
+    decided = await _chosen_by_forge(db, request, name, decided, automatic, confidential)
+    return Asked(decided, question, thread_id, scope, selection)
+
+
+async def _chosen_by_forge(
+    db: RequestDb,
+    request: Request,
+    name: str,
+    decided: Decided,
+    automatic: bool,
+    confidential: bool,
+) -> Decided:
+    """`decided`, with the fast model for the searches of `rag` when Forge chose (spec 038)."""
     decided = replace(decided, automatic=automatic)
-    if automatic and name == "rag":
-        assert scope is not None  # `uses_knowledge_bases`
-        fast = await ranked_model(db, request, name, "fast", confidential=scope.confidential)
+    if automatic and name == RAG_NAME:
+        fast = await ranked_model(db, request, name, "fast", confidential=confidential)
         if isinstance(fast, Decided) and fast.entry.id != decided.entry.id:
             decided = replace(decided, preparing=fast.entry)
-    return Asked(decided, question, thread_id, scope, selection)
+    return decided
+
+
+async def _ask_forge(
+    name: str,
+    body: RunRequest,
+    ctx: OrgContext,
+    db: RequestDb,
+    clock: Clock,
+    request: Request,
+    mode: RunMode,
+) -> Asked:
+    """The checks of a message to « Forge », sent to the agent of its mode (spec 040, FR-1, FR-2):
+    the model is decided for this message alone, by the rules of the first one of a conversation,
+    and for all that the discussion holds."""
+    spec = agent_spec(request, name)
+    if mode != "stream":
+        raise ApiError(422, "forge_needs_stream", "A discussion with Forge requires streaming.")
+    if body.tool_server_id is not None:
+        raise ApiError(
+            422,
+            "tool_servers_not_supported",
+            "External tools are only available for the assistant.",
+        )
+    question = _rag_question(body.message) if spec.uses_knowledge_bases else body.message
+    agent = RunAgent(name, forge=True)
+    scope = await forge_scope(db, ctx, clock, request, body.thread_id, body.knowledge_base_ids)
+    enough = scope.knowledge_base_ids or (name == RAG_NAME and scope.files.total)
+    if spec.uses_knowledge_bases and not enough:
+        if not scope.total:
+            raise knowledge_bases.knowledge_bases_required(request.app.state.settings)
+        catalog: Catalog = request.app.state.catalog
+        error = no_readable_knowledge_base()
+        await _refuse_run(db, error, body.model_id, catalog, clock, agent, mode)
+    decided = await _decided(
+        db,
+        clock,
+        request,
+        mode,
+        agent,
+        requested_model_id=body.model_id,
+        conversation_model_id=None,
+        confidential=scope.confidential,
+    )
+    decided = await _chosen_by_forge(db, request, name, decided, body.automatic, scope.confidential)
+    message = ForgeMessage(body.knowledge_base_ids, scope.confidential)
+    return Asked(decided, question, body.thread_id, scope, forge=message)
 
 
 async def _tool_selection(
@@ -1387,6 +1606,7 @@ async def _start_rag(
     stopped_answer_ids: Sequence[UUID],
     as_table: bool,
     copilot: CopilotRun | None = None,
+    forge: ForgeMessage | None = None,
 ) -> PreparedRun:
     """The end of the preparation of a RAG run, its model decided: nothing is held while the
     question is embedded (up to `EMBEDDING_QUERY_TIMEOUT_SECONDS`) and Google asked for an access
@@ -1414,6 +1634,7 @@ async def _start_rag(
                 state.settings.rag_history_turns,
                 FileAccess(engine, state.drive, state.settings, clock),
                 drive.budget,
+                forge=None if forge is None else clock.now(),
                 stopped=stopped_answer_ids,
             )
         history = [(asked, answer or "") for asked, answer in checked]
@@ -1432,7 +1653,7 @@ async def _start_rag(
                     agent_name,
                     entry.id,
                     clock.now(),
-                    knowledge_base_ids=conversation_bases,
+                    knowledge_base_ids=conversation_bases if forge is None else (),
                     configured_agent_id=configured_agent_id,
                     trial_agent_id=trial_of,
                     question=question,
@@ -1444,6 +1665,14 @@ async def _start_rag(
             )
             await conversations.mark_discarded(tx, thread_id, stopped_answer_ids)
             await conversations.touch(tx, thread_id, clock.now())
+            if forge is not None:
+                await forge.keep(tx, thread_id)
+    given_by = None
+    if forge is not None:
+        shared = None if agent.configured is None else agent.configured.agent_id
+        given_by = conversations.GivenBy(
+            "question" if shared is None else "agent", entry.id, shared
+        )
     rag = RagRun(
         question,
         scope.knowledge_base_ids,
@@ -1456,8 +1685,16 @@ async def _start_rag(
         as_table=as_table,
         files=scope.files,
         copilot=copilot,
+        given_by=given_by,
     )
-    return PreparedRun(decided, thread_id, _config(ctx, thread_id), account, rag)
+    return PreparedRun(
+        decided,
+        thread_id,
+        _config(ctx, thread_id),
+        account,
+        rag,
+        confidential=forge is not None and forge.confidential,
+    )
 
 
 async def copilot_models(
@@ -1574,17 +1811,24 @@ async def _copilot_may_go_on(
     if refusal is not None:
         raise RunClosed(refusal.code, refusal.message)
     if run.confidential:
-        decided = await _choice(
-            db,
-            request,
-            RAG_NAME,
-            requested_model_id=None,
-            conversation_model_id=entry.id,
-            agent_default_model_id=None,
-            confidential=True,
-        )
-        if isinstance(decided, ModelRefusal):
-            raise RunClosed(decided.code, REFUSALS[decided.code][1])
+        await _require_confidential(db, request, RAG_NAME, entry)
+
+
+async def _require_confidential(
+    db: RequestDb, request: Request, agent_name: str, entry: ModelEntry
+) -> None:
+    """`entry` may still be given something confidential, asked before each call to it."""
+    decided = await _choice(
+        db,
+        request,
+        agent_name,
+        requested_model_id=None,
+        conversation_model_id=entry.id,
+        agent_default_model_id=None,
+        confidential=True,
+    )
+    if isinstance(decided, ModelRefusal):
+        raise RunClosed(decided.code, REFUSALS[decided.code][1])
 
 
 async def _prepare_configured(
@@ -1607,6 +1851,8 @@ async def _prepare_configured(
     the draft, in the trial of the owner."""
     read = configured_agents.trial_configuration if trial else configured_agents.run_configuration
     configuration = await read(db, ctx, agent_id)
+    if body.forge and not trial:
+        return await _prepare_shared_agent(body, ctx, configuration, db, clock, request)
     agent = RunAgent(configuration.kind, configuration)
     settings: Settings = request.app.state.settings
     bases = configuration.knowledge_base_ids
@@ -1669,6 +1915,61 @@ async def _prepare_configured(
     return agent, run
 
 
+async def _prepare_shared_agent(
+    body: ConfiguredRunRequest,
+    ctx: OrgContext,
+    configuration: RunConfiguration,
+    db: RequestDb,
+    clock: Clock,
+    request: Request,
+) -> tuple[RunAgent, PreparedRun]:
+    """A question to a shared agent in a discussion with « Forge » (spec 040, FR-8): on its bases of
+    now that the person can read, each question being on its own; those of the discussion stay as
+    they are. What the discussion holds counts for the level, its exchanges being sent too."""
+    agent = RunAgent(configuration.kind, configuration, forge=True)
+    held = await forge_scope(db, ctx, clock, request, body.thread_id, None)
+    bases = configuration.knowledge_base_ids
+    readable = await knowledge_bases.readable_now(db, ctx, bases)
+    refusal = agent_scope_refusal(
+        readable,
+        request.app.state.settings,
+        new_conversation=True,
+        with_file=held.files.total > 0,
+    )
+    if refusal is not None:
+        catalog: Catalog = request.app.state.catalog
+        await _refuse_run(db, refusal, body.model_id, catalog, clock, agent, "stream")
+    scope = _readable_scope(readable, len(bases), held.files)
+    scope = replace(scope, confidential=scope.confidential or held.confidential)
+    decided = await _decided(
+        db,
+        clock,
+        request,
+        "stream",
+        agent,
+        requested_model_id=body.model_id,
+        conversation_model_id=None,
+        confidential=scope.confidential,
+    )
+    run = await _start_rag(
+        db,
+        ctx,
+        clock,
+        request,
+        "stream",
+        agent,
+        decided,
+        body.message,
+        scope,
+        thread_id=body.thread_id,
+        conversation_bases=(),
+        stopped_answer_ids=body.stopped_answer_ids or (),
+        as_table=body.as_table,
+        forge=ForgeMessage(None, scope.confidential, used=bases),
+    )
+    return agent, run
+
+
 def _config(ctx: OrgContext, thread_id: UUID) -> dict[str, Any]:
     key = conversations.checkpoint_key(ctx.organization_id, ctx.principal.user_id, thread_id)
     return {"configurable": {"thread_id": key}}
@@ -1685,7 +1986,7 @@ async def _stream_plan(
     limit refuses that message (spec 013): its first call, whose size is known, is paid last."""
     asked = await _ask(name, body, ctx, db, clock, request, "stream")
     assert asked.scope is not None  # `uses_knowledge_bases`
-    agent, decided = RunAgent(name), asked.decided
+    agent, decided, forge = RunAgent(name, forge=body.forge), asked.decided, asked.forge
     thread_id = asked.thread_id
     history: list[tuple[str, str | None]] = []
     state = request.app.state
@@ -1701,17 +2002,19 @@ async def _stream_plan(
                 FileAccess(state.engine, state.drive, state.settings, clock),
                 budget,
                 analyst=True,
+                forge=None if forge is None else clock.now(),
                 bounds=PREPARATION,
+                stopped=body.stopped_answer_ids or (),
             )
     with _opening(ctx, agent, "stream", decided.entry):
         async with organization_transaction(state.engine, ctx.principal, ctx.organization_id) as tx:
             if thread_id is None:
                 thread_id = await conversations.create(
                     tx,
-                    name,
+                    agent.conversation_key[0],
                     decided.entry.id,
                     clock.now(),
-                    knowledge_base_ids=asked.scope.knowledge_base_ids,
+                    knowledge_base_ids=() if forge else asked.scope.knowledge_base_ids,
                     question=asked.question,
                     automatic=decided.automatic,
                 )
@@ -1719,6 +2022,9 @@ async def _stream_plan(
                 await analyses.abandon_pending(
                     tx, thread_id, catalog=state.catalog, now=clock.now()
                 )
+            if forge is not None:
+                await conversations.mark_discarded(tx, thread_id, body.stopped_answer_ids or ())
+                await forge.keep(tx, thread_id)
             run = await _plan_run(tx, ctx, request, name, decided, thread_id, asked.scope)
             run = replace(run, preparation_budget=budget)
             size = first_call_bytes(asked.question, history)
@@ -1745,18 +2051,30 @@ async def _approved(
     name: str,
     plan: Analysis | Mission,
 ) -> PlanRun:
-    agent, catalog = RunAgent(name), request.app.state.catalog
-    scope = await _conversation_scope(
-        db,
-        ctx,
-        plan.conversation_id,
-        None,
-        model_id=plan.model_id,
-        catalog=catalog,
-        clock=clock,
-        agent=agent,
-        mode="stream",
-    )
+    catalog: Catalog = request.app.state.catalog
+    discussion = await conversations.discussion_of(db, plan.conversation_id)
+    agent = RunAgent(name, forge=discussion is not None)
+    if discussion is None:
+        scope = await _conversation_scope(
+            db,
+            ctx,
+            plan.conversation_id,
+            None,
+            model_id=plan.model_id,
+            catalog=catalog,
+            clock=clock,
+            agent=agent,
+            mode="stream",
+        )
+    else:
+        # Spec 040: a plan is on its own bases, whatever the discussion searches since.
+        planned = _bases_of(plan) or discussion.active or discussion.recorded
+        readable = await knowledge_bases.readable_now(db, ctx, planned)
+        if not readable:
+            error = no_readable_knowledge_base()
+            await _refuse_run(db, error, plan.model_id, catalog, clock, agent, "stream")
+        held = await conversations.holds_confidential(db, ctx, plan.conversation_id, discussion)
+        scope = replace(_readable_scope(readable, len(planned)), confidential=held)
     decided = await _decided(
         db,
         clock,
@@ -1767,9 +2085,14 @@ async def _approved(
         conversation_model_id=plan.model_id,
         confidential=scope.confidential,
     )
-    automatic = await conversations.is_automatic(db, plan.conversation_id)
-    decided = replace(decided, automatic=automatic)
+    decided = replace(decided, automatic=plan.automatic)
     return await _plan_run(db, ctx, request, name, decided, plan.conversation_id, scope)
+
+
+def _bases_of(plan: Analysis | Mission) -> list[UUID]:
+    if isinstance(plan, Mission):
+        return missions.bases_of(plan.plan)
+    return list(dict.fromkeys(document.knowledge_base_id for document in plan.documents))
 
 
 async def pay_analysis(
@@ -1837,8 +2160,9 @@ async def _plan_run(
         knowledge_base_ids=bases,
         partial_access=scope.partial_access,
         drive_may_be_missing=await search.mounted(db, ctx.principal.user_id, bases),
-        still_permitted=partial(_still_permitted, request, ctx, name, bases, [entry]),
+        still_permitted=partial(_still_permitted, request, ctx, name, thread_id, bases, [entry]),
         automatic=decided.automatic,
+        confidential=scope.confidential,
     )
 
 
@@ -1846,12 +2170,14 @@ async def _still_permitted(
     request: Request,
     ctx: OrgContext,
     name: str,
+    conversation_id: UUID,
     knowledge_base_ids: Sequence[UUID],
     entries: Sequence[ModelEntry],
 ) -> bool:
     """Whether all of `entries` may still be given the bases of a run of the agent `name`, asked
     before each call to one of them (FR-15, FR-18): the person's permission, the bases they can
-    read, their levels and the rules, all read again. `AccessLost` when they can read none."""
+    read, their levels, that of a discussion with « Forge » (spec 040), and the rules, all read
+    again. `AccessLost` when they can read none."""
 
     async def bases(db: RequestDb) -> Sequence[UUID]:
         return knowledge_base_ids
@@ -1859,7 +2185,13 @@ async def _still_permitted(
     async with organization_transaction(
         request.app.state.engine, ctx.principal, ctx.organization_id
     ) as tx:
-        return await _may_receive(tx, request, ctx, name, "agents:use", bases, entries)
+        discussion = await conversations.discussion_of(tx, conversation_id)
+        held = discussion is not None and await conversations.holds_confidential(
+            tx, ctx, conversation_id, discussion
+        )
+        return await _may_receive(
+            tx, request, ctx, name, "agents:use", bases, entries, confidential=held
+        )
 
 
 async def _may_receive(
@@ -1870,8 +2202,11 @@ async def _may_receive(
     permission: OrganizationPermission,
     bases_now: BasesNow,
     entries: Sequence[ModelEntry],
+    *,
+    confidential: bool = False,
 ) -> bool:
-    """What `_still_permitted` asks, for the run of any agent, in the transaction `db`."""
+    """What `_still_permitted` asks, for the run of any agent, in the transaction `db`.
+    `confidential`: whatever the level of the bases."""
     await organizations.require_open(db)
     spec = agent_spec(request, agent_name)
     permissions = await permissions_now(db, ctx.organization_id, ctx.principal.user_id)
@@ -1888,7 +2223,7 @@ async def _may_receive(
             requested_model_id=None,
             conversation_model_id=entry.id,
             agent_default_model_id=None,
-            confidential=knowledge_bases.confidential_scope(readable),
+            confidential=confidential or knowledge_bases.confidential_scope(readable),
             requires_known_price=spec.requires_known_price,
         )
         for entry in entries
@@ -1933,28 +2268,37 @@ async def _stream_mission(
     name = missions.AGENT_NAME
     asked = await _ask(name, body, ctx, db, clock, request, "stream")
     assert asked.scope is not None  # `uses_knowledge_bases`
-    agent, decided, scope = RunAgent(name), asked.decided, asked.scope
+    agent, decided, scope = RunAgent(name, forge=body.forge), asked.decided, asked.scope
+    forge = asked.forge
     thread_id, question = asked.thread_id, asked.question
     preparation = missions.Preparation(question, question)
     if thread_id is not None:
-        preparation = await missions.next_preparation(db, thread_id, question, now=clock.now())
+        preparation = await missions.next_preparation(
+            db, thread_id, question, forge=body.forge, now=clock.now()
+        )
     readable = await knowledge_bases.readable_now(db, ctx, scope.knowledge_base_ids)
     engine = request.app.state.web_engine
     web = engine is not None and (await web_settings.rules_now(db, ctx.principal.user_id)).allowed
+    if forge is not None and scope.confidential:
+        web = False  # spec 040: the requests of the discussion may tell something confidential
     crew = await _crew_of_run(db, clock, request, decided, confidential=scope.confidential)
     with _opening(ctx, agent, "stream", decided.entry):
         if thread_id is None:
             thread_id = await conversations.create(
                 db,
-                name,
+                agent.conversation_key[0],
                 decided.entry.id,
                 clock.now(),
-                knowledge_base_ids=scope.knowledge_base_ids,
+                knowledge_base_ids=() if forge else scope.knowledge_base_ids,
                 question=question,
                 automatic=decided.automatic,
             )
+        if forge is not None:
+            await conversations.mark_discarded(db, thread_id, body.stopped_answer_ids or ())
+            await forge.keep(db, thread_id)
         run = await _plan_run(db, ctx, request, name, decided, thread_id, scope)
-        used = partial(_still_permitted, request, ctx, name, scope.knowledge_base_ids, crew.entries)
+        bases_used = scope.knowledge_base_ids
+        used = partial(_still_permitted, request, ctx, name, thread_id, bases_used, crew.entries)
         run = replace(run, crew=crew, still_permitted=used)
         account = await _open_account(
             db,
@@ -1987,6 +2331,11 @@ async def mission_view(
     waiting = mission.status == "pending" and mission.expires_at > now
     if waiting and readable and await methods.still_open(db, ctx, mission):
         confidential = knowledge_bases.confidential_scope(readable)
+        discussion = await conversations.discussion_of(db, mission.conversation_id)
+        if discussion is not None:
+            confidential = await conversations.holds_confidential(
+                db, ctx, mission.conversation_id, discussion
+            )
         decided = await _choice(
             db,
             request,
@@ -2000,8 +2349,7 @@ async def mission_view(
         if isinstance(decided, ModelRefusal):
             crew = decided
         else:
-            automatic = await conversations.is_automatic(db, mission.conversation_id)
-            decided = replace(decided, automatic=automatic)
+            decided = replace(decided, automatic=mission.automatic)
             crew = await _crew(db, request, decided, confidential=confidential)
         if not isinstance(crew, ModelRefusal):
             offer = missions.offer(mission, readable, crew, state.settings)
@@ -2036,7 +2384,7 @@ async def approved_mission(
         clock,
         request,
         Decided(run.entry, run.free_model_available, run.automatic),
-        confidential=knowledge_bases.confidential_scope(everything),
+        confidential=run.confidential or knowledge_bases.confidential_scope(everything),
     )
     offer = missions.offer(mission, readable, crew, state.settings)
     if offer is None:
@@ -2058,7 +2406,9 @@ async def approved_mission(
             ) as tx:
                 if not await methods.still_open(tx, ctx, mission):
                     raise AccessLost
-        return await _still_permitted(request, ctx, name, used, crew.entries)
+        return await _still_permitted(
+            request, ctx, name, mission.conversation_id, used, crew.entries
+        )
 
     return replace(run, knowledge_base_ids=used, still_permitted=still_permitted, crew=crew), offer
 
@@ -2286,6 +2636,8 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, run: PreparedRu
             await conversations.require_alive(tx, conversation_id)
             if rag.copilot is not None:
                 await _copilot_may_go_on(tx, ctx, request, rag.copilot, entry)
+            if run.confidential:
+                await _require_confidential(tx, request, RAG_NAME, entry)
 
     async def find(query: str | None) -> list[search.Passage]:
         nonlocal attached
@@ -2524,17 +2876,26 @@ async def _graph_for_run(
     account: RunAccount,
     external: ExternalTools | None = None,
     conversation_id: UUID | None = None,
+    direct: PreparedRun | None = None,
 ) -> AsyncIterator[Any]:
     """The graph of (agent, model) for one run, its calls paid by `account`. With a
     `checkpointer` memory (`assistant`), a copy of it with the run's own checkpointer: a dedicated
     connection, set on the run's user and organization, closed when the block ends, whatever the
     end (`conversation_checkpointer`).
+    `direct`: the run of a direct answer in a discussion with « Forge » (spec 040), which gives the
+    earlier exchanges itself: the graph keeps nothing, and its model is asked for again before each
+    call when the discussion is confidential.
     Entered inside the error handling: a graph that cannot be built, or a database that refuses
     the connection, is an agent error like any other."""
 
     async def alive() -> None:
         if conversation_id is not None:
             await _ensure_run_alive(ctx, request, conversation_id)
+        if direct is not None and direct.confidential:
+            async with organization_transaction(
+                request.app.state.engine, ctx.principal, ctx.organization_id
+            ) as tx:
+                await _require_confidential(tx, request, name, entry)
 
     graph = _registry(request).get(
         name,
@@ -2544,7 +2905,7 @@ async def _graph_for_run(
         alive=alive if conversation_id is not None else None,
     )
     spec = agent_spec(request, name)
-    if spec.persistence != "checkpointer":
+    if spec.persistence != "checkpointer" or direct is not None:
         yield graph
         return
     settings: Settings = request.app.state.settings
@@ -2625,6 +2986,7 @@ async def _append_exchange(
             answer_id=rag.answer_id,
             page=None if rag.copilot is None else rag.copilot.kept,
             page_excerpts=state.get("page_excerpts", ()),
+            given_by=rag.given_by,
         )
         sources = await shown_sources.shown(tx, state["citations"])
         # A browser linked to the copilot opens no image of a document (spec 042).
@@ -2638,6 +3000,30 @@ async def _append_exchange(
     truncated = state.get("truncated", False)
     charts = blocks_of(state["answer"], state["citations"], state["outcome"], truncated)
     return message_id, sources, [*charts, *gallery]
+
+
+async def _elsewhere(
+    ctx: OrgContext, request: Request, rag: RagRun, state: dict[str, Any]
+) -> NamedBase | None:
+    """Another base to propose for a question of a discussion with « Forge » that found nothing
+    (spec 040, FR-7)."""
+    if rag.given_by is None or rag.given_by.mode != "question" or state["outcome"] == "answered":
+        return None
+    with suppress(search.SearchFailed):  # the answer is already kept
+        async with organization_transaction(
+            request.app.state.engine, ctx.principal, ctx.organization_id
+        ) as tx:
+            return await forge_bases.elsewhere(
+                tx,
+                ctx,
+                request.app.state.settings,
+                question=rag.question,
+                vector=rag.vector,
+                model_id=rag.embedding_model_id,
+                searched=rag.knowledge_base_ids,
+                found=state.get("passages", []),
+            )
+    return None
 
 
 async def _invoke_rag(
@@ -2769,9 +3155,12 @@ async def stream(
     # Database work done here, before the response: the generator below never touches `db` (the
     # usage log is written by a transaction of its own, after the run).
     run = await _prepare(name, body, ctx, db, clock, request, "stream")
-    agent = RunAgent(name)
+    agent = RunAgent(name, forge=body.forge)
     if run.rag is not None:
         return _rag_response(agent, ctx, clock, request, run, run.rag)
+    if run.direct is not None:
+        messages = {"messages": run.direct.messages()}
+        return _assistant_response(agent, ctx, clock, request, run, messages, "stream")
     return _assistant_response(
         agent,
         ctx,
@@ -2796,6 +3185,28 @@ async def _external_for_run(
         yield external
 
 
+async def _append_direct(
+    ctx: OrgContext, request: Request, clock: Clock, run: PreparedRun, said: Sequence[str]
+) -> None:
+    """The exchange of a direct answer, appended to its discussion with « Forge » (spec 040): the
+    text as it was shown."""
+    direct, engine = run.direct, request.app.state.engine
+    assert direct is not None
+    async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
+        await conversations.append_exchange(
+            tx,
+            run.thread_id,
+            question=direct.question,
+            answer="".join(said),
+            outcome="unsourced",
+            citations=[],
+            partial_access=None,
+            now=clock.now(),
+            answer_id=direct.answer_id,
+            given_by=conversations.GivenBy("direct", run.entry.id),
+        )
+
+
 def _assistant_response(
     agent: RunAgent,
     ctx: OrgContext,
@@ -2807,6 +3218,10 @@ def _assistant_response(
 ) -> EventSourceResponse:
     metadata, end, calls = _metadata(run), _StreamEnd(), _FinishedCalls()
     external_usage: ExternalTools | None = None
+    direct, said = run.direct, list[str]()
+    if direct is not None:
+        metadata["answer_id"] = str(direct.answer_id)
+    response: RunStream
 
     async def events() -> AsyncGenerator[dict[str, str]]:
         nonlocal external_usage
@@ -2838,13 +3253,14 @@ def _assistant_response(
                         run.account,
                         external,
                         conversation_id=run.thread_id,
+                        direct=None if direct is None else run,
                     ) as graph,
                     aclosing(
                         graph.astream(
                             graph_input,
                             config={**run.config, "callbacks": [calls]},
                             stream_mode=["messages", "values", "custom"],
-                            durability="sync",
+                            durability="sync" if direct is None else None,
                         )
                     ) as chunks,
                 ):
@@ -2867,6 +3283,7 @@ def _assistant_response(
                                 if part_name and not part_name.startswith("ext_"):
                                     yield sse("tool", {"name": part_name, "status": "start"})
                             if text := _text(msg):
+                                said.append(text)
                                 yield sse("token", {"text": text})
                         elif isinstance(msg, AIMessage):
                             # A whole message: the model did not stream (« Comportement de
@@ -2876,6 +3293,7 @@ def _assistant_response(
                                 if not call["name"].startswith("ext_"):
                                     yield sse("tool", {"name": call["name"], "status": "start"})
                             if text := _text(msg):
+                                said.append(text)
                                 yield sse("token", {"text": text})
                         elif isinstance(msg, ToolMessage):
                             # Nothing of its text, an error included (spec 026, FR-13).
@@ -2898,6 +3316,8 @@ def _assistant_response(
                                     clock.now(),
                                 )
             await _ensure_run_alive(ctx, request, run.thread_id)
+            if direct is not None:
+                await _append_direct(ctx, request, clock, run, said)
             end.result = "awaiting_confirmation" if pending is not None else "completed"
             if pending is not None:
                 yield sse("confirmation", pending.model_dump(mode="json"))
@@ -2912,10 +3332,15 @@ def _assistant_response(
                 yield sse("done", {})
                 return
             end.result, end.reached = "stopped", refused.limit
+            if direct is not None and said:
+                await _append_direct(ctx, request, clock, run, said)
             told = spending_refusal(
                 refused, free_model_available=run.decided.free_model_available
             ).model_dump(mode="json", exclude_none=True)
             yield sse("notice", {"code": "spending_limit_reached", "spending": told})
+        except RunClosed as closed:
+            end.result = "stopped"
+            yield sse("error", {"code": closed.code, "message": closed.message})
         except Exception as exc:
             over = await _run_over(ctx, request, run.thread_id, exc)
             if over is not None:
@@ -2931,22 +3356,30 @@ def _assistant_response(
         yield sse("done", {})
 
     async def write_end() -> None:
-        await _record_run(
-            ctx,
-            request,
-            clock,
-            agent,
-            run,
-            mode,
-            end.result,
-            end.category,
-            calls=calls,
-            reached=end.reached,
-            reason=end.reason,
-            external=external_usage,
-        )
+        try:
+            if direct is not None and not response.done_delivered:
+                async with organization_transaction(
+                    request.app.state.engine, ctx.principal, ctx.organization_id
+                ) as tx:
+                    await conversations.mark_discarded(tx, run.thread_id, [direct.answer_id])
+        finally:
+            await _record_run(
+                ctx,
+                request,
+                clock,
+                agent,
+                run,
+                mode,
+                end.result,
+                end.category,
+                calls=calls,
+                reached=end.reached,
+                reason=end.reason,
+                external=external_usage,
+            )
 
-    return RunStream(events(), write_end)
+    response = RunStream(events(), write_end)
+    return response
 
 
 async def _reject_confirmation(
@@ -3298,6 +3731,7 @@ async def _rag_events(
             searched_question=state.get("query"),
             truncated=state.get("truncated", False),
             blocks=blocks,
+            elsewhere=await _elsewhere(ctx, request, rag, state),
         )
         if rag.copilot is not None:
             final = CopilotFinal(**dict(final), page_excerpts=list(state.get("page_excerpts", ())))

@@ -23,6 +23,7 @@ from app.api.routes import (
     documents,
     drive,
     drive_mounts,
+    forge,
     health,
     invitations,
     knowledge_bases,
@@ -243,6 +244,7 @@ def create_app(
     app.include_router(agents.router, prefix="/api")
     app.include_router(agents.confirmation_router, prefix="/api")
     app.include_router(choices.router, prefix="/api")
+    app.include_router(forge.router, prefix="/api")
     app.include_router(analyses.router, prefix="/api")
     app.include_router(missions.router, prefix="/api")
     app.include_router(configured_agents.router, prefix="/api")

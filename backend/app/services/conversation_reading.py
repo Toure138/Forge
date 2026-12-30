@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, literal, select, true, union_all
 
 from app.agents.checkpoints import conversation_checkpointer, kept_messages
 from app.agents.rag.citations import strip_citation_markers
@@ -20,11 +20,13 @@ from app.db.context import RequestDb
 from app.schemas.analyses import AnalysisLimit
 from app.schemas.calculations import KeptCalculation
 from app.schemas.conversations import (
+    AskedAgent,
     Continuation,
     ConversationBases,
     ConversationView,
     Exchange,
     ExchangePage,
+    MessageMode,
     ShownPastAnswer,
     UnavailablePastAnswer,
 )
@@ -129,6 +131,16 @@ class StoredExchange:
     mission: MissionView | None = None  # spec 033
     calculations: Sequence[KeptCalculation] = ()  # spec 035
     web: WebUse | None = None  # spec 037
+    given: "Given | None" = None  # spec 040
+
+
+@dataclass(frozen=True)
+class Given:
+    """How a message of a discussion with « Forge » was answered (spec 040)."""
+
+    mode: MessageMode
+    model_id: str | None
+    agent_id: UUID | None = None
 
 
 def _source(reference: dict[str, Any], conversation_id: UUID) -> SourceKey:
@@ -162,7 +174,9 @@ async def _rag_page(
     before: int | None,
     limit: int = PAGE_SIZE + 1,
     stopped: Sequence[UUID] = (),
+    only: Sequence[UUID] | None = None,
 ) -> list[StoredExchange]:
+    """`only`: the exchanges of these answers."""
     m = tables.conversation_messages
     question, answer = m.alias("question"), m.alias("answer")
     statement = (
@@ -174,6 +188,9 @@ async def _rag_page(
             answer.c.content,
             answer.c.outcome,
             answer.c.citations,
+            answer.c.mode,
+            answer.c.model_id,
+            answer.c.configured_agent_id,
         )
         .select_from(
             question.join(
@@ -191,6 +208,8 @@ async def _rag_page(
     )
     if before is not None:
         statement = statement.where(question.c.seq < before)
+    if only is not None:
+        statement = statement.where(answer.c.id.in_(only))
     rows = (
         await db.connection.execute(statement.order_by(question.c.seq.desc()).limit(limit))
     ).all()
@@ -202,6 +221,9 @@ async def _rag_page(
             _references(row.citations, conversation_id),
             [],
             row.page_site,
+            given=None
+            if row.mode is None
+            else Given(row.mode, row.model_id, row.configured_agent_id),
         )
         for row in rows
     ]
@@ -214,10 +236,12 @@ async def _shown_rag_page(
     before: int | None,
     limit: int = PAGE_SIZE + 1,
     stopped: Sequence[UUID] = (),
+    only: Sequence[UUID] | None = None,
 ) -> list[StoredExchange]:
-    """`_rag_page`, without the text of an answer written from a page with no citation (spec 042)
-    once a base of the conversation is out of reach: nothing says what it took from it."""
-    stored = await _rag_page(db, conversation_id, before, limit, stopped)
+    """`_rag_page`, without the text of an answer with no citation, written from a page (spec 042)
+    or directly after other answers (spec 040), once a base of the conversation is out of reach:
+    nothing says what it took from it."""
+    stored = await _rag_page(db, conversation_id, before, limit, stopped, only)
     if not any(turn.answer.outcome == "unsourced" for turn in stored if turn.answer is not None):
         return stored
     recorded = await conversations.knowledge_bases_of(db, conversation_id)
@@ -237,8 +261,9 @@ async def _analyst_page(
     before: int | None,
     limit: int = PAGE_SIZE + 1,
     only: UUID | None = None,
+    which: Sequence[UUID] | None = None,
 ) -> list[StoredExchange]:
-    """`only`: the exchange of this answer alone."""
+    """`only`: the exchange of this answer alone. `which`: those of these analyses."""
     a, m, d = tables.analyses, tables.conversation_messages, tables.analysis_documents
     ranked = (
         select(
@@ -247,6 +272,7 @@ async def _analyst_page(
             a.c.status,
             a.c.message_id,
             a.c.limits,
+            a.c.model_id,
             (func.row_number().over(order_by=(a.c.created_at, a.c.id)) - 1).label("position"),
         )
         .where(a.c.conversation_id == conversation_id)
@@ -257,6 +283,7 @@ async def _analyst_page(
         ranked.c.request.label("question"),
         ranked.c.position,
         ranked.c.limits,
+        ranked.c.model_id,
         m.c.id,
         m.c.content,
         m.c.outcome,
@@ -277,6 +304,8 @@ async def _analyst_page(
         statement = statement.where(ranked.c.position < before)
     if only is not None:
         statement = statement.where(ranked.c.message_id == only)
+    if which is not None:
+        statement = statement.where(ranked.c.id.in_(which))
     rows = (
         await db.connection.execute(statement.order_by(ranked.c.position.desc()).limit(limit))
     ).all()
@@ -300,6 +329,7 @@ async def _analyst_page(
             if row.id is not None
             else None,
             list(row.limits),
+            given=Given("analysis", row.model_id),
         )
         for row in rows
     ]
@@ -312,16 +342,19 @@ async def _mission_page(
     before: int | None,
     now: datetime,
     only: UUID | None = None,
+    which: Sequence[UUID] | None = None,
+    limit: int = PAGE_SIZE + 1,
 ) -> list[StoredExchange]:
     """One exchange for each message that prepared something (spec 033). The result is shown only
-    if every document read is still readable, as for an analysis. `only`: that of this answer."""
+    if every document read is still readable, as for an analysis. `only`: that of this answer;
+    `which`: those of these Missions."""
     t, m, c = tables.missions, tables.conversation_messages, tables.conversations
     position = (func.row_number().over(order_by=(t.c.created_at, t.c.id)) - 1).label("position")
     ranked = select(t, position).where(t.c.conversation_id == conversation_id).subquery()
     statement = (
         select(
             ranked,
-            c.c.model_id,
+            *missions.model_of(ranked),
             m.c.id.label("answer_id"),
             m.c.content,
             m.c.outcome,
@@ -339,12 +372,14 @@ async def _mission_page(
             ),
         )
         .order_by(ranked.c.position.desc())
-        .limit(PAGE_SIZE + 1)
+        .limit(limit)
     )
     if before is not None:
         statement = statement.where(ranked.c.position < before)
     if only is not None:
         statement = statement.where(ranked.c.message_id == only)
+    if which is not None:
+        statement = statement.where(ranked.c.id.in_(which))
     rows = (await db.connection.execute(statement)).all()
     recorded = await conversations.knowledge_bases_of(db, conversation_id)
     readable = await knowledge_bases.readable_now(db, ctx, recorded)
@@ -367,6 +402,7 @@ async def _mission_page(
                 mission=missions.view(missions.from_row(row), names, now=now),
                 calculations=missions.read_calculations(row.calculations),
                 web=missions.read_web(row.web),
+                given=Given("mission", row.used_model_id),
             )
         )
     return stored
@@ -380,6 +416,75 @@ class _Answer:
         self.outcome, self.citations = row.outcome, row.citations
 
 
+async def _forge_page(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    before: int | None,
+    now: datetime,
+    limit: int = PAGE_SIZE + 1,
+    stopped: Sequence[UUID] = (),
+) -> list[StoredExchange]:
+    """The exchanges of a discussion with « Forge » (spec 040, FR-1), whatever their mode, the most
+    recent first: their order comes from one query, and each kind is then read, and checked, as in
+    a conversation of its own. An answer that was discarded keeps its place."""
+    m, a, t = tables.conversation_messages, tables.analyses, tables.missions
+    every = union_all(
+        select(
+            literal("message").label("kind"),
+            m.c.id,
+            m.c.created_at,
+            and_(m.c.discarded.is_(False), m.c.id.not_in(stopped)).label("kept"),
+        ).where(m.c.conversation_id == conversation_id, m.c.mode.is_not(None)),
+        *(
+            select(literal(kind), plan.c.id, plan.c.created_at, true()).where(
+                plan.c.conversation_id == conversation_id
+            )
+            for kind, plan in (("analysis", a), ("mission", t))
+        ),
+    ).subquery()
+    position = (func.row_number().over(order_by=(every.c.created_at, every.c.id)) - 1).label(
+        "position"
+    )
+    ranked = select(every, position).subquery()
+    statement = select(ranked).where(ranked.c.kept).order_by(ranked.c.position.desc()).limit(limit)
+    if before is not None:
+        statement = statement.where(ranked.c.position < before)
+    rows = (await db.connection.execute(statement)).all()
+    ids = {
+        kind: [row.id for row in rows if row.kind == kind]
+        for kind in ("message", "analysis", "mission")
+    }
+    found: dict[UUID, StoredExchange] = {}
+    # Each reader gives its exchanges the most recent first, as `ids` are.
+    if ids["message"]:
+        turns = await _shown_rag_page(
+            db, ctx, conversation_id, None, len(rows), only=ids["message"]
+        )
+        found |= {turn.answer.id: turn for turn in turns if turn.answer is not None}
+    if ids["analysis"]:
+        turns = await _analyst_page(db, conversation_id, None, len(rows), which=ids["analysis"])
+        found |= dict(zip(ids["analysis"], turns, strict=True))
+    if ids["mission"]:
+        turns = await _mission_page(
+            db, ctx, conversation_id, None, now, which=ids["mission"], limit=len(rows)
+        )
+        found |= dict(zip(ids["mission"], turns, strict=True))
+    return [replace(found[row.id], position=row.position) for row in rows]
+
+
+async def unchecked_history(
+    db: RequestDb, ctx: OrgContext, conversation_id: UUID, turns: int, now: datetime
+) -> list[tuple[str, str]]:
+    """What `checked_history` would give of a discussion with « Forge », at the most: without the
+    live checks of Drive, hence for a size only. Never shown, nor given to a model."""
+    stored = await _forge_page(db, ctx, conversation_id, None, now, turns)
+    return [
+        (turn.question, "" if turn.answer is None else turn.answer.content)
+        for turn in reversed(stored)
+    ]
+
+
 async def checked_history(
     db: RequestDb,
     ctx: OrgContext,
@@ -389,14 +494,18 @@ async def checked_history(
     budget: CheckBudget,
     *,
     analyst: bool = False,
+    forge: datetime | None = None,
     bounds: CheckBounds | None = None,
     stopped: Sequence[UUID] = (),
 ) -> list[tuple[str, str | None]]:
-    stored = (
-        await _analyst_page(db, conversation_id, None, turns)
-        if analyst
-        else await _shown_rag_page(db, ctx, conversation_id, None, turns, stopped)
-    )
+    """The last `turns` exchanges, oldest first, each answer checked again as if the person opened
+    it. `forge`: now, for a discussion with « Forge », whose modes are mixed (spec 040)."""
+    if forge is not None:
+        stored = await _forge_page(db, ctx, conversation_id, None, forge, turns, stopped)
+    elif analyst:
+        stored = await _analyst_page(db, conversation_id, None, turns)
+    else:
+        stored = await _shown_rag_page(db, ctx, conversation_id, None, turns, stopped)
     sources = await check_answers(
         db,
         ctx,
@@ -428,10 +537,25 @@ def _answered_pages(turn: StoredExchange) -> list[galleries.CitedPage]:
     return galleries.stored_pages(turn.answer.citations)
 
 
+async def _agents_asked(
+    db: RequestDb, ctx: OrgContext, turns: Sequence[StoredExchange]
+) -> dict[UUID, str]:
+    """The names of the shared agents that answered, those that the person may still use."""
+    if all(turn.given is None or turn.given.agent_id is None for turn in turns):
+        return {}
+    return {agent.id: agent.name for agent in await configured_agents.list_mine(db, ctx)}
+
+
 async def _checked_page(
-    db: RequestDb, ctx: OrgContext, stored: list[StoredExchange], access: FileAccess
+    db: RequestDb,
+    ctx: OrgContext,
+    stored: list[StoredExchange],
+    access: FileAccess,
+    catalog: Catalog | None = None,
 ) -> ExchangePage:
+    """`catalog`: of a discussion with « Forge », each exchange then says how it was answered."""
     subset = stored[:PAGE_SIZE]
+    agents = {} if catalog is None else await _agents_asked(db, ctx, subset)
     # Before the live checks of Drive, which release the connection.
     images = await galleries.of_answers(db, ctx, [_answered_pages(turn) for turn in subset])
     sources = await check_answers(
@@ -475,9 +599,28 @@ async def _checked_page(
                 answer=answer,
                 page_site=turn.page_site,
                 mission=turn.mission,
+                **_given(turn.given, catalog, agents),
             )
         )
     return ExchangePage(exchanges=list(reversed(result)), has_older=len(stored) > PAGE_SIZE)
+
+
+def _given(given: Given | None, catalog: Catalog | None, agents: dict[UUID, str]) -> dict[str, Any]:
+    if given is None or catalog is None:
+        return {}
+    agent = given.agent_id if given.agent_id in agents else None
+    return {
+        "mode": given.mode,
+        "model": None if given.model_id is None else _model_ref(catalog, given.model_id),
+        "agent": AskedAgent(id=agent, name=None if agent is None else agents[agent])
+        if given.mode == "agent"
+        else None,
+    }
+
+
+def _model_ref(catalog: Catalog, model_id: str) -> ModelRef:
+    model = catalog.require(model_id)
+    return ModelRef(id=model.id, display_name=model.display_name, provider=model.provider)
 
 
 async def _history_row(
@@ -521,9 +664,9 @@ async def read_result(
     `conversation_not_found` for anything else. Gives the connection back."""
     row = await _history_row(db, ctx, conversation_id, now, retention_days)
     stored: list[StoredExchange] = []
-    if row.agent_name == analyses.AGENT_NAME:
+    if row.agent_name in (analyses.AGENT_NAME, conversations.FORGE):
         stored = await _analyst_page(db, row.id, None, only=message_id)
-    elif row.agent_name == missions.AGENT_NAME:
+    if row.agent_name in (missions.AGENT_NAME, conversations.FORGE) and not stored:
         stored = await _mission_page(db, ctx, row.id, None, now, only=message_id)
     turn = stored[0] if stored else None
     if turn is None or turn.answer is None or turn.answer.outcome != "answered":
@@ -538,7 +681,7 @@ async def read_result(
     if not db.connection.closed:
         await db.release()
     return PastResult(
-        agent_name=row.agent_name,
+        agent_name=analyses.AGENT_NAME if turn.mission is None else missions.AGENT_NAME,
         answer=shown.answer if isinstance(shown.answer, ShownPastAnswer) else None,
         incomplete=incomplete,
         slides=turn.mission is not None and turn.mission.slides,
@@ -555,7 +698,11 @@ async def _exchanges(
     settings: Settings,
     registry: AgentRegistry,
     access: FileAccess,
+    catalog: Catalog,
 ) -> ExchangePage:
+    if row.agent_name == conversations.FORGE:
+        page = await _forge_page(db, ctx, row.id, before, now)
+        return await _checked_page(db, ctx, page, access, catalog)
     if row.agent_name == missions.AGENT_NAME:
         return await _checked_page(
             db, ctx, await _mission_page(db, ctx, row.id, before, now), access
@@ -574,6 +721,26 @@ async def _exchanges(
     return await _checked_page(db, ctx, stored, access)
 
 
+async def _forge_bases(db: RequestDb, ctx: OrgContext, conversation_id: UUID) -> ConversationBases:
+    """The bases that a discussion with « Forge » searches now (spec 040, FR-5)."""
+    discussion = await conversations.discussion_of(db, conversation_id)
+    active = [] if discussion is None else discussion.active
+    readable = await knowledge_bases.readable_now(db, ctx, active)
+    shown = "knowledge_bases:use" in ctx.permissions
+    return ConversationBases(
+        readable=len(readable),
+        total=len(active),
+        names=[base.name for base in readable] if shown else None,
+        ids=[base.knowledge_base_id for base in readable] if shown else None,
+    )
+
+
+def _forge_continues(registry: AgentRegistry) -> Continuation:
+    """Each message chooses its own model: that of the first one closes nothing (spec 040, FR-2)."""
+    possible = registry.spec("assistant") is not None
+    return Continuation(possible=possible, reason=None if possible else "agent_unavailable")
+
+
 async def _header(
     db: RequestDb,
     ctx: OrgContext,
@@ -582,8 +749,9 @@ async def _header(
     registry: AgentRegistry,
     choose: ModelChooser,
 ) -> tuple[ModelRef, ConversationBases | None, Continuation]:
-    model = catalog.require(row.model_id)
-    reference = ModelRef(id=model.id, display_name=model.display_name, provider=model.provider)
+    reference = _model_ref(catalog, row.model_id)
+    if row.agent_name == conversations.FORGE:
+        return reference, await _forge_bases(db, ctx, row.id), _forge_continues(registry)
     bases = None
     confidential = False
     agent_id = row.configured_agent_id
@@ -662,13 +830,14 @@ async def open_history(
         )
     entry = conversations._entry(row, await conversations._agent_names(db, ctx, [row]))
     model, bases, continuation = await _header(db, ctx, row, catalog, registry, choose)
-    page = await _exchanges(db, ctx, row, None, now, settings, registry, access)
+    page = await _exchanges(db, ctx, row, None, now, settings, registry, access, catalog)
     return ConversationView(
         **entry.model_dump(),
         configured_agent_id=row.configured_agent_id if continuation.possible else None,
         model=model,
         automatic=row.automatic,
         knowledge_bases=bases,
+        confidential=row.confidential,
         continuation=continuation,
         exchanges=page.exchanges,
         has_older=page.has_older,
@@ -684,6 +853,7 @@ async def older_exchanges(
     settings: Settings,
     registry: AgentRegistry,
     access: FileAccess,
+    catalog: Catalog,
 ) -> ExchangePage:
     row = await _history_row(db, ctx, conversation_id, now, settings.conversation_retention_days)
-    return await _exchanges(db, ctx, row, before, now, settings, registry, access)
+    return await _exchanges(db, ctx, row, before, now, settings, registry, access, catalog)

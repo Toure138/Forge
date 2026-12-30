@@ -4,10 +4,10 @@
 (`app/agents/rag/graph.py`): `tests/api/test_rag_agent.py` keeps them identical.
 """
 
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from app.schemas.answer_blocks import AnswerBlocks
 from app.schemas.drive import DriveNotice
@@ -25,7 +25,8 @@ class AttachmentsNotReady(BaseModel):
 
 
 # `unsourced` (spec 042, FR-11): written from the page shared with the browser copilot, without any
-# citation: shown, and said to have no source. Never without a page.
+# citation: shown, and said to have no source; or a direct answer in a discussion with « Forge »
+# (spec 040).
 RagOutcome = Literal["answered", "not_found", "no_source", "no_documents", "unsourced"]
 
 MAX_STOPPED_ANSWERS: Final = 50
@@ -58,6 +59,20 @@ AsTable = Annotated[
 class AgentInfo(BaseModel):
     name: str
     description: str
+
+
+MAX_FORGE_MESSAGE: Final = 100_000
+
+InDiscussion = Annotated[
+    bool,
+    Field(
+        description=(
+            "Spec 040: the message goes to a discussion with Forge, whose messages may each have "
+            "their own agent and their own model. `thread_id` is then such a discussion; the "
+            "knowledge bases sent, even none, become those of the discussion."
+        )
+    ),
+]
 
 
 class RunRequest(BaseModel):
@@ -101,6 +116,14 @@ class RunRequest(BaseModel):
     # Spec 038: Forge chose the model of this NEW conversation (`POST /choices`), and may use those
     # of the other ranks. Nothing for a conversation that exists: it keeps what it was created with.
     automatic: bool = False
+    forge: InDiscussion = False
+
+    @model_validator(mode="after")
+    def _kept_message(self) -> Self:
+        # Kept by Forge itself, unlike a message to `assistant` alone.
+        if self.forge and ("\x00" in self.message or len(self.message) > MAX_FORGE_MESSAGE):
+            raise ValueError("the message is too long, or has a NUL character")
+        return self
 
 
 class PartialAccess(BaseModel):
@@ -144,6 +167,11 @@ class RunResponse(BaseModel):
     incomplete: IncompleteReason | None = None
 
 
+class NamedBase(BaseModel):
+    id: UUID
+    name: str
+
+
 class RagFinal(BaseModel):
     """The data of the SSE `final` event of a streamed RAG run (FR-50, AC-60; plan « Événements
     SSE »): the VERIFIED answer, which always replaces the streamed text ("" for `no_source` and
@@ -157,3 +185,5 @@ class RagFinal(BaseModel):
     searched_question: str | None = None  # spec 008 (FR-4): as in `RagResult`
     truncated: bool = False  # spec 013 (FR-13): as in `RagResult`
     blocks: AnswerBlocks = []  # spec 027 (FR-1)
+    # Spec 040 (FR-7): in a discussion with « Forge », a base that the person may add.
+    elsewhere: NamedBase | None = None

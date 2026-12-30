@@ -102,9 +102,12 @@ async def upload_attachment(
     clock: ClockDep,
     settings: SettingsDep,
     store: StoreDep,
+    model_id: RequestedModel = None,
 ) -> AttachmentAdded:
     async def find(tx: RequestDb, level: AttachmentLevel) -> Target:
-        return await attachment_targets.existing(tx, ctx, clock, request, conversation_id, level)
+        return await attachment_targets.existing(
+            tx, ctx, clock, request, conversation_id, model_id, level
+        )
 
     return await _receive(request, ctx, db, clock, settings, store, find)
 
@@ -124,10 +127,11 @@ async def upload_first_attachment(
     store: StoreDep,
     knowledge_base_ids: Annotated[list[UUID] | None, Query()] = None,
     model_id: RequestedModel = None,
+    forge: Annotated[bool, Query()] = False,
 ) -> AttachmentAdded:
     async def find(tx: RequestDb, level: AttachmentLevel) -> Target:
         return await attachment_targets.new_rag(
-            tx, ctx, clock, request, knowledge_base_ids or [], model_id, level
+            tx, ctx, clock, request, knowledge_base_ids or [], model_id, level, forge=forge
         )
 
     return await _receive(request, ctx, db, clock, settings, store, find)

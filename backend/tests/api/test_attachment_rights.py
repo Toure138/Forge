@@ -198,6 +198,9 @@ def _views(world: World, client: TestClient) -> dict[str, Any]:
         response = client.get(path, follow_redirects=False)
         if response.status_code == 200 and "json" in response.headers["content-type"]:
             seen[path] = response.json()
+    # What this very visit adds: the views that an admin may not see (specs 030 and 031).
+    audited = seen.get("/api/organization/audit", {"items": []})
+    audited["items"] = [i for i in audited["items"] if i["action"] != "permission.denied"]
     return seen
 
 

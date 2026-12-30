@@ -563,6 +563,10 @@ MODEL_COLUMNS = {
     # Spec 009 (0010): optional, null when the agent has none.
     ("configured_agents", "default_model_id"),
     # Spec 015 (0024): the same, for a version and for a draft.
+    # Spec 040 (0035): of an answer or of a plan; null before it.
+    ("conversation_messages", "model_id"),
+    ("analyses", "model_id"),
+    ("missions", "model_id"),
     ("configured_agent_versions", "default_model_id"),
     ("configured_agent_drafts", "default_model_id"),
     # Spec 018 (0013): the same for a workflow; the model of a run is given at its launch.
@@ -2163,6 +2167,7 @@ def test_0010_downgrade_and_upgrade(
             "trial_agent_id",
             "from_copilot",
             "automatic",  # 0033
+            "confidential",  # 0035
         }
         # The index of the agent's conversations, the two of the history (0021), that of the
         # trials (0024).
@@ -4143,3 +4148,65 @@ def test_0034_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
     set_context(pg_app, user=alice, org=acme)
     left = {row[0] for row in pg_app.execute("SELECT id FROM workflows").fetchall()}
     assert workflow["id"] in left and method["id"] not in left
+
+
+# --- Spec 040: migration 0035 (one discussion, a mode for each message) --------------------------
+
+
+def test_discussion_constraints(migrated_db, pg_owner):
+    """What gave an answer is said on the answer alone; an action, and nothing else, has its own."""
+    messages, analyses = (
+        TempTable(pg_owner, "conversation_messages"),
+        TempTable(pg_owner, "analyses"),
+    )
+    answer = {"role": "assistant", "outcome": "unsourced", "mode": "direct", "model_id": "x"}
+    opened = answer | {"mode": "action", "action": Jsonb({"kind": "find"})}
+    for good in (answer, opened, answer | {"mode": "agent", "configured_agent_id": uuid.uuid4()}):
+        assert not messages.rejects(Exception, good), good
+    for bad in (
+        answer | {"mode": "other"},
+        answer | {"mode": None},
+        answer | {"configured_agent_id": uuid.uuid4()},
+        opened | {"mode": "direct"},
+        opened | {"action": None},
+        opened | {"action": Jsonb([])},
+        opened | {"action": Jsonb({"kind": "x" * 1_001})},
+        {"role": "user", "outcome": None, "mode": "direct"},
+    ):
+        assert messages.rejects(errors.CheckViolation, bad), bad
+    assert not analyses.rejects(Exception, {"model_id": "x", "automatic": False})
+    assert analyses.rejects(errors.CheckViolation, {"model_id": "x"})
+
+
+def test_a_confidential_discussion_stays_so(two_orgs, migrated_db, pg_app):
+    acme, alice = two_orgs.acme, two_orgs.alice
+    set_context(pg_app, user=alice, org=acme)
+    row = org_row("conversations", acme, alice, agent_name="forge")
+    insert(pg_app, "conversations", row)
+    change = "UPDATE conversations SET confidential = %s WHERE id = %s"
+    for value in (False, True, True):
+        pg_app.execute(change, (value, row["id"]))
+    with pytest.raises(errors.CheckViolation), pg_app.transaction():
+        pg_app.execute(change, (False, row["id"]))
+    pg_app.rollback()
+
+
+def test_0035_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """The discussions with « Forge » go, the other conversations stay."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    set_context(pg_app, user=alice, org=acme)
+    forge = org_row("conversations", acme, alice, agent_name="forge", confidential=True)
+    rag = org_row("conversations", acme, alice, agent_name="rag")
+    insert(pg_app, "conversations", forge)
+    insert(pg_app, "conversations", rag)
+    pg_app.commit()
+    try:
+        alembic_command.downgrade(migrated_db, "0034")
+        assert "confidential" not in table_columns(pg_owner, "public", "conversations")
+        assert "mode" not in table_columns(pg_owner, "public", "conversation_messages")
+        pg_owner.rollback()
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, user=alice, org=acme)
+    left = {row[0] for row in pg_app.execute("SELECT id FROM conversations").fetchall()}
+    assert rag["id"] in left and forge["id"] not in left

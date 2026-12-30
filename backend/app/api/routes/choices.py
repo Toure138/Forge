@@ -9,6 +9,8 @@ chooses, and the model of the mode is decided like that of any run: the refusals
 no other model takes its place. A mode that the person chose asks nothing of a model.
 """
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Final, Literal
 
 from fastapi import APIRouter, Request
@@ -21,7 +23,7 @@ from app.agents.choice import reader
 from app.agents.choice.facts import RecordFacts
 from app.agents.choice.rules import RULES_VERSION, Chosen, choose
 from app.agents.mission.cost import preparation_micros
-from app.agents.rag.prompts import answer_bytes, rephrase_messages
+from app.agents.rag.prompts import answer_bytes, contextualize_messages, rephrase_messages
 from app.agents.registry import AgentRegistry
 from app.api.dependencies import ClockDep
 from app.api.events import model_ref, run_account
@@ -29,17 +31,20 @@ from app.api.routes.agents import (
     AgentsUse,
     agent_spec,
     check_knowledge_base_ids,
+    forge_scope,
     model_refused,
     ranked_model,
 )
 from app.core.authz import OrgContext
+from app.core.clock import Clock
+from app.core.config import Settings
 from app.core.llm import ModelEntry, input_bytes, reserved_micros
 from app.core.llm.errors import SpendingError
 from app.db.context import RequestDb, RequestDbDep, organization_transaction
 from app.schemas.audit import AuditDetailValue
 from app.schemas.choices import ChoiceRequest, ChoiceView, Mode
 from app.schemas.models import Strength
-from app.services import audit, knowledge_bases
+from app.services import audit, conversation_reading, knowledge_bases, missions
 from app.services.model_gateway import ModelRefusal
 
 router = APIRouter(prefix="/choices", tags=["choices"])
@@ -57,26 +62,26 @@ async def choose_mode(
     body: ChoiceRequest, ctx: AgentsUse, db: RequestDbDep, clock: ClockDep, request: Request
 ) -> ChoiceView:
     state = request.app.state
-    confidential = False
-    if body.knowledge_base_ids:
-        check_knowledge_base_ids(body.knowledge_base_ids, state.settings)
-        bases = await knowledge_bases.require_readable(
-            db, ctx, body.knowledge_base_ids, now=clock.now()
-        )
-        confidential = knowledge_bases.confidential_scope(bases)
-
+    asked = await _asked(body, ctx, db, clock, request)
+    confidential = asked.confidential
     details: dict[str, AuditDetailValue] = {}
-    if body.mode is None:
+    if body.mode is None and asked.mission_waits:
+        await db.release()
+        chosen = Chosen("mission", "mission_waiting")
+    elif body.mode is None:
         facts, details = await _facts(db, ctx, request, body.message, confidential=confidential)
-        chosen = choose(facts, _offered(ctx, state.registry))
+        offered = _offered(ctx, state.registry)
+        if asked.files_only:
+            offered -= {"analysis", "mission"}
+        chosen = choose(facts, offered)
     else:
         await db.release()
         chosen = Chosen(body.mode, "person")
 
     agent = AGENTS[chosen.mode]
     spec = agent_spec(request, agent)
-    # What the assistant is given comes from no base.
-    scope = confidential and chosen.mode != "direct"
+    # What the assistant is given comes from no base, but in a discussion with « Forge ».
+    scope = confidential and (body.forge or chosen.mode != "direct")
     # Its preparation, the costliest call of a Mission at that point, asks for the strong one.
     strengths: tuple[Strength, ...] = (chosen.strength,)
     if chosen.mode == "mission":
@@ -117,7 +122,7 @@ async def choose_mode(
             target_id=agent,
             details=details | {"model_id": entry.id, "provider": entry.provider},
         )
-    micros, cost_of = _most(chosen.mode, spec.capped(costliest), body.message)
+    micros, cost_of = _most(chosen.mode, spec.capped(costliest), body.message, asked.history)
     return ChoiceView(
         mode=chosen.mode,
         agent=agent,
@@ -128,8 +133,46 @@ async def choose_mode(
         max_cost_usd=None if micros is None else micros / 1_000_000,
         cost_of=cost_of,
         suggested=chosen.suggested,
-        needs_bases=chosen.mode != "direct" and not body.knowledge_base_ids,
+        needs_bases=chosen.mode != "direct"
+        and not asked.has_bases
+        and not (chosen.mode == "question" and asked.files_only),
     )
+
+
+@dataclass(frozen=True)
+class _Asked:
+    """What a request comes with. `files_only`: files attached to a discussion without any base.
+    `history`: the size of what goes with it, for its cost, never its content."""
+
+    has_bases: bool
+    confidential: bool
+    files_only: bool = False
+    mission_waits: bool = False
+    history: Sequence[tuple[str, str]] = ()
+
+
+async def _asked(
+    body: ChoiceRequest, ctx: OrgContext, db: RequestDb, clock: Clock, request: Request
+) -> _Asked:
+    settings: Settings = request.app.state.settings
+    if body.forge:
+        scope = await forge_scope(db, ctx, clock, request, body.thread_id, body.knowledge_base_ids)
+        waits, history = False, list[tuple[str, str]]()
+        if body.thread_id is not None:
+            waits = await missions.waits(db, body.thread_id, now=clock.now())
+            history = await conversation_reading.unchecked_history(
+                db, ctx, body.thread_id, settings.rag_history_turns, clock.now()
+            )
+        has_bases = bool(scope.knowledge_base_ids)
+        files_only = scope.files.total > 0 and not has_bases
+        return _Asked(has_bases, scope.confidential, files_only, waits, history)
+    if not body.knowledge_base_ids:
+        return _Asked(False, False)
+    check_knowledge_base_ids(body.knowledge_base_ids, settings)
+    bases = await knowledge_bases.require_readable(
+        db, ctx, body.knowledge_base_ids, now=clock.now()
+    )
+    return _Asked(True, knowledge_bases.confidential_scope(bases))
 
 
 def _offered(ctx: OrgContext, registry: AgentRegistry) -> frozenset[Mode]:
@@ -165,7 +208,7 @@ async def _facts(
 
 
 def _most(
-    mode: Mode, entry: ModelEntry, message: str
+    mode: Mode, entry: ModelEntry, message: str, history: Sequence[tuple[str, str]]
 ) -> tuple[int | None, Literal["answer", "call", "preparation"]]:
     """The most that the first run of this mode can cost, in millionths of a dollar (None: a model
     of the platform), and what that covers."""
@@ -173,18 +216,22 @@ def _most(
     match mode:
         case "direct":
             # As many calls as the assistant needs: only the first is known.
-            size = INSTRUCTIONS_BYTES + input_bytes([HumanMessage(message)])
+            past = [HumanMessage(text) for exchange in history for text in exchange]
+            size = INSTRUCTIONS_BYTES + input_bytes([*past, HumanMessage(message)])
             return None if free else reserved_micros(entry, size), "call"
         case "question":
             if free:
                 return None, "answer"
             # Two answers at most, and another wording of the question between them.
-            rephrased = reserved_micros(entry, input_bytes(rephrase_messages(message)))
-            return 2 * reserved_micros(entry, answer_bytes(message, [])) + rephrased, "answer"
+            rewritten = (
+                contextualize_messages(message, history) if history else rephrase_messages(message)
+            )
+            reworded = reserved_micros(entry, input_bytes(rewritten))
+            return 2 * reserved_micros(entry, answer_bytes(message, history)) + reworded, "answer"
         case "analysis":
             if free:
                 return None, "preparation"
-            first = reserved_micros(entry, first_call_bytes(message, []))
+            first = reserved_micros(entry, first_call_bytes(message, history))
             return 2 * (first + largest_call(entry)), "preparation"
         case "mission":
             return None if free else preparation_micros(entry), "preparation"

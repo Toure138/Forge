@@ -61,7 +61,7 @@ from app.schemas.missions import (
     TaskState,
 )
 from app.schemas.web import WebSource, WebUse
-from app.services import galleries, knowledge_bases, missions, shown_sources, web_settings
+from app.services import analyses, galleries, knowledge_bases, missions, shown_sources, web_settings
 from app.services.answer_blocks import blocks_of
 from app.services.calculations import Calculated, NotCalculable, refs_of
 from app.services.document_access import DocumentAccess
@@ -205,6 +205,7 @@ class _Preparation(PreparationStream):
             prepared.plan,
             catalog=state.catalog,
             now=state.clock.now(),
+            by=analyses.PreparedBy(self.run.entry.id, self.run.automatic),
         )
         shown = await self._shown(db, mission)
         return sse("mission", shown.model_dump(mode="json"))

@@ -6,10 +6,10 @@ Nothing is started: the interface then sends the request to the agent of the mod
 had chosen it. Nothing here explains with a text: closed words, that the interface says.
 """
 
-from typing import Annotated, Final, Literal
+from typing import Annotated, Final, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.schemas.models import ModelId, ModelRef
 
@@ -25,13 +25,16 @@ ChoiceRule = Literal[
     "several_steps",
     "unclear",
     "mission_not_offered",  # several steps, and no Mission here
+    "mission_waiting",  # the message goes on with the Mission that waits (spec 040)
     "fallback",  # no fact, or facts that contradict each other
 ]
 ChosenBy = Literal["automatic", "person"]
 
 
 class ChoiceRequest(BaseModel):
-    """`mode`, `model_id`: what the person chose themselves; omitted, chosen for them."""
+    """`mode`, `model_id`: what the person chose themselves; omitted, chosen for them. `forge`: the
+    message goes to a discussion with « Forge » (spec 040), `thread_id` once it exists; without
+    `knowledge_base_ids`, those of the discussion."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -39,9 +42,17 @@ class ChoiceRequest(BaseModel):
         str,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_CHOICE_MESSAGE),
     ]
-    knowledge_base_ids: list[UUID] = Field(default_factory=list)
+    knowledge_base_ids: list[UUID] | None = None
+    forge: bool = False
+    thread_id: UUID | None = None
     mode: Mode | None = None
     model_id: ModelId | None = None
+
+    @model_validator(mode="after")
+    def _of_a_discussion(self) -> Self:
+        if self.thread_id is not None and not self.forge:
+            raise ValueError("only a discussion with Forge is given")
+        return self
 
 
 class ChoiceView(BaseModel):

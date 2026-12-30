@@ -104,6 +104,7 @@ class _Preparation(PreparationStream):
     async def _record(self, db: RequestDb, output: dict[str, Any]) -> dict[str, str]:
         proposal: Proposal = output["proposal"]
         plan, state = proposal.plan, self.run.state
+        by = analyses.PreparedBy(self.run.entry.id, self.run.automatic)
         await self._journal(db, None)
         if not plan.documents:
             message_id = await analyses.record_empty(
@@ -112,6 +113,7 @@ class _Preparation(PreparationStream):
                 plan,
                 answer="",
                 outcome="no_documents",
+                by=by,
                 catalog=state.catalog,
                 now=state.clock.now(),
             )
@@ -127,7 +129,12 @@ class _Preparation(PreparationStream):
             )
             return sse("final", final.model_dump(mode="json"))
         recorded = await analyses.record_plan(
-            db, self.run.conversation_id, plan, catalog=state.catalog, now=state.clock.now()
+            db,
+            self.run.conversation_id,
+            plan,
+            by=by,
+            catalog=state.catalog,
+            now=state.clock.now(),
         )
         shown = AnalysisPlan(
             analysis_id=recorded.id,

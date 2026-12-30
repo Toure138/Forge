@@ -209,7 +209,8 @@ def test_header(kb_world):
     thread = seed_rag(world, 1, bases=(world.contrats, world.rh))
     client = world.client_as(world.carole, world.acme)
     view = client.get(f"/api/conversations/{thread}").json()
-    assert view["knowledge_bases"] == {"readable": 1, "total": 2, "names": [world.contrats.name]}
+    shown = {"readable": 1, "total": 2, "names": [world.contrats.name], "ids": None}
+    assert view["knowledge_bases"] == shown
     assert view["continuation"]["possible"]
     set_rules(world, world.acme, [GEMINI], GEMINI)
     view = client.get(f"/api/conversations/{thread}").json()

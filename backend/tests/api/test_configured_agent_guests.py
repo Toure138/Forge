@@ -220,6 +220,8 @@ def test_guest_reader_is_refused_everywhere_else(drive_world: World) -> None:
         path = re.sub(r"{(\w+)}", lambda m: str(real.get(m[1], m[0])), route.path)
         (method,) = route.methods
         response = dave.request(method, concrete_path(path), **sample_request(route, {}))
+        if "support:operate" in declared[name] and response.status_code == 404:
+            continue  # spec 031: for anyone but its operators, the support does not exist
         if response.status_code != 403 or response.json() != PERMISSION_DENIED:
             let_in[name] = response.status_code
 
@@ -230,7 +232,9 @@ def test_guest_reader_is_refused_everywhere_else(drive_world: World) -> None:
     assert {(e["action"], e["actor_user_id"]) for e in denials} == {
         ("permission.denied", world.dave.id)
     }
-    assert len(denials) == len(swept) - 4
+    # A refusal that says « it does not exist » journals nothing.
+    hidden = [name for name in swept if "support:operate" in declared[name]]
+    assert len(denials) == len(swept) - 4 - len(hidden)
     assert rows() == state
 
 

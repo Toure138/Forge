@@ -217,9 +217,18 @@ async def read_older_exchanges(
     db: RequestDbDep,
     clock: ClockDep,
     settings: SettingsDep,
+    catalog: CatalogDep,
     files: FileAccessDep,
     request: Request,
 ) -> ExchangePage:
     return await conversation_reading.older_exchanges(
-        db, ctx, conversation_id, before, clock.now(), settings, request.app.state.registry, files
+        db,
+        ctx,
+        conversation_id,
+        before,
+        clock.now(),
+        settings,
+        request.app.state.registry,
+        files,
+        catalog,
     )

@@ -39,7 +39,7 @@ class ConversationQuery(ClosedModel):
 
 
 class AgentRef(ClosedModel):
-    kind: Literal["assistant", "rag", "analyst", "mission", "configured"]
+    kind: Literal["assistant", "rag", "analyst", "mission", "configured", "forge"]
     name: str | None
 
 
@@ -61,6 +61,8 @@ class ConversationBases(ClosedModel):
     readable: int = Field(ge=0)
     total: int = Field(ge=0)
     names: list[str] | None
+    # Spec 040: those that a discussion with « Forge » searches now, and may change.
+    ids: list[UUID] | None = None
 
     @model_validator(mode="after")
     def consistent_count(self) -> Self:
@@ -104,12 +106,27 @@ class UnavailablePastAnswer(ClosedModel):
 PastAnswer = Annotated[ShownPastAnswer | UnavailablePastAnswer, Field(discriminator="status")]
 
 
+# Spec 040: how a message of a discussion with « Forge » was answered.
+MessageMode = Literal["direct", "question", "analysis", "mission", "agent"]
+
+
+class AskedAgent(ClosedModel):
+    """The shared agent that answered. `id`, `name`: null once the person may not use it."""
+
+    id: UUID | None
+    name: str | None
+
+
 class Exchange(ClosedModel):
     position: int = Field(ge=0)
     question: str
     answer: PastAnswer
     page_site: str | None = None  # spec 042: of the page shared with this question; untrusted
     mission: MissionView | None = None  # spec 033: what it prepared, without its offer
+    # Spec 040, of a discussion with « Forge » only.
+    mode: MessageMode | None = None
+    model: ModelRef | None = None
+    agent: AskedAgent | None = None
 
 
 class ExchangePage(ClosedModel):
@@ -123,6 +140,8 @@ class ConversationView(ConversationEntry):
     automatic: bool
     """Forge chose the model: the tasks of a Mission use the ranks of the organization (038)."""
     knowledge_bases: ConversationBases | None
+    # Spec 040: something confidential was read in this discussion with « Forge ».
+    confidential: bool = False
     continuation: Continuation
     exchanges: list[Exchange]
     has_older: bool

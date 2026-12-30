@@ -90,7 +90,8 @@ class PlanRun:
     caller of `decide()`, says whether the model may still receive them; it raises `AccessLost`
     when the person can read none of them any more. `free_model_available`: told with a spending
     limit reached (FR-11 of the spec 013). `automatic`: Forge chose the model (spec 038); `crew`: of
-    a Mission, whose strong model prepares the plan."""
+    a Mission, whose strong model prepares the plan. `confidential`: the scope that decided of the
+    model was."""
 
     state: State  # of the application
     ctx: OrgContext
@@ -104,6 +105,7 @@ class PlanRun:
     preparation_budget: CheckBudget | None = None
     automatic: bool = False
     crew: Crew | None = None
+    confidential: bool = False
 
     @property
     def models(self) -> Crew:

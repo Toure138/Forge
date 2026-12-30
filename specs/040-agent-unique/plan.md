@@ -39,7 +39,7 @@ Droits de `forge_app` : `UPDATE (confidential)`, `UPDATE (active)` ; rien d'autr
 
 - `append_exchange` écrit aussi une réponse directe (`outcome = 'unsourced'` : déjà cachée quand une base de la discussion n'est plus lisible, puisqu'elle a pu en tenir compte).
 - `_forge_page` réunit en une requête les échanges, les analyses et les missions, par date ; chaque sorte est ensuite lue par le code existant.
-- `checked_history` donne à chaque mode les derniers échanges relus. `rag` et l'Analyste les prennent déjà. L'assistant les reçoit en messages, sans checkpointer. La préparation d'une Mission reçoit une zone `<earlier>`, dans une variante de sa consigne.
+- `checked_history` donne à chaque mode les derniers échanges relus. `rag` et l'Analyste les prennent déjà. L'assistant les reçoit en messages, sans checkpointer. La préparation d'une Mission reçoit les demandes précédentes de la personne, tous modes confondus, dans la zone qu'elle avait déjà : jamais une réponse, donc jamais un contenu de document, et la consigne ne change pas.
 
 ### P4. Bases et confidentialité
 
@@ -47,7 +47,7 @@ Droits de `forge_app` : `UPDATE (confidential)`, `UPDATE (active)` ; rien d'autr
 - Une base confidentielle, un fichier confidentiel ou un agent dont une base l'est mettent `conversations.confidential` à vrai, dans la transaction du message.
 - Cette étiquette s'ajoute à la portée de **tous** les modes, réponse directe et relevé des faits compris, et à `still_permitted`.
 - Discussion confidentielle : pas de capacité web dans une Mission. Discussion seulement privée : les mots écrits d'après l'historique sont dans le plan, donc approuvés mot pour mot (037).
-- FR-7 : après « aucune source », la même recherche, avec le même vecteur, dans les autres bases **standard** lisibles, 10 au plus. Une base est nommée si elle donne un passage au moins aussi proche que le seuil actuel. Rien n'est ajouté.
+- FR-7 : après « aucune source », la même recherche, avec le même vecteur, dans les autres bases **standard** lisibles, 10 au plus. La recherche n'a pas de seuil : une base est nommée si son meilleur passage a un mot de la question et en est plus proche que le meilleur déjà trouvé. Rien n'est ajouté.
 
 ### P5. Les actions
 

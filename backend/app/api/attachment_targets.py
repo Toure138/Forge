@@ -20,6 +20,7 @@ from app.api.routes.agents import (
     attachment_model,
     check_knowledge_base_ids,
     conversation_closed,
+    forge_scope,
 )
 from app.core.authz import OrganizationPermission, OrgContext, permissions_now
 from app.core.clock import Clock
@@ -46,11 +47,13 @@ async def existing(
     clock: Clock,
     request: Request,
     conversation_id: UUID,
+    model_id: str | None,
     level: AttachmentLevel,
 ) -> Target:
-    """A conversation of this person with `rag` or a configured agent (404 otherwise) that can
-    still go on (409 `conversation_closed`, FR-5). Its row stays locked until the end of the
-    transaction: it is not deleted while the file is added."""
+    """A conversation of this person with `rag`, a configured agent or « Forge » (404 otherwise)
+    that can still go on (409 `conversation_closed`, FR-5). Its row stays locked until the end of
+    the transaction: it is not deleted while the file is added. `model_id`: for « Forge » only,
+    whose messages each have their own (spec 040); the file is refused if it could not read it."""
     settings: Settings = request.app.state.settings
     now = clock.now()
     ctx = await _permitted(db, ctx, "attachments:add")
@@ -61,7 +64,7 @@ async def existing(
             .where(
                 c.c.id == conversation_id,
                 conversations.visible(ctx, now, settings.conversation_retention_days),
-                c.c.agent_name.in_(("rag", tables.CONFIGURED_AGENT_NAME)),
+                c.c.agent_name.in_(("rag", tables.CONFIGURED_AGENT_NAME, conversations.FORGE)),
                 or_(c.c.unasked_until.is_(None), c.c.unasked_until > now),
             )
             .with_for_update(key_share=True)
@@ -69,6 +72,19 @@ async def existing(
     ).one_or_none()
     if row is None:
         raise conversations.conversation_not_found()
+    if row.agent_name == conversations.FORGE:
+        scope = await forge_scope(db, ctx, clock, request, conversation_id, None)
+        model = await attachment_model(
+            db,
+            clock,
+            request,
+            RunAgent("rag", forge=True),
+            requested_model_id=model_id,
+            conversation_model_id=None,
+            confidential=scope.confidential,
+            confidential_file=level == "confidential",
+        )
+        return Target(model, conversation_id, forge=True)
     recorded = await conversations.knowledge_bases_of(db, conversation_id)
     readable = await knowledge_bases.readable_now(db, ctx, recorded)
     agent = RunAgent(row.agent_name)
@@ -111,9 +127,11 @@ async def new_rag(
     knowledge_base_ids: Sequence[UUID],
     model_id: str | None,
     level: AttachmentLevel,
+    *,
+    forge: bool = False,
 ) -> Target:
-    """A new conversation with `rag`: 0 to 10 distinct bases, each readable, as for a first
-    message (FR-3)."""
+    """A new conversation with `rag`, or with « Forge » (spec 040): 0 to 10 distinct bases, each
+    readable, as for a first message (FR-3)."""
     ctx = await _permitted(db, ctx, "attachments:add", "agents:use")
     check_knowledge_base_ids(list(knowledge_base_ids), request.app.state.settings, with_file=True)
     bases = await knowledge_bases.require_readable(db, ctx, knowledge_base_ids, now=clock.now())
@@ -121,13 +139,18 @@ async def new_rag(
         db,
         clock,
         request,
-        RunAgent("rag"),
+        RunAgent("rag", forge=forge),
         requested_model_id=model_id,
         conversation_model_id=None,
         confidential=knowledge_bases.confidential_scope(bases),
         confidential_file=level == "confidential",
     )
-    return Target(model, knowledge_base_ids=tuple(knowledge_base_ids))
+    return Target(
+        model,
+        agent_name=conversations.FORGE if forge else "rag",
+        knowledge_base_ids=tuple(knowledge_base_ids),
+        forge=forge,
+    )
 
 
 async def new_configured(

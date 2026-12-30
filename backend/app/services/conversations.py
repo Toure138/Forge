@@ -32,7 +32,7 @@ Only a passage the user was given, and that the answer cited, can ever be opened
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Final
+from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -46,8 +46,10 @@ from sqlalchemy import (
     or_,
     select,
     text,
+    union_all,
     update,
 )
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 
 from app.agents.rag.citations import strip_citation_markers
@@ -76,6 +78,9 @@ from app.services import (
 )
 from app.services.conversation_titles import make_title, title_key
 from app.services.storage import OriginalStore
+
+# Spec 040 (ADR-0031): one discussion, whose messages each go to the agent of their mode.
+FORGE: Final = "forge"
 
 
 class ConversationGone(Exception):
@@ -111,7 +116,7 @@ def readable(ctx: OrgContext, now: datetime, retention_days: int) -> ColumnEleme
     """`visible`, and the trials of the author (spec 015): what a citation may be opened from."""
     kinds: list[str] = []
     if "agents:use" in ctx.permissions:
-        kinds.extend(("assistant", "rag", "analyst", "mission"))
+        kinds.extend(("assistant", "rag", "analyst", "mission", FORGE))
     if "configured_agents:use" in ctx.permissions:
         kinds.append(tables.CONFIGURED_AGENT_NAME)
     return and_(
@@ -128,21 +133,18 @@ def has_question() -> ColumnElement[bool]:
         tables.checkpoints,
         tables.missions,
     )
+    answered = exists(
+        select(m.c.id).where(
+            m.c.conversation_id == c.c.id, m.c.role == "assistant", m.c.discarded.is_(False)
+        )
+    )
+    analyzed = exists(select(a.c.id).where(a.c.conversation_id == c.c.id))
+    prepared = exists(select(t.c.id).where(t.c.conversation_id == c.c.id))
     return or_(
-        and_(
-            c.c.agent_name.in_(("rag", tables.CONFIGURED_AGENT_NAME)),
-            exists(
-                select(m.c.id).where(
-                    m.c.conversation_id == c.c.id, m.c.role == "assistant", m.c.discarded.is_(False)
-                )
-            ),
-        ),
-        and_(
-            c.c.agent_name == "analyst", exists(select(a.c.id).where(a.c.conversation_id == c.c.id))
-        ),
-        and_(
-            c.c.agent_name == "mission", exists(select(t.c.id).where(t.c.conversation_id == c.c.id))
-        ),
+        and_(c.c.agent_name.in_(("rag", tables.CONFIGURED_AGENT_NAME)), answered),
+        and_(c.c.agent_name == "analyst", analyzed),
+        and_(c.c.agent_name == "mission", prepared),
+        and_(c.c.agent_name == FORGE, or_(answered, analyzed, prepared)),
         and_(
             c.c.agent_name == "assistant",
             exists(
@@ -399,6 +401,150 @@ async def files_of(db: RequestDb, conversation_id: UUID) -> ConversationFiles:
     )
 
 
+@dataclass(frozen=True)
+class Discussion:
+    """What a conversation with « Forge » holds (spec 040). `active`: its bases, without those that
+    the person took out nor those of an agent it asked; `recorded`: all of them, on which what was
+    said still depends. `confidential`: something confidential was read here, for good."""
+
+    active: list[UUID]
+    recorded: list[UUID]
+    confidential: bool
+
+
+async def discussion_of(db: RequestDb, conversation_id: UUID) -> Discussion | None:
+    """None: the conversation is one with a single agent, as before the spec 040."""
+    organization_id, user_id = _owner(db)
+    c, b = tables.conversations, tables.conversation_knowledge_bases
+    row = (
+        await db.connection.execute(
+            select(c.c.agent_name, c.c.confidential).where(
+                c.c.organization_id == organization_id,
+                c.c.user_id == user_id,
+                c.c.id == conversation_id,
+            )
+        )
+    ).one_or_none()
+    if row is None or row.agent_name != FORGE:
+        return None
+    bases = (
+        await db.connection.execute(
+            select(b.c.knowledge_base_id, b.c.active)
+            .where(
+                b.c.organization_id == organization_id,
+                b.c.user_id == user_id,
+                b.c.conversation_id == conversation_id,
+            )
+            .order_by(b.c.knowledge_base_id)
+        )
+    ).all()
+    return Discussion(
+        [base.knowledge_base_id for base in bases if base.active],
+        [base.knowledge_base_id for base in bases],
+        row.confidential,
+    )
+
+
+async def holds_confidential(
+    db: RequestDb, ctx: OrgContext, conversation_id: UUID, discussion: Discussion
+) -> bool:
+    """Whether what this discussion holds is confidential now (spec 040, FR-6): it was once, or
+    a file is, or a base that it used since the beginning has become so. A base that the person can
+    no longer read counts for nothing: what was said from it is not given back to a model."""
+    if discussion.confidential or (await files_of(db, conversation_id)).confidential:
+        return True
+    readable = await knowledge_bases.readable_now(db, ctx, discussion.recorded)
+    return knowledge_bases.confidential_scope(readable)
+
+
+async def keep_scope(
+    db: RequestDb,
+    conversation_id: UUID,
+    *,
+    active: Sequence[UUID] | None = None,
+    used: Sequence[UUID] = (),
+    confidential: bool,
+) -> None:
+    """What a message changes of the discussion that it goes to (spec 040, FR-5, FR-6), with it, in
+    its transaction. `active`: the bases that the person chose, all of them; None: unchanged.
+    `used`: those of a shared agent, recorded without being searched by the other messages.
+    `confidential`: the scope of this message is; it never goes back."""
+    organization_id, user_id = _owner(db)
+    c, b = tables.conversations, tables.conversation_knowledge_bases
+    if confidential:
+        await db.connection.execute(
+            update(c)
+            .where(
+                c.c.id == conversation_id,
+                c.c.organization_id == organization_id,
+                c.c.user_id == user_id,
+                c.c.confidential.is_(False),
+            )
+            .values(confidential=True)
+        )
+    chosen = set(active or ())
+    rows = [
+        {
+            "organization_id": organization_id,
+            "conversation_id": conversation_id,
+            "user_id": user_id,
+            "knowledge_base_id": base,
+            "active": base in chosen,
+        }
+        for base in dict.fromkeys([*(active or ()), *used])
+    ]
+    if rows:
+        await db.connection.execute(pg_insert(b).on_conflict_do_nothing(), rows)
+    if active is not None:
+        await db.connection.execute(
+            update(b)
+            .where(
+                b.c.conversation_id == conversation_id,
+                b.c.organization_id == organization_id,
+                b.c.user_id == user_id,
+                b.c.active != b.c.knowledge_base_id.in_(chosen),
+            )
+            .values(active=b.c.knowledge_base_id.in_(chosen))
+        )
+
+
+async def requests_of(db: RequestDb, conversation_id: UUID, limit: int) -> list[str]:
+    """The last requests of the person in a discussion with « Forge », whatever their mode, the most
+    recent first (spec 040): their own words, never an answer."""
+    organization_id, user_id = _owner(db)
+    question = tables.conversation_messages.alias("question")
+    answer = tables.conversation_messages.alias("answer")
+    asked = (
+        select(question.c.content.label("request"), answer.c.created_at, answer.c.id)
+        .join(
+            answer,
+            and_(
+                answer.c.conversation_id == question.c.conversation_id,
+                answer.c.seq == question.c.seq + 1,
+            ),
+        )
+        .where(
+            question.c.organization_id == organization_id,
+            question.c.user_id == user_id,
+            question.c.conversation_id == conversation_id,
+            question.c.role == "user",
+            answer.c.mode.is_not(None),
+            answer.c.discarded.is_(False),
+        )
+    )
+    planned = [
+        select(plan.c.request, plan.c.created_at, plan.c.id).where(
+            plan.c.organization_id == organization_id,
+            plan.c.user_id == user_id,
+            plan.c.conversation_id == conversation_id,
+        )
+        for plan in (tables.analyses, tables.missions)
+    ]
+    every = union_all(asked, *planned).subquery()
+    statement = select(every.c.request).order_by(every.c.created_at.desc(), every.c.id).limit(limit)
+    return list((await db.connection.execute(statement)).scalars())
+
+
 async def mark_discarded(db: RequestDb, conversation_id: UUID, answer_ids: Sequence[UUID]) -> None:
     if not answer_ids:
         return
@@ -473,6 +619,18 @@ def citation_reference(citation: Citation) -> dict[str, Any]:
     }
 
 
+@dataclass(frozen=True)
+class GivenBy:
+    """Who gave an answer of a discussion with « Forge » (spec 040): its mode, its model and, for a
+    shared agent, that agent; or the action that the person opened, in identifiers and closed words,
+    without an answer."""
+
+    mode: Literal["direct", "question", "agent", "action"]
+    model_id: str | None = None
+    agent_id: UUID | None = None
+    action: dict[str, str] | None = None
+
+
 def page_reference(excerpt: PageExcerpt) -> dict[str, Any]:
     """What the memory keeps of a citation of a page (spec 042, FR-23): its number."""
     return {"n": excerpt.n, "page": True}
@@ -501,6 +659,7 @@ async def append_exchange(
     answer_id: UUID | None = None,
     page: PageKept | None = None,
     page_excerpts: Sequence[PageExcerpt] = (),
+    given_by: GivenBy | None = None,
 ) -> UUID:
     """Append one exchange of a RAG conversation of the current user (FR-61, FR-62): the question
     (`user`), then the displayed answer (`assistant`: verified, "" for `no_source` and
@@ -513,7 +672,10 @@ async def append_exchange(
     it is no longer deleted after a day.
 
     Spec 042 (FR-23): of the page shared with the question, `page` (its site and its level) and the
-    numbers of `page_excerpts` only."""
+    numbers of `page_excerpts` only.
+
+    Spec 040: `given_by`, in a discussion with « Forge ». The exchange of an analysis or of a
+    Mission has none: its plan tells its mode."""
     organization_id, user_id = _owner(db)
     m = tables.conversation_messages
     await db.connection.execute(_LOCK_CONVERSATION, {"key": _lock_key(conversation_id)})
@@ -548,6 +710,10 @@ async def append_exchange(
                 "partial_access": null(),  # SQL NULL; None would be the JSON `null`
                 "page_site": None if page is None else page.site,
                 "page_level": None if page is None else page.level,
+                "mode": None,
+                "model_id": None,
+                "configured_agent_id": None,
+                "action": null(),
             },
             {
                 **common,
@@ -568,9 +734,23 @@ async def append_exchange(
                 ),
                 "page_site": None,
                 "page_level": None,
+                "mode": None if given_by is None else given_by.mode,
+                "model_id": None if given_by is None else given_by.model_id,
+                "configured_agent_id": None if given_by is None else given_by.agent_id,
+                "action": null()
+                if given_by is None or given_by.action is None
+                else given_by.action,
             },
         ],
     )
+    await asked(db, conversation_id, question)
+    return answer_id
+
+
+async def asked(db: RequestDb, conversation_id: UUID, question: str) -> None:
+    """The first question of a conversation started by a file gives it its title, and it is no
+    longer deleted after a day (spec 017, FR-4); nothing for any other."""
+    organization_id, user_id = _owner(db)
     c = tables.conversations
     title = make_title(question)
     await db.connection.execute(
@@ -585,7 +765,6 @@ async def append_exchange(
             title_key=func.coalesce(c.c.title_key, title_key(title)),
         )
     )
-    return answer_id
 
 
 def citation_not_found() -> ApiError:

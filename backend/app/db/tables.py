@@ -107,6 +107,8 @@ PREVIEW_KIND_VALUES = ("page", "thumbnail")  # spec 028 (migration 0023)
 EMBEDDING_DIMENSION = 1024
 # RAG conversation messages (spec 004): mirror of `schemas/agents.py` (`RagResult.outcome`, T012).
 MESSAGE_ROLE_VALUES = ("user", "assistant")
+# Spec 040: what gave an answer in a discussion with « Forge », or the action that was opened.
+MESSAGE_MODE_VALUES = ("direct", "question", "analysis", "mission", "agent", "action")
 # `unsourced`: a draft written from a shared page without any citation (spec 042, migration 0025).
 RAG_OUTCOME_VALUES = ("answered", "not_found", "no_source", "no_documents", "unsourced")
 
@@ -536,6 +538,9 @@ conversations = Table(
     Column("from_copilot", Boolean, nullable=False, server_default=text("false")),
     # Spec 038 (migration 0033): the strengths of the organization choose the model of its tasks.
     Column("automatic", Boolean, nullable=False, server_default=text("false")),
+    # Spec 040 (migration 0035): something confidential was read in this discussion with « Forge »;
+    # a trigger keeps it so.
+    Column("confidential", Boolean, nullable=False, server_default=text("false")),
     CheckConstraint("title IS NULL OR char_length(title) BETWEEN 1 AND 100", name="title_length"),
     CheckConstraint("(title IS NULL) = (title_key IS NULL)", name="title_pair"),
     Index(
@@ -1339,6 +1344,8 @@ conversation_knowledge_bases = Table(
     Column("conversation_id", Uuid, nullable=False),
     Column("user_id", Uuid, nullable=False),
     Column("knowledge_base_id", Uuid, nullable=False),
+    # Spec 040 (migration 0035): false once taken out of a discussion with « Forge ».
+    Column("active", Boolean, nullable=False, server_default=text("true")),
     PrimaryKeyConstraint("conversation_id", "knowledge_base_id"),
     _conversation_fk(),
 )
@@ -1364,6 +1371,11 @@ conversation_messages = Table(
     _ts("created_at"),
     Column("page_site", Text),
     Column("page_level", Text),
+    # Spec 040 (migration 0035), on an answer of a discussion with « Forge ».
+    Column("mode", Text),
+    Column("model_id", Text),
+    Column("configured_agent_id", Uuid),
+    Column("action", JSONB),
     UniqueConstraint("conversation_id", "seq"),
     _conversation_fk(),
     CheckConstraint(_in("role", MESSAGE_ROLE_VALUES), name="role"),
@@ -1373,6 +1385,29 @@ conversation_messages = Table(
         name="outcome",
     ),
     CheckConstraint("seq >= 0", name="seq"),
+    CheckConstraint(
+        f"(mode IS NULL OR (role = 'assistant' AND {_in('mode', MESSAGE_MODE_VALUES)})) "
+        "AND (model_id IS NULL OR mode IS NOT NULL) "
+        "AND (configured_agent_id IS NULL OR mode = 'agent')",
+        name="mode",
+    ),
+    CheckConstraint(
+        "(mode IS NOT DISTINCT FROM 'action') = (action IS NOT NULL) AND (action IS NULL "
+        "OR (jsonb_typeof(action) = 'object' AND pg_column_size(action) <= 1000))",
+        name="action",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "configured_agent_id"],
+        ["configured_agents.organization_id", "configured_agents.id"],
+        ondelete="SET NULL (configured_agent_id)",
+        name="fk_conversation_messages_configured_agent",
+    ),
+    Index(
+        "ix_conversation_messages_configured_agent",
+        "organization_id",
+        "configured_agent_id",
+        postgresql_where=text("configured_agent_id IS NOT NULL"),
+    ),
     CheckConstraint(
         "(page_site IS NULL) = (page_level IS NULL) AND (page_site IS NULL OR (role = 'user' "
         f"AND {_in('page_level', PAGE_LEVEL_VALUES)} AND {_site('page_site')}))",
@@ -1405,6 +1440,10 @@ analyses = Table(
     _ts("lease_expires_at", nullable=True),  # set while running, and only then
     _ts("finished_at", nullable=True),
     Column("message_id", Uuid),  # the recorded answer; no foreign key
+    # Spec 040 (migration 0035): of this plan; null, those of its conversation.
+    Column("model_id", Text),
+    Column("automatic", Boolean),
+    CheckConstraint("(model_id IS NULL) = (automatic IS NULL)", name="model"),
     UniqueConstraint("organization_id", "user_id", "id"),
     _conversation_fk(),
     CheckConstraint("char_length(request) BETWEEN 1 AND 2000", name="request_length"),
@@ -1501,6 +1540,10 @@ missions = Table(
     _ts("lease_expires_at", nullable=True),  # set while running, and only then
     _ts("finished_at", nullable=True),
     Column("message_id", Uuid),  # the recorded answer; no foreign key
+    # Spec 040 (migration 0035): of this plan; null, those of its conversation.
+    Column("model_id", Text),
+    Column("automatic", Boolean),
+    CheckConstraint("(model_id IS NULL) = (automatic IS NULL)", name="model"),
     _conversation_fk(),
     CheckConstraint(
         "char_length(request) BETWEEN 1 AND 2000 AND char_length(full_request) BETWEEN 1 AND 8000",

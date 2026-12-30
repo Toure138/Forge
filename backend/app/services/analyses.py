@@ -34,7 +34,12 @@ from app.schemas.analyses import AnalysisLimit, AnalysisReading, AnalysisStatus,
 from app.schemas.audit import AuditDetailValue
 from app.schemas.search import Citation
 from app.services import audit, person_runs
-from app.services.conversations import append_exchange, conversation_not_found, require_alive
+from app.services.conversations import (
+    append_exchange,
+    asked,
+    conversation_not_found,
+    require_alive,
+)
 from app.services.document_access import PlannedReading
 
 AGENT_NAME: Final = person_runs.ANALYST
@@ -45,6 +50,15 @@ Decision = Literal["approved", "refused", "abandoned"]
 
 _analyses = tables.analyses
 _documents = tables.analysis_documents
+
+
+@dataclass(frozen=True)
+class PreparedBy:
+    """The model that prepared a plan, and whether Forge chose it (spec 040): the messages of one
+    discussion may each have their own."""
+
+    model_id: str
+    automatic: bool
 
 
 @dataclass(frozen=True)
@@ -64,7 +78,8 @@ class NewPlan:
 class Analysis:
     id: UUID
     conversation_id: UUID
-    model_id: str  # the one of its conversation
+    model_id: str  # its own or, before the spec 040, the one of its conversation
+    automatic: bool
     status: AnalysisStatus
     request: str
     understanding: str
@@ -88,7 +103,11 @@ async def _select(db: RequestDb, *conditions: Any) -> list[Analysis]:
     organization_id, user_id = _owner(db)
     a, c, d = _analyses, tables.conversations, _documents
     statement = (
-        select(a, c.c.model_id)
+        select(
+            a,
+            func.coalesce(a.c.model_id, c.c.model_id).label("used_model_id"),
+            func.coalesce(a.c.automatic, c.c.automatic).label("was_automatic"),
+        )
         .join(
             c,
             and_(
@@ -120,7 +139,8 @@ async def _select(db: RequestDb, *conditions: Any) -> list[Analysis]:
             Analysis(
                 id=row.id,
                 conversation_id=row.conversation_id,
-                model_id=row.model_id,
+                model_id=row.used_model_id,
+                automatic=row.was_automatic,
                 status=row.status,
                 request=row.request,
                 understanding=row.understanding,
@@ -241,6 +261,7 @@ async def _insert(
     db: RequestDb,
     conversation_id: UUID,
     plan: NewPlan,
+    by: PreparedBy | None,
     *,
     now: datetime,
     **values: Any,
@@ -248,6 +269,7 @@ async def _insert(
     """The row of an analysis, with its documents."""
     organization_id, user_id = _owner(db)
     analysis_id = uuid4()
+    await asked(db, conversation_id, plan.request)
     await db.connection.execute(
         insert(_analyses).values(
             id=analysis_id,
@@ -262,6 +284,8 @@ async def _insert(
             limits=list(plan.limits),
             created_at=now,
             expires_at=now + PLAN_LIFETIME,
+            model_id=None if by is None else by.model_id,
+            automatic=None if by is None else by.automatic,
             **values,
         )
     )
@@ -287,15 +311,22 @@ async def _insert(
 
 
 async def record_plan(
-    db: RequestDb, conversation_id: UUID, plan: NewPlan, *, catalog: Catalog, now: datetime
+    db: RequestDb,
+    conversation_id: UUID,
+    plan: NewPlan,
+    *,
+    by: PreparedBy | None = None,
+    catalog: Catalog,
+    now: datetime,
 ) -> Analysis:
     """The plan about to be shown, waiting for the approval of its person for `PLAN_LIFETIME`. Any
-    other plan waiting in the conversation (two messages at once) is abandoned first."""
+    other plan waiting in the conversation (two messages at once) is abandoned first. `by`: without
+    it, that of the conversation."""
     if not plan.documents:
         raise ValueError("a plan has at least one document")
     await require_alive(db, conversation_id)
     await abandon_pending(db, conversation_id, catalog=catalog, now=now)
-    return await find(db, await _insert(db, conversation_id, plan, now=now, status="pending"))
+    return await find(db, await _insert(db, conversation_id, plan, by, now=now, status="pending"))
 
 
 async def history(db: RequestDb, conversation_id: UUID, turns: int) -> list[tuple[str, str | None]]:
@@ -537,6 +568,7 @@ async def record_empty(
     *,
     answer: str,
     outcome: RagOutcome,
+    by: PreparedBy | None = None,
     catalog: Catalog,
     now: datetime,
 ) -> UUID:
@@ -554,6 +586,13 @@ async def record_empty(
         now=now,
     )
     await _insert(
-        db, conversation_id, plan, now=now, status="empty", finished_at=now, message_id=message_id
+        db,
+        conversation_id,
+        plan,
+        by,
+        now=now,
+        status="empty",
+        finished_at=now,
+        message_id=message_id,
     )
     return message_id

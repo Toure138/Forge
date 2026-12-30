@@ -50,6 +50,7 @@ SECURITY: Final = (
     "api/test_web_setting.py",
     "api/test_mission_sending.py",
     "api/test_web_logs.py",
+    "api/test_forge_bases.py",
     "agents/test_analyst_prompt.py",
     "agents/test_assistant_external_tools.py",
     "agents/test_external_injection.py",

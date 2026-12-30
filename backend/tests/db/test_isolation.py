@@ -76,9 +76,10 @@ WRITES = {
     "knowledge_base_members": Writes("role = 'reader'", can_update=True, can_delete=True),
     # The API never changes a document (the worker does); it deletes it (with its job).
     "documents": Writes("status = 'error'", can_update=False, can_delete=True),
-    # Migration 0005: a conversation's memory is appended, never rewritten.
+    # Migration 0005: a conversation's memory is appended, never rewritten. Its bases stay too:
+    # one taken out is only marked so (spec 040).
     "conversation_knowledge_bases": Writes(
-        "knowledge_base_id = knowledge_base_id", can_update=False, can_delete=False
+        "active = false", can_update=True, can_delete=False, columns_only=True
     ),
     "conversation_messages": Writes(
         "discarded = true", can_update=True, can_delete=False, columns_only=True
@@ -468,7 +469,7 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("document_previews", "worker"): Access(None, can_insert=True, can_delete=True),
     # Migration 0005 (forge_app only; the worker has nothing there).
     ("conversation_knowledge_bases", "app"): Access(
-        None, can_insert=True, can_delete=False, owner_only=True
+        "active = false", can_insert=True, can_delete=False, owner_only=True
     ),
     ("conversation_messages", "app"): Access(
         "discarded = true", can_insert=True, can_delete=False, owner_only=True
@@ -787,6 +788,10 @@ def test_conversation_cannot_point_at_foreign_agent(
             ),
             ("configured_agent_shares", shared(agent, alice), "configured_agents"),
         ]
+        # Spec 040: nor the answer of an agent in a discussion with « Forge ».
+        answer = conversation_row("conversation_messages", acme, alice, two_orgs.acme_conversation)
+        answer |= {"role": "assistant", "mode": "agent", "configured_agent_id": agent}
+        refused.append(("conversation_messages", answer, "configured_agents"))
     second = org_row("configured_agents", acme, alice)
     refused += [
         (
