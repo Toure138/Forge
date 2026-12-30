@@ -62,8 +62,9 @@ class Offered:
     @property
     def is_told(self) -> bool:
         """Whether the preparation speaks of the services: one of them can be used, or could be if
-        the person gave their authorization."""
-        waiting = {"mail_not_authorized", "calendar_not_authorized"}
+        the person gave their authorization, or if nothing here were confidential. Where none was
+        ever opened, the plan simply says what it cannot do."""
+        waiting = {"mail_not_authorized", "calendar_not_authorized", "services_confidential"}
         return bool(self.capabilities) or bool(waiting & set(self.closed.values()))
 
 

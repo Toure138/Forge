@@ -15,18 +15,18 @@ created: 2026-12-30
 
 ## Phase 2 — Courriels et agenda
 
-- [ ] **T006** `Outside`, `OutsideAccess`. Test : `test_outside.py`. (P6 ; FR-6, FR-14)
-- [ ] **T007** Accord par liste dans le flux et en base. Test : `test_mission_agreements.py`. (P9 ; FR-4, FR-9)
-- [ ] **T008** Tâches `mail` et `calendar`. Test : `test_mission_personal.py`. (P7 ; FR-4 à FR-6, FR-10 ; AC-2)
-- [ ] **T009** Ce qui est proposé, offre, droits relus. Test : `test_mission_services.py`. (P4, P5 ; FR-2 ; AC-1)
-- [ ] **T010** Courriels et agenda par l'API, de la demande au résultat. Test : `test_mission_mail.py`. (AC-2)
+- [x] **T006** `Outside`, `OutsideAccess`. Test : `test_outside.py`. (P6 ; FR-6, FR-14)
+- [x] **T007** Accord par liste dans le flux et en base. Test : `tests/api/test_mission_services.py`. (P9 ; FR-4, FR-9)
+- [x] **T008** Tâches `mail` et `calendar`. Test : `tests/agents/test_mission_personal.py`. (P7 ; FR-4 à FR-6, FR-10 ; AC-2)
+- [x] **T009** Ce qui est proposé, offre, droits relus. Test : `tests/api/test_mission_services.py`. (P4, P5 ; FR-2 ; AC-1)
+- [x] **T010** Courriels et agenda par l'API, de la demande au résultat. Test : `tests/api/test_mission_services.py`. (AC-2)
 
 ## Phase 3 — Outils externes
 
-- [ ] **T011** Paramètres : du plan, ou écrits par le modèle ; contrôle du schéma. Test : `test_mission_calls.py`. (P8 ; FR-7)
-- [ ] **T012** Tâche `tool` : règle de sortie, accord groupé, appels, réponses. Test : `test_mission_tools.py`. (FR-7, FR-9, FR-10, FR-12 ; AC-3, AC-4)
-- [ ] **T013** Tableau reconnu, calcul. Test : `test_mission_replies.py`. (P10 ; FR-13 ; AC-7)
-- [ ] **T014** Toutes les paires entrée privée × sortie. Test : `test_mission_exits.py`. (AC-3)
+- [x] **T011** Paramètres : du plan, ou écrits par le modèle ; contrôle du schéma. Test : `tests/agents/test_mission_tools.py`. (P8 ; FR-7)
+- [x] **T012** Tâche `tool` : règle de sortie, accord groupé, appels, réponses. Test : `tests/agents/test_mission_tools.py`, `tests/api/test_mission_services.py`. (FR-7, FR-9, FR-10, FR-12 ; AC-3, AC-4)
+- [x] **T013** Tableau reconnu, calcul. Test : `tests/agents/test_mission_tools.py`. (P10 ; FR-13 ; AC-7)
+- [x] **T014** Toutes les paires entrée privée × sortie. Test : `test_mission_exits.py`. (AC-3)
 
 ## Phase 4 — Résultat, dépôt, méthode
 

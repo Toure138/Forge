@@ -86,8 +86,6 @@ async def _personal(
 async def offered(db: RequestDb, ctx: OrgContext, state: State, *, confidential: bool) -> Offered:
     """What a plan of this person may use now. `confidential`: something of the discussion is, whose
     requests may tell of it: nothing is offered (Q8)."""
-    if confidential:
-        return Offered(closed=dict.fromkeys(get_args(Service), "services_confidential"))
     closed: dict[Service, ServiceReason] = {}
     for source in get_args(PersonalSource):
         found = await _personal(db, ctx, state, source)
@@ -96,6 +94,11 @@ async def offered(db: RequestDb, ctx: OrgContext, state: State, *, confidential:
     tools = await _tools(db, ctx, state)
     if not tools:
         closed["tool"] = "tools_unavailable"
+    if confidential:
+        held: dict[Service, ServiceReason] = dict.fromkeys(
+            get_args(Service), "services_confidential"
+        )
+        return Offered(closed=held | closed)
     return Offered(
         mail="mail" not in closed, calendar="calendar" not in closed, tools=tools, closed=closed
     )
