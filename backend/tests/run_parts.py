@@ -35,6 +35,11 @@ TEMPORARY: Final = "forge_tmp_check_"
 # The tests that check the name of their database, or run commands that require `forge_test`.
 ON_FORGE_TEST: Final = ("db", "evaluations", "test_drive_live_scenario.py")
 API: Final = ("api",)
+# Run once the parts are over: they measure how long the work takes on a computer that does nothing
+# else, and three parts at the same time double it.
+ALONE: Final = (
+    "calculation/test_process.py::test_fifty_thousand_rows_and_a_join_take_less_than_ten_seconds",
+)
 # Run at the end of every phase, whatever changed: who may do what, isolation between organizations
 # and bases, rights read again, nothing of a document in a log, a document is never an instruction.
 SECURITY: Final = (
@@ -362,19 +367,43 @@ def _environment(database: str | None) -> dict[str, str]:
     return os.environ | urls
 
 
-def _run(paths: list[str], database: str | None, log: Path) -> tuple[int, float]:
+def alone(chosen: dict[str, list[str]], tests: Path = TESTS) -> list[str]:
+    """The tests of `ALONE` whose file is in one of the parts of `chosen`."""
+    ran = {tests / path for paths in chosen.values() for path in paths}
+    files = {name: tests / name.partition("::")[0] for name in ALONE}
+    return [name for name, file in files.items() if ran & {file, *file.parents}]
+
+
+def _run(
+    paths: list[str], database: str | None, log: Path, *, without: tuple[str, ...] = ()
+) -> tuple[int, float]:
     """Run `pytest` on `paths`; its exit code and its duration. Its output goes to `log`."""
     started = time.monotonic()
     command = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "--durations=5"]
     with log.open("wb") as output:
         code = subprocess.call(
-            [*command, *(f"tests/{path}" for path in paths)],
+            [
+                *command,
+                *(f"tests/{path}" for path in paths),
+                *(f"--deselect=tests/{name}" for name in without),
+            ],
             cwd=BACKEND_DIR,
             env=_environment(database),
             stdout=output,
             stderr=subprocess.STDOUT,
         )
     return code, time.monotonic() - started
+
+
+def _told(name: str, log: Path, code: int, seconds: float) -> bool:
+    """Whether the part passed; says it, with its whole output if not."""
+    text = log.read_text(encoding="utf-8", errors="replace").strip()
+    if code != 0:
+        print(text, flush=True)
+    last = text.splitlines()[-1].strip("= ") if text else "no output"
+    state = "passed" if code == 0 else "FAILED"
+    print(f"[{name}] {state} in {seconds / 60:.0f} min: {last}", flush=True)
+    return code == 0
 
 
 def main(arguments: list[str]) -> int:
@@ -394,17 +423,16 @@ def main(arguments: list[str]) -> int:
                 running = {}
                 for name, paths in chosen.items():
                     log = Path(folder) / f"{name}.txt"
-                    running[pool.submit(_run, paths, databases[name], log)] = (name, log)
+                    task = pool.submit(_run, paths, databases[name], log, without=ALONE)
+                    running[task] = (name, log)
                 for done in as_completed(running):
                     name, log = running[done]
-                    code, seconds = done.result()
-                    text = log.read_text(encoding="utf-8", errors="replace").strip()
-                    if code != 0:
+                    if not _told(name, log, *done.result()):
                         failed.append(name)
-                        print(text, flush=True)
-                    last = text.splitlines()[-1].strip("= ") if text else "no output"
-                    state = "passed" if code == 0 else "FAILED"
-                    print(f"[{name}] {state} in {seconds / 60:.0f} min: {last}", flush=True)
+            if timed := alone(chosen):
+                log = Path(folder) / "alone.txt"
+                if not _told("alone", log, *_run(timed, None, log)):
+                    failed.append("alone")
         except PartsError as error:
             print(error, file=sys.stderr)
             return 1

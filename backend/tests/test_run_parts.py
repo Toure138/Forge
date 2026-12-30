@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.run_parts import SECURITY, TESTS, PartsError, of_phase, parts, whole
+from tests.run_parts import ALONE, SECURITY, TESTS, PartsError, alone, of_phase, parts, whole
 
 
 def files_of(paths: list[str], tests: Path) -> list[Path]:
@@ -27,6 +27,15 @@ def test_the_whole_suite_shares_the_api_tests_between_its_parts() -> None:
     assert all([path for path in paths if path.startswith("api/")] for paths in chosen.values())
     assert set(parts()["forge_test"]) <= set(chosen["forge_test"])
     assert not {*parts()["forge_test"]} & {*chosen["api"], *chosen["rest"]}
+
+
+def test_a_timed_test_runs_after_the_parts() -> None:
+    """Left out of the parts, it runs in the end: with the whole suite, and when it is asked for."""
+    for name in ALONE:
+        file, _, test = name.partition("::")
+        assert f"def {test}(" in (TESTS / file).read_text(encoding="utf-8")
+    assert alone(whole()) == list(ALONE) == alone(of_phase(["calculation"]))
+    assert alone(of_phase([])) == []
 
 
 def test_a_new_file_or_directory_goes_to_the_rest(tmp_path: Path) -> None:
