@@ -92,6 +92,8 @@ src/
 │                                 tableText ; tableSort (spec 026) ; direction (droite à gauche), inProgress ;
 │                                 spec 027 : answerBlocks (blocs du serveur), chartOf (comparés au tableau), QuotedNames ;
 │                                 charts/, chargé à la demande : Chart (cadre), Bars, Curve, Indicators, scale, signs, parts
+├── features/files/               spec 036 : ResultFiles (boutons Word et PowerPoint sous un résultat), ResultFileDialog (titre,
+│                                 sources, niveau), allowed (contexte : permission et réglage, posé par App, suivi par l'Excel)
 ├── features/copilot/             spec 042 : MyBrowsers (« Mes navigateurs » : relier, couper), CopilotSettings (réglage et sites
 │                                 interdits de l'organisation) ; lib/copilotExtension.ts parle à l'extension
 ├── extension/                    spec 042, l'extension (construite à part, `vite.extension.config.ts`) : manifest, service +

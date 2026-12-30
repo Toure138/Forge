@@ -86,7 +86,7 @@ def test_a_right_that_is_lost_refuses_the_file(desk: World, agent: str, lost: st
     refused = given.ask()
     assert code(refused) == code(given.check()) == LOST
     assert not any(word in refused.text for word in ("Contrats", "Bail", "préavis"))
-    assert [(e["target"], e["outcome"], e["reason"]) for e in made(desk)] == [
+    assert [(e["target"], e["outcome"], e.get("reason")) for e in made(desk)] == [
         (agent, "success", None),
         (agent, "denied", "result_access_lost"),
     ]

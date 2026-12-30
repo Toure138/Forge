@@ -49,7 +49,7 @@ def test_no_log_says_what_a_file_holds(
     assert bob.put(SETTING, json={"enabled": False}).status_code == 200
     assert given.ask(title=title).status_code == 403
 
-    base = {"target": "analyst", "kind": "word", "reason": None, "with_sources": True}
+    base = {"target": "analyst", "kind": "word", "with_sources": True}
     numbers = {"sections": 1, "tables": 1}
     assert made(kb_world) == [
         base | numbers | {"outcome": "success"},

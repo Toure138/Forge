@@ -61,6 +61,10 @@ def test_a_word_file_of_the_analyst(desk: World) -> None:
         ["Contrat", "Durée"],
         ["Bail", "trois mois [1]"],
     ]
+    # The title proposed is the first heading: written once, unless it carries a source.
+    assert lines_of(given.ask(title="Les préavis"))[:2] == ["Les préavis", "Les préavis [1]"]
+    once = lines_of(given.ask(title="Les préavis", with_sources=False))
+    assert once[:2] == ["Les préavis", "Le préavis est de trois mois."]
     without = given.ask(with_sources=False)
     assert "[1]" not in "\n".join(lines_of(without)) and "Bail.pdf" not in lines_of(without)
     assert len(given.models.calls) == calls
@@ -102,7 +106,7 @@ def test_a_presentation_of_a_mission(desk: World) -> None:
     desk.clock.advance(minutes=1)
     plain = mission_result(desk, TEXT)
     assert code(plain.ask(format="slides")) == (409, "result_not_a_presentation")
-    assert [(e["kind"], e["outcome"], e["reason"]) for e in made(desk)] == [
+    assert [(e["kind"], e["outcome"], e.get("reason")) for e in made(desk)] == [
         ("slides", "success", None),
         ("word", "success", None),
         ("slides", "denied", "presentation_too_long"),

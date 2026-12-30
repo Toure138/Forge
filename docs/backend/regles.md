@@ -30,6 +30,11 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
   - **Calculs** (035) : `app/calculation/` ne parle ni à la base, ni à un modèle, ni au réseau, et ne tourne dans l'API que par `CalculatorProcess`. Une opération de plus se déclare dans `recipe.py` (contrôle), `engine.py` (calcul) et `words.py` (phrase), avec un libellé dans `auditFormat.ts`.
   - Un calcul ne se garde pas : on garde `KeptCalculation`, et `services/calculations.py` le refait. Tout échec y devient `OutOfReach`, sans raison. Une valeur, un nom de colonne ou une recette ne va dans aucun journal.
   - Un avis du modèle n'est lu que par `_doubted`, après les règles : il ne rend jamais complet ce qu'une règle refuse.
+- **Fichiers d'un résultat** (spec 036) :
+  - `app/result_files/` ne parle ni à la base, ni à un modèle, ni au réseau. Word et PowerPoint partent des mêmes blocs (`content.py`) : un nouveau genre de bloc se lit là, s'écrit dans `word.py` et `slides.py`, et se compare dans `check.py`.
+  - Aucun fichier n'est gardé. `services/result_files.py` relit le résultat et ses sources avec les droits du moment ; un accès perdu refuse tout le fichier, sans dire lequel.
+  - Un fichier est rouvert et comparé avant d'être rendu. Un défaut donne `result_file_failed`, jamais un fichier incomplet.
+  - Toute route qui rend un tel fichier déclare `results:download`, suit `result_files_enabled` et écrit `result.file_made`. Un résultat d'un niveau inconnu est confidentiel : la mention est sur chaque page.
 - **Workflows** (specs 018 et 020, ADR-0013 et ADR-0016) :
   - L'agent `workflow` a `listed=False` : absent de `/agents`, et `invoke` ou `stream` y répondent comme pour un agent inconnu. Il ne se lance que par `routes/workflows.py` et `routes/workflow_runs.py` ; ses flux sont dans `api/workflow_streams.py`.
   - Une nouvelle étape réutilise `agents/blocks/` : tout appel passe par `Meter.call`, toute lecture par `DocumentAccess`. Jamais de copie d'un bloc.

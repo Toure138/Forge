@@ -40,6 +40,7 @@ export function ResultFileDialog({
   const headingId = useId()
   const titleId = useId()
   const errorId = useId()
+  const box = useRef<HTMLDivElement>(null)
   const top = useRef<HTMLHeadingElement>(null)
   const [checked, setChecked] = useState<ResultFileCheck | null>(null)
   const [title, setTitle] = useState('')
@@ -69,6 +70,11 @@ export function ResultFileDialog({
     }
   }, [])
 
+  // Opened under a result, it could stay hidden by the message box. Absent from jsdom.
+  useEffect(() => {
+    if (checked !== null) box.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [checked])
+
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (making) return
@@ -88,6 +94,7 @@ export function ResultFileDialog({
 
   return (
     <div
+      ref={box}
       role="dialog"
       aria-labelledby={headingId}
       onKeyDown={(e) => {

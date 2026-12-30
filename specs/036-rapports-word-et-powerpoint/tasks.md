@@ -44,5 +44,5 @@ created: 2026-12-30
 
 ## Phase 5 — Fin
 
-- [ ] **T023** Documentation : architecture, règles, structure, tests.
-- [ ] **T024** Parcours à la main dans le navigateur, puis `review.md`.
+- [x] **T023** Documentation : architecture, règles, structure, tests.
+- [x] **T024** Parcours à la main dans le navigateur, puis `review.md`.

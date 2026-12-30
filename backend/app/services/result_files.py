@@ -29,7 +29,7 @@ from app.core.authz import OrgContext
 from app.core.errors import ApiError
 from app.db.context import RequestDb, organization_transaction
 from app.result_files import check, layout, slides, word
-from app.result_files.content import Content, Heading, Source, TableBlock, plain, read, seen
+from app.result_files.content import Block, Content, Heading, Source, TableBlock, plain, read, seen
 from app.result_files.names import file_name
 from app.schemas.answer_blocks import AnswerBlock
 from app.schemas.audit import AuditDetailValue, AuditOutcome, AuditTargetType
@@ -120,10 +120,11 @@ class Journal:
     ) -> None:
         details: dict[str, AuditDetailValue] = {
             "kind": self.kind,
-            "reason": reason,
             "with_sources": self.with_sources,
             **(counts or {}),
         }
+        if reason is not None:
+            details["reason"] = reason
         ctx = self.ctx
         async with organization_transaction(self.engine, ctx.principal, ctx.organization_id) as db:
             await audit.record(
@@ -150,19 +151,23 @@ def make(result: Result, format: ResultFileFormat, title: str, *, with_sources: 
         raise _Refused("result_too_large")
     shown = with_sources or format == "slides"
     text = result.text if shown else without_sources(result.text, result.sources.keys())
+    title = seen(title).strip() or "Résultat"
+    blocks = read(text, result.sources.keys())
+    counts = {
+        "sections": sum(isinstance(block, Heading) for block in blocks),
+        "tables": sum(isinstance(block, TableBlock) for block in blocks),
+    }
+    if format == "word" and blocks and _repeats(blocks[0], title):
+        blocks = blocks[1:]
     content = Content(
-        title=seen(title).strip() or "Résultat",
-        blocks=read(text, result.sources.keys()),
+        title=title,
+        blocks=blocks,
         sources=tuple(Source(n, seen(name)) for n, name in sorted(result.sources.items()))
         if shown
         else (),
         incomplete=result.incomplete,
         confidential=result.confidential,
     )
-    counts = {
-        "sections": sum(isinstance(block, Heading) for block in content.blocks),
-        "tables": sum(isinstance(block, TableBlock) for block in content.blocks),
-    }
     try:
         if format == "word":
             data = word.write(content, result.blocks)
@@ -184,6 +189,15 @@ def make(result: Result, format: ResultFileFormat, title: str, *, with_sources: 
         logger.error("result_file_failed kind=%s exception=%s", format, type(error).__name__)
         raise _Refused("result_file_failed") from None
     return Made(data, {**counts, "slides": len(laid)})
+
+
+def _repeats(block: Block, title: str) -> bool:
+    """The first heading is the title proposed: written once, unless it carries a source."""
+    return (
+        isinstance(block, Heading)
+        and all(run.source is None for run in block.runs)
+        and " ".join(plain(block.runs).split()) == title
+    )
 
 
 def proposed_title(result: Result, now: datetime) -> str:
