@@ -32,6 +32,7 @@ from app.agents.analyst import graph as analyst
 from app.agents.assistant import graph as assistant
 from app.agents.assistant.external import ExternalTools
 from app.agents.blocks.limits import OUTPUT_TOKENS
+from app.agents.choice import reader as choice
 from app.agents.mission import graph as mission
 from app.agents.proposal import agent as proposal
 from app.agents.rag import graph as rag
@@ -134,6 +135,19 @@ AGENTS: dict[str, AgentSpec] = {
         retries=0,
         listed=False,
     ),
+    # Spec 038: not a graph; its route runs it (`choice.FactsReader`), on an entry already capped.
+    choice.NAME: AgentSpec(
+        choice.NAME,
+        choice.DESCRIPTION,
+        choice.build,
+        choice.REQUIRED_CAPABILITIES,
+        uses_knowledge_bases=False,
+        persistence="messages",
+        max_output_tokens=choice.MOST_OUTPUT,
+        requires_known_price=True,
+        retries=0,
+        listed=False,
+    ),
     # Spec 021: not a graph; its route runs it (`proposal.ProposalAgent`).
     proposal.NAME: AgentSpec(
         proposal.NAME,
@@ -151,18 +165,18 @@ AGENTS: dict[str, AgentSpec] = {
 
 
 class AgentRegistry:
-    """Builds the client of each model once per (model id, output cap), lazily, and each agent once
-    per run. The clients stay here: none is given out without an account around it. `missions`:
-    whether the agent of the Missions exists here (spec 033)."""
+    """Builds the client of each model once per (model id, output cap, reasoning), lazily, and each
+    agent once per run. The clients stay here: none is given out without an account around it.
+    `missions`: whether the agent of the Missions exists here (spec 033)."""
 
     def __init__(self, models: ModelFactory, *, missions: bool = False):
         self._model_factory = models
         self._agents = {n: spec for n, spec in AGENTS.items() if missions or n != mission.NAME}
-        self._clients: dict[tuple[str, int], BaseChatModel] = {}
+        self._clients: dict[tuple[str, int, str | bool | None], BaseChatModel] = {}
 
     @property
     def built_model_ids(self) -> list[str]:
-        return [model_id for model_id, _ in self._clients]
+        return [model_id for model_id, *_ in self._clients]
 
     def list(self) -> list[AgentSpec]:
         """The agents to show."""
@@ -202,7 +216,7 @@ class AgentRegistry:
         return assistant.build(ClosedModel(), None)
 
     def _model_client(self, entry: ModelEntry) -> BaseChatModel:
-        key = (entry.id, entry.max_output_tokens)
+        key = (entry.id, entry.max_output_tokens, entry.reasoning)
         if key not in self._clients:
             self._clients[key] = self._model_factory(entry)
         return self._clients[key]

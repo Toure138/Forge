@@ -2428,7 +2428,7 @@ def test_0012_downgrade_and_upgrade(
         assert removed == {
             # `result_export_enabled`: migration 0018, `mail_access`: 0019,
             # `copilot_access`: 0025, the deletion: 0026, `result_files_enabled`: 0031, the web:
-            # 0032, on the way down to 0011.
+            # 0032, the ranks: 0033, on the way down to 0011.
             "organizations": {
                 *LIMIT_COLUMNS,
                 "result_export_enabled",
@@ -2438,6 +2438,9 @@ def test_0012_downgrade_and_upgrade(
                 "web_enabled",
                 "web_only_listed",
                 "web_sites",
+                "fast_model_id",
+                "balanced_model_id",
+                "strong_model_id",
                 "deletion_requested_by",
                 "deletion_requested_at",
                 "deletion_due_at",
@@ -4066,4 +4069,29 @@ def test_0032_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
     for wrong in ("'{Majuscule.fr}'", "'{a/b}'", "ARRAY[NULL]::text[]"):
         with pytest.raises(psycopg.errors.CheckViolation), pg_app.transaction():
             pg_app.execute(f"UPDATE organizations SET web_sites = {wrong}")
+    pg_app.rollback()
+
+
+# --- Spec 038: migration 0033 (the strength of the models) --------------------------------------
+
+
+def test_0033_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """No rank at first; only an allowed model has one; what existed is not automatic."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    ranks = "SELECT fast_model_id, balanced_model_id, strong_model_id FROM organizations"
+    set_context(pg_app, user=alice, org=acme)
+    pg_app.execute("UPDATE organizations SET fast_model_id = default_model_id")
+    pg_app.commit()
+    try:
+        alembic_command.downgrade(migrated_db, "0032")
+        assert "automatic" not in table_columns(pg_owner, "public", "conversations")
+        assert "models" not in table_columns(pg_owner, "public", "missions")
+        pg_owner.rollback()
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, user=alice, org=acme)
+    assert pg_app.execute(ranks).fetchall() == [(None, None, None)]
+    for rank in ("fast", "balanced", "strong"):
+        with pytest.raises(psycopg.errors.CheckViolation), pg_app.transaction():
+            pg_app.execute(f"UPDATE organizations SET {rank}_model_id = 'x:not-allowed'")
     pg_app.rollback()

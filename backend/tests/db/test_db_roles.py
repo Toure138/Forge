@@ -357,6 +357,9 @@ ORGANIZATION_WRITES = (
     "web_enabled",  # spec 037 (migration 0032)
     "web_only_listed",
     "web_sites",
+    "fast_model_id",  # spec 038 (migration 0033)
+    "balanced_model_id",
+    "strong_model_id",
     "deletion_requested_by",
     "deletion_requested_at",
     "deletion_due_at",
@@ -481,6 +484,7 @@ ANALYSIS_WRITES = {
         "calculations",  # spec 035 (migration 0030)
         "web",  # spec 037 (migration 0032)
         "sending",
+        "models",  # spec 038 (migration 0033)
         "lease_expires_at",
         "finished_at",
         "message_id",

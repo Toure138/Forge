@@ -362,6 +362,16 @@ organizations = Table(
         "AND array_to_string(web_sites, ' ') !~ '[^a-z0-9. -]'",
         name="web_sites",
     ),
+    # The strength of its allowed models (spec 038, FR-6, migration 0033); null: the default one.
+    Column("fast_model_id", Text),
+    Column("balanced_model_id", Text),
+    Column("strong_model_id", Text),
+    CheckConstraint(
+        "(fast_model_id IS NULL OR fast_model_id = ANY (allowed_model_ids)) "
+        "AND (balanced_model_id IS NULL OR balanced_model_id = ANY (allowed_model_ids)) "
+        "AND (strong_model_id IS NULL OR strong_model_id = ANY (allowed_model_ids))",
+        name="model_ranks",
+    ),
     # Its deletion (spec 030, migration 0026): asked, then due fourteen days later. Suspended in
     # between. `deletion_started_at` belongs to the erasure: the API cannot write it.
     Column("deletion_requested_by", Uuid, ForeignKey("users.id"), nullable=True),
@@ -523,6 +533,8 @@ conversations = Table(
     _ts("unasked_until", nullable=True),
     # Spec 042 (migration 0025): started by the browser copilot, the only ones its link continues.
     Column("from_copilot", Boolean, nullable=False, server_default=text("false")),
+    # Spec 038 (migration 0033): the strengths of the organization choose the model of its tasks.
+    Column("automatic", Boolean, nullable=False, server_default=text("false")),
     CheckConstraint("title IS NULL OR char_length(title) BETWEEN 1 AND 100", name="title_length"),
     CheckConstraint("(title IS NULL) = (title_key IS NULL)", name="title_pair"),
     Index(
@@ -1468,6 +1480,8 @@ missions = Table(
     # while it runs, the answer of its person to what is about to leave, erased once read.
     Column("web", JSONB),
     Column("sending", JSONB),
+    # Spec 038 (migration 0033): the models agreed to, by task (`services.missions.TaskModels`).
+    Column("models", JSONB),
     Column("label", Text),  # of the result
     _ts("created_at"),
     _ts("expires_at"),
@@ -1515,6 +1529,10 @@ missions = Table(
         "sending IS NULL OR (status = 'running' AND jsonb_typeof(sending) = 'object' "
         "AND pg_column_size(sending) <= 4000)",
         name="sending",
+    ),
+    CheckConstraint(
+        "models IS NULL OR (jsonb_typeof(models) = 'object' AND pg_column_size(models) <= 8000)",
+        name="models",
     ),
     CheckConstraint(f"label IS NULL OR {_in('label', MISSION_LABEL_VALUES)}", name="label"),
     Index(

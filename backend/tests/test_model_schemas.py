@@ -358,6 +358,25 @@ def test_audit_literals_include_knowledge_base_actions() -> None:
             "tool_server.tool_kind_changed",
             "tool_server.tool_changed",
         }
+        | {
+            "organization.copilot_access_changed",  # spec 042
+            "organization.copilot_sites_changed",
+            "organization.deletion_scheduled",  # spec 030
+            "organization.deletion_cancelled",
+            "result.file_made",  # spec 036
+            "organization.result_files_changed",
+            "organization.web_changed",  # spec 037
+            "agent.mode_chosen",  # spec 038
+        }
+        | {
+            "support.requested",  # spec 031
+            "support.accepted",
+            "support.refused",
+            "support.stopped",
+            "support.ended",
+            "support.viewed",
+            "support.code_replaced",
+        }
     )
     assert set(get_args(audit.AuditAction)) == known
     assert len(get_args(audit.AuditAction)) == len(known)

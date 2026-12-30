@@ -909,6 +909,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/api/organization/models"),  # the organization's rules, never the catalog
         ("POST", "/api/agents/{name}/invoke"),
         ("POST", "/api/agents/{name}/stream"),
+        ("POST", "/api/choices"),  # spec 038: it names a model of the catalog, never changes it
         # spec 004: knowledge bases and their members, never the catalog
         ("POST", "/api/knowledge-bases"),
         ("PATCH", "/api/knowledge-bases/{kb_id}"),
@@ -1018,7 +1019,10 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
 )
 RULES_ROUTE = ("PUT", "/api/organization/models")
 # Spec 004 (FR-53): the models permitted for confidential bases, a subset of the allowed ones.
-RULES_FIELDS = frozenset({"allowed_model_ids", "default_model_id", "confidential_model_ids"})
+# Spec 038 (FR-6): the strength given to three of them.
+RULES_FIELDS = frozenset(
+    {"allowed_model_ids", "default_model_id", "confidential_model_ids", "ranks"}
+)
 
 
 def catalog_write_findings(app: FastAPI) -> list[str]:
@@ -1053,6 +1057,7 @@ def synthetic_catalog_app() -> FastAPI:
         allowed_model_ids: list[str]
         default_model_id: str
         confidential_model_ids: list[str]
+        ranks: dict[str, str]
         entries: list[str]  # would let a client add models
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -1078,7 +1083,8 @@ def test_catalog_write_finder_flags_synthetic_routes() -> None:
         [
             "PUT /api/organization/models: body accepts unknown fields",
             "PUT /api/organization/models: body fields "
-            "['allowed_model_ids', 'confidential_model_ids', 'default_model_id', 'entries']",
+            "['allowed_model_ids', 'confidential_model_ids', 'default_model_id', 'entries', "
+            "'ranks']",
             "unreviewed unsafe route: POST /api/models",
             "path mentions the catalog: /api/catalog",
             "unreviewed unsafe route: POST /api/organization",

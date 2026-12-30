@@ -22,9 +22,9 @@ violation there would be a 500).
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Final, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -37,6 +37,7 @@ from app.core.llm.catalog import Capability
 from app.db import tables
 from app.db.context import RequestDb, organization_transaction
 from app.schemas.audit import AuditAction, AuditDetailValue, AuditOutcome, AuditTargetType
+from app.schemas.models import ModelRanks, Strength
 from app.schemas.spending import SpendingLimit
 from app.services import audit
 
@@ -50,12 +51,37 @@ AUDIT_ID_SEPARATOR = ","
 
 @dataclass(frozen=True)
 class ModelRules:
-    """The model rules of an organization (FR-7), and the models permitted for confidential
-    knowledge bases (spec 004, FR-53: a subset of the allowed ones)."""
+    """The model rules of an organization (FR-7), the models permitted for confidential knowledge
+    bases (spec 004, FR-53: a subset of the allowed ones), and the strength given to some of them
+    (spec 038, FR-6)."""
 
     allowed_model_ids: tuple[str, ...]
     default_model_id: str
     confidential_model_ids: tuple[str, ...]
+    ranks: ModelRanks = field(default_factory=ModelRanks)
+
+    def model_of(self, strength: Strength) -> str:
+        """The model asked for a work of this strength: `decide` still has to accept it."""
+        ranked: str | None = getattr(self.ranks, strength)
+        return ranked or self.default_model_id
+
+
+_RULES: Final = (
+    tables.organizations.c.allowed_model_ids,
+    tables.organizations.c.default_model_id,
+    tables.organizations.c.confidential_model_ids,
+    tables.organizations.c.fast_model_id,
+    tables.organizations.c.balanced_model_id,
+    tables.organizations.c.strong_model_id,
+)
+
+
+def _rules(row: Any) -> ModelRules:
+    ranks = ModelRanks(
+        fast=row.fast_model_id, balanced=row.balanced_model_id, strong=row.strong_model_id
+    )
+    allowed, confidential = tuple(row.allowed_model_ids), tuple(row.confidential_model_ids)
+    return ModelRules(allowed, row.default_model_id, confidential, ranks)
 
 
 def model_not_available() -> ApiError:
@@ -71,7 +97,8 @@ def invalid_model_rules() -> ApiError:
         422,
         "invalid_model_rules",
         f"Allow 1 to {tables.MAX_ALLOWED_MODELS} distinct models, the default model among them; "
-        "only allowed models can be permitted for confidential knowledge bases, each once.",
+        "only allowed models can be permitted for confidential knowledge bases, each once, or be "
+        "given a strength.",
     )
 
 
@@ -84,21 +111,20 @@ def _organization_id(db: RequestDb) -> UUID:
 async def read_rules(db: RequestDb) -> ModelRules:
     """The rules of the active organization."""
     o = tables.organizations
-    statement = select(
-        o.c.allowed_model_ids, o.c.default_model_id, o.c.confidential_model_ids
-    ).where(o.c.id == _organization_id(db))
-    row = (await db.connection.execute(statement)).one()
-    return ModelRules(
-        tuple(row.allowed_model_ids), row.default_model_id, tuple(row.confidential_model_ids)
-    )
+    statement = select(*_RULES).where(o.c.id == _organization_id(db))
+    return _rules((await db.connection.execute(statement)).one())
 
 
-def _check_invariants(allowed: Sequence[str], default: str, confidential: Sequence[str]) -> None:
+def _check_invariants(
+    allowed: Sequence[str], default: str, confidential: Sequence[str], ranks: ModelRanks
+) -> None:
     if not 1 <= len(allowed) <= tables.MAX_ALLOWED_MODELS:
         raise invalid_model_rules()
     if len(set(allowed)) != len(allowed) or default not in allowed:
         raise invalid_model_rules()
     if len(set(confidential)) != len(confidential) or not set(confidential) <= set(allowed):
+        raise invalid_model_rules()
+    if not ranks.ids <= set(allowed):
         raise invalid_model_rules()
 
 
@@ -346,6 +372,14 @@ def _audit_ids(ids: Sequence[str]) -> str:
     return AUDIT_ID_SEPARATOR.join(ids)
 
 
+def _rank_details(before: ModelRules, after: ModelRules) -> dict[str, AuditDetailValue]:
+    return {
+        f"{when}_{strength}_model_id": model_id
+        for when, rules in (("from", before), ("to", after))
+        for strength, model_id in rules.ranks.model_dump().items()
+    }
+
+
 async def update_rules(
     db: RequestDb,
     *,
@@ -355,6 +389,7 @@ async def update_rules(
     catalog: Catalog,
     settings: Settings,
     now: datetime,
+    ranks: ModelRanks | None = None,
 ) -> ModelRules:
     """Replace the rules of the active organization (FR-7, FR-10, FR-11, FR-15), and the models
     permitted for confidential knowledge bases (spec 004, FR-53).
@@ -371,7 +406,9 @@ async def update_rules(
     stay on the platform is permitted » applies to migration 0004 and to a new organization
     only). A model removed from the allowed ones is thus removed from the permitted ones too,
     never left there (`ck_organizations_confidential_models`). No availability is required to
-    permit a model: it is already allowed, or added and then checked as such.
+    permit a model: it is already allowed, or added and then checked as such. The same goes for
+    the strengths (spec 038, FR-6); `ranks` None: those of now, refused if one of them is not
+    allowed any more.
 
     The allowed models and the permitted ones are sets: the same models in another order with
     the same default is no change, and writes nothing (no UPDATE, no audit entry). Otherwise the
@@ -379,21 +416,13 @@ async def update_rules(
     and after."""
     allowed = tuple(allowed)
     confidential = tuple(confidential)
-    _check_invariants(allowed, default, confidential)
+    _check_invariants(allowed, default, confidential, ranks or ModelRanks())
     organization_id = _organization_id(db)
     o = tables.organizations
-    current_row = (
-        await db.connection.execute(
-            select(o.c.allowed_model_ids, o.c.default_model_id, o.c.confidential_model_ids)
-            .where(o.c.id == organization_id)
-            .with_for_update()
-        )
-    ).one()
-    before = ModelRules(
-        tuple(current_row.allowed_model_ids),
-        current_row.default_model_id,
-        tuple(current_row.confidential_model_ids),
-    )
+    locked = select(*_RULES).where(o.c.id == organization_id).with_for_update()
+    before = _rules((await db.connection.execute(locked)).one())
+    ranks = before.ranks if ranks is None else ranks
+    _check_invariants(allowed, default, confidential, ranks)
 
     added = [model_id for model_id in allowed if model_id not in before.allowed_model_ids]
     if default != before.default_model_id:
@@ -401,11 +430,12 @@ async def update_rules(
     if not all(_is_available(model_id, catalog, settings) for model_id in added):
         raise model_not_available()
 
-    after = ModelRules(allowed, default, confidential)
+    after = ModelRules(allowed, default, confidential, ranks)
     if (
         set(after.allowed_model_ids) == set(before.allowed_model_ids)
         and after.default_model_id == before.default_model_id
         and set(after.confidential_model_ids) == set(before.confidential_model_ids)
+        and after.ranks == before.ranks
     ):
         return before
 
@@ -416,6 +446,9 @@ async def update_rules(
             allowed_model_ids=list(after.allowed_model_ids),
             default_model_id=default,
             confidential_model_ids=list(after.confidential_model_ids),
+            fast_model_id=ranks.fast,
+            balanced_model_id=ranks.balanced,
+            strong_model_id=ranks.strong,
         )
     )
     await audit.record(
@@ -433,6 +466,7 @@ async def update_rules(
             # Spec 004 (FR-53, AC-67); an empty list is the empty string.
             "from_confidential_model_ids": _audit_ids(before.confidential_model_ids),
             "to_confidential_model_ids": _audit_ids(after.confidential_model_ids),
+            **(_rank_details(before, after) if after.ranks != before.ranks else {}),
         },
     )
     return after

@@ -582,3 +582,52 @@ def test_removed_model_leaves_confidential_list(world: World) -> None:
     local = models_by_id(allowed_again.json())[LOCAL]
     assert (local["allowed"], local["confidential"]) == (True, False)
     assert confidential_of(world, world.acme) == []
+
+
+# --- spec 038 (FR-6, AC-4): the strength of the models ---
+
+MODELS = "/api/organization/models"
+
+
+def test_admin_gives_a_strength_to_allowed_models(world: World) -> None:
+    """None at first. Bob gives one to three of them, a model may have two; a later change that says
+    nothing of them keeps them. Each change is audited, before and after."""
+    set_rules(world, world.acme, [CLAUDE, GEMINI, LOCAL], CLAUDE)
+    bob = world.client_as(world.bob, world.acme)
+    none = {"fast": None, "balanced": None, "strong": None}
+    assert bob.get(MODELS).json()["ranks"] == none
+    body = {
+        "allowed_model_ids": [CLAUDE, GEMINI, LOCAL],
+        "default_model_id": CLAUDE,
+        "confidential_model_ids": [],
+    }
+    ranks = {"fast": GEMINI, "balanced": GEMINI, "strong": CLAUDE}
+
+    ranked = bob.put(MODELS, json={**body, "ranks": ranks})
+    kept = put_rules(bob, [CLAUDE, GEMINI, LOCAL], GEMINI)
+
+    assert (ranked.status_code, ranked.json()["ranks"]) == (200, ranks)
+    assert (kept.status_code, kept.json()["ranks"]) == (200, ranks)
+    first, second = (entry["details"] for entry in rules_entries(world, world.acme))
+    assert [first[f"from_{rank}_model_id"] for rank in none] == [None, None, None]
+    assert [first[f"to_{rank}_model_id"] for rank in none] == [GEMINI, GEMINI, CLAUDE]
+    assert "to_fast_model_id" not in second
+
+    emptied = bob.put(MODELS, json={**body, "ranks": none})
+    assert emptied.json()["ranks"] == none
+
+
+def test_only_an_allowed_model_has_a_strength(world: World) -> None:
+    """Refused when it is given, and when the model leaves the allowed ones with its strength."""
+    set_rules(world, world.acme, [CLAUDE, GEMINI], CLAUDE)
+    bob = world.client_as(world.bob, world.acme)
+    body = {"allowed_model_ids": [CLAUDE], "default_model_id": CLAUDE, "confidential_model_ids": []}
+    strong = {"fast": None, "balanced": None, "strong": GEMINI}
+
+    assert bob.put(MODELS, json={**body, "ranks": strong}).status_code == 422
+    both = {**body, "allowed_model_ids": [CLAUDE, GEMINI], "ranks": strong}
+    assert bob.put(MODELS, json=both).status_code == 200
+    left = bob.put(MODELS, json=body)
+
+    assert (left.status_code, left.json()["code"]) == (422, "invalid_model_rules")
+    assert bob.get(MODELS).json()["ranks"] == strong

@@ -1,0 +1,127 @@
+"""The rule that chooses the mode of a request (spec 038, FR-1, FR-2, FR-14; AC-1, AC-9)."""
+
+import itertools
+from typing import Any, get_args
+
+import pytest
+
+from app.agents.choice.facts import RecordFacts
+from app.agents.choice.rules import Chosen, choose
+from app.schemas.choices import ChoiceRule, Mode
+
+ALL: frozenset[Mode] = frozenset(get_args(Mode))
+WITHOUT_MISSIONS = ALL - {"mission"}
+
+
+def facts(**changes: Any) -> RecordFacts:
+    """One fact asked from one document."""
+    simple = {
+        "needs_documents": True,
+        "many_documents": False,
+        "synthesis": False,
+        "several_criteria": False,
+        "deliverables": 1,
+        "dependent_steps": False,
+        "calculation": False,
+        "file": False,
+        "web": False,
+        "clear": True,
+    }
+    return RecordFacts.model_validate(simple | changes)
+
+
+COMPARE = {"many_documents": True, "synthesis": True}
+
+
+@pytest.mark.parametrize(
+    ("found", "chosen"),
+    [
+        # « Reformule cette phrase »
+        (facts(needs_documents=False), Chosen("direct", "no_document")),
+        # « Quel est le préavis du contrat A ? »
+        (facts(), Chosen("question", "one_answer")),
+        # « Compare le préavis de nos huit contrats »
+        (facts(**COMPARE), Chosen("analysis", "several_documents")),
+        (
+            facts(**COMPARE, several_criteria=True),
+            Chosen("analysis", "several_documents", "strong"),
+        ),
+        # « Trouve les impayés, fais un Excel et prépare les relances »
+        (
+            facts(many_documents=True, deliverables=2, dependent_steps=True, file=True),
+            Chosen("mission", "several_steps"),
+        ),
+        *((facts(**{one: True}), Chosen("mission", "several_steps")) for one in ("web", "file")),
+        (facts(calculation=True), Chosen("mission", "several_steps")),
+        (facts(needs_documents=False, file=True), Chosen("mission", "several_steps")),
+        # « Parle-moi des contrats »
+        (facts(clear=False), Chosen("question", "unclear", suggested="analysis")),
+        (
+            facts(clear=False, deliverables=3),
+            Chosen("question", "unclear", suggested="mission"),
+        ),
+        (facts(clear=False, needs_documents=False), Chosen("direct", "unclear")),
+        # Nothing recorded, or facts that contradict each other
+        (None, Chosen("question", "fallback")),
+        (facts(needs_documents=False, many_documents=True), Chosen("question", "fallback")),
+        (facts(synthesis=True, file=True), Chosen("question", "fallback")),
+    ],
+)
+def test_each_line_of_the_table(found: RecordFacts | None, chosen: Chosen) -> None:
+    assert choose(found, ALL) == chosen
+
+
+@pytest.mark.parametrize(
+    ("found", "offered", "chosen"),
+    [
+        (facts(file=True), WITHOUT_MISSIONS, Chosen("question", "mission_not_offered")),
+        (
+            facts(**COMPARE, several_criteria=True, file=True),
+            WITHOUT_MISSIONS,
+            Chosen("analysis", "mission_not_offered", "strong"),
+        ),
+        (
+            facts(needs_documents=False, web=True),
+            WITHOUT_MISSIONS,
+            Chosen("direct", "mission_not_offered"),
+        ),
+        (
+            facts(clear=False, file=True),
+            WITHOUT_MISSIONS,
+            Chosen("question", "unclear", "balanced", "analysis"),
+        ),
+        # Someone who uses no base
+        (facts(**COMPARE), frozenset({"direct"}), Chosen("direct", "several_documents")),
+        (None, frozenset({"direct"}), Chosen("direct", "fallback")),
+        (facts(clear=False), frozenset({"direct"}), Chosen("direct", "unclear")),
+    ],
+)
+def test_a_mode_that_is_not_offered_gives_a_cheaper_one(
+    found: RecordFacts | None, offered: frozenset[Mode], chosen: Chosen
+) -> None:
+    assert choose(found, offered) == chosen
+
+
+def test_whatever_the_facts_the_choice_is_one_of_those_offered() -> None:
+    """Every combination: a mode that exists here, the same each time, and never a Mission for an
+    unclear request nor for one fact of one document."""
+    flags = [n for n, f in RecordFacts.model_fields.items() if f.annotation is bool]
+    for values in itertools.product((False, True), repeat=len(flags)):
+        for deliverables in (0, 1, 2):
+            found = facts(**dict(zip(flags, values, strict=True)), deliverables=deliverables)
+            for offered in (ALL, WITHOUT_MISSIONS, frozenset[Mode]({"direct"})):
+                chosen = choose(found, offered)
+                assert chosen.mode in offered and chosen.rule in get_args(ChoiceRule)
+                assert chosen.suggested is None or chosen.suggested in offered
+                assert chosen == choose(found, offered)
+                if chosen.mode == "mission":
+                    assert found.clear and found.several_steps
+
+
+def test_facts_name_no_mode_no_model_and_no_text() -> None:
+    """AC-9: nothing written in a request can reach the rule but as closed facts."""
+    kinds = {field.annotation for field in RecordFacts.model_fields.values()}
+    assert kinds == {bool, int}
+    assert "model" not in " ".join(RecordFacts.model_fields)
+    with pytest.raises(ValueError):
+        RecordFacts.model_validate(facts().model_dump() | {"model": "le plus cher"})

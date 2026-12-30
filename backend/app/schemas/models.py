@@ -37,6 +37,9 @@ ModelPricing = Literal["per_token", "unconfirmed", "platform"]
 # that an id sent by a client (and journaled when refused) stays short and printable.
 ModelId = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,32}:[A-Za-z0-9._:\-]{1,100}$")]
 
+# Spec 038 (FR-6): what a model is for, chosen by the organization among its allowed ones.
+Strength = Literal["fast", "balanced", "strong"]
+
 # FR-10: 1 to 50 allowed models (same bound as the database constraint).
 MAX_ALLOWED_MODELS: Final = 50
 
@@ -88,6 +91,21 @@ class ProviderState(BaseModel):
     configured: bool
 
 
+class ModelRanks(BaseModel):
+    """One model for each strength (spec 038, FR-6); null: the default model stands for it. The
+    same one may have several."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    fast: ModelId | None = None
+    balanced: ModelId | None = None
+    strong: ModelId | None = None
+
+    @property
+    def ids(self) -> set[str]:
+        return {one for one in (self.fast, self.balanced, self.strong) if one is not None}
+
+
 class OrganizationModels(BaseModel):
     """The whole catalog (retired entries included, catalog order) with the active organization's
     rules, and the state of each provider."""
@@ -95,6 +113,7 @@ class OrganizationModels(BaseModel):
     models: list[OrganizationModel]
     providers: list[ProviderState]
     default_model_id: str
+    ranks: ModelRanks
 
 
 class OrganizationModelsUpdate(BaseModel):
@@ -103,13 +122,15 @@ class OrganizationModelsUpdate(BaseModel):
     `confidential_model_ids` (spec 004, FR-53, RP8): the models permitted for confidential
     knowledge bases, ALWAYS sent (no default: the body is the authority, the server never adds a
     model there), a subset of `allowed_model_ids`; a model removed from the allowed ones is
-    therefore removed from it too."""
+    therefore removed from it too. `ranks` (spec 038, FR-6): among them as well; omitted, those of
+    now stay."""
 
     model_config = ConfigDict(extra="forbid")
 
     allowed_model_ids: list[ModelId] = Field(min_length=1, max_length=MAX_ALLOWED_MODELS)
     default_model_id: ModelId
     confidential_model_ids: list[ModelId] = Field(max_length=MAX_ALLOWED_MODELS)
+    ranks: ModelRanks | None = None
 
     @field_validator("allowed_model_ids", "confidential_model_ids")
     @classmethod
@@ -128,6 +149,12 @@ class OrganizationModelsUpdate(BaseModel):
     def _confidential_are_allowed(self) -> Self:
         if not set(self.confidential_model_ids) <= set(self.allowed_model_ids):
             raise ValueError("confidential_model_ids must be among allowed_model_ids")
+        return self
+
+    @model_validator(mode="after")
+    def _ranks_are_allowed(self) -> Self:
+        if self.ranks is not None and not self.ranks.ids <= set(self.allowed_model_ids):
+            raise ValueError("ranks must be among allowed_model_ids")
         return self
 
 

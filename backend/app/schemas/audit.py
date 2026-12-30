@@ -71,6 +71,9 @@ AuditAction = Literal[
     # spec 012 (FR-24): the plan of an analysis approved, refused or abandoned; numbers and
     # identifiers only, never the request nor a document name
     "agent.plan_decided",
+    # spec 038 (FR-15): the mode and the model chosen, by whom and by which rule; closed words and
+    # identifiers, never the request
+    "agent.mode_chosen",
     # spec 013 (FR-22): old and new values, in millionths of a dollar
     "spending.limits_updated",
     "spending.member_limit_updated",

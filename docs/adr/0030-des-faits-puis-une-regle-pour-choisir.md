@@ -3,7 +3,7 @@
 - **Statut** : accepté
 - **Date** : 2026-12-30
 - **Spec** : [038](../../specs/038-choix-du-mode-et-du-modele/spec.md)
-- **Complète** : [ADR-0004](0004-passerelle-de-modeles.md), [ADR-0015](0015-passage-unique-des-appels-payants.md), [ADR-0026](0026-missions-plan-propose-controle-puis-execute.md) point 7
+- **Complète** : [ADR-0004](0004-passerelle-modeles.md), [ADR-0015](0015-compteur-de-depense-de-la-plateforme.md), [ADR-0026](0026-missions-plan-propose-controle-puis-execute.md) point 7
 
 ## Contexte
 

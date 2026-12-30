@@ -203,7 +203,7 @@ from app.schemas.audit import AuditDetailValue
 from app.schemas.configured_agents import ConfiguredRunRequest
 from app.schemas.copilot import CopilotAccess, CopilotAsk, CopilotFinal, CopilotScope
 from app.schemas.missions import MissionOffer, MissionView
-from app.schemas.models import UsableModels
+from app.schemas.models import Strength, UsableModels
 from app.schemas.search import CitedSource, SearchQuery
 from app.schemas.spending import SpendingLimit, SpendingRefusal
 from app.schemas.tool_servers import (
@@ -308,7 +308,7 @@ def _registry(request: Request) -> AgentRegistry:
     return registry
 
 
-def _agent_spec(request: Request, name: str) -> AgentSpec:
+def agent_spec(request: Request, name: str) -> AgentSpec:
     spec = _registry(request).spec(name)
     if spec is None:
         raise agent_not_found()
@@ -317,7 +317,7 @@ def _agent_spec(request: Request, name: str) -> AgentSpec:
 
 def _spoken_to(request: Request, name: str) -> AgentSpec:
     """The agent a message is sent to: one that is not listed (spec 018) is an unknown one."""
-    spec = _agent_spec(request, name)
+    spec = agent_spec(request, name)
     if not spec.listed:
         raise agent_not_found()
     return spec
@@ -616,7 +616,7 @@ async def list_agent_models(
     Spec 004 (FR-54, FR-70): agent known -> bases (`_knowledge_base_scope`: required for `rag`,
     refused otherwise, each readable) -> their levels -> rules -> the usable models of that scope;
     in a confidential scope, those left out by confidentiality alone are listed too."""
-    spec = _agent_spec(request, name)
+    spec = agent_spec(request, name)
     external_confidential = False
     if tool_server_id is not None:
         if name != "assistant":
@@ -704,7 +704,7 @@ async def _models_of_agent(
         rules,
         catalog,
         settings,
-        _agent_spec(request, agent.kind),
+        agent_spec(request, agent.kind),
         confidential=knowledge_bases.confidential_scope(readable) or bool(confidential_attachment),
         default_model_id=agent.default_model_id or rules.default_model_id,
     )
@@ -898,7 +898,7 @@ async def _open_account(
     state, entry = request.app.state, decided.entry
     if entry.pricing == "platform":
         return run_account(state, ctx)
-    spec = _agent_spec(request, agent.name)
+    spec = agent_spec(request, agent.name)
     amount = reserved_micros(spec.capped(entry), size)
     caps = spending.Caps.from_settings(state.settings)
     try:
@@ -1209,12 +1209,12 @@ async def _decided(
     )
     if isinstance(decided, ModelRefusal):
         catalog: Catalog = request.app.state.catalog
-        error = _model_refused(decided)
+        error = model_refused(decided)
         await _refuse_run(db, error, decided.model_id, catalog, clock, agent, mode)
     return decided
 
 
-def _model_refused(refusal: ModelRefusal) -> ApiError:
+def model_refused(refusal: ModelRefusal) -> ApiError:
     status, message = REFUSALS[refusal.code]
     return ApiError(status, refusal.code, message)
 
@@ -1238,6 +1238,32 @@ def model_chooser(request: Request) -> model_gateway.ModelChooser:
         return decided if isinstance(decided, ModelRefusal) else decided.entry
 
     return choose
+
+
+async def ranked_model(
+    db: RequestDb,
+    request: Request,
+    agent_name: str,
+    strength: Strength,
+    *,
+    requested_model_id: str | None = None,
+    confidential: bool,
+) -> Decided | ModelRefusal:
+    """The model for a work of this strength (spec 038, FR-6): the one asked for, else the one of
+    this rank, else the organization's, like the first message of a conversation. A rank that may
+    not be used is refused: nothing takes its place."""
+    if requested_model_id is None:
+        rules = await model_gateway.read_rules(db)
+        requested_model_id = getattr(rules.ranks, strength)
+    return await _choice(
+        db,
+        request,
+        agent_name,
+        requested_model_id=requested_model_id,
+        conversation_model_id=None,
+        agent_default_model_id=None,
+        confidential=confidential,
+    )
 
 
 async def attachment_model(
@@ -1280,13 +1306,13 @@ async def attachment_model(
             target_type="agent",
             target_id=agent.target_id,
             details=_run_refusal_details(
-                agent, conversation_model_id, catalog, "stream", _model_refused(entry)
+                agent, conversation_model_id, catalog, "stream", model_refused(entry)
             ),
         )
     if confidential_file and not confidential:
         checked = await choose(db, agent.name, conversation_model_id, confidential=True)
         if isinstance(checked, ModelRefusal):
-            error = _model_refused(checked)
+            error = model_refused(checked)
             await _refuse_run(db, error, conversation_model_id, catalog, clock, agent, "stream")
     return entry
 
@@ -1303,7 +1329,7 @@ async def _choice(
 ) -> Decided | ModelRefusal:
     catalog: Catalog = request.app.state.catalog
     settings: Settings = request.app.state.settings
-    spec = _agent_spec(request, agent_name)
+    spec = agent_spec(request, agent_name)
     rules = await model_gateway.read_rules(db)
     decision = model_gateway.decide(
         rules=rules,
@@ -1430,7 +1456,7 @@ async def copilot_models(
         rules,
         request.app.state.catalog,
         request.app.state.settings,
-        _agent_spec(request, RAG_NAME),
+        agent_spec(request, RAG_NAME),
         confidential=body.confidential_page or knowledge_bases.confidential_scope(bases),
         default_model_id=rules.default_model_id,
     )
@@ -1826,7 +1852,7 @@ async def _may_receive(
 ) -> bool:
     """What `_still_permitted` asks, for the run of any agent, in the transaction `db`."""
     await organizations.require_open(db)
-    spec = _agent_spec(request, agent_name)
+    spec = agent_spec(request, agent_name)
     permissions = await permissions_now(db, ctx.organization_id, ctx.principal.user_id)
     readable = await knowledge_bases.readable_now(db, ctx, await bases_now(db))
     if permission not in permissions or not readable:
@@ -1987,7 +2013,7 @@ async def workflow_model(
         confidential=confidential,
     )
     if isinstance(decided, ModelRefusal):
-        raise _model_refused(decided)
+        raise model_refused(decided)
     return decided
 
 
@@ -2002,7 +2028,7 @@ async def workflow_may_go_on(
         level = await mail_level_now(db, ctx)
         if not request.app.state.mail.available:
             raise MailUnavailable("mail_not_authorized")
-        spec = _agent_spec(request, workflow.NAME)
+        spec = agent_spec(request, workflow.NAME)
         decision = model_gateway.decide(
             rules=await model_gateway.read_rules(db),
             catalog=request.app.state.catalog,
@@ -2069,7 +2095,7 @@ async def proposal_model(db: RequestDb, request: Request, *, model_id: str) -> M
         confidential=False,
     )
     if isinstance(decided, ModelRefusal):
-        raise _model_refused(decided)
+        raise model_refused(decided)
     return decided.entry
 
 
@@ -2394,7 +2420,7 @@ async def _graph_for_run(
         external=external,
         alive=alive if conversation_id is not None else None,
     )
-    spec = _agent_spec(request, name)
+    spec = agent_spec(request, name)
     if spec.persistence != "checkpointer":
         yield graph
         return

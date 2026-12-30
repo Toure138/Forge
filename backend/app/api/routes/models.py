@@ -4,8 +4,8 @@ GET /organization/models  -> the whole catalog with each model's status and the 
                              rules (permitted for confidential bases included, spec 004), and the
                              state of each provider (`models:read`)
 PUT /organization/models  -> replace the rules: allow, remove, set the default, permit for
-                             confidential bases; audited with the rules before and after
-                             (`models:manage`)
+                             confidential bases, give a strength (spec 038);
+                             audited with the rules before and after (`models:manage`)
 
 No route creates, changes or retires an entry of the catalog (FR-3, AC-3): it is versioned code
 (`app/core/llm/catalog.py`). The rules of another organization are never addressable: the
@@ -58,6 +58,7 @@ def organization_models(
             for provider in get_args(Provider)
         ],
         default_model_id=rules.default_model_id,
+        ranks=rules.ranks,
     )
 
 
@@ -88,7 +89,7 @@ async def update_organization_models(
     """FR-7, FR-10, FR-11: 409 `model_not_available` when a model added (or a new default) is not
     available; the change applies from the next request of every member (FR-12). Spec 004
     (FR-53, RP8): the models permitted for confidential bases are those of the body, nothing
-    more (422 unless they are allowed)."""
+    more (422 unless they are allowed). Spec 038 (FR-6): the same for the strengths."""
     rules = await model_gateway.update_rules(
         db,
         allowed=body.allowed_model_ids,
@@ -97,5 +98,6 @@ async def update_organization_models(
         catalog=catalog,
         settings=settings,
         now=clock.now(),
+        ranks=body.ranks,
     )
     return organization_models(rules, catalog, settings)

@@ -10,11 +10,11 @@ created: 2026-12-30
 
 ## Phase 1 — Rangs, faits, règle
 
-- [ ] **T001** Migration 0033 (`organizations`, `conversations.automatic`, `missions.models`), `tables.py`. Tests : `tests/db`. (FR-6)
-- [ ] **T002** Rangs dans les règles de modèles : service, schémas, routes, journal. Test : `test_model_rules.py`. (FR-6, FR-9 ; AC-4)
-- [ ] **T003** `facts.py` et `rules.py`. Test : `test_choice_rules.py`. (FR-1, FR-2, FR-14 ; AC-1, AC-9)
-- [ ] **T004** `reader.py`, consigne, agent caché. Test : `test_choice_reader.py`. (FR-2, FR-5 ; AC-1, AC-3, AC-9)
-- [ ] **T005** `POST /choices` : modèle, coût, journal. Tests : `test_choices.py`, `test_choice_logs.py` dans `SECURITY`, inventaires. (FR-3, FR-4, FR-9, FR-15 ; AC-2, AC-6, AC-10)
+- [x] **T001** Migration 0033 (`organizations`, `conversations.automatic`, `missions.models`), `tables.py`. Tests : `tests/db`. (FR-6)
+- [x] **T002** Rangs dans les règles de modèles : service, schémas, routes, journal. Test : `test_model_rules.py`. (FR-6, FR-9 ; AC-4)
+- [x] **T003** `facts.py` et `rules.py`. Test : `test_choice_rules.py`. (FR-1, FR-2, FR-14 ; AC-1, AC-9)
+- [x] **T004** `reader.py`, consigne, agent caché. Test : `test_choice_reader.py`. (FR-2, FR-5 ; AC-1, AC-3, AC-9)
+- [x] **T005** `POST /choices` : modèle, coût, journal. Tests : `test_choices.py`, `test_choice_logs.py` dans `SECURITY`, inventaires. (FR-3, FR-4, FR-9, FR-15 ; AC-2, AC-6, AC-10)
 
 ## Phase 2 — Un modèle par tâche
 
