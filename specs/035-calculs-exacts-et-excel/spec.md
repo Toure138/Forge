@@ -1,7 +1,7 @@
 ---
 id: "035"
 title: Calculs exacts sur des tableaux et fichier Excel
-status: draft  # draft → planned → ready → in-progress → review → done
+status: in-progress  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---
@@ -39,7 +39,7 @@ Ici, le modèle **choisit** les opérations ; Forge les **calcule**. Chaque nomb
 - **FR-1** : La capacité **Lire un tableau** DOIT lire en entier une feuille Excel ou un CSV d'une base que la personne peut lire, à partir du document d'origine, et non de passages. Les droits sont ceux de la lecture d'un document, relus à ce moment, droits Drive compris.
 - **FR-2** : Forge DOIT reconnaître les colonnes de nombres, d'argent, de dates et de texte par des règles fixes. Une valeur ambiguë (« 1,234 », « 03/04 » sans autre indice) NE DOIT pas être devinée : la ligne est écartée du calcul concerné, comptée et montrée (Q1).
 - **FR-3** : Une cellule à formule vaut son résultat enregistré. Forge n'exécute ni formule, ni macro, ni lien externe. Les lignes et colonnes masquées sont lues et signalées.
-- **FR-4** : Limites : 5 tableaux par calcul, 50 000 lignes et 100 colonnes par tableau. Au-delà, Forge refuse et le dit ; il ne calcule jamais sur une partie en silence.
+- **FR-4** : Limites : 5 tableaux par calcul, 50 000 lignes et 100 colonnes par tableau, 3 millions de cellules remplies en tout. Au-delà, Forge refuse et le dit ; il ne calcule jamais sur une partie en silence.
 
 ### Calculer
 
@@ -60,7 +60,7 @@ Ici, le modèle **choisit** les opérations ; Forge les **calcule**. Chaque nomb
 - **FR-6** : Un modèle propose la recette ; Forge DOIT la contrôler avant de l'exécuter : opérations connues, colonnes existantes, genres compatibles, unités et monnaies compatibles. Une recette fausse est rejetée en entier, puis redemandée une fois. Aucun code et aucune formule écrits par un modèle ou une personne ne sont exécutés.
 - **FR-7** : Les calculs DOIVENT être exacts au centime, sans erreur d'arrondi cachée. L'arrondi final et sa règle sont affichés. Deux monnaies ne s'additionnent jamais. Une division par zéro donne « non calculable ».
 - **FR-8** : Un rapprochement DOIT dire combien de lignes n'ont pas trouvé leur paire, de chaque côté, et si une ligne en a trouvé plusieurs, ce qui gonflerait un total.
-- **FR-9** : La même recette sur les mêmes tableaux DOIT toujours donner le même résultat. Calculer n'appelle aucun modèle et ne coûte rien.
+- **FR-9** : La même recette sur les mêmes tableaux DOIT toujours donner le même résultat. Exécuter une recette n'appelle aucun modèle et ne coûte rien ; seule sa proposition (FR-6) coûte un ou deux appels, compris dans le maximum annoncé.
 
 ### Montrer et vérifier
 
@@ -70,10 +70,10 @@ Ici, le modèle **choisit** les opérations ; Forge les **calcule**. Chaque nomb
 
 ### Fichier Excel
 
-- **FR-13** : La capacité **Créer un fichier Excel** DOIT produire un fichier avec : une feuille par tableau de résultat, puis une feuille « Calculs et sources » (recette, lignes écartées, documents). Nombres et dates sont de vrais nombres et de vraies dates.
+- **FR-13** : Sous tout résultat calculé, Forge DOIT proposer **Télécharger en Excel** : un fichier avec une feuille par tableau de résultat, puis une feuille « Calculs et sources » (recette, lignes écartées, documents). Nombres et dates sont de vrais nombres et de vraies dates.
 - **FR-14** : Le fichier NE DOIT contenir ni macro, ni formule, ni lien actif, ni image distante (Q3). Un texte qui commence par `=`, `+`, `-` ou `@` reste du texte. Un résultat incomplet le dit dans la première feuille.
 - **FR-15** : Avant de le proposer, Forge DOIT rouvrir le fichier et vérifier que chaque valeur est celle du résultat. Sinon, il n'est pas proposé.
-- **FR-16** : Seul l'auteur PEUT télécharger le fichier, depuis sa conversation, après relecture de ses droits sur les documents d'origine. Il suit la vie de la conversation (014) et compte dans son volume personnel (017, FR-7). Un fichier fait 20 Mo au plus.
+- **FR-16** : Seul l'auteur PEUT télécharger le fichier, depuis sa conversation, après relecture de ses droits sur les documents d'origine. Il n'est pas gardé : il est refait à l'identique à chaque demande, et ne prend aucune place (Q5). Un fichier fait 20 Mo au plus.
 
 ### Droits, étiquettes, journaux
 
@@ -106,7 +106,7 @@ Ici, le modèle **choisit** les opérations ; Forge les **calcule**. Chaque nomb
 - **AC-6** (FR-9) : Cent exécutions de la même recette donnent le même résultat, sans appel au modèle ni dépense.
 - **AC-7** (US-3, FR-10, FR-11, FR-12) : Un nombre faux glissé par le modèle factice dans le texte est signalé. « Calcul » ouvre la recette et les lignes d'un total.
 - **AC-8** (US-4, FR-13, FR-14, FR-15) : Le fichier s'ouvre, contient les feuilles prévues et les vraies valeurs, aucune macro, formule ni lien. Un fichier abîmé exprès n'est pas proposé.
-- **AC-9** (FR-16, constitution X et XI) : Bob, Alice et Gina ne peuvent pas télécharger le fichier de Carole. Si elle perd la base d'origine, elle non plus. Supprimer la conversation supprime le fichier.
+- **AC-9** (FR-16, constitution X et XI) : Bob, Alice et Gina ne peuvent pas télécharger le fichier de Carole. Si elle perd la base d'origine, ou si elle supprime la conversation, elle non plus.
 - **AC-10** (FR-17, FR-18, constitution XII) : Une cellule piégée ne change rien. Le modèle factice n'a reçu que 5 lignes. Un tableau confidentiel avec un modèle non permis arrête la tâche avant l'appel.
 - **AC-11** (FR-19) : Aucun témoin placé dans une colonne, une cellule ou un nom de fichier n'apparaît dans un journal.
 - **AC-12** (FR-20) : Le parcours entier est possible au clavier.
@@ -134,3 +134,4 @@ Ici, le modèle **choisit** les opérations ; Forge les **calcule**. Chaque nomb
 | Q2 | Une liste fermée d'opérations | Vérifiable, sans exécuter de code | Laisser le modèle écrire du code |
 | Q3 | Valeurs seulement, sans formule | Aucun risque à l'ouverture ; la recette est dans le fichier | Formules Excel vivantes |
 | Q4 | Cinq lignes d'exemple au modèle | Assez pour choisir ; peu de données envoyées | Tout le tableau ; seulement les en-têtes |
+| Q5 (2026-12-30) | Refaire le fichier à chaque demande, par un bouton | Un calcul est gratuit et toujours identique ; les droits sont relus par construction ; rien de plus à effacer | Une tâche du plan et un fichier conservé, compté dans le volume personnel |

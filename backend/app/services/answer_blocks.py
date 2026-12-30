@@ -285,7 +285,10 @@ def _plain(text: str) -> str:
 
 
 def is_total(row: Sequence[Cell]) -> bool:
-    name = row[0].written if row else ""
+    return is_total_name(row[0].written if row else "")
+
+
+def is_total_name(name: str) -> bool:
     return len(name) <= MAX_NAME_LENGTH and _plain(_AROUND.sub("", name)) in _TOTALS
 
 

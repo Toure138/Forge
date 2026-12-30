@@ -336,7 +336,7 @@ def encode_manifest(manifest: PreviewManifest) -> dict[str, object]:
 _blocked_connections = 0
 
 
-def _install_network_guard() -> None:
+def install_network_guard() -> None:
     """Every outbound connection of the child is refused and counted (FR-25)."""
 
     def refuse(self: socket.socket, address: object) -> None:
@@ -420,7 +420,7 @@ def _child_main(connection: Connection, target: str, kwargs_pickle: bytes) -> No
     """Entry point of the reading child. Offline variables and network guard first, then the
     reader's module; then one answer per request until a stop message or the end of the pipe."""
     os.environ.update(OFFLINE_ENVIRONMENT)
-    _install_network_guard()
+    install_network_guard()
     reader: DocumentReader | None = None
     load_failure: BaseException | None = None
     try:

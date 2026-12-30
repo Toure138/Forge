@@ -99,9 +99,9 @@ from app.ingestion.reader_process import (
     ReaderCrashed,
     ReaderFactory,
     ReaderFailed,
-    _install_network_guard,
     decode_reply,
     encode_parsed,
+    install_network_guard,
 )
 from app.ingestion.rerank_service import RerankClient
 from app.ingestion.worker import TICK_SECONDS, Runner, Worker
@@ -887,7 +887,7 @@ def _service_child_main(target: str, settings: Settings, status: Any) -> None:
     network guard first, then a status for the parent (no key, no text), then the target."""
     os.environ.update(OFFLINE_ENVIRONMENT)
     os.environ.update(TRACING_DISABLED)
-    _install_network_guard()
+    install_network_guard()
     import socket as guarded
 
     report = {

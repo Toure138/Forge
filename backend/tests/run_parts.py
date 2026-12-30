@@ -147,6 +147,9 @@ SECURITY: Final = (
     "ingestion/test_organization_erasure.py",
     "api/test_organization_deletion.py",
     "api/test_organization_deletion_logs.py",
+    # Spec 035: a table is an untrusted file, and the one that Forge gives must hold nothing active.
+    "calculation/test_sheet_reader.py",
+    "calculation/test_workbook.py",
     # Spec 031: what an operator of the platform may ask, read, and nothing else.
     "api/test_support_access.py",
     "api/test_support_sheet.py",
