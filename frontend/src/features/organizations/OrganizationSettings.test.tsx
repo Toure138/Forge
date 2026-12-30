@@ -25,6 +25,7 @@ const OWNER: ActiveOrganization = {
   mail_access: 'off',
   copilot_access: 'off',
   support_available: false,
+  forge_home: false,
 }
 const ADMIN: ActiveOrganization = {
   ...OWNER,

@@ -63,7 +63,7 @@ const INVITATION: MyInvitation = {
 }
 
 /** An organization that has said nothing yet of mail nor of the copilot. */
-const SETTINGS = { result_export_enabled: true, result_files_enabled: true, mail_access: 'off', copilot_access: 'off', support_available: false }
+const SETTINGS = { result_export_enabled: true, result_files_enabled: true, mail_access: 'off', copilot_access: 'off', support_available: false, forge_home: false }
 
 /** A signed-in backend: `organizations` with their roles, `GET /organization` by header. */
 function backend(
@@ -353,6 +353,27 @@ describe('App', () => {
 
     expect(await screen.findByRole('combobox', { name: 'Agent' })).toHaveValue(JURIDIQUE.id)
     expect(screen.getByRole('tab', { name: 'Chat' })).toHaveFocus()
+  })
+
+  it('« Forge » s’ouvre en premier si la plateforme le dit, et sa carte mène à un écran (spec 040)', async () => {
+    const screens = json({
+      mode: 'direct', agent: 'assistant', rule: 'no_document', mode_by: 'automatic',
+      model: OPUS_MODEL, model_by: 'automatic', max_cost_usd: 0.01, cost_of: 'call',
+      suggested: null, needs_bases: false,
+      action: { kind: 'open_screen', allowed: true, screen: 'spending', candidates: [] },
+    })
+    backend([ACME], {
+      'GET /api/organization': json({
+        ...SETTINGS, ...ACME, permissions: PERMISSIONS_OF.admin, forge_home: true,
+      }),
+      'POST /api/choices': screens,
+      'POST /api/forge/actions': json({ thread_id: '6f1c1a52-8a52-4f55-9a3e-7f1f6b1d2c11' }, 201),
+    })
+    render(<App />)
+    expect(await screen.findByRole('combobox', { name: 'Agent' })).toHaveDisplayValue('Forge')
+    await userEvent.type(screen.getByLabelText('Message'), 'Combien ai-je dépensé ?{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: "Ouvrir l'écran" }))
+    expect(await screen.findByRole('tab', { name: 'Dépenses', selected: true })).toHaveFocus()
   })
 
   it('changer d’onglet demande avant de perdre un agent non enregistré', async () => {

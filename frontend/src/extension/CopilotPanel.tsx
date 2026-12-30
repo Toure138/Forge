@@ -171,7 +171,7 @@ function Header({ copilot }: { copilot: Copilot }) {
 }
 
 function Thread({ copilot }: { copilot: Copilot }) {
-  const { exchanges, orgId } = copilot
+  const { exchanges, orgId, canAsk } = copilot
   const last = exchanges.at(-1)
   return (
     <div className="min-h-24 flex-1 space-y-6 overflow-y-auto px-4 py-4">
@@ -182,7 +182,13 @@ function Thread({ copilot }: { copilot: Copilot }) {
       </p>
       {orgId !== null &&
         exchanges.map((exchange) => (
-          <CopilotExchange key={exchange.key} orgId={orgId} exchange={exchange} />
+          <CopilotExchange
+            key={exchange.key}
+            orgId={orgId}
+            exchange={exchange}
+            canAnswer={canAsk}
+            onAnswerHere={() => void copilot.send(exchange.question, exchange)}
+          />
         ))}
       <Settings copilot={copilot} />
     </div>

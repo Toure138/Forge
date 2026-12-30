@@ -29,13 +29,13 @@ created: 2026-12-30
 
 ## Phase 3 — Écran
 
-- [ ] **T017** `lib/api.ts`, mots, messages.
-- [ ] **T018** `ForgeConversation` : un tour par message. (FR-1, FR-2, FR-13 ; AC-1)
-- [ ] **T019** Bases modifiables, confidentialité. (FR-5 à FR-7 ; AC-3)
-- [ ] **T020** `ActionCard`, écrans préremplis. (FR-8 à FR-10, FR-14, FR-15 ; AC-4)
-- [ ] **T021** Historique d'une discussion mêlée, menu, `FORGE_HOME`. (FR-1, FR-3, FR-21, FR-22 ; AC-2)
-- [ ] **T022** Extension : carte « Ouvrir dans Forge ». (FR-20 ; AC-10)
-- [ ] **T023** Clavier et annonces. (FR-22 ; AC-12)
+- [x] **T017** `lib/api.ts`, mots, messages.
+- [x] **T018** `ForgeConversation` : un tour par message. (FR-1, FR-2, FR-13 ; AC-1)
+- [x] **T019** Bases modifiables, confidentialité. (FR-5 à FR-7 ; AC-3)
+- [x] **T020** `ActionCard`, écrans préremplis. (FR-8 à FR-10, FR-14, FR-15 ; AC-4)
+- [x] **T021** Historique d'une discussion mêlée, menu, `FORGE_HOME`. (FR-1, FR-3, FR-21, FR-22 ; AC-2)
+- [x] **T022** Extension : carte « Ouvrir dans Forge ». (FR-20 ; AC-10)
+- [x] **T023** Clavier et annonces. (FR-22 ; AC-12)
 
 ## Phase 4 — Fin
 

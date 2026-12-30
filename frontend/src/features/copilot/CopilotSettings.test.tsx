@@ -18,6 +18,7 @@ const ACME: ActiveOrganization = {
   mail_access: 'off',
   copilot_access: 'off',
   support_available: false,
+  forge_home: false,
 }
 
 afterEach(() => vi.restoreAllMocks())

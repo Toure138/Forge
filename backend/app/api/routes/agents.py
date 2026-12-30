@@ -1518,6 +1518,9 @@ async def attachment_model(
     whatever the file; one that can, but not with a confidential file, says so."""
     if conversation_model_id is None:
         scope = confidential or confidential_file
+        if agent.forge and requested_model_id is None:
+            # That of the questions that Forge gives a model to (spec 040).
+            requested_model_id = (await model_gateway.read_rules(db)).ranks.balanced
         decided = await _decided(
             db,
             clock,

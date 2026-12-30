@@ -8,6 +8,7 @@ import { QWEN_MODEL } from '../test/fixtures'
 import { CopilotPanel } from './CopilotPanel'
 
 const ASK = 'POST /api/copilot/ask'
+const CHOICE = 'POST /api/copilot/choice'
 const CITATION = 'POST /api/copilot/citation'
 const BASE_SOURCE = {
   n: 2,
@@ -160,6 +161,47 @@ it('une réponse hostile ne charge aucune image et n’ouvre aucun lien (AC-9)',
   expect(spy.mock.calls.every(([url]) => String(url).startsWith('http://localhost:5173/api/'))).toBe(
     true,
   )
+})
+
+describe('ce qui se fait dans Forge (spec 040, AC-10)', () => {
+  it('le dit avant que la page ne parte ; ouvre Forge sans rien dans son adresse', async () => {
+    const { user, spy } = await opened({ [CHOICE]: json({ forge: 'launch' }) })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    await user.type(screen.getByLabelText('Votre question'), 'Lance la relance de Sahel{Enter}')
+    const card = await screen.findByRole('region', { name: 'À faire dans Forge' })
+    expect(within(card).getByRole('heading')).toHaveFocus()
+    expect(callsTo(spy, ASK)).toEqual([])
+    const [{ body }] = callsTo(spy, CHOICE)
+    expect(body).toEqual({
+      question: 'Lance la relance de Sahel',
+      with_page: true,
+      confidential_page: false,
+      knowledge_base_ids: [],
+    })
+
+    await user.click(within(card).getByRole('button', { name: 'Copier et ouvrir Forge' }))
+    expect(await within(card).findByText('Demande copiée : collez-la dans Forge.')).toBeVisible()
+    expect(await navigator.clipboard.readText()).toBe('Lance la relance de Sahel')
+    expect(open).toHaveBeenCalledWith('http://localhost:5173', '_blank', 'noopener,noreferrer')
+  })
+
+  it('« Répondre ici » répond sans redemander ; un refus garde la carte', async () => {
+    const { user, spy } = await opened({
+      [CHOICE]: json({ forge: 'find' }),
+      [ASK]: [
+        json({ error: { code: 'model_not_configured', message: 'No.' } }, 503),
+        sse(answerOf()),
+      ],
+    })
+    await user.type(screen.getByLabelText('Votre question'), 'Où est le contrat ?{Enter}')
+    await user.click(await screen.findByRole('button', { name: 'Répondre ici' }))
+    expect(await screen.findByRole('alert')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Répondre ici' }))
+    await screen.findByText('Réponse terminée.')
+    expect(screen.queryByRole('region', { name: 'À faire dans Forge' })).toBeNull()
+    expect(callsTo(spy, CHOICE)).toHaveLength(1)
+    expect(callsTo(spy, ASK)).toHaveLength(2)
+  })
 })
 
 describe('états', () => {

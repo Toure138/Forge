@@ -32,6 +32,17 @@ import { byName, matches } from './search'
 import { BUTTON, FIELD, MAIN_BUTTON, TOGGLE, coveredBy } from './styles'
 import { type ConfiguredAgentsState, useConfiguredAgents } from './useConfiguredAgents'
 
+/** What the tab opens with, instead of its lists. */
+export type AgentsStart =
+  /** A Mission to keep as a method: its editor (spec 039). */
+  | { to: 'keep'; missionId: string }
+  /** What a discussion with « Forge » opens (spec 040): `answers` for the questions of a launch. */
+  | { to: 'launch'; workflowId: string; answers: readonly (string | null)[] }
+  | { to: 'describe'; need: string }
+  | { to: 'new_agent'; instructions: string }
+  /** One of the lists, with its sheet. */
+  | { to: 'item'; id: string }
+
 interface Props {
   organization: ActiveOrganization
   currentUser: { id: string; name: string }
@@ -39,17 +50,36 @@ interface Props {
   onChat: (agentId: string) => void
   /** Opens the chat with a conversation: the plan of a method that waits there (spec 039). */
   onConversation: (conversationId: string) => void
-  /** A Mission to keep as a method: its editor opens first (spec 039). */
-  missionId?: string | null
+  start?: AgentsStart
 }
 
 type View =
   /** `returned`: back from a form or a workflow, whose buttons are gone. */
-  | { kind: 'catalogue'; returned: boolean }
-  | { kind: 'create' }
+  | { kind: 'catalogue'; returned: boolean; itemId?: string }
+  | { kind: 'create'; instructions?: string }
+  /** Until the lists say what it is, and whose. */
+  | { kind: 'arriving'; workflowId: string; answers: readonly (string | null)[] }
   | { kind: 'edit'; agentId: string }
   | { kind: 'workflow'; open: WorkflowView }
   | { kind: 'method'; open: MethodView }
+
+function firstView(start: AgentsStart | undefined): View {
+  switch (start?.to) {
+    case 'keep':
+      return { kind: 'method', open: { screen: 'edit', source: { missionId: start.missionId } } }
+    case 'launch':
+      return { kind: 'arriving', workflowId: start.workflowId, answers: start.answers }
+    case 'describe':
+      return { kind: 'workflow', open: { screen: 'describe', need: start.need } }
+    case 'new_agent':
+      return { kind: 'create', instructions: start.instructions }
+    case 'item':
+      return { kind: 'catalogue', returned: false, itemId: start.id }
+    case undefined:
+      return { kind: 'catalogue', returned: false }
+  }
+}
+
 type List = 'mine' | 'shared' | 'admin'
 
 /**
@@ -64,18 +94,16 @@ export function AgentsPanel({
   currentUser,
   onChat,
   onConversation,
-  missionId = null,
+  start,
 }: Props) {
-  const [view, setView] = useState<View>(
-    missionId === null
-      ? { kind: 'catalogue', returned: false }
-      : { kind: 'method', open: { screen: 'edit', source: { missionId } } },
-  )
+  const [given, setView] = useState<View>(() => firstView(start))
   const [notice, setNotice] = useState<string | null>(null)
   const { state, reload, retry } = useConfiguredAgents(organization.id)
   const canUseWorkflows = organization.permissions.includes('workflows:use')
   const workflows = useWorkflows(organization.id, canUseWorkflows)
+  const view = given.kind === 'arriving' ? arrivedAt(given, workflows.state) : given
 
+  if (view === null) return <ListLoading />
   if (view.kind === 'catalogue') {
     return (
       <AgentCatalogue
@@ -84,6 +112,7 @@ export function AgentsPanel({
         state={state}
         notice={notice}
         takesFocus={view.returned}
+        itemId={view.itemId}
         onReload={reload}
         onRetry={retry}
         onChat={onChat}
@@ -128,6 +157,7 @@ export function AgentsPanel({
     <AgentEditor
       orgId={organization.id}
       agentId={view.kind === 'edit' ? view.agentId : null}
+      instructions={view.kind === 'create' ? view.instructions : undefined}
       ownerName={currentUser.name}
       permissions={organization.permissions}
       onChanged={reload}
@@ -140,12 +170,29 @@ export function AgentsPanel({
   )
 }
 
-interface CatalogueProps extends Omit<Props, 'onConversation' | 'missionId'> {
+/** The launch of a workflow or of a method, once the list says which; null while it is read. A
+ * workflow that is no longer there gives the lists. */
+function arrivedAt(
+  { workflowId, answers }: Extract<View, { kind: 'arriving' }>,
+  list: WorkflowsState,
+): Exclude<View, { kind: 'arriving' }> | null {
+  if (list.status === 'loading') return null
+  const found =
+    list.status === 'ready' ? list.workflows.find((one) => one.id === workflowId) : undefined
+  if (found === undefined) return { kind: 'catalogue', returned: false }
+  return found.method === null
+    ? { kind: 'workflow', open: { screen: 'launch', workflowId, owner: found, answers } }
+    : { kind: 'method', open: { screen: 'launch', methodId: workflowId, owner: found, answers } }
+}
+
+interface CatalogueProps extends Omit<Props, 'onConversation' | 'start'> {
   state: ConfiguredAgentsState
   /** What was just done in the form (an agent deleted). */
   notice: string | null
   /** The title takes the focus of the screen just left; a notice, if any, then takes it. */
   takesFocus: boolean
+  /** The agent or the workflow whose sheet is open at first. */
+  itemId?: string
   onReload: () => void
   onRetry: () => void
   onCreate: () => void
@@ -162,6 +209,7 @@ function AgentCatalogue({
   state,
   notice,
   takesFocus,
+  itemId,
   onReload,
   onRetry,
   onChat,
@@ -172,11 +220,14 @@ function AgentCatalogue({
   onMethod,
 }: CatalogueProps) {
   const canAdminister = organization.permissions.includes('configured_agents:administer')
-  const [chosen, setList] = useState<List>('mine')
-  const list = chosen === 'admin' && !canAdminister ? 'mine' : chosen
+  const [chosen, setList] = useState<List | null>(null)
+  // Until one is chosen: the one that has the item asked for.
+  const first: List =
+    itemId !== undefined && isReceived(itemId, state, workflows.state) ? 'shared' : 'mine'
+  const list = chosen === null || (chosen === 'admin' && !canAdminister) ? first : chosen
   const [query, setQuery] = useState('')
-  const [selected, setSelected] = useState<string | null>(null)
-  const [sheetOpen, setSheetOpen] = useState(false)
+  const [selected, setSelected] = useState<string | null>(itemId ?? null)
+  const [sheetOpen, setSheetOpen] = useState(itemId !== undefined)
   // An object: the same words said twice are still something new.
   const [message, setMessage] = useState(notice === null ? null : { text: notice })
   const title = useArrival<HTMLHeadingElement>(takesFocus)
@@ -291,6 +342,14 @@ function AgentCatalogue({
       </div>
     </div>
   )
+}
+
+function isReceived(id: string, agents: ConfiguredAgentsState, workflows: WorkflowsState): boolean {
+  const all = [
+    ...(agents.status === 'ready' ? agents.agents : []),
+    ...(workflows.status === 'ready' ? workflows.workflows : []),
+  ]
+  return all.some((one) => one.id === id && !one.is_owner)
 }
 
 /** A line of the list: `id` is that of the agent or of the workflow, never the same for two. */

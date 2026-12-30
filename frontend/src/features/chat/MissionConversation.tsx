@@ -27,7 +27,6 @@ import { useBasesAndModel } from './useBasesAndModel'
 import { RAG_AGENT } from './useChat'
 import { OpenedAnswerContext } from './useCitationViewer'
 import { useFollowEnd } from './useFollowEnd'
-import type { Opening } from './opening'
 import { type MissionStart, type MissionState, type MissionTurn, useMission } from './useMission'
 
 /**
@@ -35,9 +34,8 @@ import { type MissionStart, type MissionState, type MissionTurn, useMission } fr
  * approve, or questions; then the tasks are followed, and give one result. The bases and the model
  * are chosen before the first request, as for the Analyst.
  */
-export function MissionConversation({ orgId, initial, past, onNewConversation, opening }: {
+export function MissionConversation({ orgId, initial, past, onNewConversation }: {
   orgId: string; initial?: MissionStart; past?: ReactNode; onNewConversation?: () => void
-  opening?: Opening
 }) {
   const mission = useMission(orgId, initial)
   const choice = useBasesAndModel(orgId, MISSION_AGENT)
@@ -51,38 +49,30 @@ export function MissionConversation({ orgId, initial, past, onNewConversation, o
   if (mission.forbidden) return <NoSharedAgent />
 
   const started = model !== null
-  const automatic = opening?.start.automatic ?? initial?.automatic ?? false
+  const automatic = initial?.automatic ?? false
   const cost = costOf(automatic ? AUTOMATIC : (model?.id ?? choice.usable.selected))
 
   return (
     <ConversationFrame
       title="Quelle mission confier à Forge ?"
-      {...(opening === undefined
-        ? {
-            add: <BasesChoice choice={choice} disabled={isBusy} />,
-            needsChoice: true,
-            chosen: choice.summary,
-            modelChoice: <ModelChoice choice={choice} disabled={isBusy} />,
-            scope: !initial && started && (
-              <p className="break-all">Bases : {choice.names.join(', ')}</p>
-            ),
-          }
-        : { first: opening.request, scope: opening.line })}
+      add={<BasesChoice choice={choice} disabled={isBusy} />}
+      needsChoice
+      chosen={choice.summary}
+      modelChoice={<ModelChoice choice={choice} disabled={isBusy} />}
+      scope={
+        !initial && started && <p className="break-all">Bases : {choice.names.join(', ')}</p>
+      }
       // FR-11: before the request is sent, and paid apart from the plan.
       footnote={
         cost === undefined ? undefined : `Préparation du plan : ${formatSpending(cost)} au plus`
       }
       canSend={
-        (started || opening !== undefined || choice.canStart) &&
+        (started || choice.canStart) &&
         refusal?.code !== 'conversation_not_found' &&
         refusal?.code !== 'conversation_deleted'
       }
-      onSend={(text) => mission.send(text, initial ? undefined : (opening?.start ?? choice.start))}
+      onSend={(text) => mission.send(text, initial ? undefined : choice.start)}
       onNew={() => {
-        if (opening !== undefined) {
-          opening.onNew()
-          return
-        }
         if (onNewConversation) {
           onNewConversation()
           return
@@ -98,13 +88,7 @@ export function MissionConversation({ orgId, initial, past, onNewConversation, o
       <OpenedAnswerContext value={openedAnswer}>
         {past}
         {turns.map((turn) => (
-          <div key={turn.id} data-turn className="mb-9 scroll-mt-6">
-            <RequestTitle text={turn.request} />
-            <div className="space-y-4">
-              <Notices {...turn} />
-              <Turn orgId={orgId} turn={turn} model={model?.display_name} actions={mission} />
-            </div>
-          </div>
+          <MissionExchange key={turn.id} orgId={orgId} turn={turn} mission={mission} />
         ))}
       </OpenedAnswerContext>
       {refusal !== null && (
@@ -116,10 +100,37 @@ export function MissionConversation({ orgId, initial, past, onNewConversation, o
   )
 }
 
-/** The most a preparation can cost with a model; unknown until read, or if it cannot be. */
+/** A request and what came of it. `line`, `onQuestion`: of a discussion with « Forge » (spec 040),
+ * how it is treated, and the question asked there when a plan is not needed. */
+export function MissionExchange({ orgId, turn, mission, line, onQuestion }: {
+  orgId: string
+  turn: MissionTurn
+  mission: ReturnType<typeof useMission>
+  line?: ReactNode
+  onQuestion?: (request: string) => void
+}) {
+  return (
+    <div data-turn className="mb-9 scroll-mt-6">
+      <RequestTitle text={turn.request} />
+      <div className="space-y-4">
+        {line}
+        <Notices {...turn} />
+        <Turn
+          orgId={orgId}
+          turn={turn}
+          model={mission.model?.display_name}
+          actions={mission}
+          onQuestion={onQuestion}
+        />
+      </div>
+    </div>
+  )
+}
+
 /** The model that prepares when Forge chooses them (spec 038). */
 const AUTOMATIC = Symbol('automatic')
 
+/** The most a preparation can cost with a model; unknown until read, or if it cannot be. */
 function usePreparationCosts(orgId: string) {
   const [costs, setCosts] = useState<readonly PreparationCost[]>([])
   useEffect(() => {
@@ -137,11 +148,12 @@ function usePreparationCosts(orgId: string) {
       ?.max_cost_usd
 }
 
-function Turn({ orgId, turn: { request, state }, model, actions }: {
+function Turn({ orgId, turn: { request, state }, model, actions, onQuestion }: {
   orgId: string
   turn: MissionTurn
   model: string | undefined
   actions: Pick<ReturnType<typeof useMission>, 'approve' | 'refuse' | 'answer' | 'stop'>
+  onQuestion?: (request: string) => void
 }) {
   switch (state.status) {
     case 'resuming':
@@ -171,7 +183,7 @@ function Turn({ orgId, turn: { request, state }, model, actions }: {
         />
       )
     case 'answered':
-      return <WithoutPlan request={request} mission={state.mission} />
+      return <WithoutPlan request={request} mission={state.mission} onQuestion={onQuestion} />
     case 'running':
       return (
         <Running
@@ -223,7 +235,11 @@ function Turn({ orgId, turn: { request, state }, model, actions }: {
 }
 
 /** The questions of Forge, or why there is nothing to approve (FR-6, FR-9, FR-10). */
-function WithoutPlan({ request, mission }: { request: string; mission: MissionView }) {
+function WithoutPlan({ request, mission, onQuestion }: {
+  request: string
+  mission: MissionView
+  onQuestion?: (request: string) => void
+}) {
   const draft = useContext(ChatDraftContext)
   const zone = useArrival<HTMLDivElement>()
   const { status, understanding, questions } = mission
@@ -231,23 +247,24 @@ function WithoutPlan({ request, mission }: { request: string; mission: MissionVi
     return <PastMission mission={mission} />
   }
   const hasDocuments = draft?.agents.some((agent) => agent.key === RAG_AGENT) ?? false
+  const ask =
+    onQuestion ??
+    (draft !== null && hasDocuments
+      ? () => {
+          draft.memory.keepText(request)
+          // Its bases are chosen again.
+          draft.choose(RAG_AGENT, 'add')
+        }
+      : null)
   return (
     <div ref={zone} tabIndex={-1} className="scroll-my-6 space-y-4 outline-none">
       {status !== 'simple' && understanding !== null && <Understood of={understanding} />}
       {status === 'asking' && <Questions questions={questions} />}
       {status === 'simple' && <p className="text-pretty">{SIMPLE_REQUEST}</p>}
       <NotPossible mission={mission} />
-      {status === 'simple' && draft !== null && hasDocuments && (
-        <button
-          type="button"
-          onClick={() => {
-            draft.memory.keepText(request)
-            // Its bases are chosen again.
-            draft.choose(RAG_AGENT, 'add')
-          }}
-          className={BUTTON}
-        >
-          Poser la question à Documents
+      {status === 'simple' && ask !== null && (
+        <button type="button" onClick={() => ask(request)} className={BUTTON}>
+          {onQuestion === undefined ? 'Poser la question à Documents' : 'Poser la question'}
         </button>
       )}
     </div>

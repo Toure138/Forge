@@ -120,6 +120,7 @@ export const AS_ADMIN: ActiveOrganization = {
   mail_access: 'off',
   copilot_access: 'off',
   support_available: false,
+  forge_home: false,
 }
 export const AS_OWNER: ActiveOrganization = {
   ...AS_ADMIN,

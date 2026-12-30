@@ -61,6 +61,11 @@
  * target: the agent of that mode. `agent.run` adds `{automatic, models}` when Forge chose the
  * model, and `tasks_redone` for a Mission. `models.rules_updated` adds the model of each strength.
  *
+ * Spec 040 (FR-21), target: `forge`. `agent.action_opened {asked_action, screen?, opened?,
+ * opened_id?}`: the screen that a person opened from a discussion, never the request.
+ * `agent.mode_chosen` adds `{asked_action, action_allowed}` and, from the browser, `copilot`;
+ * `agent.run` of target `choice` with the stage `answers` read the answers to a workflow in a request.
+ *
  * Spec 013 (FR-22, AC-19), amounts in millionths of a dollar: `spending.limits_updated
  * {from_organization_limit_micros, to_organization_limit_micros}` and the same for `member` and
  * `guest`, the changed ones only · `spending.member_limit_updated {user_id, from_limit_micros,
@@ -120,6 +125,7 @@ import type {
 } from '../../lib/api'
 import { AGENT_FIELD_LABELS } from '../../lib/agents'
 import { MODE_LABELS as CHOICE_MODE_LABELS, STRENGTH_LABELS } from '../../lib/choice'
+import { ACTION_LABELS as FORGE_ACTION_LABELS, FOUND_LABELS, SCREEN_LABELS } from '../../lib/forge'
 import { ANALYSIS_LIMIT_LABELS } from '../../lib/errors'
 import { formatBytes, formatDate } from '../../lib/format'
 import {
@@ -192,6 +198,8 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   // Spec 012 (FR-24).
   'agent.plan_decided': 'Plan approuvé, refusé ou abandonné',
   'agent.mode_chosen': 'Mode choisi pour une demande',
+  // Spec 040 (FR-21).
+  'agent.action_opened': 'Action ouverte depuis Forge',
   // Spec 013 (FR-22).
   'spending.limits_updated': 'Limites de dépense modifiées',
   'spending.member_limit_updated': "Limite de dépense d'une personne modifiée",
@@ -465,6 +473,7 @@ const STAGE_LABELS: Readonly<Record<string, string>> = {
   analysis: 'analyse',
   mission: 'mission',
   method: 'variables proposées pour une méthode',
+  answers: 'réponses reprises de la demande',
 }
 const DECISION_LABELS: Readonly<Record<string, string>> = {
   approved: 'approuvé',
@@ -659,6 +668,7 @@ const RULE_LABELS: Readonly<Record<ChoiceRule, string>> = {
   several_steps: 'plusieurs étapes',
   unclear: 'demande peu claire',
   mission_not_offered: 'plusieurs étapes, sans Mission proposée',
+  mission_waiting: 'mission en attente',
   fallback: 'demande non lue',
 }
 const ENDING_LABELS: Readonly<Record<MissionEnding, string>> = {
@@ -751,6 +761,12 @@ const AGENT_KEYS: ReadonlySet<string> = new Set([
   'models',
   // Launched from a method (spec 039).
   'method_id',
+  // What a discussion with « Forge » opens (spec 040).
+  'asked_action',
+  'action_allowed',
+  'screen',
+  'opened',
+  'opened_id',
 ])
 
 /** The actions about a workflow and its runs (spec 018, FR-35). */
@@ -1179,6 +1195,17 @@ export function detailLines(event: AuditEntry): string[] {
   if (modeBy !== undefined) lines.push(`Mode choisi par : ${lookup(CHOSEN_BY_LABELS, modeBy)}`)
   const modelBy = take('model_by')
   if (modelBy !== undefined) lines.push(`Modèle choisi par : ${lookup(CHOSEN_BY_LABELS, modelBy)}`)
+  const action = take('asked_action')
+  if (action !== undefined) lines.push(`Action : ${lookup(FORGE_ACTION_LABELS, action)}`)
+  const allowed = take('action_allowed')
+  if (allowed !== undefined) lines.push(`Action permise : ${text(allowed)}`)
+  const openedScreen = take('screen')
+  if (openedScreen !== undefined) lines.push(`Écran : ${lookup(SCREEN_LABELS, openedScreen)}`)
+  const opened = take('opened')
+  const openedId = take('opened_id')
+  if (opened !== undefined) {
+    lines.push(`Ouvert : ${lookup(FOUND_LABELS, opened)} ${text(openedId ?? null)}`)
+  }
   const factsModel = take('facts_model_id')
   if (factsModel !== undefined) lines.push(`Demande lue par : ${text(factsModel)}`)
   const automatic = take('automatic')

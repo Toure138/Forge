@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -51,6 +51,23 @@ afterEach(() => {
 })
 
 describe('KnowledgeBasesPanel', () => {
+  it('s’ouvre sur la base demandée (spec 040)', async () => {
+    const spy = mockFetch({
+      'GET /api/knowledge-bases': json([CONTRATS]),
+      'GET /api/knowledge-bases/kb-contrats': apiError(404, 'knowledge_base_not_found'),
+    })
+    render(
+      <KnowledgeBasesPanel
+        organization={AS_MEMBER}
+        currentUser={CURRENT_USER}
+        initialBaseId="kb-contrats"
+      />,
+    )
+    await waitFor(() =>
+      expect(callsTo(spy, 'GET /api/knowledge-bases/kb-contrats')).not.toHaveLength(0),
+    )
+  })
+
   it('mes bases avec rôle, niveau et nombre de documents', async () => {
     const spy = mockFetch({ 'GET /api/knowledge-bases': json([CONTRATS, RH]) })
     renderPanel()

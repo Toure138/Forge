@@ -15,11 +15,12 @@ type Place =
   /** What a new workflow starts from (spec 019). */
   | { screen: 'choose' }
   /** A need to describe (spec 021). */
-  | { screen: 'describe' }
+  | { screen: 'describe'; need?: string }
   /** A new workflow; without an example nor a proposal, from scratch. */
   | { screen: 'create'; example?: WorkflowExample; proposal?: WorkflowProposal }
   | { screen: 'edit'; workflowId: string }
-  | ({ screen: 'launch' } & ToLaunch)
+  /** `answers`: those already in a request to « Forge » (spec 040). */
+  | ({ screen: 'launch'; answers?: readonly (string | null)[] } & ToLaunch)
 /** `run`: one that waits for me (FR-18). */
 export type WorkflowView = Place | ({ screen: 'run' } & ToLaunch & RunToOpen)
 
@@ -50,7 +51,10 @@ export function WorkflowScreen({ organization, initial, onChanged, onClose }: Pr
   )
   const [toOpen] = useState(() => (initial.screen === 'run' ? initial : null))
   /** Kept while the proposal is read, and nowhere else (spec 021, FR-9, FR-27). */
-  const [need, setNeed] = useState<Need>({ text: '', modelId: null })
+  const [need, setNeed] = useState<Need>({
+    text: (initial.screen === 'describe' ? initial.need : undefined) ?? '',
+    modelId: null,
+  })
   const { run, launch, forget, ...answers } = useWorkflowRun(organization.id, toOpen)
 
   const canManageSpending = organization.permissions.includes('spending:manage')
@@ -110,6 +114,7 @@ export function WorkflowScreen({ organization, initial, onChanged, onClose }: Pr
       orgId={organization.id}
       workflowId={view.workflowId}
       owner={view.owner}
+      given={view.answers}
       canManageSpending={canManageSpending}
       onLaunch={(name, request) => launch(view.workflowId, name, request)}
       onEdit={() => setView({ screen: 'edit', workflowId: view.workflowId })}

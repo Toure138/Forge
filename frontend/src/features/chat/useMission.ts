@@ -19,6 +19,7 @@ import {
 import { type Refusal, SPENDING_LIMIT, isSpendingRefusal, refusal, refusalOf } from './refusal'
 import { isForbidden } from './useAgents'
 import type { ConversationStart } from './useChat'
+import { type Discussion, useDiscussion } from './useDiscussion'
 
 export type MissionState =
   /** A Mission of the history that still waits, read again: only the server knows its offer. */
@@ -164,15 +165,16 @@ function applyEvent(turn: MissionTurn, ev: MissionEvent): MissionTurn {
  * As `useAnalysis`, with two differences: a plan is replaced only by what a new preparation gives
  * (one that fails, or is stopped, leaves it waiting), and an offer that changed is read again.
  */
-export function useMission(orgId: string, initial?: MissionStart) {
+export function useMission(orgId: string, initial?: MissionStart, discussion?: Discussion) {
+  const own = useDiscussion(initial?.id)
+  const { current, begin, nextNumber, reset: forget } = discussion ?? own
+  const inForge = discussion !== undefined
   const [turns, setTurns] = useState<MissionTurn[]>(() =>
     initial?.waiting ? [newTurn(0, initial.waiting.request, { status: 'resuming' })] : [],
   )
   const [model, setModel] = useState<ModelRef | null>(initial?.model ?? null)
   const [forbidden, setForbidden] = useState(false)
   const [refusedRequest, setRefusedRequest] = useState<Refusal | null>(null)
-  const threadId = useRef<string | undefined>(initial?.id)
-  const lastId = useRef(0)
   /** The plan that may be answered: a ref, so a second click finds it already taken. */
   const waiting = useRef(NO_PLAN)
   /** The stream in progress; `missionId` is null while preparing, `previous` still waiting then. */
@@ -226,7 +228,7 @@ export function useMission(orgId: string, initial?: MissionStart) {
   const send = useCallback(
     async (text: string, start?: ConversationStart): Promise<boolean> => {
       if (running.current !== null) return true
-      const turnId = ++lastId.current
+      const turnId = nextNumber()
       const abort = new AbortController()
       const run = {
         turnId,
@@ -247,17 +249,19 @@ export function useMission(orgId: string, initial?: MissionStart) {
         ),
         newTurn(turnId, text, { status: 'preparing' }),
       ])
-      const options =
-        threadId.current === undefined
+      const threadId = current()
+      const options = inForge
+        ? { ...start, threadId, forge: true }
+        : threadId === undefined
           ? { ...start }
-          : { threadId: threadId.current }
+          : { threadId }
       let end: MissionState | null = null
       let replaced = false
       try {
         for await (const ev of prepareMission(orgId, text, options, abort.signal)) {
           if (abort.signal.aborted) return true
           if (ev.type === 'metadata') {
-            threadId.current = ev.thread_id
+            begin(ev.thread_id)
             setModel(ev.model)
           } else if (ev.type === 'error') {
             end = failedBy(ev)
@@ -290,7 +294,7 @@ export function useMission(orgId: string, initial?: MissionStart) {
       show(turnId, end)
       return !(end.status === 'failed' && end.code === SPENDING_LIMIT)
     },
-    [orgId, settle, show, update],
+    [orgId, inForge, current, begin, nextNumber, settle, show, update],
   )
 
   /** After a refusal of the server: the plan waits again, as it is now, or is over. */
@@ -353,10 +357,11 @@ export function useMission(orgId: string, initial?: MissionStart) {
             stopping: false,
           })
         }
+        const conversationId = current()
         if (ev.type === 'error') {
           end =
             ev.code === 'mission_stopped' ? { status: 'stopped', during: 'mission' } : failedBy(ev)
-        } else if (ev.type === 'final' && threadId.current !== undefined) {
+        } else if (ev.type === 'final' && conversationId !== undefined) {
           const { type: _, ...final } = ev
           end = {
             status: 'finished',
@@ -364,7 +369,7 @@ export function useMission(orgId: string, initial?: MissionStart) {
             revisions,
             redone,
             final,
-            conversationId: threadId.current,
+            conversationId,
           }
         } else {
           if (ev.type === 'revision') revisions.push(ev)
@@ -385,7 +390,7 @@ export function useMission(orgId: string, initial?: MissionStart) {
       if (running.current === run) running.current = null
     }
     if (!abort.signal.aborted) show(turnId, end)
-  }, [orgId, refused, show, update])
+  }, [orgId, current, refused, show, update])
 
   const refuse = useCallback(async () => {
     const answered = waiting.current
@@ -458,11 +463,11 @@ export function useMission(orgId: string, initial?: MissionStart) {
     running.current?.abort.abort()
     running.current = null
     waiting.current = null
-    threadId.current = undefined
+    forget()
     setTurns([])
     setModel(null)
     setRefusedRequest(null)
-  }, [])
+  }, [forget])
 
   const isBusy = turns.some(
     ({ state }) =>

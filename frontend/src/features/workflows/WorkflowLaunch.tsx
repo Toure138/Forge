@@ -18,6 +18,8 @@ interface Props {
   workflowId: string
   /** Whose it is: the others cannot change it, and are told whom to ask (spec 020, FR-8). */
   owner: Owned
+  /** Answers to start with, in the order of the questions (spec 040); null: none. */
+  given?: readonly (string | null)[]
   /** `spending:manage`: what to do about a limit depends on it. */
   canManageSpending: boolean
   /** Launches what was agreed to; throws the refusal of the server. */
@@ -35,13 +37,14 @@ export function WorkflowLaunch({
   orgId,
   workflowId,
   owner,
+  given,
   canManageSpending,
   onLaunch,
   onEdit,
   onClose,
 }: Props) {
   const { screen, models, pendingModel, launching, refusal, answer, chooseModel, launch, refreshAuthorization } =
-    useLaunch(orgId, workflowId, onLaunch)
+    useLaunch(orgId, workflowId, onLaunch, given)
   const authorization = useGoogleAuthorization('mail', () => void refreshAuthorization())
   const [checked, setChecked] = useState(false)
   /** A launch asked for with a wrong answer: counted, to take the focus back to it each time. */

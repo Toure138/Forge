@@ -7,7 +7,8 @@ import { MethodLaunch } from './MethodLaunch'
 /** The editor of a method, or its launch; `owner`: whose it is, as the list tells it. */
 export type MethodView =
   | { screen: 'edit'; source: MethodSource }
-  | { screen: 'launch'; methodId: string; owner: Owned }
+  /** `answers`: those already in a request to « Forge » (spec 040). */
+  | { screen: 'launch'; methodId: string; owner: Owned; answers?: readonly (string | null)[] }
 
 /** Only its owner opens the editor. */
 const MINE: Owned = { is_owner: true, owner_name: null }
@@ -46,6 +47,7 @@ export function MethodScreen({ organization, initial, onChanged, onLaunched, onC
       {...shared}
       methodId={methodId}
       owner={view.owner}
+      given={view.answers}
       onLaunched={onLaunched}
       onEdit={() => setView({ screen: 'edit', source: { methodId } })}
     />

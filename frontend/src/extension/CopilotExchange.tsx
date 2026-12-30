@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CitationView, CitedSource } from '../lib/api'
 import {
   ANSWER_CUT,
@@ -8,24 +8,50 @@ import {
   UNSOURCED,
   errorMessage,
 } from '../lib/errors'
+import { ACTION_LABELS } from '../lib/forge'
+import { MODE_LABELS } from '../lib/choice'
 import { formatAddress } from '../lib/knowledgeBases'
-import { BUTTON } from '../features/agents/styles'
+import { BUTTON, MAIN_BUTTON } from '../features/agents/styles'
 import { Answer } from '../features/answer/Answer'
 import { AnswerCopy } from '../features/answer/AnswerCopy'
-import { type CopilotFinal, openCitation } from './copilotApi'
+import { type CopilotFinal, type InForge, openCitation } from './copilotApi'
+import { FORGE_ORIGIN } from './origin'
 import type { Exchange } from './useCopilot'
 
 const THIS_PAGE = 'Cette page'
 const NOT_IN_THE_PAGE = 'Je ne trouve pas cette information dans cette page.'
 
 /** One question, and its answer: a draft that copies and opens nothing, then the checked one. */
-export function CopilotExchange({ orgId, exchange }: { orgId: string; exchange: Exchange }) {
-  const { question, site, status, text, final, error } = exchange
+export function CopilotExchange({
+  orgId,
+  exchange,
+  canAnswer,
+  onAnswerHere,
+}: {
+  orgId: string
+  exchange: Exchange
+  canAnswer: boolean
+  onAnswerHere: () => void
+}) {
+  const { question, site, status, inForge, text, final, error } = exchange
+  const title = useRef<HTMLHeadingElement>(null)
   return (
     <section aria-label={question} className="space-y-2">
-      <h2 className="font-semibold break-words whitespace-pre-wrap">{question}</h2>
+      <h2 ref={title} tabIndex={-1} className="outline-offset-2 font-semibold break-words whitespace-pre-wrap">{question}</h2>
       {site !== null && <p className="text-sm break-all text-muted">Page : {site}</p>}
       {status === 'running' && (text === '' ? <p aria-hidden>…</p> : <Answer text={text} inProgress />)}
+      {status === 'elsewhere' && inForge !== null && (
+        <InForgeCard
+          question={question}
+          inForge={inForge}
+          refused={error}
+          canAnswer={canAnswer}
+          onAnswerHere={() => {
+            title.current?.focus() // the card goes
+            onAnswerHere()
+          }}
+        />
+      )}
       {status === 'stopped' && <p className="text-muted">{ANSWER_STOPPED}</p>}
       {status === 'failed' && (
         <p role="alert" className="text-danger">
@@ -40,6 +66,68 @@ export function CopilotExchange({ orgId, exchange }: { orgId: string; exchange: 
           final={final}
         />
       )}
+    </section>
+  )
+}
+
+/**
+ * What the link of this browser does not do (spec 040, FR-20). The request goes by the clipboard,
+ * never in an address, which a history keeps.
+ */
+function InForgeCard({
+  question,
+  inForge,
+  refused,
+  canAnswer,
+  onAnswerHere,
+}: {
+  question: string
+  inForge: InForge
+  /** Why it could not be answered here. */
+  refused: string | null
+  canAnswer: boolean
+  onAnswerHere: () => void
+}) {
+  const [copied, setCopied] = useState<boolean | null>(null)
+  const title = useRef<HTMLHeadingElement>(null)
+  useEffect(() => title.current?.focus(), [])
+
+  const open = async () => {
+    const isCopied = await navigator.clipboard.writeText(question).then(
+      () => true,
+      () => false,
+    )
+    setCopied(isCopied)
+    window.open(FORGE_ORIGIN, '_blank', 'noopener,noreferrer')
+  }
+  const what = inForge === 'mission' ? MODE_LABELS.mission : ACTION_LABELS[inForge]
+  return (
+    <section aria-label="À faire dans Forge" className="space-y-3 rounded-lg border border-line p-3">
+      <h3 ref={title} tabIndex={-1} className="font-semibold outline-none">
+        {what} : cela se fait dans Forge.
+      </h3>
+      {refused !== null && (
+        <p role="alert" className="text-danger">
+          {refused}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => void open()} className={MAIN_BUTTON}>
+          Copier et ouvrir Forge
+        </button>
+        <button
+          type="button"
+          aria-disabled={!canAnswer}
+          onClick={() => canAnswer && onAnswerHere()}
+          className={`${BUTTON} aria-disabled:text-muted`}
+        >
+          Répondre ici
+        </button>
+      </div>
+      <p role="status" className="text-sm">
+        {copied === true && 'Demande copiée : collez-la dans Forge.'}
+        {copied === false && "La demande n'a pas pu être copiée."}
+      </p>
     </section>
   )
 }

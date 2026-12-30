@@ -16,6 +16,7 @@ const ACME: ActiveOrganization = {
   mail_access: 'off',
   copilot_access: 'off',
   support_available: false,
+  forge_home: false,
 }
 const PREVIEW = {
   due_at: '2027-01-12T10:00:00Z',

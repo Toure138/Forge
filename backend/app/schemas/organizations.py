@@ -71,3 +71,4 @@ class ActiveOrganization(_Organization):
     mail_access: MailAccessMode
     copilot_access: CopilotAccess
     support_available: bool  # spec 031: the interface asks for the open accesses
+    forge_home: bool  # spec 040: the chat opens with « Forge » (`FORGE_HOME`)

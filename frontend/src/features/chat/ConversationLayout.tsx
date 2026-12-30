@@ -105,17 +105,17 @@ function progressOf(
 const ANSWER = 'mb-9 text-[1.0625rem] leading-[1.75]'
 
 /** Worked out again only when it changes: a new text concerns the last one only (AC-21). */
-const Message = memo(function Message({
+export const Message = memo(function Message({
   orgId,
   message,
   pending,
-  describePartialAccess,
+  describePartialAccess = partialAccessMessage,
   canDownload,
 }: {
   orgId: string
   message: ChatMessage
   pending: boolean
-  describePartialAccess: (access: PartialAccess) => string
+  describePartialAccess?: (access: PartialAccess) => string
   canDownload: boolean
 }) {
   switch (message.kind) {

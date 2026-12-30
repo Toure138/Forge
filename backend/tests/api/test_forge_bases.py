@@ -8,6 +8,7 @@ from langchain_core.messages import BaseMessage
 
 from app.agents.mission.prompts import PREPARE_PROMPT
 from tests.api.analyst import CLAUDE, GEMINI, allow, approve, data_of, events_of
+from tests.api.choices import rank
 from tests.api.forge import (
     ForgeWorker,
     ask_agent,
@@ -158,6 +159,18 @@ def test_a_confidential_file_marks_the_discussion_even_once_deleted(desk: World)
         headers=headers("autre.txt", len(content), "standard"),
     )
     assert more.status_code == 403
+
+
+def test_a_file_first_takes_the_model_of_the_questions(desk: World) -> None:
+    """Nobody chose one: the balanced rank, not the default of the organization (spec 038, FR-6)."""
+    carole = desk_of(desk, ForgeWorker())
+    path, sent = "/api/agents/rag/attachments", headers("notes.txt", 5, "standard")
+    for balanced in (GEMINI, CLAUDE):
+        rank(desk, fast=None, balanced=balanced, strong=None)
+        added = carole.post(path, params={"forge": True}, content=b"Notes", headers=sent)
+        assert added.status_code == 201, added.text
+        kept = added.json()["conversation"]["model"]["id"]
+        assert kept == balanced
 
 
 def test_a_base_that_becomes_confidential_counts_for_what_was_said(desk: World) -> None:

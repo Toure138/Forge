@@ -8,8 +8,10 @@ import { AttachFile, Attachments } from './Attachments'
 import { ConversationLayout } from './ConversationLayout'
 import { useChat } from './useChat'
 import { ChatFrame } from './ChatFrame'
+import { ForgeConversation } from './ForgeConversation'
 import { MissionConversation } from './MissionConversation'
 import { PastExchanges } from './PastExchanges'
+import { useAgents } from './useAgents'
 import { useAttachments } from './useAttachments'
 import { useConversationHistory } from './useConversationHistory'
 
@@ -33,12 +35,18 @@ export function HistoryConversation({ orgId, conversationId, canDownload, canAtt
       </div>}
       {view && <div className="space-y-1 py-4 text-sm text-muted">
         <p>Agent : {agentName(view.agent)}</p>
-        <p>Modèle : {modelRefLabel(view.model)}</p>
-        {view.knowledge_bases && !isPageOnly(view) && <p className="break-words">{basesOf(view.knowledge_bases)}</p>}
+        {/* With « Forge », each message has its own, and the bases are chosen under it. */}
+        {view.agent.kind !== 'forge' && <p>Modèle : {modelRefLabel(view.model)}</p>}
+        {view.knowledge_bases && view.agent.kind !== 'forge' && !isPageOnly(view) && <p className="break-words">{basesOf(view.knowledge_bases)}</p>}
       </div>}
     </div></div>
     {view && (canContinue
-      ? view.agent.kind === 'analyst'
+      ? view.agent.kind === 'forge'
+        ? <ResumeForge orgId={orgId} view={view} canUseBases={canDownload} canAttach={canAttach} onNew={onNew}
+            past={(exchanges) => <PastExchanges embedded orgId={orgId} conversationId={conversationId}
+              exchanges={exchanges} hasOlder={view.has_older} olderLoading={history.olderLoading}
+              olderError={history.olderError} onOlder={history.older} canDownload={canDownload} />} />
+        : view.agent.kind === 'analyst'
         ? <AnalystConversation orgId={orgId} initial={view} onNewConversation={onNew}
             past={<PastExchanges embedded orgId={orgId} conversationId={conversationId}
               exchanges={view.exchanges} hasOlder={view.has_older} olderLoading={history.olderLoading}
@@ -85,7 +93,31 @@ function isPageOnly(view: ConversationView): boolean {
 
 /** Only a conversation with `rag` or a configured agent may have files (spec 017, FR-1). */
 function takesFiles(view: ConversationView): boolean {
-  return view.agent.kind === 'rag' || view.agent.kind === 'configured'
+  return view.agent.kind === 'rag' || view.agent.kind === 'configured' || view.agent.kind === 'forge'
+}
+
+/** The last Mission of a conversation, if it still waits. */
+function waitingIn(view: ConversationView): { missionId: string; request: string } | null {
+  const last = view.exchanges.at(-1)
+  return last?.mission && isWaiting(last.mission)
+    ? { missionId: last.mission.mission_id, request: last.question } : null
+}
+
+/** A discussion with « Forge » (spec 040): its next message may go to any agent offered now. */
+function ResumeForge({ orgId, view, past, canUseBases, canAttach, onNew }: {
+  orgId: string; view: ConversationView; past: (exchanges: HistoryExchange[]) => ReactNode
+  canUseBases: boolean; canAttach: boolean; onNew: () => void
+}) {
+  const { state } = useAgents(orgId, { configured: false, builtin: true })
+  // Only that of the opening: the older pages come before it.
+  const [waiting] = useState(() => waitingIn(view))
+  if (state.status === 'loading') return <p role="status" className="px-4 split:px-7">Chargement...</p>
+  const agents = state.status === 'ready' ? (state.builtin ?? []).map((agent) => agent.name) : []
+  return <ForgeConversation orgId={orgId} canAttach={canAttach} onNewConversation={onNew}
+    // A permission, never a role: as in the list of the chat.
+    agents={canUseBases ? agents : agents.filter((name) => name === 'assistant')}
+    initial={{ view, waiting }}
+    past={past(waiting === null ? view.exchanges : view.exchanges.slice(0, -1))} />
 }
 
 /** Its last Mission, if it still waits, goes on where it was (spec 033): with its offer of now. */
@@ -94,11 +126,7 @@ function ResumeMission({ orgId, view, past, onNew }: {
   onNew: () => void
 }) {
   // Only that of the opening: the older pages come before it.
-  const [waiting] = useState(() => {
-    const last = view.exchanges.at(-1)
-    return last?.mission && isWaiting(last.mission)
-      ? { missionId: last.mission.mission_id, request: last.question } : null
-  })
+  const [waiting] = useState(() => waitingIn(view))
   return <MissionConversation orgId={orgId} initial={{ id: view.id, model: view.model, automatic: view.automatic, waiting }}
     past={past(waiting === null ? view.exchanges : view.exchanges.slice(0, -1))} onNewConversation={onNew} />
 }

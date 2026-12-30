@@ -309,6 +309,8 @@ const NEW_ACTION_LABELS = [
   ['agent.plan_decided', 'Plan approuvé, refusé ou abandonné'],
   // Spec 038.
   ['agent.mode_chosen', 'Mode choisi pour une demande'],
+  // Spec 040.
+  ['agent.action_opened', 'Action ouverte depuis Forge'],
   // Spec 013.
   ['spending.limits_updated', 'Limites de dépense modifiées'],
   ['spending.member_limit_updated', "Limite de dépense d'une personne modifiée"],

@@ -4,7 +4,6 @@ import {
   type ReactNode,
   useContext,
   useEffect,
-  useEffectEvent,
   useId,
   useRef,
   useState,
@@ -33,8 +32,11 @@ export interface ComposerProps {
   modelChoice?: ReactNode
   /** Questions of the owner of the agent (spec 015), until the first message: untrusted text. */
   suggestions?: readonly string[]
-  /** A message that leaves by itself: Forge opened this conversation for it (spec 038). */
-  first?: string
+  /** Each message may have other bases, another mode and another model (spec 040): nothing here is
+   * fixed by the first one. */
+  perMessage?: boolean
+  /** A message that was sent from elsewhere and comes back (spec 040): what is typed stays. */
+  givenBack?: { text: string } | null
   /** « Répondre avec un tableau » (spec 027, FR-14): for the agents that take it. */
   offersTable?: boolean
   /**
@@ -67,7 +69,8 @@ export function Composer({
   needsChoice = false,
   modelChoice,
   suggestions = [],
-  first,
+  perMessage = false,
+  givenBack = null,
   offersTable = false,
   onSend,
   isBusy,
@@ -77,6 +80,11 @@ export function Composer({
 }: Props) {
   const draft = useContext(ChatDraftContext)
   const [input, setInput] = useState(() => draft?.memory.text() ?? '')
+  const [taken, setTaken] = useState(givenBack)
+  if (taken !== givenBack) {
+    setTaken(givenBack)
+    if (givenBack !== null && input.trim() === '') setInput(givenBack.text)
+  }
   const [caret, setCaret] = useState(0)
   /** For the next question of this conversation only. */
   const [tableFor, setTableFor] = useState<number | null>(null)
@@ -90,7 +98,7 @@ export function Composer({
   const listId = useId()
 
   // « Ajouter »: what the person did, forgotten once the conversation starts, or another one.
-  const started = model !== null
+  const started = model !== null && !perMessage
   const moment = `${conversation} ${started} ${needsChoice}`
   const [toggled, setToggled] = useState<{ moment: string; open: boolean } | null>(null)
   const wanted = toggled?.moment === moment ? toggled.open : needsChoice && !started
@@ -124,9 +132,18 @@ export function Composer({
     field.current?.focus()
   }, [isBusy])
 
+  // Asked from the discussion: the button that asked is gone.
+  const wasBusy = useRef(isBusy)
+  useEffect(() => {
+    const changed = wasBusy.current !== isBusy
+    wasBusy.current = isBusy
+    if (perMessage && changed && document.activeElement === document.body) field.current?.focus()
+  }, [perMessage, isBusy])
+
   const submit = async (text: string) => {
     setInput('')
     setAsTable(false)
+    if (perMessage) setToggled(null)
     // « Envoyer » leaves its place: on « Arrêter », a second press would stop at once.
     if (onStop !== undefined) field.current?.focus()
     if (await onSend(text, { asTable })) return
@@ -135,17 +152,6 @@ export function Composer({
     if (asTable) setAsTable(true)
     setRefusals((count) => count + 1)
   }
-
-  const sendFirst = useEffectEvent((text: string) => {
-    if (document.activeElement === document.body) field.current?.focus()
-    void submit(text)
-  })
-  useEffect(() => {
-    if (first === undefined) return
-    // Later: an effect played twice (React, in development) sends it once.
-    const timer = setTimeout(() => sendFirst(first))
-    return () => clearTimeout(timer)
-  }, [first])
 
   const onSubmit = (e?: FormEvent) => {
     e?.preventDefault()

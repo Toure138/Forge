@@ -240,6 +240,23 @@ describe('actions agent.*', () => {
     ])
   })
 
+  // Spec 040 (FR-21, AC-11): what was opened, never the request.
+  it('l’action ouverte depuis Forge', () => {
+    expect(
+      detailLines(
+        about('agent.action_opened', {
+          asked_action: 'launch',
+          opened: 'workflow',
+          opened_id: 'w-1',
+          message: 'CANARI',
+        }),
+      ),
+    ).toEqual(['Action : Lancer un workflow', 'Ouvert : Workflow w-1'])
+    expect(
+      detailLines(about('agent.action_opened', { asked_action: 'open_screen', screen: 'members' })),
+    ).toEqual(['Action : Ouvrir un écran', 'Écran : Membres'])
+  })
+
   it('le rang d’un modèle, avant et après', () => {
     expect(
       detailLines(

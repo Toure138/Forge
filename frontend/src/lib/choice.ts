@@ -39,6 +39,7 @@ export const RULE_SENTENCES: Readonly<Record<ChoiceRule, string>> = {
   unclear: "Votre demande n'est pas assez précise : Forge commence par le plus simple.",
   mission_not_offered:
     'Votre demande comporte plusieurs étapes, mais les Missions ne sont pas proposées ici.',
+  mission_waiting: 'Votre message complète la mission en attente.',
   fallback: "Forge n'a pas pu lire ce que vous attendez : il cherche dans vos documents.",
 }
 

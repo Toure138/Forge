@@ -11,7 +11,9 @@ interface Props {
   agents: readonly string[]
   choice: ChoiceView
   bases: { ids: readonly string[]; names: readonly string[] }
-  /** The same request, in another conversation. */
+  /** An answer is on its way: nothing can be asked. */
+  busy: boolean
+  /** The same request once more, in the same discussion. */
   onRedo: (wanted: Wanted) => void
 }
 
@@ -27,13 +29,19 @@ function wantedOf({ mode, mode_by, model, model_by }: ChoiceView): Wanted {
  * How Forge treats the request, in one line (spec 038, FR-3), why under « Détails », and
  * « Changer » (FR-4). The names of the bases are untrusted: plain text.
  */
-export function ChoiceLine({ orgId, agents, choice, bases, onRedo }: Props) {
+export function ChoiceLine({ orgId, agents, choice, bases, busy, onRedo }: Props) {
   const before = wantedOf(choice)
   const [isOpen, setIsOpen] = useState(false)
   const [wanted, setWanted] = useState(before)
   const panelId = useId()
   const { mode, suggested } = choice
-  const unchanged = wanted.mode === before.mode && wanted.modelId === before.modelId
+  const unchanged =
+    wanted.mode === before.mode && wanted.modelId === before.modelId
+  const redo = (asked: Wanted) => {
+    if (busy) return
+    setIsOpen(false)
+    onRedo(asked)
+  }
 
   return (
     <div className="space-y-1.5">
@@ -56,8 +64,9 @@ export function ChoiceLine({ orgId, agents, choice, bases, onRedo }: Props) {
         {suggested !== null && (
           <button
             type="button"
-            onClick={() => onRedo({ mode: suggested, modelId: before.modelId })}
-            className="min-h-11 cursor-pointer underline hover:text-ink"
+            aria-disabled={busy}
+            onClick={() => redo({ mode: suggested, modelId: before.modelId })}
+            className="min-h-11 cursor-pointer underline hover:text-ink aria-disabled:cursor-default"
           >
             Aller plus loin : {MODE_LABELS[suggested]}
           </button>
@@ -81,11 +90,11 @@ export function ChoiceLine({ orgId, agents, choice, bases, onRedo }: Props) {
           />
           <button
             type="button"
-            aria-disabled={unchanged}
-            onClick={() => !unchanged && onRedo(wanted)}
+            aria-disabled={unchanged || busy}
+            onClick={() => !unchanged && redo(wanted)}
             className={`${BUTTON} text-ink aria-disabled:cursor-default aria-disabled:text-muted`}
           >
-            Refaire dans une nouvelle discussion
+            Refaire ainsi
           </button>
         </div>
       )}

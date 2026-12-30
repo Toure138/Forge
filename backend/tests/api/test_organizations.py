@@ -120,6 +120,7 @@ def test_get_active_organization_returns_role_and_permissions(world: World) -> N
         "mail_access": "off",
         "copilot_access": "off",
         "support_available": False,  # spec 031: the platform has no operator
+        "forge_home": False,  # spec 040
         "result_files_enabled": True,  # spec 036 (FR-15): too
         "result_export_enabled": True,  # spec 022 (FR-14): allowed by default
     }
@@ -315,6 +316,7 @@ def test_owner_renames_organization(world: World) -> None:
         "mail_access": "off",
         "copilot_access": "off",
         "support_available": False,  # spec 031: the platform has no operator
+        "forge_home": False,  # spec 040
         "result_files_enabled": True,  # spec 036 (FR-15): too
         "result_export_enabled": True,  # spec 022 (FR-14): allowed by default
     }

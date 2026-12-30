@@ -5,6 +5,7 @@
  */
 import {
   ApiError,
+  type ActionKind,
   type CitationView,
   type CopilotAccess,
   type RagFinal,
@@ -48,6 +49,16 @@ export interface CopilotAsk {
   model_id?: string
   thread_id?: string
 }
+/** Asked before a question: nothing of the page but whether it goes with it. */
+export interface CopilotChoice {
+  question: string
+  with_page: boolean
+  confidential_page: boolean
+  knowledge_base_ids: string[]
+  thread_id?: string
+}
+/** What the question asks for, when it is done in Forge and not here (spec 040). */
+export type InForge = ActionKind | 'mission'
 export interface PageExcerpt {
   n: number
   /** Untrusted: plain text only. */
@@ -133,6 +144,21 @@ export function listModels(
 ): Promise<UsableModels> {
   const body = { knowledge_base_ids, confidential_page }
   return read('/models', { method: 'POST', orgId, body })
+}
+
+/** Null: the question is answered here. */
+export async function whereToAsk(
+  orgId: string,
+  body: CopilotChoice,
+  signal: AbortSignal,
+): Promise<InForge | null> {
+  const found = await read<{ forge: InForge | null }>('/choice', {
+    method: 'POST',
+    orgId,
+    body,
+    signal,
+  })
+  return found.forge
 }
 
 /** A passage of a base; the extract of a page came with its answer. */

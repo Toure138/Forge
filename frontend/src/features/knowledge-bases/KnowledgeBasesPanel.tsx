@@ -18,6 +18,8 @@ export interface CurrentUser {
 interface Props {
   organization: ActiveOrganization
   currentUser: CurrentUser
+  /** The base to open first: that of a document found (spec 040). */
+  initialBaseId?: string
 }
 
 const cell = 'px-3 py-2 text-left align-middle'
@@ -31,9 +33,9 @@ const cell = 'px-3 py-2 text-left align-middle'
  * I leave it by removing my own membership (T084: « Vous avez quitté la base … », not an error).
  * What is offered follows the permissions, never a role; the server stays the authority.
  */
-export function KnowledgeBasesPanel({ organization, currentUser }: Props) {
+export function KnowledgeBasesPanel({ organization, currentUser, initialBaseId }: Props) {
   const { state, reload, create } = useKnowledgeBases(organization.id)
-  const [openId, setOpenId] = useState<string | null>(null)
+  const [openId, setOpenId] = useState<string | null>(initialBaseId ?? null)
   /** The base to give the focus back to, once back on the list. */
   const [returnTo, setReturnTo] = useState<string | null>(null)
   const [goneCode, setGoneCode] = useState<string | null>(null)

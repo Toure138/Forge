@@ -45,6 +45,8 @@ interface Props {
   orgId: string
   /** Null: a new agent. */
   agent: ConfiguredAgentDetail | null
+  /** Of a new agent, asked for in a discussion with « Forge » (spec 040). */
+  instructions?: string
   ownerName: string
   /** Mine in the organization: what a trial may do. */
   permissions: readonly string[]
@@ -89,9 +91,19 @@ const FIELD_OF_CODE: Readonly<Record<string, Failure['field']>> = {
  * Spec 015: « Enregistrer » keeps a draft that nobody else sees, « Publier » gives it to everyone.
  * Publishing, or trying, first saves what is typed.
  */
-export function AgentForm({ orgId, agent, ownerName, permissions, onChanged, onClose }: Props) {
+export function AgentForm({
+  orgId,
+  agent,
+  instructions = '',
+  ownerName,
+  permissions,
+  onChanged,
+  onClose,
+}: Props) {
   const [saved, setSaved] = useState(agent)
-  const [draft, setDraft] = useState<AgentDraft>(agent === null ? EMPTY_DRAFT : draftOf(agent))
+  const [draft, setDraft] = useState<AgentDraft>(
+    agent === null ? { ...EMPTY_DRAFT, instructions } : draftOf(agent),
+  )
   const [step, setStep] = useState<Step>('presentation')
   const [failure, setFailure] = useState<Failure | null>(null)
   const [notice, setNotice] = useState<string | null>(null)

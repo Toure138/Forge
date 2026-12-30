@@ -122,6 +122,8 @@ export interface ActiveOrganization extends OrganizationIdentity {
   copilot_access: CopilotAccess
   /** Spec 031: the platform has operators, and I may know of the open accesses. */
   support_available: boolean
+  /** Spec 040: the chat opens with « Forge ». */
+  forge_home: boolean
 }
 
 /** `app/schemas/members.py` */
@@ -216,6 +218,8 @@ export type AuditAction =
   // Spec 012 (FR-24): the plan of an analysis approved, refused or abandoned.
   | 'agent.plan_decided'
   | 'agent.mode_chosen'
+  // Spec 040 (FR-21): the screen of an action was opened, never the request.
+  | 'agent.action_opened'
   // Spec 013 (FR-22): the limits, before and after.
   | 'spending.limits_updated'
   | 'spending.member_limit_updated'
@@ -423,6 +427,11 @@ export interface RunRequest {
   as_table?: boolean
   /** Forge chose the model of this NEW conversation (spec 038). */
   automatic?: boolean
+  /**
+   * Spec 040: the message belongs to a discussion with « Forge », where each one has its own agent
+   * and model, and may change the bases.
+   */
+  forge?: boolean
 }
 /** `app/schemas/choices.py` (spec 038) */
 export type ChoiceMode = 'direct' | 'question' | 'analysis' | 'mission'
@@ -435,12 +444,19 @@ export type ChoiceRule =
   | 'several_steps'
   | 'unclear'
   | 'mission_not_offered'
+  /** The message goes on with the Mission that waits (spec 040). */
+  | 'mission_waiting'
   | 'fallback'
 export type ChosenBy = 'automatic' | 'person'
-/** Body of `POST /api/choices`. `mode`, `model_id`: chosen by the person; omitted, for them. */
+/**
+ * Body of `POST /api/choices`. `mode`, `model_id`: chosen by the person; omitted, for them. `forge`
+ * (spec 040): for a discussion, `thread_id` once it exists; without bases, its own.
+ */
 export interface ChoiceRequest {
   message: string
-  knowledge_base_ids: string[]
+  knowledge_base_ids?: string[]
+  forge?: boolean
+  thread_id?: string
   mode?: ChoiceMode
   model_id?: string
 }
@@ -460,6 +476,62 @@ export interface ChoiceView {
   suggested: ChoiceMode | null
   /** Bases have to be chosen first. */
   needs_bases: boolean
+  /** Spec 040: what may be opened instead; the mode is then the one that answers here. */
+  action?: ForgeAction | null
+}
+/** `app/schemas/forge.py` (spec 040): what a discussion with « Forge » may open, and nothing else. */
+export type ActionKind =
+  | 'launch'
+  | 'ask_agent'
+  | 'make_workflow'
+  | 'make_agent'
+  | 'find'
+  | 'open_screen'
+export type ForgeScreen =
+  | 'history'
+  | 'agents'
+  | 'knowledge_bases'
+  | 'drive'
+  | 'browsers'
+  | 'spending'
+  | 'members'
+  | 'tool_servers'
+  | 'audit'
+  | 'models'
+  | 'organization'
+export type FoundKind = 'workflow' | 'method' | 'agent' | 'document' | 'conversation'
+/** A base by its name, written by its members: plain text only (`app/schemas/agents.py`). */
+export interface NamedBase {
+  id: string
+  name: string
+}
+/** Found by the words of the request; its texts are written by people: plain text only. */
+export interface ActionCandidate {
+  kind: FoundKind
+  id: string
+  name: string
+  /** Its description, or the name of the base of a document. */
+  detail: string
+  knowledge_base_id: string | null
+  /** An agent already asked in this discussion. */
+  accepted: boolean
+}
+/** `allowed`: by the rule of the screen itself. `candidates`: three at most, none if not found. */
+export interface ForgeAction {
+  kind: ActionKind
+  allowed: boolean
+  screen: ForgeScreen | null
+  candidates: ActionCandidate[]
+}
+/** Body of `POST /api/forge/actions`: what the person opened; nothing is launched by it. */
+export interface OpenedAction {
+  message: string
+  kind: Exclude<ActionKind, 'ask_agent'>
+  screen?: ForgeScreen
+  target?: FoundKind
+  target_id?: string
+  thread_id?: string
+  knowledge_base_ids?: string[]
 }
 /** Mirror of `RagOutcome` (`app/schemas/agents.py`). */
 /** `unsourced` (spec 042): written from the page of a browser without any citation; shown, and said. */
@@ -1245,6 +1317,8 @@ export interface RagFinal {
   /** Spec 013 (FR-13): cut, its maximum length being reached. */
   truncated: boolean
   blocks: GivenBlock[]
+  /** Spec 040 (FR-7): another of my bases, where the answer may be; its name is plain text. */
+  elsewhere?: NamedBase
 }
 
 /** SSE events of `POST /api/agents/{name}/stream` (docs/architecture.md). */
@@ -2967,8 +3041,10 @@ function toRagFinal(payload: Record<string, unknown>): RagFinal | null {
   if (typeof truncated !== 'boolean') return null
   const read = citations.map(toCitedSource)
   const valid = read.filter((c): c is CitedSource => c !== null)
+  const { elsewhere } = payload
   return valid.length === read.length
     ? {
+        ...(isNamedBase(elsewhere) ? { elsewhere } : {}),
         text,
         outcome: known,
         citations: valid,
@@ -2978,6 +3054,10 @@ function toRagFinal(payload: Record<string, unknown>): RagFinal | null {
         blocks: toAnswerBlocks(payload.blocks),
       }
     : null
+}
+
+function isNamedBase(value: unknown): value is NamedBase {
+  return isObject(value) && typeof value.id === 'string' && typeof value.name === 'string'
 }
 
 /** The JSON object of an event, or null when it is anything else. */
@@ -3777,6 +3857,8 @@ export interface StreamOptions {
   asTable?: boolean
   /** Spec 038: Forge chose the model of a NEW conversation (`chooseMode`). Sent only when true. */
   automatic?: boolean
+  /** Spec 040: a message of a discussion with « Forge ». Sent only when true. */
+  forge?: boolean
 }
 
 /** Mirror of `MAX_STOPPED_ANSWERS` (`app/schemas/agents.py`): beyond, a 422. */
@@ -3784,7 +3866,7 @@ const MAX_STOPPED_ANSWERS = 50
 
 function runRequest(
   message: string,
-  { threadId, modelId, knowledgeBaseIds, toolServerId, stoppedAnswerIds = [], asTable = false, automatic = false }: StreamOptions,
+  { threadId, modelId, knowledgeBaseIds, toolServerId, stoppedAnswerIds = [], asTable = false, automatic = false, forge = false }: StreamOptions,
 ): RunRequest {
   const body: RunRequest = { message }
   if (threadId !== undefined) body.thread_id = threadId
@@ -3796,6 +3878,7 @@ function runRequest(
   }
   if (asTable) body.as_table = true
   if (automatic) body.automatic = true
+  if (forge) body.forge = true
   return body
 }
 
@@ -3805,21 +3888,71 @@ export interface Wanted {
   modelId: string | null
 }
 
+/** Where a message to « Forge » goes: `threadId` null for a new discussion, `bases` null for its own. */
+export interface DiscussionPlace {
+  threadId: string | null
+  bases: readonly string[] | null
+}
+
+function placeFields({ threadId, bases }: DiscussionPlace) {
+  return {
+    ...(threadId === null ? {} : { thread_id: threadId }),
+    ...(bases === null ? {} : { knowledge_base_ids: [...bases] }),
+  }
+}
+
 /**
- * How Forge would treat a new request (spec 038, `agents:use`): nothing is started. Refused as the
- * request itself would be, when the model cannot be used for this mode and these bases.
+ * How Forge would treat a message of a discussion (specs 038 and 040, `agents:use`), and what may be
+ * opened for it: nothing is started. Refused as the message itself would be, when the model cannot
+ * be used for this mode and these bases.
  */
 export function chooseMode(
   orgId: string,
   message: string,
-  knowledgeBaseIds: readonly string[],
+  place: DiscussionPlace,
   { mode, modelId }: Wanted,
   signal?: AbortSignal,
 ): Promise<ChoiceView> {
-  const body: ChoiceRequest = { message, knowledge_base_ids: [...knowledgeBaseIds] }
+  const body: ChoiceRequest = { message, forge: true, ...placeFields(place) }
   if (mode !== null) body.mode = mode
   if (modelId !== null) body.model_id = modelId
   return requestJson('/choices', { method: 'POST', orgId, body, signal })
+}
+
+/** The bases that a new discussion with « Forge » starts with: standard ones, still readable. */
+export async function forgeStart(orgId: string): Promise<NamedBase[]> {
+  return (await requestJson<{ knowledge_bases: NamedBase[] }>('/forge', { orgId })).knowledge_bases
+}
+
+/** The answers to the questions of a workflow that are already in the request; null: not in it. */
+export async function prefillAnswers(
+  orgId: string,
+  workflowId: string,
+  message: string,
+  threadId: string,
+): Promise<(string | null)[]> {
+  const body = { workflow_id: workflowId, message, thread_id: threadId }
+  const { answers } = await requestJson<{ answers: (string | null)[] }>('/forge/answers', {
+    method: 'POST',
+    orgId,
+    body,
+  })
+  return answers
+}
+
+/** Keeps in the discussion that the person opened a screen; the discussion, made if needed. */
+export async function openAction(
+  orgId: string,
+  opened: Omit<OpenedAction, 'thread_id' | 'knowledge_base_ids'>,
+  place: DiscussionPlace,
+): Promise<string> {
+  const body: OpenedAction = { ...opened, ...placeFields(place) }
+  const kept = await requestJson<{ thread_id: string }>('/forge/actions', {
+    method: 'POST',
+    orgId,
+    body,
+  })
+  return kept.thread_id
 }
 
 /**
@@ -4233,7 +4366,7 @@ export function listConfiguredAgentModels(
 /** What a run of a configured agent may say: its bases come from the agent, never from here. */
 export type ConfiguredStreamOptions = Pick<
   StreamOptions,
-  'threadId' | 'modelId' | 'stoppedAnswerIds' | 'asTable'
+  'threadId' | 'modelId' | 'stoppedAnswerIds' | 'asTable' | 'forge'
 >
 
 /**
@@ -4247,10 +4380,10 @@ export function streamConfiguredAgent(
   orgId: string,
   agentId: string,
   message: string,
-  { threadId, modelId, stoppedAnswerIds, asTable }: ConfiguredStreamOptions = {},
+  { threadId, modelId, stoppedAnswerIds, asTable, forge }: ConfiguredStreamOptions = {},
   signal?: AbortSignal,
 ): AsyncGenerator<StreamEvent> {
-  const options = { threadId, modelId, stoppedAnswerIds, asTable }
+  const options = { threadId, modelId, stoppedAnswerIds, asTable, forge }
   const body: ConfiguredRunRequest = runRequest(message, options)
   return streamRun(`/configured-agents/${id(agentId)}/stream`, orgId, body, signal)
 }
@@ -5239,7 +5372,7 @@ export interface ConversationQuery {
   after: HistoryCursor | null
 }
 export interface HistoryAgentRef {
-  kind: 'assistant' | 'rag' | 'analyst' | 'mission' | 'configured'
+  kind: 'assistant' | 'rag' | 'analyst' | 'mission' | 'configured' | 'forge'
   name: string | null
 }
 export interface ConversationEntry {
@@ -5258,6 +5391,8 @@ export interface ConversationBases {
   readable: number
   total: number
   names: string[] | null
+  /** Spec 040: those that a discussion with « Forge » searches now. */
+  ids?: string[] | null
 }
 export type ConversationContinuation =
   | { possible: true; reason: null }
@@ -5272,6 +5407,8 @@ export type PastAnswer =
       /** Spec 037: of a Mission, what left for the web and the pages cited. */
       web: WebUse | null }
   | { status: 'hidden' | 'stopped' | 'none' }
+/** Spec 040: how a message of a discussion with « Forge » was answered. */
+export type MessageMode = ChoiceMode | 'agent' | 'action'
 export interface HistoryExchange {
   position: number
   question: string
@@ -5280,6 +5417,13 @@ export interface HistoryExchange {
   page_site: string | null
   /** Spec 033: what the message prepared, without its offer (`getMission`). */
   mission?: MissionView | null
+  /** Spec 040: of a discussion with « Forge » only. */
+  mode?: MessageMode | null
+  model?: ModelRef | null
+  /** The shared agent that answered; its name is null once I may not use it. */
+  agent?: { id: string | null; name: string | null } | null
+  /** The screen that was opened; what then happened there is not known. */
+  action?: { kind: ActionKind; screen: ForgeScreen | null } | null
 }
 export interface ExchangePage {
   exchanges: HistoryExchange[]
@@ -5291,6 +5435,8 @@ export interface ConversationView extends ConversationEntry, ExchangePage {
   /** Forge chose the model (spec 038). */
   automatic: boolean
   knowledge_bases: ConversationBases | null
+  /** Spec 040: something confidential was read in this discussion with « Forge ». */
+  confidential?: boolean
   continuation: ConversationContinuation
 }
 export function listConversations(orgId: string, query: ConversationQuery): Promise<ConversationPage> {
@@ -5340,7 +5486,8 @@ export interface AttachmentAdded {
 }
 export type AttachmentTarget =
   | { kind: 'conversation'; conversationId: string }
-  | { kind: 'rag'; knowledgeBaseIds: string[]; modelId?: string }
+  /** `forge` (spec 040): a discussion with « Forge » instead of a conversation with `rag`. */
+  | { kind: 'rag'; knowledgeBaseIds: string[]; modelId?: string; forge?: boolean }
   | { kind: 'configured'; agentId: string; modelId?: string }
 
 export function uploadAttachment(orgId: string, target: AttachmentTarget, file: File,
@@ -5352,6 +5499,7 @@ export function uploadAttachment(orgId: string, target: AttachmentTarget, file: 
   const query = target.kind === 'conversation' ? undefined : {
     model_id: target.modelId,
     knowledge_base_ids: target.kind === 'rag' ? target.knowledgeBaseIds : undefined,
+    forge: target.kind === 'rag' ? queryFlag(target.forge) : undefined,
   }
   return requestJson(path, { method: 'POST', orgId, file, query, signal,
     headers: { 'X-File-Name': encodeURIComponent(file.name), 'X-Attachment-Level': level } })

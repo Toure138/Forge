@@ -18,15 +18,13 @@ import { type AnalysisTurn, useAnalysis } from './useAnalysis'
 import { useBasesAndModel } from './useBasesAndModel'
 import { OpenedAnswerContext } from './useCitationViewer'
 import { useFollowEnd } from './useFollowEnd'
-import type { Opening } from './opening'
 
 /**
  * A conversation with the Analyst (spec 012): each request gives a plan to approve, then a result.
  * The bases and the model are chosen before the first request, as for `rag`.
  */
-export function AnalystConversation({ orgId, initial, past, onNewConversation, opening }: {
+export function AnalystConversation({ orgId, initial, past, onNewConversation }: {
   orgId: string; initial?: ConversationView; past?: ReactNode; onNewConversation?: () => void
-  opening?: Opening
 }) {
   const analysis = useAnalysis(orgId, initial)
   const choice = useBasesAndModel(orgId, ANALYST_AGENT)
@@ -43,31 +41,26 @@ export function AnalystConversation({ orgId, initial, past, onNewConversation, o
   return (
     <ConversationFrame
       title="Que voulez-vous comparer ou résumer ?"
-      {...(opening === undefined
-        ? {
-            add: (
-              <>
-                <BasesChoice choice={choice} disabled={isBusy} />
-                <MoreAbout about="l'Analyste" label="Comment ça marche">
-                  <p>
-                    L'Analyste propose d'abord un plan : vous voyez les documents à lire et le coût
-                    maximal, puis vous décidez.
-                  </p>
-                </MoreAbout>
-              </>
-            ),
-            needsChoice: true,
-            chosen: choice.summary,
-            modelChoice: <ModelChoice choice={choice} disabled={isBusy} />,
-            scope: !initial && started && (
-              <p className="break-all">Bases : {choice.names.join(', ')}</p>
-            ),
-          }
-        : { first: opening.request, scope: opening.line })}
-      canSend={(started || opening !== undefined || choice.canStart) && refusal?.code !== 'conversation_not_found' && refusal?.code !== 'conversation_deleted'}
-      onSend={(text) => analysis.send(text, initial ? undefined : (opening?.start ?? choice.start))}
+      add={
+        <>
+          <BasesChoice choice={choice} disabled={isBusy} />
+          <MoreAbout about="l'Analyste" label="Comment ça marche">
+            <p>
+              L'Analyste propose d'abord un plan : vous voyez les documents à lire et le coût
+              maximal, puis vous décidez.
+            </p>
+          </MoreAbout>
+        </>
+      }
+      needsChoice
+      chosen={choice.summary}
+      modelChoice={<ModelChoice choice={choice} disabled={isBusy} />}
+      scope={
+        !initial && started && <p className="break-all">Bases : {choice.names.join(', ')}</p>
+      }
+      canSend={(started || choice.canStart) && refusal?.code !== 'conversation_not_found' && refusal?.code !== 'conversation_deleted'}
+      onSend={(text) => analysis.send(text, initial ? undefined : choice.start)}
       onNew={() => {
-        if (opening !== undefined) { opening.onNew(); return }
         if (onNewConversation) { onNewConversation(); return }
         analysis.reset()
         choice.reset()
@@ -80,13 +73,7 @@ export function AnalystConversation({ orgId, initial, past, onNewConversation, o
       <OpenedAnswerContext value={openedAnswer}>
         {past}
         {turns.map((turn) => (
-          <div key={turn.id} data-turn className="mb-9 scroll-mt-6">
-            <RequestTitle text={turn.request} />
-            <div className="space-y-4">
-              <Notices {...turn} />
-              <Turn orgId={orgId} turn={turn} model={model?.display_name} analysis={analysis} />
-            </div>
-          </div>
+          <AnalysisExchange key={turn.id} orgId={orgId} turn={turn} analysis={analysis} />
         ))}
       </OpenedAnswerContext>
       {refusal !== null && (
@@ -95,6 +82,30 @@ export function AnalystConversation({ orgId, initial, past, onNewConversation, o
         </p>
       )}
     </ConversationFrame>
+  )
+}
+
+/** A request and what came of it. `line`: how « Forge » treats it (spec 040). */
+export function AnalysisExchange({ orgId, turn, analysis, line }: {
+  orgId: string
+  turn: AnalysisTurn
+  analysis: ReturnType<typeof useAnalysis>
+  line?: ReactNode
+}) {
+  return (
+    <div data-turn className="mb-9 scroll-mt-6">
+      <RequestTitle text={turn.request} />
+      <div className="space-y-4">
+        {line}
+        <Notices {...turn} />
+        <Turn
+          orgId={orgId}
+          turn={turn}
+          model={analysis.model?.display_name}
+          analysis={analysis}
+        />
+      </div>
+    </div>
   )
 }
 

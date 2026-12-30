@@ -32,7 +32,10 @@ export function useLaunch(
   orgId: string,
   workflowId: string,
   start: (name: string, launch: LaunchRequest) => Promise<void>,
+  given: readonly (string | null)[] = [],
 ) {
+  /** Only for the first screen: what is typed then follows its question. */
+  const [first] = useState(given)
   const [screen, setScreen] = useState<LaunchScreen>({ status: 'loading' })
   const [refusal, setRefusal] = useState<Refusal | null>(null)
   /** The model whose maximum cost is being worked out. */
@@ -52,10 +55,10 @@ export function useLaunch(
       answers:
         current.status === 'ready'
           ? carryAnswers(current.preview.questions, current.answers, preview.questions)
-          : preview.questions.map(() => ''),
+          : preview.questions.map((_, i) => first[i] ?? ''),
       outdated: false,
     }))
-  }, [])
+  }, [first])
 
   useEffect(() => {
     const request = ++last.current

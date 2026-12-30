@@ -13,7 +13,7 @@ import type {
 const BUILTIN_LABELS: Readonly<Record<string, string>> = {
   analyst: 'Analyste',
   assistant: 'Assistant',
-  automatic: 'Automatique',
+  forge: 'Forge',
   mission: 'Mission',
   rag: 'Documents',
 }

@@ -6,12 +6,14 @@ import {
   type CopilotFinal,
   type CopilotOrganization,
   type CopilotSetup,
+  type InForge,
   type PageLevel,
   ask,
   cutLink,
   getSetup,
   listModels,
   listOrganizations,
+  whereToAsk,
 } from './copilotApi'
 import { type OpenedPage, type Refusal, openPage } from './pageAccess'
 import { allowAgain, forbid, keepLevel, levelOf, ownSites } from './siteLevels'
@@ -31,7 +33,9 @@ export interface Exchange {
   /** Of the page that went with it. */
   site: string | null
   threadId: string | null
-  status: 'running' | 'done' | 'stopped' | 'failed'
+  /** `elsewhere`: done in Forge, unless the person wants an answer here. */
+  status: 'running' | 'done' | 'stopped' | 'failed' | 'elsewhere'
+  inForge: InForge | null
   /** The draft, replaced by the checked answer. */
   text: string
   final: CopilotFinal | null
@@ -241,7 +245,11 @@ export function useCopilot() {
     (page.status === 'ready' ? page.level !== null : bases.length > 0)
 
   /** The question comes back when it was refused before anything was created. */
-  const send = async (question: string): Promise<{ refused: string } | null> => {
+  const send = async (
+    question: string,
+    /** One that is done in Forge, and is asked here all the same. */
+    hereAllTheSame?: Exchange,
+  ): Promise<{ refused: string } | null> => {
     if (!canAsk || orgId === null || question.trim() === '') return null
     const shared =
       page.status === 'ready' && page.level !== null
@@ -255,7 +263,7 @@ export function useCopilot() {
     }
     const controller = new AbortController()
     running.current = controller
-    const key = ++lastKey.current
+    const key = hereAllTheSame?.key ?? ++lastKey.current
     const change = (update: (exchange: Exchange) => Exchange) =>
       setExchanges((all) => all.map((one) => (one.key === key ? update(one) : one)))
     const started: Exchange = {
@@ -264,13 +272,29 @@ export function useCopilot() {
       site: shared?.site ?? null,
       threadId,
       status: 'running',
+      inForge: hereAllTheSame?.inForge ?? null,
       text: '',
       final: null,
       error: null,
     }
-    setExchanges((all) => [...all, started])
+    // Asked again, it is the last one.
+    setExchanges((all) => [...all.filter((one) => one.key !== key), started])
     let isCreated = false
     try {
+      if (hereAllTheSame === undefined) {
+        const choice = {
+          question,
+          with_page: shared !== null,
+          confidential_page: shared?.level === 'confidential',
+          knowledge_base_ids: [...bases],
+          ...(threadId === null ? {} : { thread_id: threadId }),
+        }
+        const inForge = await whereToAsk(orgId, choice, controller.signal)
+        if (inForge !== null) {
+          change((one) => ({ ...one, status: 'elsewhere', inForge }))
+          return null
+        }
+      }
       for await (const event of ask(orgId, body, controller.signal)) {
         switch (event.type) {
           case 'metadata':
@@ -300,6 +324,8 @@ export function useCopilot() {
         change((one) => (one.status === 'running' ? { ...one, status: 'stopped', text: '' } : one))
       } else if (isCreated) {
         change((one) => ({ ...one, status: 'failed', text: '', error: describe(error) }))
+      } else if (hereAllTheSame !== undefined) {
+        change((one) => ({ ...one, status: 'elsewhere', error: describe(error) }))
       } else {
         setExchanges((all) => all.filter((one) => one.key !== key))
         return { refused: describe(error) }

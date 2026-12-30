@@ -226,6 +226,9 @@ class Settings(BaseSettings):
     # Spec 024: operator-controlled allowlist for external MCP servers.
     mcp_allowed_hosts: list[str] = Field(default_factory=list)
     conversation_retention_days: int = Field(default=365, ge=30, le=730)
+    # Spec 040: the chat opens with « Forge » instead of « Assistant ». Off until its choices have
+    # been measured with a real model (plan P8).
+    forge_home: bool = False
 
     # Spec 031 (FR-1): the accounts that may ASK an organization for a support access, by their
     # verified address, separated by commas. Nobody by default; no screen adds one.

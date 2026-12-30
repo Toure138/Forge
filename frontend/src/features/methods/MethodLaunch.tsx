@@ -23,6 +23,8 @@ interface Props {
   methodId: string
   /** Only its owner may change it. */
   owner: Owned
+  /** Answers to start with, in the order of the questions; null: none. */
+  given?: readonly (string | null)[]
   canManageSpending: boolean
   /** The plan waits for its approval in this conversation. */
   onLaunched: (conversationId: string) => void
@@ -48,12 +50,14 @@ export function MethodLaunch({
   orgId,
   methodId,
   owner,
+  given,
   canManageSpending,
   onLaunched,
   onEdit,
   onClose,
 }: Props) {
   const [screen, setScreen] = useState<Screen>({ status: 'loading' })
+  const [first] = useState(given)
   const [answers, setAnswers] = useState<string[]>([])
   const [chosen, setChosen] = useState<string | null>(null)
   const [checked, setChecked] = useState(false)
@@ -68,7 +72,7 @@ export function MethodLaunch({
     previewMethodLaunch(orgId, methodId).then(
       (launch) => {
         if (!mounted) return
-        setAnswers(launch.questions.map(() => ''))
+        setAnswers(launch.questions.map((_, i) => first?.[i] ?? ''))
         setScreen({ status: 'ready', launch })
       },
       (error: unknown) => mounted && setScreen({ status: 'error', code: codeOf(error) }),
@@ -76,7 +80,7 @@ export function MethodLaunch({
     return () => {
       mounted = false
     }
-  }, [orgId, methodId])
+  }, [orgId, methodId, first])
   useLayoutEffect(() => {
     if (attempts > 0) root.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
   }, [attempts])

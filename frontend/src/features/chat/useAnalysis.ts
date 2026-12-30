@@ -15,6 +15,7 @@ import {
 import { type Refusal, SPENDING_LIMIT, isSpendingRefusal, refusal, refusalOf } from './refusal'
 import { isForbidden } from './useAgents'
 import type { ConversationStart } from './useChat'
+import { type Discussion, useDiscussion } from './useDiscussion'
 
 export type AnalysisState =
   | { status: 'preparing'; progress: AnalysisProgress | null }
@@ -102,7 +103,10 @@ function applyEvent(turn: AnalysisTurn, ev: AnalysisEvent): AnalysisTurn {
  * Spec 013: a request refused by a spending limit creates nothing and leaves the previous plan as it
  * was. `send` answers false when a limit stopped the request, so the caller keeps its text.
  */
-export function useAnalysis(orgId: string, initial?: { id: string; model: ModelRef }) {
+export function useAnalysis(orgId: string, initial?: { id: string; model: ModelRef }, discussion?: Discussion) {
+  const own = useDiscussion(initial?.id)
+  const { current, begin, nextNumber, reset: forget } = discussion ?? own
+  const inForge = discussion !== undefined
   const [turns, setTurns] = useState<AnalysisTurn[]>([])
   /** The conversation's model; null until the server started the conversation. */
   const [model, setModel] = useState<ModelRef | null>(initial?.model ?? null)
@@ -110,8 +114,6 @@ export function useAnalysis(orgId: string, initial?: { id: string; model: ModelR
   const [forbidden, setForbidden] = useState(false)
   /** Why the last request was refused, when it left nothing in the thread. */
   const [refusedRequest, setRefusedRequest] = useState<Refusal | null>(null)
-  const threadId = useRef<string | undefined>(initial?.id)
-  const lastId = useRef(0)
   /** The plan that may be answered: a ref, so a second click finds it already taken. */
   const waiting = useRef<{ turnId: number; plan: AnalysisPlan } | null>(null)
   /** The stream in progress; `analysisId` is null while preparing. */
@@ -145,7 +147,7 @@ export function useAnalysis(orgId: string, initial?: { id: string; model: ModelR
   const send = useCallback(
     async (text: string, start?: ConversationStart): Promise<boolean> => {
       if (running.current !== null) return true
-      const turnId = ++lastId.current
+      const turnId = nextNumber()
       const abort = new AbortController()
       const run = { turnId, analysisId: null, abort, stopping: false }
       running.current = run
@@ -167,10 +169,12 @@ export function useAnalysis(orgId: string, initial?: { id: string; model: ModelR
         },
       ])
       // An existing conversation keeps its model and its bases.
-      const options =
-        threadId.current === undefined
+      const threadId = current()
+      const options = inForge
+        ? { ...start, threadId, forge: true }
+        : threadId === undefined
           ? { ...start }
-          : { threadId: threadId.current }
+          : { threadId }
       let end: AnalysisState | null = null
       let accepted = false
       try {
@@ -178,26 +182,27 @@ export function useAnalysis(orgId: string, initial?: { id: string; model: ModelR
           if (abort.signal.aborted) return true
           if (!accepted) settleReplaced(true)
           accepted = true
+          const conversationId = current()
           if (ev.type === 'metadata') {
-            threadId.current = ev.thread_id
+            begin(ev.thread_id)
             setModel(ev.model)
           } else if (ev.type === 'error') {
             end = failedBy(ev)
-          } else if (ev.type === 'plan' && threadId.current !== undefined) {
+          } else if (ev.type === 'plan' && conversationId !== undefined) {
             const { type: _, ...plan } = ev
             end = { status: 'planned', plan, busy: null, refusal: null }
           } else if (
             // Nothing was approved: the only result is that there is nothing to read (FR-6).
             ev.type === 'final' &&
             ev.outcome === 'no_documents' &&
-            threadId.current !== undefined
+            conversationId !== undefined
           ) {
             const { type: _, ...final } = ev
             end = {
               status: 'finished',
               documents: [],
               final,
-              conversationId: threadId.current,
+              conversationId,
             }
           } else {
             update(turnId, (turn) => applyEvent(turn, ev))
@@ -225,7 +230,7 @@ export function useAnalysis(orgId: string, initial?: { id: string; model: ModelR
       show(turnId, end)
       return !(end.status === 'failed' && end.code === SPENDING_LIMIT)
     },
-    [orgId, settleReplaced, show, update],
+    [orgId, inForge, current, begin, nextNumber, settleReplaced, show, update],
   )
 
   /** After a refusal of the server: the plan waits again, or can no longer be used. */
@@ -265,14 +270,15 @@ export function useAnalysis(orgId: string, initial?: { id: string; model: ModelR
             opened = true
             show(turnId, { status: 'reading', documents, progress: null, stopping: false })
           }
+          const conversationId = current()
           if (ev.type === 'error') {
             end =
               ev.code === 'analysis_stopped'
                 ? { status: 'stopped', during: 'analysis' }
                 : failedBy(ev)
-          } else if (ev.type === 'final' && threadId.current !== undefined) {
+          } else if (ev.type === 'final' && conversationId !== undefined) {
             const { type: _, ...final } = ev
-            end = { status: 'finished', documents, final, conversationId: threadId.current }
+            end = { status: 'finished', documents, final, conversationId }
           } else {
             update(turnId, (turn) => applyEvent(turn, ev))
           }
@@ -291,7 +297,7 @@ export function useAnalysis(orgId: string, initial?: { id: string; model: ModelR
       }
       if (!abort.signal.aborted) show(turnId, end)
     },
-    [orgId, refused, show, update],
+    [orgId, current, refused, show, update],
   )
 
   const refuse = useCallback(async () => {
@@ -343,11 +349,11 @@ export function useAnalysis(orgId: string, initial?: { id: string; model: ModelR
     running.current?.abort.abort()
     running.current = null
     waiting.current = null
-    threadId.current = undefined
+    forget()
     setTurns([])
     setModel(null)
     setRefusedRequest(null)
-  }, [])
+  }, [forget])
 
   const last = turns.at(-1)?.state
   const isBusy =

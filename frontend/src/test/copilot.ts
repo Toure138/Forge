@@ -54,6 +54,7 @@ export function copilotRoutes(routes: Record<string, Handler | Handler[]> = {}) 
     'GET /api/copilot/organizations': json([ACME]),
     'GET /api/copilot/setup': json(setupOf()),
     'POST /api/copilot/models': json(usable()),
+    'POST /api/copilot/choice': json({ forge: null }),
     'POST /api/copilot/ask': sse(answerOf()),
     ...routes,
   }

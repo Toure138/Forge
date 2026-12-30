@@ -18,6 +18,7 @@ import {
 import { type Refusal, isSpendingRefusal, refusalOf } from './refusal'
 import { type Step, endSteps, withRagStep, withTool } from './steps'
 import { isForbidden } from './useAgents'
+import { type Discussion, useDiscussion } from './useDiscussion'
 
 /**
  * Who a conversation is with: an agent of Forge, an agent configured by someone (spec 009), or the
@@ -121,6 +122,8 @@ export interface ConversationStart {
   knowledgeBaseIds?: readonly string[]
   /** Forge chose the model (spec 038). */
   automatic?: boolean
+  /** The shared agent that this message goes to, in a discussion with « Forge » (spec 040). */
+  target?: AgentTarget
 }
 
 /** What goes with a message; what a conversation starts with is read for its first one only. */
@@ -167,6 +170,7 @@ function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | 
         searched_question: ev.searched_question,
         truncated: ev.truncated,
         blocks: ev.blocks,
+        ...(ev.elsewhere === undefined ? {} : { elsewhere: ev.elsewhere }),
       }
       return {
         ...m,
@@ -251,8 +255,19 @@ function endedBy(ending: AnswerEnding, m: ChatMessage): ChatMessage {
  * Spec 025: `stop` ends the answer at once, and closes its request, which stops the model. The
  * server may have stored an answer at that very instant: its id is given again with each next
  * question, and this exchange is never used (FR-29).
+ *
+ * Spec 040: with a `discussion` with « Forge », each message has its own target and model.
  */
-export function useChat(orgId: string, target: AgentTarget, initial?: { id: string; model: ModelRef }) {
+export function useChat(
+  orgId: string,
+  ofConversation: AgentTarget,
+  initial?: { id: string; model: ModelRef },
+  discussion?: Discussion,
+) {
+  const own = useDiscussion(initial?.id)
+  const { id: conversationId, current, begin: startConversation, nextNumber, reset: forget } =
+    discussion ?? own
+  const inForge = discussion !== undefined
   const [messages, setMessages] = useState<ChatMessage[]>([])
   type Pending = { messageId: number; event: ConfirmationEvent; answerId?: string }
   const pendingRef = useRef<Pending | null>(null)
@@ -268,10 +283,6 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
   const [forbidden, setForbidden] = useState(false)
   /** The conversation's model (FR-21); null until the server started the conversation. */
   const [model, setModel] = useState<ModelRef | null>(initial?.model ?? null)
-  const threadId = useRef<string | undefined>(initial?.id)
-  /** The same, for the screen: null until the server created the conversation. */
-  const [conversationId, setConversationId] = useState<string | null>(initial?.id ?? null)
-  const lastId = useRef(0)
   const externalNoticeShown = useRef(false)
   /** The answer on its way. `answerId`: the one it will be stored with, once the server told it. */
   type Running = {
@@ -296,13 +307,13 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
   )
 
   const runMessage = useCallback(
-    async (text: string, { modelId, knowledgeBaseIds, asTable, toolServerId, automatic }: SendOptions = {},
+    async (text: string, { modelId, knowledgeBaseIds, asTable, toolServerId, automatic, target = ofConversation }: SendOptions = {},
       continuation?: { pending: Pending; decision: ConfirmationDecision }): Promise<boolean> => {
       if (running.current !== null) return false
       setPending(null)
       const rag = answersFromBases(target)
-      const questionId = continuation ? undefined : ++lastId.current
-      const id = continuation?.pending.messageId ?? ++lastId.current
+      const questionId = continuation ? undefined : nextNumber()
+      const id = continuation?.pending.messageId ?? nextNumber()
       setError(null)
       setIsStreaming(true)
       if (questionId !== undefined) setMessages((prev) => [
@@ -326,7 +337,7 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
         if (waiting.length === 0) return
         const received = waiting
         waiting = []
-        update(id, (m) => received.reduce((now, ev) => applyEvent(now, ev, threadId.current), m))
+        update(id, (m) => received.reduce((now, ev) => applyEvent(now, ev, current()), m))
       }
       const run: Running = {
         messageId: id,
@@ -338,10 +349,13 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
       }
       running.current = run
       // An existing conversation keeps its model and its bases: never ask for others (FR-18, FR-46).
-      const options: StreamOptions =
-        threadId.current === undefined
+      const threadId = current()
+      const old: StreamOptions = { threadId, stoppedAnswerIds: stoppedIds.current, asTable }
+      const options: StreamOptions = inForge
+        ? { ...old, modelId, knowledgeBaseIds, automatic, forge: true }
+        : threadId === undefined
           ? { modelId, knowledgeBaseIds, asTable, toolServerId, automatic }
-          : { threadId: threadId.current, stoppedAnswerIds: stoppedIds.current, asTable }
+          : old
       let failure: Refusal | null = null
       let done = false
       try {
@@ -366,8 +380,7 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
             externalNoticeShown.current = true
           }
           if (ev.type === 'metadata') {
-            threadId.current = ev.thread_id
-            setConversationId(ev.thread_id)
+            startConversation(ev.thread_id)
             run.answerId = ev.answer_id ?? run.answerId
             setModel(ev.model)
           } else if (ev.type === 'confirmation') {
@@ -378,11 +391,11 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
           } else if (ev.type === 'done') {
             done = true
           }
-          const conversationId = threadId.current
-          if (ev.type === 'final' && failure === null && conversationId !== undefined) {
+          const conversation = current()
+          if (ev.type === 'final' && failure === null && conversation !== undefined) {
             run.verified = true
           }
-          update(id, (m) => applyEvent(m, ev, conversationId))
+          update(id, (m) => applyEvent(m, ev, conversation))
         }
         if (abort.signal.aborted) return true
         if (rag && !run.verified) failure ??= { code: 'agent_error' }
@@ -412,7 +425,7 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
       }
       return true
     },
-    [orgId, target, update, setPending],
+    [orgId, ofConversation, inForge, current, startConversation, nextNumber, update, setPending],
   )
 
   const send = useCallback((text: string, options?: SendOptions) => runMessage(text, options), [runMessage])
@@ -443,18 +456,16 @@ export function useChat(orgId: string, target: AgentTarget, initial?: { id: stri
 
   /** The conversation that a first attached file created (spec 017, FR-3): no message yet. */
   const begin = useCallback((created: { id: string; model: ModelRef }) => {
-    threadId.current = created.id
-    setConversationId(created.id)
+    startConversation(created.id)
     setModel(created.model)
     setError(null)
-  }, [])
+  }, [startConversation])
 
   const reset = () => {
     running.current?.abort.abort()
     running.current = null
     setPending(null)
-    threadId.current = undefined
-    setConversationId(null)
+    forget()
     stoppedIds.current = []
     externalNoticeShown.current = false
     setIsStreaming(false)

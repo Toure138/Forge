@@ -1063,7 +1063,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
     await screen.findByRole('combobox', { name: 'Agent' })
 
-    expect(agentOptions()).toEqual(['Automatique', 'Assistant'])
+    expect(agentOptions()).toEqual(['Forge', 'Assistant'])
     expect(screen.queryByRole('option', { name: 'Documents' })).not.toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Bases de la conversation' })).not.toBeInTheDocument()
     expect(callsTo(spy, KB_LIST)).toHaveLength(0)
@@ -1107,7 +1107,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     render(<ChatPanel orgId={ORG} permissions={ALICE} />)
     await screen.findByRole('combobox', { name: 'Agent' })
 
-    expect(agentOptions()).toEqual(['Automatique', 'Assistant', 'Documents'])
+    expect(agentOptions()).toEqual(['Forge', 'Assistant', 'Documents'])
     expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
   })
 
@@ -1151,7 +1151,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
 
     rerender(<ChatPanel orgId={ORG} permissions={MEMBER} />)
 
-    expect(agentOptions()).toEqual(['Automatique', 'Assistant'])
+    expect(agentOptions()).toEqual(['Forge', 'Assistant'])
     expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
     expect(screen.queryByText(/Le préavis est de 3 mois/)).not.toBeInTheDocument()
     expect(screen.queryByText('Bases : RH')).not.toBeInTheDocument()

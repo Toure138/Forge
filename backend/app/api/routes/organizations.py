@@ -25,6 +25,7 @@ from fastapi import APIRouter, Request, Response
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.auth.dependencies import Principal
 from app.core.authz import OrgContext, permissions_for, require, require_authenticated
+from app.core.config import Settings
 from app.db.context import RequestDbDep
 from app.schemas.copilot import CopilotSetting, CopilotSites
 from app.schemas.mail import MailAccessSetting
@@ -65,7 +66,9 @@ def _summary(organization: organizations.Organization) -> OrganizationSummary:
     )
 
 
-def active_organization(ctx: OrgContext, name: str | None = None) -> ActiveOrganization:
+def active_organization(
+    ctx: OrgContext, settings: Settings, name: str | None = None
+) -> ActiveOrganization:
     return ActiveOrganization(
         id=ctx.organization_id,
         name=ctx.organization_name if name is None else name,
@@ -76,6 +79,7 @@ def active_organization(ctx: OrgContext, name: str | None = None) -> ActiveOrgan
         copilot_access=ctx.copilot_access,
         result_files_enabled=ctx.result_files_enabled,
         support_available=ctx.support_available,
+        forge_home=settings.forge_home,
     )
 
 
@@ -121,9 +125,9 @@ async def create_organization(
 
 @router.get("/organization", name="get_active_organization", response_model=ActiveOrganization)
 async def get_active_organization(
-    ctx: Annotated[OrgContext, require("organization:read")],
+    ctx: Annotated[OrgContext, require("organization:read")], settings: SettingsDep
 ) -> ActiveOrganization:
-    return active_organization(ctx)
+    return active_organization(ctx, settings)
 
 
 @router.patch("/organization", name="rename_organization", response_model=ActiveOrganization)
@@ -132,9 +136,10 @@ async def rename_organization(
     ctx: Annotated[OrgContext, require("organization:rename")],
     db: RequestDbDep,
     clock: ClockDep,
+    settings: SettingsDep,
 ) -> ActiveOrganization:
     await organizations.rename(db, name=body.name, now=clock.now())
-    return active_organization(ctx, name=body.name)
+    return active_organization(ctx, settings, name=body.name)
 
 
 @router.put(
@@ -147,9 +152,12 @@ async def set_result_export(
     ctx: Annotated[OrgContext, require("results:manage_export")],
     db: RequestDbDep,
     clock: ClockDep,
+    settings: SettingsDep,
 ) -> ActiveOrganization:
     await organizations.set_result_export(db, enabled=body.enabled, now=clock.now())
-    return active_organization(ctx).model_copy(update={"result_export_enabled": body.enabled})
+    return active_organization(ctx, settings).model_copy(
+        update={"result_export_enabled": body.enabled}
+    )
 
 
 @router.put(
@@ -160,9 +168,12 @@ async def set_result_files(
     ctx: Annotated[OrgContext, require("results:manage_export")],
     db: RequestDbDep,
     clock: ClockDep,
+    settings: SettingsDep,
 ) -> ActiveOrganization:
     await organizations.set_result_files(db, enabled=body.enabled, now=clock.now())
-    return active_organization(ctx).model_copy(update={"result_files_enabled": body.enabled})
+    return active_organization(ctx, settings).model_copy(
+        update={"result_files_enabled": body.enabled}
+    )
 
 
 @router.put("/organization/mail-access", name="set_mail_access", response_model=ActiveOrganization)
@@ -171,9 +182,10 @@ async def set_mail_access(
     ctx: Annotated[OrgContext, require("mail:manage")],
     db: RequestDbDep,
     clock: ClockDep,
+    settings: SettingsDep,
 ) -> ActiveOrganization:
     await organizations.set_mail_access(db, mode=body.mode, now=clock.now())
-    return active_organization(ctx).model_copy(update={"mail_access": body.mode})
+    return active_organization(ctx, settings).model_copy(update={"mail_access": body.mode})
 
 
 @router.put("/organization/copilot", name="set_copilot_access", response_model=ActiveOrganization)
@@ -182,10 +194,11 @@ async def set_copilot_access(
     ctx: Annotated[OrgContext, require("copilot:manage")],
     db: RequestDbDep,
     clock: ClockDep,
+    settings: SettingsDep,
 ) -> ActiveOrganization:
     """Spec 042 (FR-20)."""
     await organizations.set_copilot_access(db, access=body.access, now=clock.now())
-    return active_organization(ctx).model_copy(update={"copilot_access": body.access})
+    return active_organization(ctx, settings).model_copy(update={"copilot_access": body.access})
 
 
 @router.get("/organization/copilot/sites", name="get_copilot_sites", response_model=CopilotSites)

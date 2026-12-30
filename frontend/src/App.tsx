@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { AgentsPanel } from './features/agents/AgentsPanel'
+import { AgentsPanel, type AgentsStart } from './features/agents/AgentsPanel'
 import { UnsavedAgentBox } from './features/agents/UnsavedAgentBox'
 import { ToolServersPanel } from './features/tool-servers/ToolServersPanel'
 import { AuditLogPanel } from './features/audit/AuditLogPanel'
@@ -43,8 +43,15 @@ import { SpendingPanel } from './features/spending/SpendingPanel'
 import { SupportBanner } from './features/support/SupportBanner'
 import { SupportPanel } from './features/support/SupportPanel'
 import { StopRunBox } from './features/workflows/StopRunBox'
-import type { ActiveOrganization, DriveCallbackResult, Permission, User } from './lib/api'
+import type {
+  ActiveOrganization,
+  DriveCallbackResult,
+  ForgeScreen,
+  Permission,
+  User,
+} from './lib/api'
 import { OpenMyDriveProvider } from './lib/driveNavigation'
+import { type Destination, ForgeNavigationProvider } from './lib/forgeNavigation'
 import { SaveAsMethodProvider } from './lib/methodNavigation'
 import { errorMessage, messageFor } from './lib/errors'
 import { ResultFilesAllowed, mayDownloadFiles } from './features/files/allowed'
@@ -386,6 +393,47 @@ const TAB_GROUPS: readonly { label: string; tabs: readonly Tab[] }[] = [
   },
 ]
 
+/** What a tab opens with, besides itself. */
+interface Visit {
+  tab: TabId
+  /** « Discuter » (spec 009): the agent that the chat opens with. */
+  agentId?: string
+  conversationId?: string | null
+  /** What the agents open with: a Mission to keep (spec 039), or what « Forge » opens (spec 040). */
+  agents?: AgentsStart
+  knowledgeBaseId?: string
+}
+
+const TAB_OF: Readonly<Record<ForgeScreen, TabId>> = {
+  history: 'history',
+  agents: 'agents',
+  knowledge_bases: 'knowledge-bases',
+  drive: 'drive',
+  browsers: 'browsers',
+  spending: 'spending',
+  members: 'members',
+  tool_servers: 'tool-servers',
+  audit: 'audit',
+  models: 'models',
+  organization: 'organization',
+}
+
+/** Where an action of a discussion with « Forge » is done (spec 040). */
+function visitOf(destination: Destination): Visit {
+  switch (destination.to) {
+    case 'screen':
+      return { tab: TAB_OF[destination.screen] }
+    case 'item': {
+      const { kind, id, knowledgeBaseId } = destination
+      if (kind === 'conversation') return { tab: 'chat', conversationId: id }
+      if (kind !== 'document') return { tab: 'agents', agents: { to: 'item', id } }
+      return { tab: 'knowledge-bases', knowledgeBaseId: knowledgeBaseId ?? undefined }
+    }
+    default:
+      return { tab: 'agents', agents: destination }
+  }
+}
+
 /**
  * Everything that belongs to the active organization. Keyed by its id in the parent: switching
  * organization remounts it, so no state (conversation, member list) passes from one to the other.
@@ -422,17 +470,10 @@ function OrganizationShell({
   const tabs = groups.flatMap((group) => group.tabs)
   const current = tabs.some((t) => t.id === selected) ? selected : 'chat'
   /** T083: the tab asked for while leaving the current one would lose something, and what. */
-  const [pending, setPending] = useState<{
-    tab: TabId
-    conversationId: string | null
-    missionId: string | null
-    reason: LeaveReason
-  } | null>(null)
-  /** « Discuter » (spec 009): the agent that the chat opens with. */
-  const [chatAgent, setChatAgent] = useState<string | null>(null)
-  /** The Mission to keep as a method: the agents open with its editor (spec 039). */
-  const [toKeep, setToKeep] = useState<string | null>(null)
-  const [openedHistory, setOpenedHistory] = useState<string | null>(null)
+  const [pending, setPending] = useState<{ visit: Visit; reason: LeaveReason } | null>(null)
+  /** What the tab shown was opened with. */
+  const [visited, setVisited] = useState<Visit>({ tab: current })
+  const openedHistory = visited.conversationId ?? null
   const openedId = current === 'chat' ? openedHistory : null
   const [historyVersion, setHistoryVersion] = useState(0)
   const onConversationChanged = useCallback(() => setHistoryVersion((version) => version + 1), [])
@@ -460,16 +501,10 @@ function OrganizationShell({
     if (document.activeElement !== tab) menu?.focusButton()
   }
 
-  const show = (
-    id: TabId,
-    agentId: string | null = null,
-    conversationId: string | null = null,
-    missionId: string | null = null,
-  ) => {
+  const show = (visit: Visit) => {
+    const id = visit.tab
     setPending(null)
-    setToKeep(missionId)
-    setChatAgent(agentId)
-    setOpenedHistory(conversationId)
+    setVisited(visit)
     if (id === 'drive') void drive.reload() // may have changed since: refused by Google (FR-8)
     else onDriveResultSeen()
     setSelected(id)
@@ -481,27 +516,23 @@ function OrganizationShell({
     focusTab(current)
   }
 
-  const leaveFor = (
-    tab: TabId,
-    conversationId: string | null,
-    missionId: string | null = null,
-  ) => {
+  const leaveFor = (visit: Visit) => {
     if (guard.reason !== null) {
-      setPending({ tab, conversationId, missionId, reason: guard.reason })
+      setPending({ visit, reason: guard.reason })
       menu?.close() // the question is asked on the screen, behind the open menu
-    } else show(tab, null, conversationId, missionId)
+    } else show(visit)
   }
   const select = (id: TabId) => {
-    if (id !== current) leaveFor(id, null)
-    else show(id)
+    if (id !== current) leaveFor({ tab: id })
+    else show({ tab: id })
   }
   /** Even from the chat: a file on its way there would be lost (spec 016, FR-12). */
   const openRecent = (id: string) => {
-    if (id !== openedId) leaveFor('chat', id)
+    if (id !== openedId) leaveFor({ tab: 'chat', conversationId: id })
     menu?.close()
   }
   const leave = () => {
-    if (pending !== null) show(pending.tab, null, pending.conversationId, pending.missionId)
+    if (pending !== null) show(pending.visit)
   }
 
   // WAI-ARIA tabs pattern, vertical: up, down, Home and End move and select (automatic activation).
@@ -644,24 +675,33 @@ function OrganizationShell({
                   value={
                     tabs.some((t) => t.id === 'agents') &&
                     organization.permissions.includes('workflows:use')
-                      ? (missionId) => leaveFor('agents', null, missionId)
+                      ? (missionId) =>
+                          leaveFor({ tab: 'agents', agents: { to: 'keep', missionId } })
                       : null
                   }
                 >
-                  <ChatPanel
-                    orgId={organization.id}
-                    permissions={organization.permissions}
-                    initialAgent={chatAgent}
-                    initialConversationId={openedHistory}
-                    onNewConversation={() => setOpenedHistory(null)}
-                  />
+                  <ForgeNavigationProvider
+                    value={{
+                      offers: (screen) => tabs.some((t) => t.id === TAB_OF[screen]),
+                      open: (destination) => leaveFor(visitOf(destination)),
+                    }}
+                  >
+                    <ChatPanel
+                      orgId={organization.id}
+                      permissions={organization.permissions}
+                      initialAgent={visited.agentId}
+                      initialConversationId={openedHistory}
+                      onNewConversation={() => setVisited({ tab: 'chat' })}
+                      forgeHome={organization.forge_home}
+                    />
+                  </ForgeNavigationProvider>
                 </SaveAsMethodProvider>
               </ConversationChangedContext>
             )}
             {current === 'history' && (
               <HistoryPanel
                 orgId={organization.id}
-                onOpen={(id) => show('chat', null, id)}
+                onOpen={(id) => show({ tab: 'chat', conversationId: id })}
                 onChanged={onConversationChanged}
               />
             )}
@@ -669,18 +709,19 @@ function OrganizationShell({
               <AgentsPanel
                 organization={organization}
                 currentUser={currentUser}
-                onChat={(agentId) => show('chat', agentId)}
+                onChat={(agentId) => show({ tab: 'chat', agentId })}
                 onConversation={(id) => {
                   onConversationChanged()
-                  show('chat', null, id)
+                  show({ tab: 'chat', conversationId: id })
                 }}
-                missionId={toKeep}
+                start={visited.agents}
               />
             )}
             {current === 'knowledge-bases' && (
               <KnowledgeBasesPanel
                 organization={organization}
                 currentUser={{ id: currentUser.id, email: currentUser.email }}
+                initialBaseId={visited.knowledgeBaseId}
               />
             )}
           </OpenMyDriveProvider>

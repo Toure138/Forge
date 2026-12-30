@@ -16,6 +16,8 @@ interface Props {
   orgId: string
   /** Null: a new agent. */
   agentId: string | null
+  /** What a new one starts with (spec 040): the person reads it again. */
+  instructions?: string
   ownerName: string
   /** Mine in the organization: what a trial may do. */
   permissions: readonly string[]
@@ -29,6 +31,7 @@ interface Props {
 export function AgentEditor({
   orgId,
   agentId,
+  instructions,
   ownerName,
   permissions,
   onChanged,
@@ -55,6 +58,7 @@ export function AgentEditor({
       <AgentForm
         orgId={orgId}
         agent={loaded.agent}
+        instructions={instructions}
         ownerName={ownerName}
         permissions={permissions}
         onChanged={onChanged}

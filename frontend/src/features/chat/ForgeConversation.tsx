@@ -1,0 +1,628 @@
+import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ANALYST_AGENT,
+  type ActionCandidate,
+  type ChoiceView,
+  type ConversationView,
+  type ForgeAction,
+  MISSION_AGENT,
+  type NamedBase,
+  type OpenedAction,
+  type Wanted,
+  chooseMode,
+  openAction,
+  prefillAnswers,
+} from '../../lib/api'
+import { MODE_LABELS, choiceSentence } from '../../lib/choice'
+import { MESSAGE_MODE_LABELS } from '../../lib/forge'
+import { type Destination, useForgeNavigation } from '../../lib/forgeNavigation'
+import { ConfirmBox } from '../agents/ConfirmBox'
+import { BUTTON } from '../agents/styles'
+import { ActionCard } from './ActionCard'
+import { AnalysisExchange } from './AnalystConversation'
+import { AttachFile, Attachments } from './Attachments'
+import { NoSharedAgent } from './ChatFrame'
+import { ConversationChangedContext } from './chatDraft'
+import { ChoiceLine } from './ChoiceLine'
+import { ConversationFrame, RequestTitle } from './ConversationFrame'
+import { Message } from './ConversationLayout'
+import { KnowledgeBasePicker } from './KnowledgeBasePicker'
+import { MissionExchange } from './MissionConversation'
+import { ModeAndModel } from './ModeAndModel'
+import { type Refusal, refusalOf, useRefusalMessage } from './refusal'
+import { useAnalysis } from './useAnalysis'
+import { useAnnouncement } from './useAnnouncement'
+import { useAttachments } from './useAttachments'
+import { type ChatMessage, RAG_AGENT, useChat } from './useChat'
+import { OpenedAnswerContext } from './useCitationViewer'
+import { useDiscussion } from './useDiscussion'
+import { useFollowEnd } from './useFollowEnd'
+import { useForgeBases } from './useForgeBases'
+import { type MissionStart, useMission } from './useMission'
+
+/** Its key in the list of the agents; the server calls so the discussions, not an agent. */
+export const FORGE_AGENT = 'forge'
+
+const AUTOMATIC: Wanted = { mode: null, modelId: null }
+const ASSISTANT = { kind: 'builtin', name: 'assistant' } as const
+const DOCUMENTS = { kind: 'builtin', name: RAG_AGENT } as const
+const LOST = 'network_error'
+
+/** How an exchange was treated, above its answer. */
+type Treated =
+  | { by: 'mode'; choice: ChoiceView; bases: readonly string[]; names: readonly string[] }
+  | { by: 'agent'; name: string }
+
+/** What may be opened instead of an answer, until the person says so. */
+interface Proposal {
+  id: number
+  request: string
+  asTable: boolean
+  choice: ChoiceView
+  action: ForgeAction
+  refusal: Refusal | null
+}
+
+type Question = Extract<ChatMessage, { kind: 'user' }>
+type Entry =
+  | { kind: 'chat'; id: number; question: Question; answer: ChatMessage | undefined }
+  | { kind: 'analysis'; id: number; turn: ReturnType<typeof useAnalysis>['turns'][number] }
+  | { kind: 'mission'; id: number; turn: ReturnType<typeof useMission>['turns'][number] }
+  | { kind: 'proposal'; id: number; proposal: Proposal }
+  | { kind: 'choosing'; id: number; request: string }
+
+interface Props {
+  orgId: string
+  /** The agents of Forge offered to this person. */
+  agents: readonly string[]
+  /** `attachments:add`. */
+  canAttach: boolean
+  /** Opened again from the history, with its exchanges; `waiting`: its Mission that still waits. */
+  initial?: { view: ConversationView; waiting: MissionStart['waiting'] }
+  past?: ReactNode
+  onNewConversation?: () => void
+}
+
+/**
+ * One discussion with « Forge » (spec 040; ADR-0031): each message is answered in its own mode, chosen
+ * by Forge (spec 038) or by the person, and all follow each other in one thread that the server
+ * knows. The bases may change at any time. When a message asks for something that is done
+ * elsewhere, a card says where; nothing is launched here.
+ */
+export function ForgeConversation({
+  orgId,
+  agents,
+  canAttach,
+  initial,
+  past,
+  onNewConversation,
+}: Props) {
+  const view = initial?.view
+  const readsBases = agents.includes(RAG_AGENT)
+  const bases = useForgeBases(orgId, readsBases, view)
+  const discussion = useDiscussion(view?.id)
+
+  // The bases of the message on its way: those of the discussion once the server accepts it.
+  const sent = useRef<{ ids: readonly string[]; confidential: boolean } | null>(null)
+  const { keep } = bases
+  const thread = useMemo(
+    () => ({
+      ...discussion,
+      begin: (id: string) => {
+        discussion.begin(id)
+        if (sent.current !== null) keep(sent.current.ids, sent.current.confidential)
+        sent.current = null
+      },
+    }),
+    [discussion, keep],
+  )
+  const chat = useChat(orgId, ASSISTANT, view, thread)
+  const analysis = useAnalysis(orgId, view, thread)
+  const mission = useMission(
+    orgId,
+    initial && { ...initial.view, waiting: initial.waiting },
+    thread,
+  )
+  const files = useAttachments(orgId, discussion.id, chat.begin, view !== undefined)
+
+  const [treated, setTreated] = useState<Readonly<Record<number, Treated>>>({})
+  const [proposals, setProposals] = useState<readonly Proposal[]>([])
+  const [choosing, setChoosing] = useState<{ id: number; request: string } | null>(null)
+  const [opening, setOpening] = useState(false)
+  const [wanted, setWanted] = useState(AUTOMATIC)
+  const [missing, setMissing] = useState<ChoiceView | null>(null)
+  const [refused, setRefused] = useState<Refusal | null>(null)
+  const [givenBack, setGivenBack] = useState<{ text: string } | null>(null)
+  /** Who has the last message: its refusal is the one shown. */
+  const [last, setLast] = useState<'chat' | 'analysis' | 'mission' | null>(null)
+  const [said, setSaid] = useState('')
+  const abort = useRef<AbortController | null>(null)
+  useEffect(() => () => abort.current?.abort(), [])
+
+  const navigation = useForgeNavigation()
+  const onChanged = useContext(ConversationChangedContext)
+  const refusalMessage = useRefusalMessage()
+
+  const entries = useMemo(() => {
+    const all: Entry[] = [
+      ...exchangesOf(chat.messages),
+      ...analysis.turns.map((turn): Entry => ({ kind: 'analysis', id: turn.id, turn })),
+      ...mission.turns.map((turn): Entry => ({ kind: 'mission', id: turn.id, turn })),
+      ...proposals.map((proposal): Entry => ({ kind: 'proposal', id: proposal.id, proposal })),
+    ]
+    all.sort((a, b) => a.id - b.id)
+    if (choosing !== null) all.push({ kind: 'choosing', ...choosing })
+    return all
+  }, [chat.messages, analysis.turns, mission.turns, proposals, choosing])
+
+  const refusal =
+    refused ??
+    (last === 'chat'
+      ? chat.error
+      : last === 'analysis'
+        ? analysis.refusal
+        : last === 'mission'
+          ? mission.refusal
+          : null)
+  const follow = useFollowEnd(entries, refusal)
+  const announcement = useAnnouncement(chat.messages.at(-1), chat.isStreaming)
+  const [answerId, setAnswerId] = useState<string | null>(null)
+  const openedAnswer = useMemo(() => ({ answerId, setAnswerId }), [answerId])
+
+  if (chat.forbidden || analysis.forbidden || mission.forbidden) return <NoSharedAgent />
+
+  const isAnswering = chat.isStreaming || analysis.isBusy || mission.isBusy
+  const isBusy = choosing !== null || opening || isAnswering
+  const over = refusal?.code === 'conversation_not_found' || refusal?.code === 'conversation_deleted'
+  const readsConfidential =
+    bases.confidential || files.list?.attachments.some((one) => one.level === 'confidential')
+
+  const treat = (one: Treated) => {
+    const id = discussion.comingNumber() // read now: the update may run after the message is numbered
+    setTreated((before) => ({ ...before, [id]: one }))
+  }
+  const noted = (ids: readonly string[]) => {
+    sent.current = { ids, confidential: bases.hasConfidential(ids) }
+    return bases.toSend(ids) ?? undefined
+  }
+
+  /** Answers in the mode of `choice`; false: nothing was asked, or a limit refused it. */
+  const answer = (
+    request: string,
+    choice: ChoiceView,
+    ids: readonly string[],
+    names: readonly string[],
+    asTable: boolean,
+  ): Promise<boolean> => {
+    treat({ by: 'mode', choice, bases: ids, names })
+    setSaid(choiceSentence(choice))
+    setWanted(AUTOMATIC)
+    const start = {
+      modelId: choice.model.id,
+      automatic: choice.model_by === 'automatic',
+      knowledgeBaseIds: noted(ids),
+    }
+    switch (choice.agent) {
+      case ANALYST_AGENT:
+        setLast('analysis')
+        return analysis.send(request, start)
+      case MISSION_AGENT:
+        setLast('mission')
+        return mission.send(request, start)
+      case RAG_AGENT:
+        setLast('chat')
+        return chat.send(request, { ...start, target: DOCUMENTS, asTable })
+      default:
+        setLast('chat')
+        return chat.send(request, { ...start, target: ASSISTANT })
+    }
+  }
+
+  const ask = (request: string, agent: ActionCandidate, asTable: boolean): Promise<boolean> => {
+    treat({ by: 'agent', name: agent.name })
+    setSaid(`Agent ${agent.name}`)
+    setLast('chat')
+    sent.current = null // it has its own bases
+    return chat.send(request, { target: { kind: 'configured', id: agent.id }, asTable })
+  }
+
+  /**
+   * Chooses how to treat a message, then does it, or shows what may be opened instead. False: the
+   * text goes back to the field. `added`: a base that the person has just added to the others.
+   */
+  const go = async (
+    request: string,
+    asked: Wanted,
+    asTable = false,
+    added: NamedBase | null = null,
+  ): Promise<boolean> => {
+    const ids = added === null ? bases.ids : [...bases.ids, added.id]
+    const names = added === null ? bases.names : [...bases.names, added.name]
+    const run = new AbortController()
+    abort.current = run
+    setRefused(null)
+    setMissing(null)
+    setLast(null)
+    setSaid('Forge choisit comment répondre.')
+    setChoosing({ id: Number.MAX_SAFE_INTEGER, request })
+    let choice: ChoiceView
+    try {
+      const place = { threadId: discussion.id, bases: bases.toSend(ids) }
+      choice = await chooseMode(orgId, request, place, asked, run.signal)
+    } catch (error) {
+      if (!run.signal.aborted) {
+        setRefused(refusalOf(error, LOST))
+        setChoosing(null)
+        setSaid('')
+      }
+      return false
+    }
+    if (run.signal.aborted) return false
+    setChoosing(null)
+    const action = choice.action ?? null
+    if (action !== null) {
+      const [only] = action.candidates
+      // Accepted once, it is asked again without a word (plan P5).
+      if (action.kind === 'ask_agent' && action.candidates.length === 1 && only.accepted) {
+        return ask(request, only, asTable)
+      }
+      setSaid('')
+      const proposal = { id: discussion.nextNumber(), request, asTable, choice, action }
+      setProposals((before) => [...before, { ...proposal, refusal: null }])
+      return true
+    }
+    if (choice.needs_bases) {
+      setMissing(choice)
+      setSaid(basesNeeded(choice))
+      return false
+    }
+    if (await answer(request, choice, ids, names, asTable)) return true
+    setWanted(asked)
+    return false
+  }
+
+  /** From a button: the field takes the request if it was not sent. */
+  const again = async (request: string, asked: Wanted, more?: { asTable?: boolean; base?: NamedBase }) => {
+    if (await go(request, asked, more?.asTable, more?.base)) return
+    setWanted(asked)
+    setGivenBack({ text: request })
+  }
+
+  const without = (id: number) => setProposals((all) => all.filter((one) => one.id !== id))
+
+  const open = async (
+    { id, request, action, asTable }: Proposal,
+    candidate: ActionCandidate | null,
+    kind = action.kind,
+  ) => {
+    if (kind === 'ask_agent') {
+      if (candidate === null) return
+      without(id)
+      if (!(await ask(request, candidate, asTable))) setGivenBack({ text: request })
+      return
+    }
+    if (navigation === null) return
+    setOpening(true)
+    try {
+      const place = { threadId: discussion.id, bases: bases.toSend(bases.ids) }
+      noted(bases.ids)
+      const threadId = await openAction(orgId, opened(request, kind, action, candidate), place)
+      thread.begin(threadId)
+      onChanged()
+      const answers =
+        kind === 'launch' && candidate !== null
+          ? // Without them, the person fills them in, as always.
+            await prefillAnswers(orgId, candidate.id, request, threadId).catch(() => [])
+          : []
+      without(id)
+      const destination = destinationOf(request, kind, action, candidate, answers)
+      if (destination !== null) navigation.open(destination)
+    } catch (error) {
+      const why = refusalOf(error, LOST)
+      setProposals((all) => all.map((one) => (one.id === id ? { ...one, refusal: why } : one)))
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  const startAgain = () => {
+    if (onNewConversation !== undefined) {
+      onNewConversation()
+      return
+    }
+    abort.current?.abort()
+    chat.reset()
+    analysis.reset()
+    mission.reset()
+    files.reset()
+    bases.reset()
+    setTreated({})
+    setProposals([])
+    setChoosing(null)
+    setWanted(AUTOMATIC)
+    setMissing(null)
+    setRefused(null)
+    setLast(null)
+    setSaid('')
+  }
+
+  const lineOf = (id: number, request: string): ReactNode => {
+    const one = treated[id]
+    if (one === undefined) return null
+    return (
+      <div className="mb-3 text-sm text-muted">
+        {one.by === 'agent' ? (
+          <p className="wrap-anywhere">
+            {MESSAGE_MODE_LABELS.agent} : {one.name}
+          </p>
+        ) : (
+          <ChoiceLine
+            orgId={orgId}
+            agents={agents}
+            choice={one.choice}
+            bases={{ ids: one.bases, names: one.names }}
+            busy={isBusy}
+            onRedo={(asked) => void again(request, asked)}
+          />
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <p role="status" className="sr-only">
+        {said}
+      </p>
+      <ConversationFrame
+        title="Que voulez-vous faire ?"
+        perMessage
+        add={
+          readsBases && (
+            <div className="space-y-4">
+              <KnowledgeBasePicker
+                state={bases.state}
+                selected={bases.ids}
+                onChange={bases.change}
+                disabled={isBusy}
+                optional
+                takesFiles={false}
+              />
+              {bases.asking !== null && (
+                <ConfirmBox
+                  title={`Ajouter « ${bases.asking.name} » ?`}
+                  confirmLabel="Ajouter cette base"
+                  cancelLabel="Annuler"
+                  onConfirm={bases.confirm}
+                  onCancel={bases.cancel}
+                >
+                  Base confidentielle : cette discussion le devient aussi, et le reste même si vous
+                  retirez la base.
+                </ConfirmBox>
+              )}
+              <ModeAndModel
+                orgId={orgId}
+                agents={agents}
+                bases={bases.ids}
+                wanted={wanted}
+                onChange={setWanted}
+                disabled={isBusy}
+              />
+            </div>
+          )
+        }
+        attach={canAttach && readsBases && !over && <AttachFile onChoose={files.choose} />}
+        attachments={
+          readsBases && (
+            <Attachments
+              files={files}
+              canAdd={canAttach && !over}
+              hasStarted={discussion.id !== null}
+              start={{ kind: 'rag', knowledgeBaseIds: [...bases.ids], forge: true }}
+              isBusy={isBusy || !bases.ready}
+              onNew={startAgain}
+            />
+          )
+        }
+        onDropFiles={canAttach && readsBases && !over ? files.choose : undefined}
+        needsChoice={missing !== null}
+        chosen={[
+          ...(bases.names.length === 0 ? [] : [`Bases : ${bases.names.join(', ')}`]),
+          ...(wanted.mode === null ? [] : [`Mode : ${MODE_LABELS[wanted.mode]}`]),
+          ...(readsConfidential ? ['Discussion confidentielle'] : []),
+        ]}
+        offersTable={readsBases}
+        givenBack={givenBack}
+        canSend={bases.ready && !over && !files.hasWaiting}
+        onSend={(text, { asTable }) => go(text, wanted, asTable)}
+        onStop={
+          choosing !== null
+            ? () => {
+                abort.current?.abort()
+                setChoosing(null)
+                setSaid('')
+              }
+            : chat.isStreaming
+              ? chat.stop
+              : undefined
+        }
+        onNew={startAgain}
+        isEmpty={entries.length === 0 && past === undefined}
+        isBusy={isBusy}
+        announcement={announcement}
+        model={chat.model ?? analysis.model ?? mission.model}
+        follow={follow}
+      >
+        <OpenedAnswerContext value={openedAnswer}>
+          {past}
+          {entries.map((entry) => {
+            switch (entry.kind) {
+              case 'choosing':
+                return (
+                  <div key="choosing" className="mb-9">
+                    <RequestTitle text={entry.request} />
+                    <p className="text-muted">Choix du mode…</p>
+                  </div>
+                )
+              case 'analysis':
+                return (
+                  <AnalysisExchange
+                    key={entry.id}
+                    orgId={orgId}
+                    turn={entry.turn}
+                    analysis={analysis}
+                    line={lineOf(entry.id, entry.turn.request)}
+                  />
+                )
+              case 'mission':
+                return (
+                  <MissionExchange
+                    key={entry.id}
+                    orgId={orgId}
+                    turn={entry.turn}
+                    mission={mission}
+                    line={lineOf(entry.id, entry.turn.request)}
+                    onQuestion={(request) => {
+                      if (!isBusy) void again(request, { mode: 'question', modelId: null })
+                    }}
+                  />
+                )
+              case 'proposal': {
+                const { proposal } = entry
+                const { request, asTable, choice } = proposal
+                return (
+                  <div key={entry.id} data-turn className="mb-9 scroll-mt-6">
+                    <RequestTitle text={request} />
+                    <ActionCard
+                      action={proposal.action}
+                      busy={isBusy}
+                      refusal={proposal.refusal}
+                      onOpen={(candidate) => void open(proposal, candidate)}
+                      onDescribe={() => void open(proposal, null, 'make_workflow')}
+                      onAnswer={() => {
+                        without(proposal.id)
+                        // The person asks for an answer: nothing else is proposed.
+                        void again(request, { mode: choice.mode, modelId: null }, { asTable })
+                      }}
+                    />
+                  </div>
+                )
+              }
+              case 'chat': {
+                const { question, answer: given } = entry
+                const elsewhere =
+                  given?.kind === 'rag' && given.answer.status === 'verified'
+                    ? given.answer.final.elsewhere
+                    : undefined
+                return (
+                  <div key={entry.id}>
+                    <RequestTitle text={question.content} />
+                    {lineOf(entry.id, question.content)}
+                    {given !== undefined && (
+                      <Message
+                        orgId={orgId}
+                        message={given}
+                        pending={chat.isStreaming && given === chat.messages.at(-1)}
+                        canDownload={readsBases}
+                      />
+                    )}
+                    {elsewhere !== undefined &&
+                      bases.canAdd &&
+                      !bases.ids.includes(elsewhere.id) && (
+                        <div role="status" className="mb-9 flex flex-wrap items-center gap-2">
+                          <p className="wrap-anywhere">
+                            La réponse est peut-être dans « {elsewhere.name} ».
+                          </p>
+                          <button
+                            type="button"
+                            aria-disabled={isBusy}
+                            onClick={() => {
+                              if (isBusy) return
+                              bases.change([...bases.ids, elsewhere.id])
+                              void again(
+                                question.content,
+                                { mode: 'question', modelId: null },
+                                { base: elsewhere },
+                              )
+                            }}
+                            className={`${BUTTON} aria-disabled:text-muted`}
+                          >
+                            Y chercher aussi
+                          </button>
+                        </div>
+                      )}
+                  </div>
+                )
+              }
+            }
+          })}
+        </OpenedAnswerContext>
+        {missing !== null && (
+          <p className="mt-4 text-pretty text-warn">{basesNeeded(missing)}</p>
+        )}
+        {refusal !== null && (
+          <p role="alert" className="text-pretty text-danger">
+            {refusalMessage(refusal)}
+          </p>
+        )}
+      </ConversationFrame>
+    </>
+  )
+}
+
+/** Each question with its answer, which has the number that follows. */
+function exchangesOf(messages: readonly ChatMessage[]): Entry[] {
+  return messages.flatMap((message, i): Entry[] =>
+    message.kind === 'user'
+      ? [{ kind: 'chat', id: message.id, question: message, answer: messages.at(i + 1) }]
+      : [],
+  )
+}
+
+function basesNeeded({ mode }: ChoiceView): string {
+  return `${MODE_LABELS[mode]} : choisissez les bases à lire, puis envoyez.`
+}
+
+type Opened = Exclude<ForgeAction['kind'], 'ask_agent'>
+
+function opened(
+  message: string,
+  kind: Opened,
+  { screen }: ForgeAction,
+  candidate: ActionCandidate | null,
+): Omit<OpenedAction, 'thread_id' | 'knowledge_base_ids'> {
+  return {
+    message,
+    kind,
+    ...(kind === 'open_screen' && screen !== null ? { screen } : {}),
+    ...(candidate === null ? {} : { target: candidate.kind, target_id: candidate.id }),
+  }
+}
+
+function destinationOf(
+  request: string,
+  kind: Opened,
+  { screen }: ForgeAction,
+  candidate: ActionCandidate | null,
+  answers: readonly (string | null)[],
+): Destination | null {
+  switch (kind) {
+    case 'open_screen':
+      return screen === null ? null : { to: 'screen', screen }
+    case 'make_workflow':
+      return { to: 'describe', need: request }
+    case 'make_agent':
+      return { to: 'new_agent', instructions: request }
+    case 'launch':
+      return candidate === null ? null : { to: 'launch', workflowId: candidate.id, answers }
+    case 'find':
+      return candidate === null
+        ? null
+        : {
+            to: 'item',
+            kind: candidate.kind,
+            id: candidate.id,
+            knowledgeBaseId: candidate.knowledge_base_id,
+          }
+  }
+}
