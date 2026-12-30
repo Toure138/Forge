@@ -40,6 +40,12 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
   - Une capacité qui fait sortir quelque chose passe par `cleared` (`agents/mission/web.py`), avec les textes exacts. Ne jamais envoyer un texte qui n'est pas celui montré, ni l'écrire en base avant la fin : `missions.sending` ne tient que l'identifiant et la réponse.
   - Une page porte `WEB_BASE` et l'étiquette `public`. Toute liste de documents (lectures, journal, citations) l'écarte par `is_web`.
   - Une erreur du web porte un mot d'une liste fermée. Ni un mot cherché, ni une adresse, ni un site ne vont dans un journal ou une erreur.
+- **Courriels, agenda et outil externe dans une Mission** (spec 044, ADR-0033) :
+  - `services/outside.py` garde tout en mémoire, le temps de l'exécution, et le sert comme des documents (`OutsideAccess`). Leurs bases sont réservées : toute liste de documents les écarte par `is_outside`.
+  - Une condition d'un service se lit dans `mission_services`, jamais ailleurs : `offered` pour le plan, `now` pour ce qui attend, et de nouveau à chaque usage.
+  - Un appel passe par `may_call` (`capabilities/labels.py`), avant l'accord **et** après, avec `Work.label_now` : un niveau a pu monter entre les deux. Ce qui est montré est le texte exact qui part (`checked_calls`).
+  - Rien n'est lu avant l'accord sur la liste. En base ne vont que l'extrait cité d'un outil et la référence scellée d'un courriel ou d'un événement (`KeptOutside`).
+  - Une nouvelle sortie, ou une nouvelle source privée, rejoint `tests/agents/test_mission_exits.py`, qui essaie toutes les paires.
   - Les consignes « web » sont des variantes à part (`mission-*-web-v1`) : sans web, le modèle reçoit exactement les anciennes.
 - **Choix automatique** (spec 038, ADR-0030) :
   - Le modèle relève des faits, le code choisit. Ne jamais ajouter à `RecordFacts` un champ de texte, de mode ou de modèle.

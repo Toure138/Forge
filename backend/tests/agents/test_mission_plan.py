@@ -243,6 +243,10 @@ def test_a_plan_on_the_web() -> None:
     assert found.plan.tasks[0].addresses == (ADDRESSES[1], ADDRESSES[0])
     assert found.plan.tasks[0].max_documents == 2
 
+    hidden = task("t1", "web_search", instructions="délais\u200b\U000e0041\ufe01 de paiement")
+    (search, *_) = on_the_web([hidden, *WEB[1:]]).plan.tasks
+    assert search.instructions == "délais   de paiement"
+
     both = on_the_web([*WEB[:3], task("s", "search"), task("t4", "write", "t3", "s")])
     assert {one.max_documents for one in both.plan.tasks} == {None, 5, 15}  # 20 in all
 

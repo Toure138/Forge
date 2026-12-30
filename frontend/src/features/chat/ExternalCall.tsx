@@ -1,9 +1,11 @@
+import { SeenText } from '../answer/SeenText'
 import type { ExternalArgument, ExternalCallEvent, ExternalCallOutcome, ToolServerIdentity } from '../../lib/api'
 
+/** What leaves, or left: nothing of it is hidden from who agrees to it. */
 export function ExternalArguments({ args }: { args: ExternalArgument[] }) {
   return <dl className="space-y-2">{args.map((arg, index) => <div key={index}>
-    <dt className="font-semibold break-all">{arg.name}</dt>
-    <dd className="whitespace-pre-wrap break-all">{arg.value}</dd>
+    <dt className="font-semibold break-all"><SeenText text={arg.name} /></dt>
+    <dd className="whitespace-pre-wrap break-all"><SeenText text={arg.value} /></dd>
   </div>)}</dl>
 }
 const outcomes: Record<ExternalCallOutcome, string> = {

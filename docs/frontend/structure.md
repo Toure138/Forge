@@ -97,6 +97,9 @@ src/
 ├── features/web/                 spec 037 : WebSettings (web permis, sites) ; la liste est organizations/SiteList, partagée avec le
 │                                 copilote ; dans chat/ : SendingCard (accord avant un envoi), SentToWeb (ce qui est parti),
 │                                 WebPassage (page citée) et PassageFrame (cadre commun à une source)
+├── (spec 044)                    dans chat/ : ToolCalls (appels et paramètres), OutsidePassage (source d'un service) ; dans
+│                                 workflows/ : PersonalChoice (lignes à garder) et ResultExport (dépôt), partagés avec les
+│                                 missions ; lib/personalSources
 ├── lib/choice.ts                 spec 038 : mots du choix. Dans chat/ : ChoiceLine (« Changer », « Détails »), ModeAndModel ;
 │                                 spending/UsageByMode (totaux du mois) ; models/ModelsPanel (rangs)
 ├── lib/forge.ts                  spec 040 : mots des actions ; lib/forgeNavigation (où une carte mène). Dans chat/ : ForgeConversation

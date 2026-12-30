@@ -45,6 +45,6 @@ created: 2026-12-30
 
 ## Phase 6 — Fin
 
-- [ ] **T024** Documentation.
-- [ ] **T025** Parcours au navigateur, 360 px et sombre.
-- [ ] **T026** Relecture de sécurité à part, puis `review.md`, statut `review`.
+- [x] **T024** Documentation.
+- [x] **T025** Parcours au navigateur, 360 px et sombre.
+- [x] **T026** Relecture de sécurité à part, puis `review.md`, statut `review`.

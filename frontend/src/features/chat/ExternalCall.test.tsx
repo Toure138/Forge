@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import { expect, it } from 'vitest'
-import { ExternalCall } from './ExternalCall'
+import { ExternalArguments, ExternalCall } from './ExternalCall'
 
 it('announces outcome and displays arguments as literal text', () => {
   const {container} = render(<ExternalCall call={{ call_id: '123', tool: 'search', kind: 'read',
@@ -9,4 +9,10 @@ it('announces outcome and displays arguments as literal text', () => {
   expect(screen.getByRole('status')).toHaveTextContent('Terminé')
   expect(screen.getByText('<a href="https://evil.example">x</a>')).toBeVisible()
   expect(container.querySelector('a')).toBeNull()
+})
+
+it('shows the characters that an argument hides', () => {
+  render(<ExternalArguments args={[{ name: 'client', value: 'Durand\u200b\u{e0041}' }]} />)
+  expect(screen.getByText('U+200B')).toBeVisible()
+  expect(screen.getByText('U+E0041')).toBeVisible()
 })

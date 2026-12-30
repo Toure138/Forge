@@ -7,6 +7,7 @@ import type { Color, Colored } from './highlight'
 import { hiddenMadeVisible } from './invisible'
 import { languageOf } from './languages'
 import { onDemand } from './onDemand'
+import { SeenText } from './SeenText'
 import { ShowAllButton } from './ShowAllButton'
 
 const useHighlight = onDemand(() => import('./highlight'))
@@ -91,14 +92,14 @@ export function CodeBlock({ code, language: written, growing = false }: Props) {
         className="overflow-x-auto px-3 py-3 font-mono text-sm leading-relaxed whitespace-pre focus-visible:-outline-offset-2"
       >
         {colored === undefined ? (
-          <CodeText text={shown} />
+          <SeenText text={shown} />
         ) : (
           startOf(colored, shown.length).map((part, i) =>
             part.color === undefined ? (
-              <CodeText key={i} text={part.text} />
+              <SeenText key={i} text={part.text} />
             ) : (
               <span key={i} className={COLORS[part.color]}>
-                <CodeText text={part.text} />
+                <SeenText text={part.text} />
               </span>
             ),
           )
@@ -128,19 +129,6 @@ function startOf(parts: readonly Colored[], length: number): Colored[] {
     left -= part.text.length
   }
   return start
-}
-
-/** A code as React text, its hidden characters shown by their number. */
-function CodeText({ text }: { text: string }) {
-  return hiddenMadeVisible(text).map((piece, i) =>
-    piece.hidden ? (
-      <span key={i} className="rounded-sm border border-warn px-0.5 text-xs text-warn">
-        {piece.text}
-      </span>
-    ) : (
-      piece.text
-    ),
-  )
 }
 
 function hasHidden(code: string): boolean {

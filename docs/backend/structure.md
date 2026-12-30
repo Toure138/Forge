@@ -71,6 +71,9 @@ app/
 ├── web/                   spec 037, SEUL accès au web : addresses, fetch (Fetcher : adresse vérifiée, robots.txt), page (texte
 │                          visible), engine (Brave), session (WebSession : règles, compteurs, paiement), errors ;
 │                          services : web_settings (réglage), web_access (pages servies comme des documents)
+│                          spec 044 : services/outside (ce que l'exécution prend hors de Forge), mission_services (services
+│                          ouverts), mission_exports (dépôt) ; agents/mission/services (tâches), offered (offre au plan) ;
+│                          tool_servers/arguments (paramètres), tables (tableau d'une réponse)
 ├── ingestion/             worker.py (python -m app.ingestion.worker, rôle forge_worker), jobs.py (réservation, bail, écriture
 │                          tout ou rien), reader.py (DocumentReader, ParsedDocument, ReadError), reader_process.py (enfant spawn),
 │                          docling_reader.py, archive_limits.py, sentences.py, chunker.py, embedder.py (Embedder, TokenCounter,

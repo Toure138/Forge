@@ -26,6 +26,7 @@ from app.agents.capabilities.registry import (
     Declaration,
 )
 from app.agents.mission.offered import NOTHING, Offered, OfferedTool
+from app.result_files.content import seen
 from app.schemas.calendar import CalendarPeriod
 from app.schemas.missions import (
     MAX_INSTRUCTIONS,
@@ -583,9 +584,10 @@ def _sentences(given: Sequence[str] | None, most: int) -> tuple[str, ...]:
 
 
 def cleaned(text: str, most: int) -> str:
-    """`text` as it can be stored and shown: neither control nor direction characters. What is
-    shown is what runs: cut here, before the person sees it."""
-    kept = "".join(c if c.isprintable() or c == "\n" else " " for c in text)
+    """`text` as it can be stored and shown: neither control nor direction characters, nor those
+    without a drawing, where words that leave for the web could hide a text. What is shown is what
+    runs: cut here, before the person sees it."""
+    kept = seen("".join(c if c.isprintable() or c == "\n" else " " for c in text))
     return kept.strip()[:most].strip()
 
 
