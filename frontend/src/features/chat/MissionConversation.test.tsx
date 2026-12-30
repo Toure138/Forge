@@ -41,6 +41,7 @@ import {
   prepared,
   step,
 } from '../../test/mission'
+import { SaveAsMethodProvider } from '../../lib/methodNavigation'
 import { ChatPanel } from './ChatPanel'
 import { HistoryConversation } from './HistoryConversation'
 
@@ -570,5 +571,39 @@ describe('Mission : dans l’historique (FR-25)', () => {
     expect(screen.getByText(/Trois mois/)).toBeInTheDocument()
     expect(screen.queryByText('Aucun résultat')).toBeNull()
     expect(callsTo(spy, `GET /api/missions/${MISSION}`)).toHaveLength(0)
+  })
+})
+
+describe('garder une mission comme méthode (spec 039, FR-1, FR-12)', () => {
+  const name = 'Enregistrer comme méthode'
+  const finished = async (view: MissionView, final = FINAL) => {
+    const save = vi.fn()
+    mockFetch({ ...ROUTES, [PREPARE]: prepared(view), [APPROVE]: done(final) })
+    render(
+      <SaveAsMethodProvider value={save}>
+        <ChatPanel orgId={ORG} permissions={MEMBER_PERMISSIONS} />
+      </SaveAsMethodProvider>,
+    )
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'Mission')
+    await userEvent.click(await screen.findByRole('checkbox', { name: /^Contrats/ }))
+    await screen.findByText(GEMINI.display_name)
+    await send()
+    await userEvent.click(await approveButton())
+    await result()
+    return save
+  }
+
+  it('sous un résultat complet', async () => {
+    const save = await finished(PENDING)
+    await userEvent.click(screen.getByRole('button', { name }))
+    expect(save).toHaveBeenCalledWith(MISSION)
+  })
+
+  it.each([
+    ['incomplet', PENDING, { ...FINAL, ending: 'incomplete', incomplete: true } as const],
+    ["d'une méthode reçue", { ...PENDING, from_method: 'received' } as const, FINAL],
+  ])('jamais sous un résultat %s', async (_, view, final) => {
+    await finished(view, final)
+    expect(screen.queryByRole('button', { name })).toBeNull()
   })
 })

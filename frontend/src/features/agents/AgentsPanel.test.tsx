@@ -99,6 +99,7 @@ function show(routes: Routes = {}, organization: ActiveOrganization = AS_MEMBER)
       organization={organization}
       currentUser={{ id: ALICE.user_id, name: ALICE.name }}
       onChat={onChat}
+      onConversation={vi.fn()}
     />,
   )
   return { fetch, onChat }

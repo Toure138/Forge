@@ -17,7 +17,7 @@ import { NoSharedAgent } from './ChatFrame'
 import { ConversationFrame, RequestTitle } from './ConversationFrame'
 import { Missing, MissionPlanCard, NotPossible, Understood } from './MissionPlanCard'
 import { FoldedTasks, MissionTasks, Revisions } from './MissionTasks'
-import { PastMission, Questions } from './PastMission'
+import { PastMission, Questions, SaveAsMethod } from './PastMission'
 import { useRefusalMessage } from './refusal'
 import { Sending } from './SendingCard'
 import { RunProgress } from './RunProgress'
@@ -201,6 +201,7 @@ function Turn({ orgId, turn: { request, state }, model, actions }: {
             redone={redone}
             open={final.states.some((state) => state === 'failed' || state === 'skipped')}
           />
+          {final.ending === 'complete' && <SaveAsMethod mission={mission} />}
         </AnalysisResult>
       )
     }

@@ -93,6 +93,10 @@
  * Spec 036 (FR-16): `result.file_made {kind, reason?, sections, tables, slides, with_sources}`,
  * targeting the agent or the run's workflow; the same rule (`RESULT_FILE_KEYS`). `organization.result_files_changed {enabled}` (FR-15).
  *
+ * Spec 039 (FR-16): `workflow.created`, `.updated` and `.deleted` of a method add `method: true`;
+ * `agent.run` of a Mission launched from one adds `{method_id}`, and its stage `method` is the help
+ * that proposes variables.
+ *
  * T087: `subject` names the person an entry is about (`details.user_id`, else the target of a
  * `member` entry), like `actor`. Its name replaces their id where the id was shown; without a
  * name (or without `subject`) the id stays. Never read for an entry about a document.
@@ -460,6 +464,7 @@ const STAGE_LABELS: Readonly<Record<string, string>> = {
   preparation: 'préparation du plan',
   analysis: 'analyse',
   mission: 'mission',
+  method: 'variables proposées pour une méthode',
 }
 const DECISION_LABELS: Readonly<Record<string, string>> = {
   approved: 'approuvé',
@@ -744,6 +749,8 @@ const AGENT_KEYS: ReadonlySet<string> = new Set([
   'facts_model_id',
   'automatic',
   'models',
+  // Launched from a method (spec 039).
+  'method_id',
 ])
 
 /** The actions about a workflow and its runs (spec 018, FR-35). */
@@ -754,6 +761,7 @@ function isWorkflowAction(action: AuditAction): boolean {
 /** The only details shown for a workflow; anything else is dropped (spec 018, AC-24; 020, AC-19). */
 const WORKFLOW_KEYS: ReadonlySet<string> = new Set([
   'fields',
+  'method', // spec 039
   'step_count',
   'knowledge_base_count',
   'source',
@@ -849,6 +857,7 @@ const SCOPE_LABELS: Readonly<Record<string, string>> = {
 const FIELD_LABELS: Readonly<Record<string, string>> = {
   ...AGENT_FIELD_LABELS,
   steps: 'étapes',
+  method: 'textes de la méthode',
 }
 
 /** Names joined by commas (fields, limits), in French; an unknown one is dropped. */
@@ -1081,7 +1090,10 @@ export function detailLines(event: AuditEntry): string[] {
   if (fields !== undefined) {
     lines.push(`Champs modifiés : ${knownNames(fields, FIELD_LABELS) || 'aucun'}`)
   }
-  // A workflow (spec 018, FR-35): its size; then its run, by id.
+  // A workflow (spec 018, FR-35): its size; then its run, by id. A method (spec 039) is one.
+  if (take('method') === true) lines.push('Méthode')
+  const methodId = take('method_id')
+  if (methodId !== undefined) lines.push(`Méthode : ${text(methodId)}`)
   const stepCount = take('step_count')
   if (stepCount !== undefined) lines.push(`Nombre d'étapes : ${text(stepCount)}`)
   const baseCount = take('knowledge_base_count')

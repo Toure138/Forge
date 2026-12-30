@@ -28,6 +28,8 @@ export interface SharingWords {
    * other kind of sharing goes on.
    */
   warning?: (from: 'everyone' | 'person', rest: boolean) => string
+  /** What is asked before any access is given (spec 039, FR-13); without it, it is given at once. */
+  precaution?: { title: string; text: string; confirm: string; cancel: string }
   refusal: (code: string) => string
 }
 
@@ -40,8 +42,14 @@ interface Props {
   onChange: (sharing: Partial<Sharing>) => void
 }
 
-/** What is asked before it is taken away: the organization, or a person (their id). */
-type Question = { from: 'everyone' } | { from: 'person'; userId: string }
+/**
+ * What is asked before it is taken away: the organization, or a person (their id); or before it is
+ * given (`opening`).
+ */
+type Question =
+  | { from: 'everyone' }
+  | { from: 'person'; userId: string }
+  | { from: 'opening'; to: Feedback['about'] }
 
 /** What is said of the last change, beside what made it: one answer at a time. */
 interface Feedback {
@@ -85,16 +93,18 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
       return words.everyone(shared, shares.length > 0)
     })
 
-  const add = (e: FormEvent) => {
-    e.preventDefault()
-    const address = email.trim()
-    if (address === '') return
-    void run('people', async () => {
-      const share = await calls.add(address)
+  const add = () =>
+    run('people', async () => {
+      const share = await calls.add(email.trim())
       onChange({ shares: [...shares, share] })
       setEmail('')
       return words.added(share.name)
     })
+  const onAdd = (e: FormEvent) => {
+    e.preventDefault()
+    if (email.trim() === '') return
+    if (words.precaution) setQuestion({ from: 'opening', to: 'people' })
+    else void add()
   }
 
   const remove = (share: ConfiguredAgentShare) =>
@@ -125,6 +135,21 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
         {feedback.text}
       </p>
     )
+  const precaution = (to: Feedback['about'], open: () => Promise<void>) =>
+    question?.from === 'opening' &&
+    question.to === to &&
+    words.precaution && (
+      <ConfirmBox
+        title={words.precaution.title}
+        confirmLabel={words.precaution.confirm}
+        cancelLabel={words.precaution.cancel}
+        busy={busy}
+        onConfirm={() => confirm(open())}
+        onCancel={() => setQuestion(null)}
+      >
+        {words.precaution.text}
+      </ConfirmBox>
+    )
   const describedBy = (about: Feedback['about']) =>
     feedback?.about === about ? `${id}-feedback` : undefined
 
@@ -141,6 +166,9 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
             aria-describedby={describedBy('everyone')}
             onChange={(e) => {
               if (withEveryone && words.warning) setQuestion({ from: 'everyone' })
+              else if (!withEveryone && words.precaution) {
+                setQuestion({ from: 'opening', to: 'everyone' })
+              }
               else void shareWithEveryone(e.target.checked)
             }}
             className="size-5 shrink-0 accent-brand"
@@ -151,6 +179,7 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
           </span>
         </label>
         {answerTo('everyone')}
+        {precaution('everyone', () => shareWithEveryone(true))}
         {question?.from === 'everyone' && (
           <ConfirmBox
             title="Ne plus partager avec toute l'organisation ?"
@@ -164,7 +193,7 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
           </ConfirmBox>
         )}
       </div>
-      <form noValidate onSubmit={add}>
+      <form noValidate onSubmit={onAdd}>
         <label htmlFor={`${id}-address`} className={FIELD_LABEL}>
           Ajouter une personne
         </label>
@@ -193,6 +222,7 @@ export function SharingSection({ sharing, calls, words, onChange }: Props) {
         </div>
         {answerTo('people')}
       </form>
+      {precaution('people', add)}
       {shares.length === 0 ? (
         <p className="text-muted">Aucune personne ajoutée.</p>
       ) : (

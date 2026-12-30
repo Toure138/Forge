@@ -45,6 +45,7 @@ import { SupportPanel } from './features/support/SupportPanel'
 import { StopRunBox } from './features/workflows/StopRunBox'
 import type { ActiveOrganization, DriveCallbackResult, Permission, User } from './lib/api'
 import { OpenMyDriveProvider } from './lib/driveNavigation'
+import { SaveAsMethodProvider } from './lib/methodNavigation'
 import { errorMessage, messageFor } from './lib/errors'
 import { ResultFilesAllowed, mayDownloadFiles } from './features/files/allowed'
 import { LeaveGuardProvider, type LeaveReason, useLeaveGuardScope } from './lib/leaveGuard'
@@ -424,10 +425,13 @@ function OrganizationShell({
   const [pending, setPending] = useState<{
     tab: TabId
     conversationId: string | null
+    missionId: string | null
     reason: LeaveReason
   } | null>(null)
   /** « Discuter » (spec 009): the agent that the chat opens with. */
   const [chatAgent, setChatAgent] = useState<string | null>(null)
+  /** The Mission to keep as a method: the agents open with its editor (spec 039). */
+  const [toKeep, setToKeep] = useState<string | null>(null)
   const [openedHistory, setOpenedHistory] = useState<string | null>(null)
   const openedId = current === 'chat' ? openedHistory : null
   const [historyVersion, setHistoryVersion] = useState(0)
@@ -460,8 +464,10 @@ function OrganizationShell({
     id: TabId,
     agentId: string | null = null,
     conversationId: string | null = null,
+    missionId: string | null = null,
   ) => {
     setPending(null)
+    setToKeep(missionId)
     setChatAgent(agentId)
     setOpenedHistory(conversationId)
     if (id === 'drive') void drive.reload() // may have changed since: refused by Google (FR-8)
@@ -475,11 +481,15 @@ function OrganizationShell({
     focusTab(current)
   }
 
-  const leaveFor = (tab: TabId, conversationId: string | null) => {
+  const leaveFor = (
+    tab: TabId,
+    conversationId: string | null,
+    missionId: string | null = null,
+  ) => {
     if (guard.reason !== null) {
-      setPending({ tab, conversationId, reason: guard.reason })
+      setPending({ tab, conversationId, missionId, reason: guard.reason })
       menu?.close() // the question is asked on the screen, behind the open menu
-    } else show(tab, null, conversationId)
+    } else show(tab, null, conversationId, missionId)
   }
   const select = (id: TabId) => {
     if (id !== current) leaveFor(id, null)
@@ -491,7 +501,7 @@ function OrganizationShell({
     menu?.close()
   }
   const leave = () => {
-    if (pending !== null) show(pending.tab, null, pending.conversationId)
+    if (pending !== null) show(pending.tab, null, pending.conversationId, pending.missionId)
   }
 
   // WAI-ARIA tabs pattern, vertical: up, down, Home and End move and select (automatic activation).
@@ -630,13 +640,22 @@ function OrganizationShell({
           <OpenMyDriveProvider value={() => select('drive')}>
             {current === 'chat' && (
               <ConversationChangedContext value={onConversationChanged}>
-                <ChatPanel
-                  orgId={organization.id}
-                  permissions={organization.permissions}
-                  initialAgent={chatAgent}
-                  initialConversationId={openedHistory}
-                  onNewConversation={() => setOpenedHistory(null)}
-                />
+                <SaveAsMethodProvider
+                  value={
+                    tabs.some((t) => t.id === 'agents') &&
+                    organization.permissions.includes('workflows:use')
+                      ? (missionId) => leaveFor('agents', null, missionId)
+                      : null
+                  }
+                >
+                  <ChatPanel
+                    orgId={organization.id}
+                    permissions={organization.permissions}
+                    initialAgent={chatAgent}
+                    initialConversationId={openedHistory}
+                    onNewConversation={() => setOpenedHistory(null)}
+                  />
+                </SaveAsMethodProvider>
               </ConversationChangedContext>
             )}
             {current === 'history' && (
@@ -651,6 +670,11 @@ function OrganizationShell({
                 organization={organization}
                 currentUser={currentUser}
                 onChat={(agentId) => show('chat', agentId)}
+                onConversation={(id) => {
+                  onConversationChanged()
+                  show('chat', null, id)
+                }}
+                missionId={toKeep}
               />
             )}
             {current === 'knowledge-bases' && (

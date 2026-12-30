@@ -109,7 +109,8 @@ Banc : mode `replayed`. La mission `multi` complète est rejouée comme méthode
 1. **Une base manquante refuse le lancement**, là où un workflow continue avec celles qui restent (018). FR-10 le demande.
 2. **L'accord d'une méthode reçue cache les consignes** : FR-12 l'emporte sur la 033, qui montre tout.
 3. **Un montant de la demande d'origine reste** : ce n'est pas un nombre lu dans un document.
-4. **Repli sur le plan approuvé** quand le plan exécuté n'est pas un plan valable.
+4. **Les mots d'une recherche web restent visibles à qui reçoit la méthode** : ils partent de son compte, et la 037 (FR-5) exige de les montrer mot pour mot avant l'accord. Le reste des consignes est caché. L'écran de partage le dit au propriétaire.
+5. **Repli sur le plan approuvé** quand le plan exécuté n'est pas un plan valable.
 
 ## Tests par critère
 

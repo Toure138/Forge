@@ -44,6 +44,7 @@ const COMPARER: WorkflowAdminItem = {
   name: 'Comparer',
   owner: { user_id: ALICE.user_id, name: ALICE.name },
   scope: 'private',
+  is_method: false,
   created_at: '2026-12-20T09:00:00Z',
 }
 
@@ -65,6 +66,7 @@ async function open(
       organization={organization}
       currentUser={{ id: BOB.user_id, name: BOB.name }}
       onChat={vi.fn()}
+      onConversation={vi.fn()}
     />,
   )
   await userEvent.click(screen.getByRole('button', { name: 'Gestion' }))

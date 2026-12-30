@@ -15,6 +15,7 @@ import {
   PartFailure,
   SheetFrame,
 } from './Catalogue'
+import { MISSIONS_MAY_STOP } from '../methods/methodWords'
 import { ConfirmBox } from './ConfirmBox'
 import { byName, matches } from './search'
 import { BUTTON, DANGER_BUTTON, FIELD } from './styles'
@@ -23,6 +24,11 @@ import { type AdminItem, type AdminView, type MembersState, useAdminAgents } fro
 const KIND_LABELS: Readonly<Record<AdminItem['kind'], string>> = {
   rag: 'Agent sur documents',
   workflow: 'Workflow',
+}
+
+/** A method (spec 039) is a workflow for its administrators. */
+function kindLabel(item: AdminItem): string {
+  return item.kind === 'workflow' && item.is_method ? 'Méthode' : KIND_LABELS[item.kind]
 }
 
 const SCOPE_LABELS: Readonly<Record<ConfiguredAgentScope, string>> = {
@@ -114,7 +120,7 @@ export function AdminAgentsPanel({ organization, currentUserId, view, onChanged 
             <AgentRow
               key={item.id}
               name={item.name}
-              tag={item.kind === 'workflow' ? KIND_LABELS.workflow : undefined}
+              tag={item.kind === 'workflow' ? kindLabel(item) : undefined}
               detail={item.owner?.name ?? NO_OWNER}
               side={formatDate(item.created_at)}
               warn={item.owner === null ? 'detail' : undefined}
@@ -166,13 +172,14 @@ function AdminSheet(props: SheetProps) {
   const { item, busy, error, onRemove } = props
   const [deleting, setDeleting] = useState(false)
   const isWorkflow = item.kind === 'workflow'
+  const mayStop = isWorkflow && item.is_method ? MISSIONS_MAY_STOP : RUNS_MAY_STOP
 
   return (
     <div className="space-y-6">
       <h2 className="text-[1.625rem] leading-tight font-bold wrap-anywhere">{item.name}</h2>
       <Facts
         facts={[
-          { term: 'Type', value: KIND_LABELS[item.kind] },
+          { term: 'Type', value: kindLabel(item) },
           {
             term: 'Propriétaire',
             value: item.owner?.name ?? NO_OWNER,
@@ -185,7 +192,7 @@ function AdminSheet(props: SheetProps) {
       <div className="space-y-5.5 border-t border-line pt-5.5">
         {error !== null && (
           <p role="alert" className="text-danger">
-            {messageFor(error, isWorkflow ? { purpose: 'workflow' } : {})}
+            {messageFor(error, isWorkflow ? { purpose: item.is_method ? 'method' : 'workflow' } : {})}
           </p>
         )}
         <Designation {...props} />
@@ -195,7 +202,11 @@ function AdminSheet(props: SheetProps) {
           onClick={() => setDeleting(true)}
           className={DANGER_BUTTON}
         >
-          {isWorkflow ? 'Supprimer le workflow' : "Supprimer l'agent"}
+          {!isWorkflow
+            ? "Supprimer l'agent"
+            : item.is_method
+              ? 'Supprimer la méthode'
+              : 'Supprimer le workflow'}
         </button>
         {deleting && (
           <ConfirmBox
@@ -207,7 +218,7 @@ function AdminSheet(props: SheetProps) {
             onCancel={() => setDeleting(false)}
           >
             {isWorkflow
-              ? RUNS_MAY_STOP
+              ? mayStop
               : 'Plus personne ne pourra continuer ses conversations.'}{' '}
             C'est définitif.
           </ConfirmBox>
@@ -295,9 +306,9 @@ function Designation({ item, currentUserId, members, busy, onDesignate }: SheetP
         >
           {isMe &&
             `Vous pourrez lire ses ${isWorkflow ? 'consignes' : 'instructions'}. Cette désignation sera inscrite au journal d'audit. `}
-          {isWorkflow && `${RUNS_MAY_STOP} `}
+          {isWorkflow && `${item.is_method ? MISSIONS_MAY_STOP : RUNS_MAY_STOP} `}
           {item.owner !== null &&
-            `L'ancien propriétaire perd l'accès, sauf si ${isWorkflow ? 'le workflow' : "l'agent"} est partagé avec lui.`}
+            `L'ancien propriétaire perd l'accès, sauf si ${isWorkflow ? (item.is_method ? 'elle est partagée' : 'le workflow est partagé') : "l'agent est partagé"} avec lui.`}
         </ConfirmBox>
       )}
     </div>

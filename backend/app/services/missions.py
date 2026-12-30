@@ -27,6 +27,7 @@ from sqlalchemy import and_, insert, null, select, update
 
 from app.agents.blocks.limits import Limits
 from app.agents.capabilities.labels import Label
+from app.agents.capabilities.registry import WEB_SEARCH
 from app.agents.mission.context import DocumentRead
 from app.agents.mission.cost import documents_at_most, maximum_micros
 from app.agents.mission.crew import Crew
@@ -756,8 +757,11 @@ def view(
             MissionTaskView(
                 name=task.name,
                 capability=task.capability,
-                # Those of a method that somebody shared are its owner's (spec 039, FR-12).
-                instructions="" if mission.is_received else task.instructions,
+                # Those of a method that somebody shared are its owner's (spec 039, FR-12); but
+                # what leaves for the web is always shown to who agrees to it (spec 037, FR-5).
+                instructions=""
+                if mission.is_received and task.capability != WEB_SEARCH.name
+                else task.instructions,
                 expected="" if mission.is_received else task.expected,
                 after=list(task.after),
                 knowledge_bases=[names[b] for b in task.knowledge_base_ids if b in names],

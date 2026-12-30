@@ -32,11 +32,11 @@ created: 2026-12-30
 
 ## Phase 4 — Écran
 
-- [ ] **T014** `lib/api.ts`, messages, variables côté écran.
-- [ ] **T015** « Enregistrer comme méthode » et l'éditeur. (FR-1, FR-3, FR-4, FR-6 ; AC-2, AC-3)
-- [ ] **T016** Liste, fiche, partage. (FR-7, FR-12, FR-13, FR-15)
-- [ ] **T017** Lancement, puis la conversation. (FR-7, FR-10 ; AC-5, AC-6)
-- [ ] **T018** Clavier et annonces. (FR-17 ; AC-10)
+- [x] **T014** `lib/api.ts`, messages, variables côté écran.
+- [x] **T015** « Enregistrer comme méthode » et l'éditeur. (FR-1, FR-3, FR-4, FR-6 ; AC-2, AC-3)
+- [x] **T016** Liste, fiche, partage. (FR-7, FR-12, FR-13, FR-15)
+- [x] **T017** Lancement, puis la conversation. (FR-7, FR-10 ; AC-5, AC-6)
+- [x] **T018** Clavier et annonces. (FR-17 ; AC-10)
 
 ## Phase 5 — Fin
 

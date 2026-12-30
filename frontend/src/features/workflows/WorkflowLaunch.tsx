@@ -1,12 +1,12 @@
-import { type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import type { Owned } from '../../lib/agents'
 import { MAIL_AUTHORIZE_URL, type LaunchPreview, type LaunchRequest } from '../../lib/api'
 import { messageFor, workflowPartialAccessMessage } from '../../lib/errors'
-import { DOCUMENTS_SENTENCES, formatSpending, modelRefLabel } from '../../lib/models'
-import { BUTTON, DARK_BUTTON, FIELD } from '../agents/styles'
-import type { UsableModelsState } from '../chat/useUsableModels'
+import { formatSpending, modelRefLabel } from '../../lib/models'
+import { BUTTON, DARK_BUTTON } from '../agents/styles'
 import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
 import { LaunchQuestions } from './LaunchQuestions'
+import { ModelChoice } from './ModelChoice'
 import { StepList } from './StepList'
 import { WorkflowFrame } from './WorkflowFrame'
 import { answerMistake } from './launchAnswers'
@@ -235,70 +235,5 @@ function Recap({ preview, children }: { preview: LaunchPreview; children: ReactN
       </div>}
       {children}
     </section>
-  )
-}
-
-interface ModelChoiceProps {
-  state: UsableModelsState
-  /** The model of what is shown; none when the default cannot be used. */
-  current?: LaunchPreview['model']
-  /** The model shown as chosen. */
-  value: string | null
-  disabled?: boolean
-  onChange: (modelId: string) => void
-}
-
-/** One model for the whole run (FR-13), and who receives the texts. */
-function ModelChoice({ state, current, value, disabled, onChange }: ModelChoiceProps) {
-  const id = useId()
-  const listed = state.status === 'ready' ? state.models : []
-  // Kept while the others are read, or if it can no longer be used: never replaced by itself.
-  const missing = current !== undefined && !listed.some((model) => model.id === current.id)
-  const models = missing ? [current, ...listed] : listed
-  const provider = models.find((model) => model.id === value)?.provider
-
-  if (models.length === 0 && state.status === 'error') {
-    return (
-      <p role="alert" className="text-danger">
-        {messageFor(state.code, { purpose: 'workflow' })}
-      </p>
-    )
-  }
-  if (models.length === 0) {
-    return (
-      <p className="text-muted">
-        {state.status === 'loading' ? 'Chargement des modèles…' : 'Aucun modèle à proposer.'}
-      </p>
-    )
-  }
-  return (
-    <div>
-      <label htmlFor={id} className="mb-1.5 block font-semibold">
-        Modèle
-      </label>
-      <select
-        id={id}
-        value={value ?? ''}
-        disabled={disabled}
-        aria-describedby={`${id}-provider`}
-        onChange={(e) => onChange(e.target.value)}
-        className={FIELD}
-      >
-        {value === null && (
-          <option value="" disabled>
-            Choisissez un modèle
-          </option>
-        )}
-        {models.map((model) => (
-          <option key={model.id} value={model.id}>
-            {modelRefLabel(model)}
-          </option>
-        ))}
-      </select>
-      <p id={`${id}-provider`} className="mt-1.5 text-sm text-pretty text-muted">
-        {provider !== undefined && DOCUMENTS_SENTENCES[provider]}
-        {state.status === 'error' && ` ${messageFor(state.code)}`}
-      </p>
-    </div>
   )
 }

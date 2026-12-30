@@ -9,6 +9,8 @@ import type {
 import { agentPartialAccessMessage } from '../../lib/errors'
 import { useArrival } from '../chat/useArrival'
 import { PageHeader } from '../layout/PageHeader'
+import { MethodScreen, type MethodView } from '../methods/MethodScreen'
+import { MethodSheet } from '../methods/MethodSheet'
 import { WorkflowRow, WorkflowSheet } from '../workflows/WorkflowRow'
 import { WorkflowScreen, type WorkflowView } from '../workflows/WorkflowScreen'
 import { type WorkflowsState, useWorkflows } from '../workflows/useWorkflows'
@@ -35,6 +37,10 @@ interface Props {
   currentUser: { id: string; name: string }
   /** « Discuter »: opens the chat with this agent. */
   onChat: (agentId: string) => void
+  /** Opens the chat with a conversation: the plan of a method that waits there (spec 039). */
+  onConversation: (conversationId: string) => void
+  /** A Mission to keep as a method: its editor opens first (spec 039). */
+  missionId?: string | null
 }
 
 type View =
@@ -43,16 +49,28 @@ type View =
   | { kind: 'create' }
   | { kind: 'edit'; agentId: string }
   | { kind: 'workflow'; open: WorkflowView }
+  | { kind: 'method'; open: MethodView }
 type List = 'mine' | 'shared' | 'admin'
 
 /**
  * The « Agents » tab (`configured_agents:create`): my agents, with my workflows (`workflows:use`,
  * spec 018), those shared with me (spec 020), and every agent of the organization for whoever
- * administers them (`configured_agents:administer`); then the form of one of mine, or a workflow.
+ * administers them (`configured_agents:administer`); then the form of one of mine, a workflow, or a
+ * method (spec 039), which is listed as one.
  * Another tab unmounts it: the chat reads its list again when it opens.
  */
-export function AgentsPanel({ organization, currentUser, onChat }: Props) {
-  const [view, setView] = useState<View>({ kind: 'catalogue', returned: false })
+export function AgentsPanel({
+  organization,
+  currentUser,
+  onChat,
+  onConversation,
+  missionId = null,
+}: Props) {
+  const [view, setView] = useState<View>(
+    missionId === null
+      ? { kind: 'catalogue', returned: false }
+      : { kind: 'method', open: { screen: 'edit', source: { missionId } } },
+  )
   const [notice, setNotice] = useState<string | null>(null)
   const { state, reload, retry } = useConfiguredAgents(organization.id)
   const canUseWorkflows = organization.permissions.includes('workflows:use')
@@ -73,6 +91,22 @@ export function AgentsPanel({ organization, currentUser, onChat }: Props) {
         onEdit={(agentId) => setView({ kind: 'edit', agentId })}
         workflows={workflows}
         onWorkflow={canUseWorkflows ? (open) => setView({ kind: 'workflow', open }) : null}
+        onMethod={(open) => setView({ kind: 'method', open })}
+      />
+    )
+  }
+  if (view.kind === 'method') {
+    return (
+      <MethodScreen
+        organization={organization}
+        initial={view.open}
+        onChanged={workflows.reload}
+        onLaunched={onConversation}
+        onClose={() => {
+          setNotice(null)
+          setView({ kind: 'catalogue', returned: true })
+          workflows.reload()
+        }}
       />
     )
   }
@@ -106,7 +140,7 @@ export function AgentsPanel({ organization, currentUser, onChat }: Props) {
   )
 }
 
-interface CatalogueProps extends Props {
+interface CatalogueProps extends Omit<Props, 'onConversation' | 'missionId'> {
   state: ConfiguredAgentsState
   /** What was just done in the form (an agent deleted). */
   notice: string | null
@@ -119,6 +153,7 @@ interface CatalogueProps extends Props {
   workflows: ReturnType<typeof useWorkflows>
   /** Opens one of my workflows, or the choice of a new one; null without `workflows:use`. */
   onWorkflow: ((open: WorkflowView) => void) | null
+  onMethod: (open: MethodView) => void
 }
 
 function AgentCatalogue({
@@ -134,6 +169,7 @@ function AgentCatalogue({
   onEdit,
   workflows,
   onWorkflow,
+  onMethod,
 }: CatalogueProps) {
   const canAdminister = organization.permissions.includes('configured_agents:administer')
   const [chosen, setList] = useState<List>('mine')
@@ -243,10 +279,11 @@ function AgentCatalogue({
               workflows={workflows.state}
               onRetryWorkflows={workflows.retry}
               onWorkflow={onWorkflow}
-              onDeleteWorkflow={async ({ id, name }) => {
+              onMethod={onMethod}
+              onDeleteWorkflow={async ({ id, name, method }) => {
                 await workflows.remove(id)
                 setSheetOpen(false)
-                setMessage({ text: `« ${name} » est supprimé.` })
+                setMessage({ text: `« ${name} » est ${method === null ? 'supprimé' : 'supprimée'}.` })
               }}
             />
           )}
@@ -289,6 +326,7 @@ function MyAgents({
   workflows,
   onRetryWorkflows,
   onWorkflow,
+  onMethod,
   onDeleteWorkflow,
 }: {
   state: ConfiguredAgentsState
@@ -301,6 +339,7 @@ function MyAgents({
   workflows: WorkflowsState
   onRetryWorkflows: () => void
   onWorkflow: CatalogueProps['onWorkflow']
+  onMethod: CatalogueProps['onMethod']
   /** Throws the refusal of the server. */
   onDeleteWorkflow: (workflow: WorkflowSummary) => Promise<void>
 }) {
@@ -373,7 +412,20 @@ function MyAgents({
           ),
         )}
       </ul>
-      {shown.kind === 'workflow' ? (
+      {shown.kind === 'workflow' && shown.workflow.method !== null ? (
+        <SheetFrame view={view} label="Fiche de la méthode">
+          <MethodSheet
+            key={shown.id}
+            workflow={shown.workflow}
+            method={shown.workflow.method}
+            onLaunch={() =>
+              onMethod({ screen: 'launch', methodId: shown.id, owner: shown.workflow })
+            }
+            onEdit={() => onMethod({ screen: 'edit', source: { methodId: shown.id } })}
+            onDelete={() => onDeleteWorkflow(shown.workflow)}
+          />
+        </SheetFrame>
+      ) : shown.kind === 'workflow' ? (
         <SheetFrame view={view} label="Fiche du workflow">
           <WorkflowSheet
             key={shown.id}

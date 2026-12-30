@@ -1,5 +1,7 @@
 import type { MissionView } from '../../lib/api'
+import { useSaveAsMethod } from '../../lib/methodNavigation'
 import { ENDING_TITLES, PAST_MISSION, allTasks } from '../../lib/missions'
+import { BUTTON } from '../agents/styles'
 import { Missing, NotPossible, Understood } from './MissionPlanCard'
 import { FoldedTasks, Revisions } from './MissionTasks'
 
@@ -28,7 +30,19 @@ export function PastMission({ mission }: { mission: MissionView }) {
         tasks={allTasks(tasks, revisions)}
         states={[...tasks.map((task) => task.state), ...added]}
       />
+      {status === 'completed' && ending === 'complete' && <SaveAsMethod mission={mission} />}
     </div>
+  )
+}
+
+/** Spec 039 (FR-1, FR-12): never for the method of somebody else, whose instructions are theirs. */
+export function SaveAsMethod({ mission }: { mission: MissionView }) {
+  const save = useSaveAsMethod()
+  if (save === null || mission.from_method === 'received') return null
+  return (
+    <button type="button" onClick={() => save(mission.mission_id)} className={BUTTON}>
+      Enregistrer comme méthode
+    </button>
   )
 }
 

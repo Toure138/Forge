@@ -297,6 +297,7 @@ export const WORKFLOW: WorkflowSummary = {
   total_knowledge_bases: 2,
   waiting_runs: [],
   scope: 'private',
+  method: null,
 }
 
 /** The same workflow, as Eve receives it from Carole (spec 020): never its scope. */

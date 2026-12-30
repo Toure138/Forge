@@ -633,3 +633,13 @@ it('the support access shows its length, the part that was read and why it ended
   ])
   expect(detailLines(entry('support.refused', canary))).toEqual([])
 })
+
+it('une méthode (spec 039) : son type, son identifiant et son aide, jamais un texte', () => {
+  expect(
+    detailLines(entry('workflow.created', { method: true, step_count: 3, knowledge_base_count: 1 })),
+  ).toEqual(['Méthode', "Nombre d'étapes : 3", 'Nombre de bases : 1'])
+  expect(detailLines(entry('agent.run', { stage: 'method', method_id: 'm-1' }))).toEqual([
+    'Méthode : m-1',
+    'Étape : variables proposées pour une méthode',
+  ])
+})

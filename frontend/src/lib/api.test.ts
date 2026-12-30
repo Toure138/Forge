@@ -1949,6 +1949,7 @@ describe('api client: workflows (spec 018)', () => {
       owner: null, // they left
       scope: 'people',
       created_at: '2026-12-25T08:12:00Z',
+      is_method: false,
     }
     // The default of the workflow is not permitted to me: it is not named.
     const usable = { ...USABLE_DEFAULT_ONLY, default_model_id: null }

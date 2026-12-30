@@ -260,8 +260,9 @@ class MissionTaskView(BaseModel):
 class MissionView(BaseModel):
     """The data of the SSE `mission` event. `offer`: only while the plan waits, if it can still be
     approved. `from_method`: launched from a method (spec 039); « received » from somebody else, the
-    `instructions` and `expected` of its tasks are empty. `tasks`: those of the plan; `added`: those
-    of its revisions, in their order. `ending`: of a Mission that gave a result."""
+    `instructions` and `expected` of its tasks are empty, but for the words of a web search.
+    `tasks`: those of the plan; `added`: those of its revisions, in their order. `ending`: of a
+    Mission that gave a result."""
 
     mission_id: UUID
     status: MissionStatus

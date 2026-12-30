@@ -60,9 +60,12 @@ export function MissionTasks({ label, tasks, states, redone = [] }: Props) {
               )}
               {states === undefined && (
                 <>
-                  <p className="wrap-anywhere text-pretty">{task.expected}</p>
+                  {task.expected !== '' && (
+                    <p className="wrap-anywhere text-pretty">{task.expected}</p>
+                  )}
                   <Leaving task={task} />
-                  {task.capability !== 'web_search' && <details className="text-sm">
+                  {/* None: a method that somebody shared (spec 039). */}
+                  {task.capability !== 'web_search' && task.instructions !== '' && <details className="text-sm">
                     {/* Not `sr-only`: out of the flow, it would make the whole page scroll. */}
                     <summary
                       aria-label={`Consigne de la tâche ${place + 1}`}

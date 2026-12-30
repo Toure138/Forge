@@ -10,9 +10,10 @@ from app.agents.blocks import limits
 from tests.agents.bench import sent
 from tests.api.analyst import GEMINI, allow, data_of, events_of, leave, rows, runs
 from tests.api.methods import METHODS, launch, launched, stored, texts
-from tests.api.missions import approve, code, desk_of, working
+from tests.api.missions import approve, code, desk_of, open_the_web, working
 from tests.factories import Workflow, World
 from tests.fakes.models import FakeModels
+from tests.web.sites import FakeEngine, Sites
 
 WORKFLOWS = "/api/workflows"
 NOT_FOUND = (404, "not_found")
@@ -32,6 +33,16 @@ def desk(kb_world: World, monkeypatch: pytest.MonkeyPatch) -> World:
 @pytest.fixture
 def shared(desk: World) -> Workflow:
     return stored(desk, desk.carole, desk.contrats, shared_with=[desk.eve])
+
+
+def test_the_words_that_leave_for_the_web_are_shown_to_who_agrees(desk: World) -> None:
+    """Spec 037, FR-5, stands before the FR-12 of this one: these words, and nothing else."""
+    tasks = [("web_search", ()), ("web_read", (0,)), ("write", (1,))]
+    method = stored(desk, desk.carole, desk.contrats, tasks=tasks, shared_with=[desk.eve])
+    eve = desk_of(desk, working(), desk.eve)
+    open_the_web(desk, eve.app, FakeEngine(), Sites({}))
+    shown = launched(eve, method)["tasks"]
+    assert [task["instructions"] for task in shown] == ["préavis mars", "", ""]
 
 
 def take_back(world: World, method: Workflow) -> None:

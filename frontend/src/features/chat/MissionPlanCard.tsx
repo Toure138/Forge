@@ -107,7 +107,9 @@ export function MissionPlanCard({ mission, busy, refusal, onApprove, onRefuse }:
       )}
       {offer === null && (
         <p className="text-warn">
-          Ce plan ne peut plus être approuvé. Refusez-le, ou écrivez une correction.
+          {/* The plan of a method is never corrected (spec 039). */}
+          Ce plan ne peut plus être approuvé. Refusez-le
+          {mission.from_method === null && ', ou écrivez une correction'}.
         </p>
       )}
 

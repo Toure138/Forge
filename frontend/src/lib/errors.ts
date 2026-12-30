@@ -14,7 +14,8 @@
  * one is reached, when it starts again and what to do come from `spending`. Spec 018: the same for
  * the workflows; the rule that a list of steps breaks comes from `workflow`. Spec 021: the same for
  * a request for a proposal. Spec 022: the same for a sending to Google; none names a base nor a
- * document (FR-12). Spec 033: the same for the Missions, and why no plan could be proposed.
+ * document (FR-12). Spec 033: the same for the Missions, and why no plan could be proposed. Spec
+ * 039: the same for the methods; what is wrong with one comes from `method`.
  *
  * Independent of `api.ts` at run time (types only): `errorMessage` reads any value with a string
  * `code`, the name of `existingDocument` for `duplicate_content`, `reason` and
@@ -28,6 +29,8 @@ import type {
   DriveNotice,
   DriveSkipReason,
   DriveSuspensionReason,
+  MethodRefusal,
+  MethodRule,
   MissionProblem,
   PartialAccess,
   RagOutcome,
@@ -193,6 +196,16 @@ const MESSAGES: Readonly<Record<string, string>> = {
   mission_no_web:
     "Rien n'a pu être lu sur le web, et le reste ne suffit pas pour répondre.",
   sending_not_pending: "La mission n'attend plus cette réponse.",
+  // Methods (spec 039). A lost right is never explained, as for a workflow.
+  invalid_method: 'Cette méthode ne peut pas être enregistrée. Relisez ses textes.',
+  mission_not_reusable: 'Seule une mission complète peut devenir une méthode.',
+  method_unavailable: "La méthode de cette mission n'est plus disponible.",
+  method_bases_missing:
+    "Vous n'avez pas accès à toutes les bases de cette méthode. Elles sont toutes nécessaires.",
+  method_capability_unavailable: "Cette méthode demande une action qui n'est pas disponible ici.",
+  invalid_method_answer: 'Une réponse manque ou ne convient pas. Vérifiez vos réponses.',
+  method_answer_too_long: 'Vos réponses sont trop longues. Raccourcissez la plus longue.',
+  method_confirmation_required: 'Relisez tous les textes de la méthode avant de la partager.',
   calculation_unavailable:
     "Ce calcul ne peut pas être refait : un document a changé ou n'est plus accessible.",
   // Spending limits (spec 013), without their details: see `spendingMessage`.
@@ -323,6 +336,16 @@ export const WORKFLOW_RULE_MESSAGES: Readonly<Record<WorkflowRule, string>> = {
   mail_alone: "Choisissez une seule source : des bases ou vos courriels.",
   mail_approval:
     "Ajoutez Faire valider puis Lire après Chercher : vous verrez la liste de vos courriels avant que Forge ne les lise.",
+}
+
+/** Spec 039, FR-5: why a method cannot be saved; for `wrong_plan`, see `MISSION_PROBLEM_MESSAGES`. */
+export const METHOD_RULE_MESSAGES: Readonly<Record<Exclude<MethodRule, 'wrong_plan'>, string>> = {
+  duplicate_variable: 'Deux questions ont le même nom. Changez-en un.',
+  unknown_variable: 'Un texte utilise un nom entre accolades qui n\'a pas de question.',
+  unused_variable: "Une question n'est utilisée dans aucun texte. Retirez-la.",
+  address_in_text: 'Un texte contient une adresse web. Retirez-la.',
+  tasks_changed: 'Chaque tâche « Chercher » doit garder au moins une base.',
+  too_many_bases: 'Une méthode compte 10 bases au plus, toutes tâches comprises.',
 }
 
 /** FR-28: why a document could not be indexed (shown with its `error` status). */
@@ -563,7 +586,11 @@ function spendingMessage(
   return `${reached} se renouvelle le ${formatRenewal(spending.renews_on)}. ${advice}`
 }
 
-const MAY_COST = { workflow: 'Cette exécution peut', proposal: 'Cette demande peut' } as const
+const MAY_COST = {
+  workflow: 'Cette exécution peut',
+  proposal: 'Cette demande peut',
+  method: 'Cette demande peut',
+} as const
 
 /** Spec 021: where the usual message speaks of a conversation, of an agent or of a run. */
 const PROPOSAL_MESSAGES: Readonly<Record<string, string>> = {
@@ -592,6 +619,22 @@ const WORKFLOW_MESSAGES: Readonly<Record<string, string>> = {
   share_not_found: "Ce workflow n'est déjà plus partagé avec cette personne.",
 }
 
+/** Spec 039: where the usual message speaks of a conversation, of an agent or of a workflow. */
+const METHOD_MESSAGES: Readonly<Record<string, string>> = {
+  not_found: "Cette méthode n'est plus disponible.",
+  conversation_not_found: "Cette mission n'est plus dans votre historique.",
+  no_usable_model:
+    "Aucun modèle n'est utilisable pour cette méthode dans votre organisation. Contactez un administrateur.",
+  model_not_allowed: "Ce modèle n'est plus utilisable ici. Choisissez-en un autre.",
+  default_model_unavailable: 'Choisissez un modèle.',
+  model_unavailable: 'Le modèle est momentanément indisponible. Réessayez plus tard.',
+  agent_error: "Le modèle n'a rien pu proposer. Écrivez vos questions vous-même.",
+  person_not_eligible:
+    "Cette personne ne peut pas être choisie pour cette méthode. Vérifiez qu'elle fait partie de votre organisation et qu'elle n'est pas Invitée.",
+  workflow_already_shared: 'Cette personne a déjà accès à cette méthode.',
+  share_not_found: "Cette méthode n'est déjà plus partagée avec cette personne.",
+}
+
 /** What a file says otherwise than a sending to Google (spec 036). */
 const FILE_MESSAGES: Readonly<Record<string, string>> = {
   result_access_lost:
@@ -604,7 +647,7 @@ const FILE_MESSAGES: Readonly<Record<string, string>> = {
 export interface MessageContext {
   /** The screens of a workflow (specs 018 and 021) and the files of a discussion (spec 017) have
    *  their own words for some codes. */
-  purpose?: 'workflow' | 'proposal' | 'attachment' | 'file'
+  purpose?: 'workflow' | 'method' | 'proposal' | 'attachment' | 'file'
   /** Whose the workflow is (its name: untrusted, plain text): `no_readable_knowledge_base`. */
   owner?: Owned
   /** Display name of the conversation's model (from the catalog): named by `model_unavailable`. */
@@ -622,6 +665,8 @@ export interface MessageContext {
   canManageSpending?: boolean
   /** The rule broken (closed list, else ignored): `invalid_workflow`. */
   workflow?: Pick<WorkflowRefusal, 'rule'>
+  /** What is wrong (closed lists, else ignored): `invalid_method`. */
+  method?: MethodRefusal
   /** How many slides there would be: `presentation_too_long`. */
   slides?: number
   /** The highest limit permitted: `limit_above_platform_cap`. */
@@ -646,6 +691,12 @@ function duplicateAttachment(
     : `Ce contenu est déjà joint à cette discussion sous le nom « ${existing} ».`
 }
 
+function methodMessage({ rule, problems }: MethodRefusal): string {
+  if (rule !== 'wrong_plan') return METHOD_RULE_MESSAGES[rule]
+  const why = problems.map((problem) => MISSION_PROBLEM_MESSAGES[problem])
+  return [MESSAGES.invalid_method, ...why].join(' ')
+}
+
 /** French message for an error code; a generic message for any unknown code. */
 export function messageFor(code: string, context: MessageContext = {}): string {
   if (code === 'no_readable_knowledge_base' && context.purpose === 'workflow' && context.owner) {
@@ -653,6 +704,12 @@ export function messageFor(code: string, context: MessageContext = {}): string {
   }
   if (context.purpose === 'workflow' && Object.hasOwn(WORKFLOW_MESSAGES, code)) {
     return WORKFLOW_MESSAGES[code]
+  }
+  if (context.purpose === 'method' && Object.hasOwn(METHOD_MESSAGES, code)) {
+    return METHOD_MESSAGES[code]
+  }
+  if (code === 'invalid_method' && context.method !== undefined) {
+    return methodMessage(context.method)
   }
   if (context.purpose === 'proposal' && Object.hasOwn(PROPOSAL_MESSAGES, code)) {
     return PROPOSAL_MESSAGES[code]
@@ -725,6 +782,14 @@ function brokenRule(error: object): MessageContext['workflow'] {
   return typeof workflow.rule === 'string' ? { rule: workflow.rule as WorkflowRule } : undefined
 }
 
+/** What is wrong with a method, on a caught value (`ApiError`, which checked it). */
+function wrongMethod(error: object): MethodRefusal | undefined {
+  if (!('method' in error) || typeof error.method !== 'object' || error.method === null) {
+    return undefined
+  }
+  return error.method as MethodRefusal
+}
+
 /** Spec 030 (FR-4): the same words on the screen of the organization and on any refusal. */
 export function deletedOn(dueAt: string): string {
   return `Cette organisation sera supprimée le ${formatDate(dueAt)}.`
@@ -743,7 +808,11 @@ export function errorMessage(error: unknown, context: MessageContext = {}): stri
     }
     if (typeof code === 'string') {
       const existingDocument = context.existingDocument ?? existingDocumentName(error)
-      const own = { ...driveContext(error), workflow: brokenRule(error) }
+      const own = {
+        ...driveContext(error),
+        workflow: brokenRule(error),
+        method: wrongMethod(error),
+      }
       return messageFor(code, { ...own, ...context, existingDocument })
     }
   }

@@ -34,7 +34,7 @@ export function WorkflowRow({
   return (
     <AgentRow
       name={workflow.name}
-      tag="Workflow"
+      tag={workflow.method === null ? 'Workflow' : 'Méthode'}
       detail={waiting === undefined ? workflow.description : waitingLabel(waiting)}
       side=""
       warn={waiting === undefined ? undefined : 'detail'}

@@ -72,6 +72,7 @@ export const PENDING: MissionView = {
     max_cost_usd: 1.25,
   },
   expires_at: '2026-12-30T12:00:00Z',
+  from_method: null,
 }
 const without = { tasks: [], not_possible: [], expected_items: [], offer: null }
 export const ASKING: MissionView = {

@@ -1523,7 +1523,13 @@ export interface MissionView {
   findings: MissionFinding[]
   offer: MissionOffer | null
   expires_at: string
+  /**
+   * Launched from a method (spec 039), mine or shared with me: « received », the `instructions` and
+   * `expected` of its tasks are empty, but for the words of a web search.
+   */
+  from_method: MissionOrigin | null
 }
+export type MissionOrigin = 'own' | 'received'
 export interface ApproveMission {
   offer: string
 }
@@ -1815,6 +1821,18 @@ export interface WorkflowSummary {
   waiting_runs: WaitingRun[]
   /** Null for anyone but its owner. */
   scope: ConfiguredAgentScope | null
+  /** Of a method (spec 039), whose `steps` are here and not above; null for a workflow. */
+  method: MethodSummary | null
+}
+/** What anyone who may launch a method sees of a task: never its instructions. */
+export interface MethodStep {
+  name: string
+  capability: MissionCapability
+}
+export interface MethodSummary {
+  steps: MethodStep[]
+  /** The launches by its owner alone, for them only. `average_cost_usd`: null before any. */
+  use: { launches: number; complete: number; average_cost_usd: number | null } | null
 }
 export interface WorkflowKnowledgeBase {
   id: string
@@ -1841,6 +1859,14 @@ export interface WorkflowDetail {
  */
 export interface WorkflowSharingUpdate {
   shared_with_organization: boolean
+  /**
+   * The owner read all the texts again (spec 039, FR-13): asked for a method that comes from a
+   * confidential base, else 409 `method_confirmation_required`.
+   */
+  read_again?: boolean
+}
+export interface WorkflowShareAdd extends ConfiguredAgentShareAdd {
+  read_again?: boolean
 }
 /** Administration view (spec 020, FR-14): these five facts, nothing else. */
 export interface WorkflowAdminItem {
@@ -1850,6 +1876,112 @@ export interface WorkflowAdminItem {
   owner: UserRef | null
   scope: ConfiguredAgentScope
   created_at: string
+  /** Spec 039. */
+  is_method: boolean
+}
+
+// --- Methods (spec 039; `backend/app/schemas/methods.py`) ---
+// A Mission that worked, to launch again: a workflow for everything but its content and its launch.
+// A variable is written `{{its name}}` in the texts. Every text is untrusted, shown as text.
+
+export type VariableKind = 'text' | 'addresses'
+export type MethodRule =
+  | 'duplicate_variable'
+  | 'unknown_variable'
+  | 'unused_variable'
+  | 'address_in_text'
+  | 'tasks_changed'
+  | 'too_many_bases'
+  | 'wrong_plan'
+/** `problems`: of the rule `wrong_plan` only. */
+export interface MethodRefusal {
+  rule: MethodRule
+  problems: MissionProblem[]
+}
+/** `addresses`: the pages that a task reads; its name comes from the plan. */
+export interface MethodVariable {
+  name: string
+  question: string
+  kind: VariableKind
+}
+export interface MethodTask {
+  name: string
+  capability: MissionCapability
+  instructions: string
+  expected: string
+  after: number[]
+  /** `name`: null when I can read it no longer. */
+  knowledge_bases: { id: string; name: string | null }[]
+  max_documents: number | null
+  recent_days: 7 | 30 | 90 | null
+}
+interface WholeMethod {
+  goal: string
+  deliverable: string
+  constraints: string[]
+  tasks: MethodTask[]
+  expected_items: ExpectedItem[]
+  variables: MethodVariable[]
+}
+/**
+ * What a Mission would give. `removed`: how many private details were recognized, each now `[…]` in
+ * the texts. `help`: what proposes the variables, and the most that it can cost; null: not possible.
+ */
+export interface MethodDraft extends WholeMethod {
+  removed: number
+  help: { model: ModelRef; max_cost_usd: number } | null
+}
+/** `value`: what it takes the place of in the texts of the draft, word for word. */
+export interface ProposedVariable {
+  value: string
+  name: string
+  question: string
+}
+/** Everything that its owner may change: the tasks in their order. */
+export interface MethodTexts {
+  name: string
+  description: string
+  goal: string
+  deliverable: string
+  constraints: string[]
+  tasks: {
+    name: string
+    instructions: string
+    expected: string
+    knowledge_base_ids: string[]
+  }[]
+  expected_items: ExpectedItem[]
+  variables: { name: string; question: string }[]
+}
+/** The whole method, for its owner only. */
+export interface MethodDetail extends WholeMethod {
+  id: string
+  name: string
+  description: string
+  /** The Mission that it comes from could read a confidential base. */
+  confidential: boolean
+  shared_with_organization: boolean
+  shares: ConfiguredAgentShare[]
+}
+/**
+ * What stands before a launch: possible only with all the bases of the plan (those that I can read
+ * are named, the others counted) and without `missing_capabilities`.
+ */
+export interface MethodLaunch {
+  id: string
+  name: string
+  description: string
+  steps: MethodStep[]
+  questions: { text: string; kind: VariableKind }[]
+  knowledge_bases: { id: string; name: string }[]
+  total_knowledge_bases: number
+  missing_capabilities: MissionCapability[]
+  models: UsableModels
+}
+/** One answer per question. `model_id`: null for the organization's. */
+export interface MethodLaunchRequest {
+  answers: string[]
+  model_id: string | null
 }
 /** What the screens of a run show of a step. */
 export interface WorkflowRunStep {
@@ -2118,6 +2250,15 @@ const WORKFLOW_RULES: readonly WorkflowRule[] = [
   'mail_alone',
   'mail_approval',
 ]
+const METHOD_RULES: readonly MethodRule[] = [
+  'duplicate_variable',
+  'unknown_variable',
+  'unused_variable',
+  'address_in_text',
+  'tasks_changed',
+  'too_many_bases',
+  'wrong_plan',
+]
 const WORKFLOW_ERRORS: readonly WorkflowErrorCode[] = [
   'organization_suspended',
   'model_unavailable',
@@ -2162,7 +2303,8 @@ const LOCATION_KINDS: readonly LocationKind[] = ['page', 'slide', 'sheet', 'none
  * any other error. `reason` (a value of a closed list)
  * and `retryAfterSeconds` refine a Drive refusal (spec 006); null when absent or malformed.
  * `spending` (spec 013): the limit reached, on `spending_limit_reached` only. `workflow` (spec
- * 018): the rule broken and the step to change, on `invalid_workflow` only.
+ * 018): the rule broken and the step to change, on `invalid_workflow` only. `method` (spec 039): the
+ * same, on `invalid_method`.
  */
 export class ApiError extends Error {
   readonly status: number
@@ -2172,6 +2314,7 @@ export class ApiError extends Error {
   readonly retryAfterSeconds: number | null
   readonly spending: SpendingRefusal | null
   readonly workflow: WorkflowRefusal | null
+  readonly method: MethodRefusal | null
   readonly attachmentVolume: AttachmentVolume | null
   /** Spec 030, only on `organization_suspended`: when the organization is erased. */
   readonly deletionDueAt: string | null
@@ -2188,6 +2331,7 @@ export class ApiError extends Error {
       retryAfterSeconds?: number | null
       spending?: SpendingRefusal | null
       workflow?: WorkflowRefusal | null
+      method?: MethodRefusal | null
       attachmentVolume?: AttachmentVolume | null
       deletionDueAt?: string | null
       slides?: number | null
@@ -2202,6 +2346,7 @@ export class ApiError extends Error {
     this.retryAfterSeconds = details.retryAfterSeconds ?? null
     this.spending = details.spending ?? null
     this.workflow = details.workflow ?? null
+    this.method = details.method ?? null
     this.attachmentVolume = details.attachmentVolume ?? null
     this.deletionDueAt = details.deletionDueAt ?? null
     this.slides = details.slides ?? null
@@ -2310,6 +2455,15 @@ function toWorkflowRefusal(value: unknown): WorkflowRefusal | null {
   return { rule, step_index: stepIndex }
 }
 
+/** Mirror of `MethodRefusal`; a problem that is not known is left out. */
+function toMethodRefusal(value: unknown): MethodRefusal | null {
+  if (!isObject(value)) return null
+  const rule = METHOD_RULES.find((known) => known === value.rule)
+  if (rule === undefined) return null
+  const given: readonly unknown[] = Array.isArray(value.problems) ? value.problems : []
+  return { rule, problems: MISSION_PROBLEMS.filter((known) => given.includes(known)) }
+}
+
 const ORGANIZATION_SUSPENDED = 'organization_suspended'
 
 export async function toApiError(res: Response): Promise<ApiError> {
@@ -2331,6 +2485,7 @@ export async function toApiError(res: Response): Promise<ApiError> {
       retryAfterSeconds: isCount(retryAfter) ? retryAfter : null,
       spending: body.code === 'spending_limit_reached' ? toSpendingRefusal(body.spending) : null,
       workflow: body.code === 'invalid_workflow' ? toWorkflowRefusal(body.workflow) : null,
+      method: body.code === 'invalid_method' ? toMethodRefusal(body.method) : null,
       attachmentVolume: body.code === 'attachment_quota_full' && isCount(body.used_bytes) && isCount(body.limit_bytes, 1)
         ? { used_bytes: body.used_bytes, limit_bytes: body.limit_bytes } : null,
       deletionDueAt:
@@ -3164,6 +3319,8 @@ function toMissionView(payload: Record<string, unknown>): MissionView | null {
   if (typeof payload.slides !== 'boolean') return null
   if (tasks.some((task, place) => task.after.some((n) => n >= place))) return null
   if (typeof expires_at !== 'string' || Number.isNaN(Date.parse(expires_at))) return null
+  const from_method = payload.from_method ?? null
+  if (from_method !== null && from_method !== 'own' && from_method !== 'received') return null
   return {
     mission_id,
     status,
@@ -3179,6 +3336,7 @@ function toMissionView(payload: Record<string, unknown>): MissionView | null {
     findings,
     offer,
     expires_at,
+    from_method,
   }
 }
 
@@ -4189,8 +4347,12 @@ export function setWorkflowSharing(
   orgId: string,
   workflowId: string,
   sharedWithOrganization: boolean,
+  readAgain = false,
 ): Promise<void> {
-  const body: WorkflowSharingUpdate = { shared_with_organization: sharedWithOrganization }
+  const body: WorkflowSharingUpdate = {
+    shared_with_organization: sharedWithOrganization,
+    ...(readAgain && { read_again: true }),
+  }
   return requestVoid(`${workflowPath(workflowId)}/sharing`, { method: 'PUT', orgId, body })
 }
 
@@ -4202,8 +4364,9 @@ export function shareWorkflow(
   orgId: string,
   workflowId: string,
   email: string,
+  readAgain = false,
 ): Promise<ConfiguredAgentShare> {
-  const body: ConfiguredAgentShareAdd = { email }
+  const body: WorkflowShareAdd = { email, ...(readAgain && { read_again: true }) }
   return requestJson(`${workflowPath(workflowId)}/shares`, { method: 'POST', orgId, body })
 }
 
@@ -4250,6 +4413,74 @@ export function launchWorkflow(
 ): AsyncGenerator<WorkflowEvent> {
   const path = `${workflowPath(workflowId)}/runs`
   return streamEvents(path, orgId, launch, toWorkflowEvent, signal)
+}
+
+// --- Methods (spec 039) ---
+// Listed, shared and deleted with the workflows. Their other routes answer 404 for a workflow.
+
+const methodPath = (methodId: string) => `/methods/${id(methodId)}`
+
+/**
+ * What a Mission of mine would give, once over and complete: 409 `mission_not_reusable` otherwise,
+ * 404 `conversation_not_found` when it is gone from my history.
+ */
+export function getMethodDraft(orgId: string, missionId: string): Promise<MethodDraft> {
+  return requestJson('/methods/draft', { orgId, query: { mission_id: missionId } })
+}
+
+/** Asks a model for the variables of the draft: paid, and nothing is kept. */
+export async function proposeVariables(
+  orgId: string,
+  missionId: string,
+): Promise<ProposedVariable[]> {
+  const { variables } = await requestJson<{ variables: ProposedVariable[] }>(
+    '/methods/variables',
+    { method: 'POST', orgId, body: { mission_id: missionId } },
+  )
+  return variables
+}
+
+/**
+ * Creates a method, mine alone; the person says that they read all its texts (FR-4). 422
+ * `invalid_method` (`ApiError.method`), 409 `too_many_workflows`.
+ */
+export function createMethod(
+  orgId: string,
+  missionId: string,
+  texts: MethodTexts,
+): Promise<MethodDetail> {
+  const body = { ...texts, mission_id: missionId, confirmed: true }
+  return requestJson('/methods', { method: 'POST', orgId, body })
+}
+
+/** The whole method, for its owner. */
+export function getMethod(orgId: string, methodId: string): Promise<MethodDetail> {
+  return requestJson(methodPath(methodId), { orgId })
+}
+
+export function updateMethod(
+  orgId: string,
+  methodId: string,
+  texts: MethodTexts,
+): Promise<MethodDetail> {
+  return requestJson(methodPath(methodId), { method: 'PUT', orgId, body: texts })
+}
+
+export function previewMethodLaunch(orgId: string, methodId: string): Promise<MethodLaunch> {
+  return requestJson(`${methodPath(methodId)}/launch`, { orgId })
+}
+
+/**
+ * Puts the answers into the plan, which waits for its approval in a new conversation: no model is
+ * called. 409 `method_bases_missing`, `method_capability_unavailable`; 422 `invalid_method_answer`,
+ * `method_answer_too_long`; the refusals of a model.
+ */
+export function launchMethod(
+  orgId: string,
+  methodId: string,
+  launch: MethodLaunchRequest,
+): Promise<{ conversation_id: string; mission_id: string }> {
+  return requestJson(`${methodPath(methodId)}/launch`, { method: 'POST', orgId, body: launch })
 }
 
 /**

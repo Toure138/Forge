@@ -19,7 +19,7 @@ interface Props {
   takesFiles?: boolean
   /**
    * The bases of a conversation (default), or those plugged into an agent (spec 009) or a workflow
-   * (spec 018).
+   * (spec 018), or a task of a method (spec 039).
    */
   purpose?: Purpose
   /**
@@ -29,7 +29,7 @@ interface Props {
   unreadable?: readonly string[]
 }
 
-type Purpose = 'conversation' | 'agent' | 'workflow'
+type Purpose = 'conversation' | 'agent' | 'workflow' | 'method'
 
 interface Wording {
   legend: string
@@ -76,6 +76,13 @@ const WORDING: Readonly<Record<Purpose, Wording>> = {
     chosen: null,
     ...ROWS,
     unreadable: "Vous n'y avez plus accès : rien n'y sera cherché. Décochez-la pour la débrancher.",
+  },
+  method: {
+    legend: 'Bases où chercher',
+    full: `${MAX_CONVERSATION_KNOWLEDGE_BASES} bases au plus par méthode.`,
+    chosen: null,
+    ...ROWS,
+    unreadable: "Vous n'y avez plus accès : la méthode ne peut pas être lancée avec elle.",
   },
 }
 
