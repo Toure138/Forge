@@ -21,8 +21,9 @@ shown; if none was finished, the last text before it, verified again. A right on
 model or the run itself lost end the Mission.
 
 Each change writes `{"event": "step", "data": MissionProgress}` to the `custom` stream, and a
-revision `{"event": "revision", "data": MissionRevision}`. The state holds texts of documents, which
-no memory may keep (FR-25): the graph takes no checkpointer, and only its output leaves the run.
+revision `{"event": "revision", "data": MissionRevision}`. A plan that wants emails has
+them prepared once the result is there (`emails`). The state holds texts of documents, which no
+memory may keep (FR-25): the graph takes no checkpointer, and only its output leaves the run.
 """
 
 from collections.abc import Mapping, Sequence
@@ -53,6 +54,7 @@ from app.agents.mission.context import (
 )
 from app.agents.mission.cost import opinion_micros, tasks_micros
 from app.agents.mission.crew import Team
+from app.agents.mission.emails import Written, prepared
 from app.agents.mission.frozen import executed
 from app.agents.mission.plan import (
     Prepared,
@@ -76,7 +78,9 @@ from app.agents.mission.services import ALL_RUNNERS
 from app.agents.mission.tasks import Outcome, Runner
 from app.agents.rag.citations import VerifiedAnswer, verify_citations
 from app.core.llm.catalog import Capability
+from app.outgoing.batch import Batch
 from app.schemas.analyses import DocumentReading
+from app.schemas.emails import NoEmails
 from app.schemas.missions import (
     MAX_REVISIONS,
     Finding,
@@ -188,7 +192,12 @@ def build(
                 return {"progress": progress}
             team = _team(model, context)
             shown = await _doubted(team.model(team.crew.balanced), context, progress, shown)
-        return {"done": _done(context, progress, shown)}
+        done = _done(context, progress, shown)
+        if context.plan.emails:
+            emails = await _emails(_team(model, context), context, progress, done, shown.place)
+            shown = await _read_again(context, progress, shown)
+            done = replace(_done(context, progress, shown), emails=emails)
+        return {"done": done}
 
     async def revise(state: MissionState, runtime: Runtime[Any]) -> dict[str, Any]:
         context: Executing = runtime.context
@@ -492,12 +501,27 @@ async def _doubted(
         return shown
     doubts = [n for n in opinion.positions(len(items)) if n in clean] if opinion else []
     found = [*shown.findings, *(Finding(item=n, cause="doubt") for n in doubts)]
+    last = len(items)
+    found.sort(key=lambda one: last if one.item is None else one.item)
+    return replace(await _read_again(context, progress, shown), findings=tuple(found))
+
+
+async def _read_again(context: Executing, progress: Progress, shown: _Shown) -> _Shown:
+    """After a call: the result with the rights of the moment."""
     answer = await _with_the_rights_now(context, progress.outcomes[shown.place])
     if answer is None:
         raise AccessLost
-    last = len(items)
-    found.sort(key=lambda one: last if one.item is None else one.item)
-    return _Shown(shown.place, answer, shown.label, tuple(found))
+    return replace(shown, answer=answer)
+
+
+async def _emails(
+    team: Team, context: Executing, progress: Progress, done: Done, place: int
+) -> Batch | NoEmails:
+    """What the person asked to send, from what is shown of the result (spec 041)."""
+    text = progress.outcomes[place].handed.text
+    sources = () if text is None else text.sources
+    result = Written(done.answer.answer, sources, done.label)
+    return await prepared(team, context, progress.outcomes, result)
 
 
 def _may_revise(progress: Progress, shown: _Shown) -> bool:

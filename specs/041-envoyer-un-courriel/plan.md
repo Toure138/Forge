@@ -18,7 +18,9 @@ Le plan d'une Mission dit qu'un lot est voulu (`emails`). Une fois le résultat 
 - **P5 — Remplir** (`app/outgoing/batch.py`, pur : ni base, ni modèle, ni réseau). `filled(template, …)` → messages et mis de côté, ou un problème : `too_many`, `html`, `link`, `row_value`, `unknown_column`, `unknown_table`, `no_recipient`, `hidden`.
   - Adresse : forme stricte, ASCII, 254 signes. Sinon `no_address` ou `invalid_address`.
   - Origine : `person`, `table`, `document`. Sinon `unknown_address`.
-  - Homonymes : si le tableau vient d'un rapprochement où une valeur avait plusieurs paires, les lignes qui partagent la même origine sont mises de côté (`ambiguous`).
+  - Homonymes : le calcul retient chaque ligne de fichier qu'un rapprochement a donnée à plusieurs lignes d'un autre tableau, et duquel (`CalculationResult.ambiguous`). Une ligne du résultat est mise de côté (`ambiguous`) si une autre valeur que son adresse est aussi allée à une autre ligne du tableau des adresses, même après un filtre ou un regroupement. Un étudiant qui a trois échéances n'est pas ambigu ; un montant rapproché de deux étudiants du même nom l'est. Limite acceptée : une valeur commune à un groupe et rapprochée (la date d'une classe) met aussi ces lignes de côté : le doute exclut.
+  - Texte commun : refusé en entier s'il contient une valeur que seules certaines lignes ont (`row_value`), sauf si la personne l'a écrite. Une partie d'une case (« Awa » pour « Awa Diop ») n'est pas reconnue : la personne lit chaque message.
+  - Tailles : 200 et 5 000 signes pour ce que le modèle écrit ; 250 et 6 000 une fois rempli ou corrigé.
   - Case vide utilisée : le message garde « [Montant ?] », signalé, et bloque l'envoi.
   - Valeur d'une case : ni lien, ni saut de ligne, ni caractère caché ; sinon mise de côté (`unsafe_value`).
 - **P6 — Signaler** (calculé à chaque lecture) : `outside`, `twice`, `missing`, `number`, `identical`, `sent_recently`, et `forbidden` si le réglage ne permet pas cette adresse. `missing` et `forbidden` bloquent.

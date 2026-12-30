@@ -226,8 +226,9 @@ class MissionPlan(_Strict):
     run, the last one giving the result: none unless there is a plan to approve. `expected_items`:
     what the result must hold; `language`: the one it is written in, if it is known; `slides`: it is
     a presentation (spec 036); `deposit`: the person wants it in Google Docs or Sheets, which they
-    confirm once they have it (spec 044, Q6); `closed`: why the plan does without a service that the
-    request needs."""
+    confirm once they have it (spec 044, Q6); `emails`: they want emails, that Forge prepares from
+    the result and that they send themselves (spec 041); `closed`: why the plan does without a
+    service that the request needs."""
 
     understanding: Understanding
     questions: Annotated[tuple[Sentence, ...], Field(max_length=MAX_QUESTIONS)] = ()
@@ -237,6 +238,7 @@ class MissionPlan(_Strict):
     language: Language | None = None
     slides: bool = False
     deposit: ResultExportKind | None = None
+    emails: bool = False
     closed: tuple[ServiceReason, ...] = ()
 
     @model_validator(mode="after")
@@ -324,6 +326,7 @@ class MissionView(BaseModel):
     expected_items: list[ExpectedItem]
     slides: bool
     deposit: ResultExportKind | None = None
+    emails: bool = False
     revisions: list[MissionRevision]
     added: list[TaskState]
     ending: MissionEnding | None

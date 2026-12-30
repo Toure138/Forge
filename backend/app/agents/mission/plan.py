@@ -49,7 +49,7 @@ from app.schemas.missions import (
     RecentDays,
     Understanding,
 )
-from app.schemas.outside import Service
+from app.schemas.outside import Closable
 from app.schemas.result_exports import ResultExportKind
 from app.schemas.workflows import MAX_SEARCH_TEXT_LENGTH, MAX_WORKFLOW_DOCUMENTS
 from app.tool_servers.arguments import checked_calls
@@ -258,8 +258,16 @@ PrepareServicesMission: Final = create_model(
         list[str] | None,
         Field(
             default=None,
-            description="Those of mail, calendar and tool that the request needs and that "
+            description="Those of mail, calendar, tool and emails that the request needs and that "
             "<services> says are closed.",
+        ),
+    ),
+    emails=(
+        bool | None,
+        Field(
+            default=None,
+            description="plan only: true when the person wants emails to be prepared or sent, and "
+            "<services> says that emails is open.",
         ),
     ),
 )
@@ -293,7 +301,10 @@ def checked(
     if understanding is None:
         return ("empty_text",)
     named = getattr(answer, "closed_services", None) or []
-    needed = [cast(Service, name.strip().lower()) for name in named]
+    needed = [cast(Closable, name.strip().lower()) for name in named]
+    emails = bool(getattr(answer, "emails", None))
+    if emails and not offered.emails:
+        needed.append("emails")
     closed = tuple(dict.fromkeys(offered.closed[one] for one in needed if one in offered.closed))
     if answer.outcome == "questions":
         if not may_ask:
@@ -335,6 +346,7 @@ def checked(
             deposit=cast(ResultExportKind, deposit)
             if deposit in get_args(ResultExportKind)
             else None,
+            emails=emails and offered.emails,
             closed=closed,
         ),
     )

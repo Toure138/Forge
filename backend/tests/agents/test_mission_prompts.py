@@ -210,16 +210,21 @@ def test_a_revision_and_an_opinion_keep_everything_in_their_zones() -> None:
     found = zones(messages, prompts.OPINION_PROMPT, prompts.OPINION_REMINDER)
     assert set(found) == {"result", "request", "expected_items"}
     assert found["result"].text == f"\n{HOSTILE}\n"
+    messages = prompts.emails_messages(HOSTILE, HOSTILE, [], [HOSTILE])
+    found = zones(messages, prompts.EMAILS_PROMPT, prompts.EMAILS_REMINDER)
+    assert set(found) == {"calculations", "addresses", "result", "request"}
+    assert found["addresses"].text == found["request"].text == f"\n{HOSTILE}\n"
 
 
 # A changed text is a new version.
 FINGERPRINTS = {
     "mission-prepare-v5": "5506ef6a5e4f23ff6d4ba6560efc4bbbfd38c92845b9ec41e6a3d6e502702bc5",
     "mission-prepare-web-v2": "6bafc90c22d1d2d0b888a28235a2c6d91fd54caa54a4c7a697805600801a0981",
-    "mission-prepare-services-v1": "9ac5242ac2de66e15ebc01bcc047c9290445357542435af9db383282d9f459c6",  # noqa: E501
+    "mission-prepare-services-v2": "e4ccd3a1d835ea3bd738736347b356490d41cd05e5ce564bbb4a7daec82ef4c7",  # noqa: E501
     "mission-revise-services-v1": "79b95ead6e1112105254be7c394c3c420011f0a0e134ae705253b56f989a715a",  # noqa: E501
     "mission-write-services-v1": "d6ad92c98d7cdb5fbdab170b24bfb7a5a35c638e83280dd9eaabbd3ff566ed4b",
     "mission-calls-v1": "cfc803a5d9dd9efd9832b1f26fc852fc7a4a83f3347907a55508962f9068ea77",
+    "mission-emails-v1": "08f8dae23308982e013322aba3af61b52afcced782a2963063a0bf6af6b8649f",
     "mission-read-v2": "62964e4f73374586c5c76df00ddf2d58ff445aa10bd2f3dc47580c1d5785ca4b",
     "mission-write-v4": "9ec32698958169947c3c53f9bd0d542dde813438ca2bc266f3a04f8947d5e5af",
     "mission-recipe-v1": "c4958f513b97474d88de8d8262ed48450723a6244dd62fbdb92ce75613120203",
@@ -347,6 +352,16 @@ FINGERPRINTS = {
                 *prompts.CALLS_PROBLEMS.values(),
             ),
         ),
+        (
+            prompts.EMAILS_PROMPT_VERSION,
+            (
+                prompts.EMAILS_PROMPT,
+                prompts.EMAILS_TEMPLATE,
+                prompts.EMAILS_REMINDER,
+                prompts.EMAILS_AGAIN,
+                *prompts.EMAILS_PROBLEMS.values(),
+            ),
+        ),
     ],
     ids=[
         "prepare",
@@ -362,6 +377,7 @@ FINGERPRINTS = {
         "revise-services",
         "write-services",
         "calls",
+        "emails",
     ],
 )
 def test_prompt_versions_are_pinned(version: str, texts: tuple[str, ...]) -> None:

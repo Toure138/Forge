@@ -22,8 +22,10 @@ from app.agents.mission.crew import Team
 from app.agents.mission.offered import NOTHING, Offered
 from app.agents.rag.citations import VerifiedAnswer
 from app.core.authz import OrganizationPermission
+from app.outgoing.batch import Batch
 from app.schemas.analyses import DocumentReading
 from app.schemas.calendar import ApprovalEvent
+from app.schemas.emails import NoEmails
 from app.schemas.mail import ApprovalEmail
 from app.schemas.missions import (
     Finding,
@@ -115,6 +117,10 @@ async def _nobody_agrees(proposed: Proposed) -> tuple[str, ...] | None:
     return None
 
 
+async def _no_email() -> int | None:
+    return None
+
+
 async def _nobody_keeps(listed: Listed) -> frozenset[int] | None:
     return None
 
@@ -162,7 +168,8 @@ class Executing:
     the graph was built with; `redone`: told of a task about to be done again by the rank above.
     `outside`: what this run takes from the mail, the calendar and a tool (spec 044), that
     `open_access` serves; `approve`: shows a list to the person, and gives the positions that they
-    keep, None when they refuse or do not answer."""
+    keep, None when they refuse or do not answer. `emails`: how many emails a batch may have
+    now, for a plan that wants some; None once it may not (spec 041)."""
 
     meter: Meter
     plan: MissionPlan
@@ -183,6 +190,7 @@ class Executing:
     agree: Callable[[Proposed], Awaitable[tuple[str, ...] | None]] = _nobody_agrees
     outside: Outside | None = field(default=None, repr=False, compare=False)
     approve: Callable[[Listed], Awaitable[frozenset[int] | None]] = _nobody_keeps
+    emails: Callable[[], Awaitable[int | None]] = _no_email
     kept: Kept = field(default_factory=Kept, repr=False, compare=False)
     team: Team | None = field(default=None, repr=False, compare=False)
     redone: Callable[[int], Awaitable[None]] = _untold
@@ -229,7 +237,8 @@ class Done:
     tasks of the plan, then of those of its `revisions`. `calculations`: those that the text was
     written from, by the number it cites them with; `drawable`: those of which every number it shows
     in a table is right. `executed`: of a complete one, the plan that gave the text, when it is not
-    the one approved (spec 039)."""
+    the one approved (spec 039). `emails`: of a plan that wants some, those that wait for the
+    person, or why there is none (spec 041)."""
 
     answer: VerifiedAnswer
     states: tuple[TaskState, ...]
@@ -244,6 +253,7 @@ class Done:
     drawable: frozenset[int] = frozenset()
     executed: MissionPlan | None = field(default=None, repr=False)
     failures: tuple[Exception, ...] = field(default=(), repr=False, compare=False)
+    emails: Batch | NoEmails | None = field(default=None, repr=False)
 
     @property
     def incomplete(self) -> bool:

@@ -126,6 +126,8 @@ SECURITY: Final = (
     "api/test_mail_sending_setting.py",
     "db/test_email_expiry.py",
     "services/test_gmail_send.py",
+    "outgoing/test_batch.py",
+    "agents/test_mission_emails.py",
     "api/test_calendar_logs.py",
     "api/test_calendar_rights.py",
     "api/test_calendar_runs.py",

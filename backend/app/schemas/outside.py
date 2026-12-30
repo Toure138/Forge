@@ -19,6 +19,8 @@ from app.schemas.mail import ApprovalEmail, EmailPassage
 
 PersonalKind = Literal["mail", "calendar"]
 Service = Literal["mail", "calendar", "tool"]
+# What a plan may do without: a service, or the emails that it would have prepared (spec 041).
+Closable = Literal["mail", "calendar", "tool", "emails"]
 # Why a plan cannot use a service: the usual reasons of the specs 023, 024 and 029, and nothing of
 # what an administrator set. « services_confidential »: something here is confidential (Q8).
 ServiceReason = Literal[
@@ -27,6 +29,7 @@ ServiceReason = Literal[
     "calendar_disabled",
     "calendar_not_authorized",
     "tools_unavailable",
+    "mail_sending_disabled",
     "services_confidential",
 ]
 

@@ -24,7 +24,7 @@ from typing import Any, Final, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.calculation import words
-from app.calculation.engine import Result, TooManyRows, calculate
+from app.calculation.engine import Result, Shared, TooManyRows, calculate
 from app.calculation.recipe import Problem, Recipe, RecipeProblem, RecipeRefused, check
 from app.calculation.sheet_reader import (
     Budget,
@@ -41,6 +41,7 @@ from app.calculation.values import (
     ColumnKind,
     Row,
     Table,
+    key_of,
     table_and_line,
     written,
 )
@@ -163,6 +164,9 @@ class CalculationResult(_Strict):
     result: RowsView
     rounding: str | None
     digest: str
+    # The cells that hold an address (row, column of `result`) with a value that also went to
+    # someone else: a match had several rows for it, so nobody knows whose it is (spec 041).
+    ambiguous: tuple[tuple[int, int], ...] = ()
 
 
 class Answer(_Strict):
@@ -244,6 +248,7 @@ def _calculated(request: Request, sheets: Sequence[tuple[int, Sheet]]) -> Answer
         for (_, sheet), name in zip(sheets, names, strict=True)
     ]
     uses = [{place} for place in range(len(known))]
+    shared: Shared = {}
     done: list[CalculationResult] = []
     results: list[tuple[Result, list[str]]] = []
     for place, asked in enumerate(request.calculations):
@@ -260,7 +265,11 @@ def _calculated(request: Request, sheets: Sequence[tuple[int, Sheet]]) -> Answer
             return Answer(refused="too_large", failed=place)
         used = set().union(*(uses[n] for n in asked.inputs))
         sentences = words.sentences(steps, [(table.name, table.columns) for table in given])
+        for line, of in result.shared.items():
+            shared.setdefault(line, set()).update(of)
         view = _view(asked, result, sentences, sorted(used), sheets, names)
+        doubtful = _ambiguous(result.table, shared, sheets)
+        view = view.model_copy(update={"ambiguous": doubtful})
         done.append(view)
         explained = _explained(view, [sheets[n] for n in sorted(used)], names)
         if any(
@@ -291,6 +300,35 @@ def _calculated(request: Request, sheets: Sequence[tuple[int, Sheet]]) -> Answer
             return Answer(refused="unreadable")
         return Answer(calculations=tuple(done), workbook=b64encode(data).decode())
     return Answer(calculations=tuple(done))
+
+
+def _ambiguous(
+    table: Table, shared: Shared, sheets: Sequence[tuple[int, Sheet]]
+) -> tuple[tuple[int, int], ...]:
+    """`CalculationResult.ambiguous`, of the rows shown. The row of the file that holds the address
+    says who it is; every other row behind this one must have been given to that one alone."""
+    if not shared:
+        return ()
+    by_line: dict[int, dict[int, Row]] = {}
+    found = []
+    for n, row in enumerate(table.rows[:SHOWN_ROWS]):
+        for column, cell in enumerate(row.cells):
+            if not isinstance(cell, str) or "@" not in cell:
+                continue
+            theirs, others = set[int](), []
+            for number in row.lines:
+                origin, _ = table_and_line(number)
+                if origin not in by_line:
+                    rows = sheets[origin][1].table.rows
+                    by_line[origin] = {one.lines[0]: one for one in rows}
+                holder = by_line[origin].get(number)
+                if holder is not None and any(key_of(c) == key_of(cell) for c in holder.cells):
+                    theirs.add(origin)
+                else:
+                    others.append(number)
+            if not theirs or any(shared.get(number, set()) & theirs for number in others):
+                found.append((n, column))
+    return tuple(found)
 
 
 def _view(

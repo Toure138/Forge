@@ -48,6 +48,9 @@ MAX_JOINED: Final = 200_000  # rows: beyond, the pairs were wrong
 NOT_COMPUTABLE: Final = Doubt("", "not_computable")
 
 
+Shared = dict[int, set[int]]  # a row of a source table (`line_of`), and tables
+
+
 class TooManyRows(Exception):
     """A match that gives more rows than any table may have."""
 
@@ -73,6 +76,9 @@ class Result:
     reports: tuple[StepReport, ...]
     aside: tuple[tuple[int, Aside], ...] = field(repr=False)  # with the step
     digest: str = ""
+    # The rows of the source tables that a match gave to several rows of another one, and which
+    # tables: two people of the same name, and one amount for both (spec 041, FR-6).
+    shared: Shared = field(default_factory=dict, repr=False)
 
 
 @dataclass
@@ -80,6 +86,7 @@ class _Done:
     rows: list[Row]
     report: dict[str, int] = field(default_factory=dict)
     aside: list[tuple[Row, int, Doubt]] = field(default_factory=list)  # and the column
+    shared: Shared = field(default_factory=dict)
 
 
 def calculate(name: str, steps: Sequence[Step], tables: Sequence[Table]) -> Result:
@@ -88,12 +95,15 @@ def calculate(name: str, steps: Sequence[Step], tables: Sequence[Table]) -> Resu
     columns = [table.columns for table in tables]
     reports: list[StepReport] = []
     aside: list[tuple[int, Aside]] = []
+    shared: Shared = {}
     for place, step in enumerate(steps):
         done = _run(step, known)
         names = columns[step.source]
         for row, column, doubt in done.aside:
             origin, line = table_and_line(row.lines[0]) if row.lines else (0, 0)
             aside.append((place, Aside(origin, line, names[column].name, doubt.written, doubt.why)))
+        for line, of in done.shared.items():
+            shared.setdefault(line, set()).update(of)
         known.append(done.rows)
         columns.append(step.columns)
         reports.append(StepReport(rows=len(done.rows), aside=len(done.aside), **done.report))
@@ -101,7 +111,7 @@ def calculate(name: str, steps: Sequence[Step], tables: Sequence[Table]) -> Resu
         raise TooManyRows
     last = steps[-1].columns
     table = Table(name, last, _final(known[-1], [column.rounded for column in last]))
-    result = Result(table, tuple(reports), tuple(aside))
+    result = Result(table, tuple(reports), tuple(aside), shared=shared)
     return replace(result, digest=_digest(result))
 
 
@@ -231,7 +241,7 @@ def _join(rows: Sequence[Row], others: Sequence[Row], step: JoinStep) -> _Done:
         key = keys(row, rights)
         if key is not None:
             by_key.setdefault(key, []).append(row)
-    met: dict[tuple[Any, ...], int] = {}
+    met: dict[tuple[Any, ...], list[Row]] = {}
     nothing = (None,) * len(step.right)
     found: list[Row] = []
     alone = several = 0
@@ -241,7 +251,7 @@ def _join(rows: Sequence[Row], others: Sequence[Row], step: JoinStep) -> _Done:
         alone += not pairs
         several += len(pairs) > 1
         if pairs and key is not None:
-            met[key] = met.get(key, 0) + 1
+            met.setdefault(key, []).append(row)
         if step.keep == "unmatched":
             if not pairs:
                 found.append(row)
@@ -258,12 +268,33 @@ def _join(rows: Sequence[Row], others: Sequence[Row], step: JoinStep) -> _Done:
         "unmatched_left": alone,
         "unmatched_right": len(theirs.rows) - paired,
         "several_left": several,
-        "several_right": sum(len(by_key[key]) for key, times in met.items() if times > 1),
+        "several_right": sum(len(by_key[key]) for key, times in met.items() if len(times) > 1),
     }
+    if step.keep != "unmatched":
+        for key, theirs_too in met.items():
+            _share(done.shared, theirs_too, by_key[key])
+            _share(done.shared, by_key[key], theirs_too)
     done.rows = found
     # Told with the row of its own table; its column is the pair of the left one.
     done.aside += [(row, lefts[rights.index(place)], doubt) for row, place, doubt in theirs.aside]
     return done
+
+
+def _share(shared: Shared, rows: Sequence[Row], partners: Sequence[Row]) -> None:
+    """Each of `rows` was given to all the `partners`: with the tables of which they hold several
+    rows."""
+    if len(partners) < 2:
+        return
+    of: dict[int, set[int]] = {}
+    for partner in partners:
+        for number in partner.lines:
+            table, line = table_and_line(number)
+            of.setdefault(table, set()).add(line)
+    several = {table for table, lines in of.items() if len(lines) > 1}
+    if several:
+        for row in rows:
+            for number in row.lines:
+                shared.setdefault(number, set()).update(several)
 
 
 def _as_text(cell: Cell) -> Cell:

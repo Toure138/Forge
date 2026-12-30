@@ -54,3 +54,37 @@ class MailSendingSetting(BaseModel):
         if self.mode == "domain" and self.domain is None:
             raise ValueError("this mode requires the domain of the organization")
         return self
+
+
+# --- the emails that a Mission prepared ---
+
+MAX_SUBJECT: Final = 250
+MAX_TEXT: Final = 6_000
+
+EmailOrigin = Literal["person", "table", "document"]  # of an address (FR-5)
+AsideReason = Literal[
+    "no_address",
+    "invalid_address",
+    "unknown_address",  # neither written by the person nor in a source
+    "ambiguous",  # two people of the same name
+    "unsafe_value",  # a link, several lines or hidden characters in a cell
+]
+# What is told of an email before it leaves (FR-9, FR-15). The first two prevent the sending.
+EmailFlag = Literal[
+    "forbidden", "missing", "outside", "twice", "number", "identical", "sent_recently"
+]
+# Why a Mission that had to prepare emails prepared none.
+NoEmails = Literal["confidential", "closed", "too_many", "no_recipient", "not_written"]
+# Why the text of a model gives no email. The model is told, once.
+BatchProblem = Literal[
+    "unreadable",
+    "hidden",
+    "html",
+    "link",
+    "unknown_column",
+    "unknown_table",
+    "row_value",
+    "two_lists",
+    "no_recipient",
+    "too_many",
+]

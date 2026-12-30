@@ -16,10 +16,10 @@ Pendant une tâche : ses tests, ruff et mypy, ou lint et typecheck. Fin de phase
 
 ## Phase 2 — Préparer
 
-- [ ] **T005** `app/outgoing/addresses.py`, `batch.py` : adresses, remplissage, refus, mises de côté. Test : `tests/outgoing/test_batch.py`. (P5 ; FR-3 à FR-7 ; AC-2, AC-3)
-- [ ] **T006** Signalements. Test : le même. (P6 ; FR-9, FR-15)
-- [ ] **T007** Souhait dans le plan, offre, motif fermé, coût. Test : `test_mission_emails.py`. (P3)
-- [ ] **T008** Écrire le texte à compléter, après le résultat. Test : `test_mission_emails.py`. (P4 ; FR-6, FR-17 ; AC-3)
+- [x] **T005** `app/outgoing/addresses.py`, `batch.py` : adresses, remplissage, refus, mises de côté. Test : `tests/outgoing/test_batch.py`. (P5 ; FR-3 à FR-7 ; AC-2, AC-3)
+- [x] **T006** Signalements. Test : le même. (P6 ; FR-9, FR-15)
+- [x] **T007** Souhait dans le plan, offre, motif fermé, coût. Test : `test_mission_emails.py`. (P3)
+- [x] **T008** Écrire le texte à compléter, après le résultat. Test : `test_mission_emails.py`. (P4 ; FR-6, FR-17 ; AC-3)
 
 ## Phase 3 — Confirmer et envoyer
 

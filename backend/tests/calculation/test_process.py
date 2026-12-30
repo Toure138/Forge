@@ -204,3 +204,47 @@ async def test_fifty_thousand_rows_and_a_join_take_less_than_ten_seconds(tmp_pat
     print(f"{took:.1f} s, {peak / 2**20:.0f} MiB")
     assert took < 10
     assert 0 < peak < 2**30
+
+
+def _csv(folder: Path, name: str, *lines: str) -> SourceFile:
+    (folder / name).write_text("\n".join(lines) + "\n", "utf-8")
+    return SourceFile(path=str(folder / name), media_type="csv", name=name)
+
+
+def test_an_address_with_a_value_of_two_people_is_told(tmp_path: Path) -> None:
+    """Two students of the same name and one amount: nobody knows whose it is (spec 041, FR-6)."""
+    sources = (
+        _csv(tmp_path, "frais.csv", "Nom;Dû", "Awa;10", "Awa;20", "Bilal;30"),
+        _csv(
+            tmp_path, "adresses.csv", "Nom;Courriel", "Awa;a@x.example", "Bilal;b1@x.example",
+            "Bilal;b2@x.example",
+        ),
+    )  # fmt: skip
+    match = {
+        "op": "join",
+        "table": "T1",
+        "with_table": "T2",
+        "pairs": [{"left": "Nom", "right": "Nom"}],
+        "keep": "matched",
+    }
+    by_address = {
+        "op": "group",
+        "table": "R1",
+        "by": ["Courriel"],
+        "measures": [{"measure": "sum", "column": "Dû", "name": "Total"}],
+    }
+    request = Request(
+        files=sources,
+        limits=LIMITS,
+        kind="calculate",
+        calculations=(asked(match, on=(0, 1)), asked(match, by_address, on=(0, 1))),
+    )
+    answer = perform(request)
+    assert answer.refused is None, answer
+    matched, grouped = answer.calculations
+
+    def addresses(made: Any) -> set[str]:
+        return {made.result.rows[row][column] for row, column in made.ambiguous}
+
+    # Awa has two dues, and they are hers.
+    assert addresses(matched) == addresses(grouped) == {"b1@x.example", "b2@x.example"}

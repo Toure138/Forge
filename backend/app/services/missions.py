@@ -806,6 +806,7 @@ def limits_of(mission: Mission, crew: Crew, settings: Settings) -> Limits:
             limits,
             items=len(mission.plan.expected_items),
             verifying=settings.missions_verify and bool(mission.plan.expected_items),
+            emails=mission.plan.emails,
         ),
     )
 
@@ -921,6 +922,7 @@ def view(
         expected_items=list(plan.expected_items),
         slides=plan.slides,
         deposit=plan.deposit,
+        emails=plan.emails,
         closed=list(dict.fromkeys([*plan.closed, *closed])),
         revisions=list(mission.revisions),
         added=states[len(plan.tasks) :],

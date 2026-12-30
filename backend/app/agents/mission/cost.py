@@ -13,8 +13,9 @@ from app.agents.blocks.limits import CALL_TIME, OUTPUT_TOKENS, Limits, largest_c
 from app.agents.blocks.write import WRITING_ATTEMPTS
 from app.agents.capabilities.registry import CAPABILITIES
 from app.agents.mission.crew import MAY_BE_REDONE, Crew, strength_of
+from app.agents.mission.emails import ATTEMPTS, WriteEmails
 from app.agents.mission.plan import PrepareServicesMission
-from app.agents.mission.prompts import OPINION_BYTES, PREPARE_BYTES, REVISE_BYTES
+from app.agents.mission.prompts import EMAILS_BYTES, OPINION_BYTES, PREPARE_BYTES, REVISE_BYTES
 from app.agents.mission.revision import Opinion, RevisePlanWithWeb
 from app.core.llm import ModelEntry, bounded, input_bytes, reserved_micros
 from app.schemas.missions import MAX_REVISIONS, MissionTask
@@ -77,6 +78,12 @@ def revision_micros(entry: ModelEntry) -> int:
     return reserved_micros(bounded(entry, OUTPUT_TOKENS), size)
 
 
+def emails_micros(entry: ModelEntry) -> int:
+    """Of the text of the emails, asked twice at most."""
+    size = EMAILS_BYTES + input_bytes([], [WriteEmails])
+    return ATTEMPTS * reserved_micros(bounded(entry, OUTPUT_TOKENS), size)
+
+
 def maximum_micros(
     crew: Crew,
     tasks: Sequence[MissionTask],
@@ -84,12 +91,15 @@ def maximum_micros(
     *,
     items: int = 0,
     verifying: bool = True,
+    emails: bool = False,
 ) -> int:
-    """The most a Mission can cost, its revisions and the opinion on its result included, within
-    the cap, and the limit of the operator if it is lower."""
+    """The most a Mission can cost, its revisions, the opinion on its result and the text of its
+    emails included, within the cap, and the limit of the operator if it is lower."""
     wanted = tasks_micros(crew, tasks, documents_at_most(tasks, limits), items=items)
     if verifying:
         wanted += MAX_REVISIONS * revision_micros(crew.strong) + opinion_micros(crew.balanced)
+    if emails:
+        wanted += emails_micros(crew.strong)
     return min(wanted, CAP_MICROS, limits.cost_micros)
 
 

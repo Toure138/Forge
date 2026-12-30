@@ -26,12 +26,13 @@ from app.db.context import RequestDb
 from app.schemas.calendar import EventPassage
 from app.schemas.mail import EmailPassage
 from app.schemas.missions import MissionPlan, MissionTool
-from app.schemas.outside import KeptItem, OutsideSourceView, Service, ServiceReason
+from app.schemas.outside import Closable, KeptItem, OutsideSourceView, Service, ServiceReason
 from app.schemas.tool_servers import ToolServerAdmin, ToolView
-from app.services import organizations
+from app.services import mail_sending, organizations
 from app.services.calendar_access import CalendarAccess
 from app.services.google_grants import GoogleGrants
 from app.services.mail_access import MailAccess
+from app.services.mail_sending_connections import MailSendingConnections
 from app.services.outside import BASES, Level, Outside, Send, ServiceNotUsed
 from app.services.personal_access import (
     FoundItem,
@@ -89,7 +90,7 @@ async def _personal(
 async def offered(db: RequestDb, ctx: OrgContext, state: State, *, confidential: bool) -> Offered:
     """What a plan of this person may use now. `confidential`: something of the discussion is, whose
     requests may tell of it: nothing is offered (Q8)."""
-    closed: dict[Service, ServiceReason] = {}
+    closed: dict[Closable, ServiceReason] = {}
     for source in get_args(PersonalSource):
         found = await _personal(db, ctx, state, source)
         if found != "standard" and found != "confidential":
@@ -97,14 +98,33 @@ async def offered(db: RequestDb, ctx: OrgContext, state: State, *, confidential:
     tools = await _tools(db, ctx, state)
     if not tools:
         closed["tool"] = "tools_unavailable"
+    if await most_emails(db, ctx, state) is None:
+        closed["emails"] = "mail_sending_disabled"
     if confidential:
-        held: dict[Service, ServiceReason] = dict.fromkeys(
-            get_args(Service), "services_confidential"
+        held: dict[Closable, ServiceReason] = dict.fromkeys(
+            get_args(Closable), "services_confidential"
         )
         return Offered(closed=held | closed)
     return Offered(
-        mail="mail" not in closed, calendar="calendar" not in closed, tools=tools, closed=closed
+        mail="mail" not in closed,
+        calendar="calendar" not in closed,
+        tools=tools,
+        emails="emails" not in closed,
+        closed=closed,
     )
+
+
+async def most_emails(db: RequestDb, ctx: OrgContext, state: State) -> int | None:
+    """How many emails may be prepared at once for this person now (spec 041); None: none may.
+    Whether they gave their authorization to send counts only once they send."""
+    connections: MailSendingConnections = state.mail_sending
+    if not connections.available:
+        return None
+    permissions = await permissions_now(db, ctx.organization_id, ctx.principal.user_id)
+    if "mail:send" not in permissions:
+        return None
+    setting = await mail_sending.read(db)
+    return None if setting.mode == "off" else setting.batch_limit
 
 
 async def _tools(db: RequestDb, ctx: OrgContext, state: State) -> tuple[OfferedTool, ...]:
@@ -186,6 +206,8 @@ async def now(db: RequestDb, ctx: OrgContext, state: State, plan: MissionPlan) -
             levels["tool"] = (await _server_of(db, ctx, state.tool_servers, task.tool)).level
         except (ServiceNotUsed, AccessLost):
             closed.append("tools_unavailable")
+    if plan.emails and await most_emails(db, ctx, state) is None:
+        closed.append("mail_sending_disabled")
     if "tools_unavailable" in closed:
         levels.pop("tool", None)
     return Now(levels, tuple(dict.fromkeys(closed)))

@@ -396,7 +396,12 @@ class _Execution(ApprovedStream):
             approve=self._approve,
             team=self._team(),
             redone=self._record_redone,
+            emails=self._most_emails,
         )
+
+    async def _most_emails(self) -> int | None:
+        async with self._transaction() as db:
+            return await mission_services.most_emails(db, self.run.ctx, self.run.state)
 
     def _team(self) -> Team | None:
         """The clients of the models agreed to, all paid by the account of the run."""
