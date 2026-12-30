@@ -12,19 +12,21 @@ from tests.conftest import settings_for_tests
 from tests.evaluations.campaign import captured_platform_logs
 from tests.evaluations.execution import CostCap
 from tests.factories import World
-from tests.fakes.catalog import TEST_CATALOG
+from tests.fakes.catalog import FREE_CATALOG, FREE_RANKS
 from tests.fakes.models import FakeModels, Reply
 from tests.missions import campaign, missions, results
 from tests.missions.campaign import carry_out, free_reply, free_stage
-from tests.missions.modes import MODES
+from tests.missions.modes import MODES, RANKED
 from tests.missions.results import Record, Sheet
 
 DATASET = missions.load()
-ENTRY = TEST_CATALOG.require(campaign.FREE_MODEL)
+ENTRY = FREE_CATALOG.require(campaign.FREE_MODEL)
+RANKS = {strength: FREE_CATALOG.require(model) for strength, model in FREE_RANKS.items()}
+PLAIN = tuple(mode for mode in MODES if mode not in RANKED)
 PRINTED = ("préavis", "nettoyage", "La Tablée Verte", "ACCORD DONNÉ", "Information relevée")
 
 
-def _sheet(name: str, only: Sequence[str], modes: Sequence[str] = tuple(MODES)) -> Sheet:
+def _sheet(name: str, only: Sequence[str], modes: Sequence[str] = PLAIN) -> Sheet:
     sheet = campaign.describe(
         DATASET,
         settings_for_tests(),
@@ -36,6 +38,7 @@ def _sheet(name: str, only: Sequence[str], modes: Sequence[str] = tuple(MODES)) 
         budget="equal",
         cap_usd=5,
         only=only,
+        ranks=RANKS,
     )
     return replace(sheet, campaign=name)
 
@@ -111,6 +114,32 @@ def test_a_mission_calculates_from_the_files(kb_world: World, tmp_path: Path) ->
     assert (record.calls, record.stopped, record.errors) == (4, None, 0)
     assert record.kept >= 1 and record.readings >= 1
     assert "<example>" in received[1] and '<calculation id="C3"' in received[2]
+
+
+def test_forge_chooses_how_and_the_models_differ(kb_world: World, tmp_path: Path) -> None:
+    """Spec 038, FR-11, FR-12: a calculation goes to the Missions, the other to « Question »; one
+    rank for everything, or each its own."""
+    models = campaign.free_models()
+    used: dict[tuple[str, str], list[str]] = {}
+    fast, balanced, strong = (RANKS[s].id for s in ("fast", "balanced", "strong"))
+    sheet = _sheet("ranked", ("M01", "M14"), sorted(RANKED))
+    assert sheet.conditions.settings["strong"] == strong
+    with free_stage(kb_world, DATASET, tmp_path, models=models) as stage:
+        state = stage.personas["alice"].client.app.state  # type: ignore[attr-defined]
+        before = state.settings, state.catalog
+        for key in sheet.wanted():
+            seen = len(models.calls)
+            record, _ = campaign.play(stage, DATASET, key, campaign.LIMITS["equal"])
+            assert (record.errors, record.stopped) == (0, None) and record.kept >= 1, key
+            used[key[0], key[1]] = models.calls[seen:]
+        assert (state.settings, state.catalog) == before
+    for mode in RANKED:
+        assert used["M01", mode][0] == used["M14", mode][0] == fast  # the facts
+        assert len(used["M01", mode]) == 2 and len(used["M14", mode]) == 5
+    assert set(used["M14", "single-balanced"][1:]) == {balanced}
+    assert set(used["M14", "single-strong"][1:]) == {strong}
+    assert {balanced, strong} <= set(used["M14", "automatic"][1:])
+    assert used["M01", "automatic"][1] == balanced
 
 
 def test_the_limit_is_the_same_for_every_mode(kb_world: World, tmp_path: Path) -> None:

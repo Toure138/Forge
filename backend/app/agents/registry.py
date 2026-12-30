@@ -167,10 +167,15 @@ AGENTS: dict[str, AgentSpec] = {
 class AgentRegistry:
     """Builds the client of each model once per (model id, output cap, reasoning), lazily, and each
     agent once per run. The clients stay here: none is given out without an account around it.
-    `missions`: whether the agent of the Missions exists here (spec 033)."""
+    `missions`: whether the agent of the Missions exists here (spec 033). `summary_tokens`: from
+    what size on the assistant summarizes its earlier exchanges (spec 038); None: that of
+    deepagents."""
 
-    def __init__(self, models: ModelFactory, *, missions: bool = False):
+    def __init__(
+        self, models: ModelFactory, *, missions: bool = False, summary_tokens: int | None = None
+    ):
         self._model_factory = models
+        self._summary_tokens = summary_tokens
         self._agents = {n: spec for n, spec in AGENTS.items() if missions or n != mission.NAME}
         self._clients: dict[tuple[str, int, str | bool | None], BaseChatModel] = {}
 
@@ -205,7 +210,7 @@ class AgentRegistry:
         if alive is not None and name != assistant.NAME:
             raise ValueError("Conversation guards are only available for the assistant.")
         if name == assistant.NAME:
-            return assistant.build(model, None, external, alive)
+            return assistant.build(model, None, external, alive, self._summary_tokens)
         return spec.build(model, None)
 
     def model(self, name: str, entry: ModelEntry, account: Account | None) -> MeteredModel:

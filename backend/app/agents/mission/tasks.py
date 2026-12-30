@@ -446,6 +446,7 @@ async def _write(work: Work) -> Outcome:
             texts=[text for _, text in texts],
             messages_of=messages,
             wanted=work.wanted,
+            fixed_shares=context.fixed_shares,
         )
     else:
         draft = Draft(NOT_FOUND, [])

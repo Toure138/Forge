@@ -19,12 +19,15 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, get_args
 
 from fastapi import FastAPI
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
 from app.agents.analyst.prompts import SELECT_PROMPT, UNDERSTAND_PROMPT
+from app.agents.choice import reader
+from app.agents.choice.facts import RecordFacts
+from app.agents.choice.prompts import CHOICE_PROMPT
 from app.agents.mission.prompts import (
     OPINION_PROMPT,
     PREPARE_PROMPT,
@@ -34,6 +37,7 @@ from app.agents.mission.prompts import (
 from app.agents.rag.citations import candidates, short_id
 from app.core.config import DATA_DIR, Settings
 from app.core.llm import PLATFORM_CATALOG, Catalog, ModelEntry
+from app.schemas.models import Strength
 from tests.conftest import BACKEND_DIR, create_test_app
 from tests.evaluations import dataset as evaluations
 from tests.evaluations.campaign import (
@@ -68,22 +72,26 @@ from tests.evaluations.execution import (
 from tests.evaluations.reports import code_state
 from tests.evaluations.sources import csv_blocks, text_blocks
 from tests.factories import Block, World
-from tests.fakes.catalog import TEST_CATALOG
+from tests.fakes.catalog import FREE_CATALOG, FREE_RANKS
 from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.models import FakeModels, Reply
 from tests.missions import grading, missions, results, witness
 from tests.missions.meter import LIMITS, Budget, Limit, Meter, metered
 from tests.missions.missions import DATASET, READERS, Dataset, Part
-from tests.missions.modes import MODES, STARTING, Named, Place, Treated
+from tests.missions.modes import MODES, RANKED, STARTING, Named, Place, Treated
 from tests.missions.results import Conditions, Record, Sheet, Summary
 
 REAL_LEVEL: Final = 3
 DEFAULT_MODEL: Final = "google_genai:gemini-3.8-flash"  # FR-24
-FREE_MODEL: Final = "google_genai:gemini-test"
+# Its neighbours of the same provider, for the modes that need a model of each strength.
+DEFAULT_FAST: Final = "google_genai:gemini-3.5-flash-lite"
+DEFAULT_STRONG: Final = "google_genai:gemini-4-carbon"
+FREE_MODEL: Final = FREE_RANKS["balanced"]
 REPORTS: Final = Path(__file__).parent / "reports"  # versioned: no text of the missions
 DETAILS: Final = DATA_DIR / "missions"  # never versioned
 ORGANIZATION: Final = "Acme"
 Key = tuple[str, str, int]
+Ranks = Mapping[Strength, ModelEntry]
 
 # The settings that change what a mode gives, told in the sheet and compared (FR-9).
 SETTINGS: Final = (
@@ -96,13 +104,21 @@ SETTINGS: Final = (
     "analyst_max_characters",
     "analyst_max_minutes",
     "embedding_input_policy",
+    "context_cache",
+    "context_shares",
+    "context_summary_tokens",
 )
 
 
 # --- the world of the missions, in the words of spec 005 ---
 
 
-def as_evaluation(dataset: Dataset, entry: ModelEntry) -> evaluations.Dataset:
+def _entries(entry: ModelEntry, ranks: Ranks) -> tuple[ModelEntry, ...]:
+    """Every model of a campaign, the one that all the modes have in common first."""
+    return tuple({one.id: one for one in (entry, *ranks.values())}.values())
+
+
+def as_evaluation(dataset: Dataset, *entries: ModelEntry) -> evaluations.Dataset:
     """The people, the bases and the documents, as the tool of spec 005 builds them."""
     people = dict.fromkeys(person for readers in READERS.values() for person in readers)
     world = evaluations.World(
@@ -133,7 +149,10 @@ def as_evaluation(dataset: Dataset, entry: ModelEntry) -> evaluations.Dataset:
         ),
         model_rules=(
             evaluations.ModelRules(
-                ORGANIZATION, "alice", entry.provider, (entry.data_destination,)
+                ORGANIZATION,
+                "alice",
+                entries[0].provider,
+                tuple(dict.fromkeys(entry.data_destination for entry in entries)),
             ),
         ),
     )
@@ -151,6 +170,7 @@ class Stage:
     embedder: RecordingEmbedder
     meter: Meter
     modes: Mapping[str, Named] = field(default_factory=lambda: MODES)
+    ranks: Ranks = field(default_factory=dict)
 
     def place(self, mission: missions.Mission) -> Place:
         persona = self.personas[mission.person]
@@ -162,7 +182,25 @@ class Stage:
             entry=self.entry,
             models=self.models,
             meter=self.meter,
+            ranks=self.ranks,
         )
+
+
+def set_ranks(personas: Mapping[str, Persona], ranks: Ranks) -> None:
+    """The owner gives each strength its model, on the screen « Modèles »."""
+    if not ranks:
+        return
+    client, path = personas["alice"].client, "/api/organization/models"
+    now = client.get(path).json()
+    body = {
+        "allowed_model_ids": [m["id"] for m in now["models"] if m["allowed"]],
+        "default_model_id": now["default_model_id"],
+        "confidential_model_ids": [m["id"] for m in now["models"] if m["confidential"]],
+        "ranks": {strength: entry.id for strength, entry in ranks.items()},
+    }
+    response = client.put(path, json=body)
+    if response.status_code != 200:
+        raise CampaignRefused(f"Les rangs des modèles sont refusés ({response.status_code}).")
 
 
 # --- playing ---
@@ -301,8 +339,10 @@ def describe(
     budget: Budget,
     cap_usd: float,
     only: Sequence[str] = (),
+    ranks: Ranks | None = None,
 ) -> Sheet:
-    """The sheet of a campaign, not named yet. `only`: these missions instead of the whole part."""
+    """The sheet of a campaign, not named yet. `only`: these missions instead of the whole part.
+    `ranks`: told when a mode needs them."""
     if unknown := set(modes) - set(MODES):
         raise CampaignRefused(f"Mode inconnu : {', '.join(sorted(unknown))}.")
     limit = LIMITS[budget]
@@ -310,6 +350,8 @@ def describe(
     chosen = tuple(m.id for m in dataset.of_part(part) if not only or m.id in only)
     told = {name: str(getattr(settings, name)) for name in SETTINGS}
     told |= {"reasoning": str(entry.reasoning), "max_output_tokens": str(entry.max_output_tokens)}
+    if RANKED & {*modes}:
+        told |= {strength: ranked.id for strength, ranked in (ranks or {}).items()}
     return Sheet(
         campaign="",
         kind=kind,
@@ -346,6 +388,8 @@ def free_reply(messages: list[BaseMessage]) -> Reply:
     system = messages[0].text
     asked = next(m.text for m in messages if isinstance(m, HumanMessage))
     request = asked.partition("<request>\n")[2].partition("\n</request>")[0] or asked
+    if system == CHOICE_PROMPT:
+        return _calls("RecordFacts", **_facts(asked))
     if system == UNDERSTAND_PROMPT:
         return _calls("ProposeSearches", understanding=request, searches=[request[:200]])
     if system == PREPARE_PROMPT:
@@ -389,6 +433,15 @@ def free_reply(messages: list[BaseMessage]) -> Reply:
     return "\n".join(lines)
 
 
+def _facts(asked: str) -> dict[str, Any]:
+    """A calculation takes several steps, and the others one answer."""
+    yes_or_no = dict.fromkeys(
+        (name for name, f in RecordFacts.model_fields.items() if f.annotation is bool), False
+    )
+    given = {"clear": True, "needs_documents": True, "calculation": CALCULATED in asked}
+    return yes_or_no | given | {"deliverables": 1}
+
+
 def _task(id: str, capability: str, instructions: str, *after: str) -> dict[str, Any]:
     asked = {"name": id, "capability": capability, "instructions": instructions}
     return {"id": id, **asked, "expected": "Un rendu", "after": list(after)}
@@ -418,8 +471,10 @@ def free_stage(
 ) -> Iterator[Stage]:
     """The world of the missions on `forge_test`, its documents written from their text. The caller
     empties the database afterwards."""
-    entry = TEST_CATALOG.require(FREE_MODEL)
-    spec = as_evaluation(dataset, entry)
+    entry = FREE_CATALOG.require(FREE_MODEL)
+    ranks: Ranks = {s: FREE_CATALOG.require(model) for s, model in FREE_RANKS.items()}
+    entries = _entries(entry, ranks)
+    spec = as_evaluation(dataset, *entries)
     meter = Meter(cap) if clock is None else Meter(cap, clock)
     recorded = RecordedModels(metered(models or free_models(), meter), CampaignRecorder())
     embedder = RecordingEmbedder(FakeEmbedder(), IndexCache(folder / "cache"))
@@ -431,6 +486,7 @@ def free_stage(
             models=models,
             store=world.store,
             embedder=embedder,
+            catalog=FREE_CATALOG,
             missions_enabled=True,
             **SPENDING_CAPS,
         )
@@ -439,7 +495,8 @@ def free_stage(
         world, spec.world, models=recorded, embedder=embedder, build_app=app
     ) as personas:
         clients = {key: persona.client for key, persona in personas.items()}
-        built = build_campaign_world(spec.world, clients, models=[entry])
+        built = build_campaign_world(spec.world, clients, models=entries)
+        set_ranks(personas, ranks)
         bases = knowledge_bases(world, spec.world, built.bases)
         for document in spec.world.documents:
             text = spec.path_of(document).read_text(encoding="utf-8")
@@ -452,7 +509,7 @@ def free_stage(
                 content=text.encode(),
             )
             world.original(indexed)  # a Mission reads a table in its file (spec 035)
-        yield Stage(personas, built.bases, entry, recorded, embedder, meter)
+        yield Stage(personas, built.bases, entry, recorded, embedder, meter, ranks=ranks)
 
 
 # --- the real campaign: its announcement (FR-21, FR-22) ---
@@ -490,6 +547,8 @@ def plan(
     modes: Sequence[str] = STARTING,
     budget: Budget = "equal",
     model: str = DEFAULT_MODEL,
+    fast: str = DEFAULT_FAST,
+    strong: str = DEFAULT_STRONG,
     cap_usd: float = DEFAULT_CAP_USD,
     completes: str = "",
     series: Sequence[int] | None = None,
@@ -499,6 +558,13 @@ def plan(
 ) -> Plan:
     """The whole announcement. Nothing is started, nothing is asked of a provider."""
     entry = catalog.require(model)
+    ranks: Ranks = {}
+    if RANKED & {*modes}:
+        ranks = {
+            "fast": catalog.require(fast),
+            "balanced": entry,
+            "strong": catalog.require(strong),
+        }
     played = tuple(series or (results.SERIES if part == "measured" else (1,)))
     sheet = describe(
         dataset,
@@ -510,6 +576,7 @@ def plan(
         series=played,
         budget=budget,
         cap_usd=cap_usd,
+        ranks=ranks,
     )
     before = {summary.sheet.campaign: summary for summary in past(reports)}
     refusals: list[str] = []
@@ -531,11 +598,17 @@ def plan(
             "Les missions de réglage doivent être jouées d'abord, entières, avec ces modes, ce "
             "modèle, ces réglages et ce budget."
         )
-    if entry.cost is None:
-        refusals.append("Le prix de ce modèle n'est pas confirmé : le plafond ne serait pas tenu.")
+    if any(one.cost is None for one in _entries(entry, ranks)):
+        refusals.append("Le prix d'un modèle n'est pas confirmé : le plafond ne serait pas tenu.")
+    if ranks and reader.capped(ranks["fast"], "x" * 2_000) is None:
+        refusals.append("Le modèle rapide est trop cher pour relever les faits d'une demande.")
+    if "automatic-cache" in modes and not any(
+        one.cost is not None and one.cost.cache_read_ratio for one in ranks.values()
+    ):
+        refusals.append("Aucun de ces modèles n'a de cache à marquer : le mode ne changerait rien.")
     if not missions.is_published(dataset):
         refusals.append(f"La version {dataset.version} du jeu n'est pas publiée.")
-    lines = _announcement(sheet, entry, keys, tuning, _available(memory), refusals)
+    lines = _announcement(sheet, entry, ranks, keys, tuning, _available(memory), refusals)
     made = Plan(sheet, tuple(keys), day, tuple(refusals), ())
     if made.code is not None:
         lines.append(
@@ -578,9 +651,13 @@ def _available(memory: Callable[[], Any] | None) -> str:
         return "illisible"
 
 
+RANK_WORDS: Final[dict[Strength, str]] = {"fast": "rapide", "strong": "fort"}
+
+
 def _announcement(
     sheet: Sheet,
     entry: ModelEntry,
+    ranks: Ranks,
     keys: Sequence[Key],
     tuning: Summary | None,
     memory: str,
@@ -594,6 +671,12 @@ def _announcement(
         f"Campagne réelle : missions {which}, jeu version {conditions.dataset}",
         f"Modèle : {entry.display_name} (`{entry.id}`) ; les textes fictifs des documents lui sont "
         "envoyés",
+        *(
+            f"Modèle {word} : {ranks[strength].display_name} (`{ranks[strength].id}`), pour les "
+            "modes qui en ont besoin ; les mêmes textes lui sont envoyés"
+            for strength, word in RANK_WORDS.items()
+            if strength in ranks
+        ),
         f"Modes : {names}",
         f"Passages : {len(keys)} ({len(sheet.missions)} missions, {len(sheet.modes)} modes, "
         f"{len(sheet.series)} série(s)"
@@ -651,12 +734,13 @@ def start(
     require_memory("real_reading", read=pieces.memory)
     pieces.ollama_idle(base.ollama_base_url)
     entry = catalog.require(made.sheet.conditions.model)
+    ranks = _ranks_of(made.sheet, catalog)
     cache = IndexCache(details / "cache")
     backend = ForgeEvalBackend(
         REAL_LEVEL,
         base=base,
         urls=urls,
-        dataset=as_evaluation(dataset, entry),
+        dataset=as_evaluation(dataset, *_entries(entry, ranks)),
         cache=cache,
         providers=pieces,
         catalog=catalog,
@@ -666,6 +750,7 @@ def start(
         replace(made, sheet=sheet),
         dataset,
         entry,
+        ranks=ranks,
         backend=backend,
         cache=cache,
         base=base,
@@ -676,11 +761,18 @@ def start(
     )
 
 
+def _ranks_of(sheet: Sheet, catalog: Catalog) -> Ranks:
+    """Those that the announcement told."""
+    told, strengths = sheet.conditions.settings, get_args(Strength)
+    return {strength: catalog.require(told[strength]) for strength in strengths if strength in told}
+
+
 def assemble(
     made: Plan,
     dataset: Dataset,
     entry: ModelEntry,
     *,
+    ranks: Ranks,
     backend: ForgeEvalBackend,
     cache: IndexCache,
     base: Settings,
@@ -691,7 +783,8 @@ def assemble(
 ) -> Summary:
     """The pieces of spec 005 put together, then the passages; only `start` reaches it, but the
     test that gives it fake pieces."""
-    guard = AllowlistGuard.for_campaign(REAL_LEVEL, (entry,), base)
+    entries = _entries(entry, ranks)
+    guard = AllowlistGuard.for_campaign(REAL_LEVEL, entries, base)
     meter = Meter(CostCap(made.sheet.cap_usd))
     with guard.installed(), campaign_environment():
         guard.self_check()
@@ -714,9 +807,10 @@ def assemble(
                 metered(providers.chat_models(settings), meter), CampaignRecorder()
             )
             with backend.phase_a(
-                settings, models=models, entries=(entry,), api_embedder=api, worker_embedder=worker
+                settings, models=models, entries=entries, api_embedder=api, worker_embedder=worker
             ) as chain:
-                stage = Stage(chain.personas, chain.bases, entry, models, api, meter)
+                set_ranks(chain.personas, ranks)
+                stage = Stage(chain.personas, chain.bases, entry, models, api, meter, ranks=ranks)
                 return carry_out(
                     stage, dataset, made.sheet, made.keys, reports=reports, details=details
                 )

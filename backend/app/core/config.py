@@ -156,6 +156,15 @@ class Settings(BaseSettings):
     # against what was expected, and its plan revised.
     missions_parallel: int = Field(default=3, ge=1, le=3)
     missions_verify: bool = True
+    # Three settings of what is sent to the models, off until the bench of the missions shows that
+    # they pay (spec 038, FR-11).
+    context_cache: bool = False
+    """The common beginning of the messages marked for the cache of Anthropic."""
+    context_shares: bool = False
+    """A fixed share for the texts, the notes and the passages given to the writing of a Mission."""
+    context_summary_tokens: int | None = Field(default=None, ge=5_000, le=170_000)
+    """The assistant summarizes its earlier exchanges from this size on; None: near the maximum of
+    the model."""
     # Caps of the operator on the paid calls (spec 013, FR-5, Q8), in dollars per calendar month
     # (Paris time). No organization can change them; there is no « unlimited ».
     organization_monthly_cap_usd: float = Field(

@@ -42,6 +42,7 @@ from langchain_core.runnables import Runnable, RunnableBinding
 from pydantic import PrivateAttr
 
 from app.core.aio import whatever_happens
+from app.core.llm.cache import marked
 from app.core.llm.catalog import ModelEntry
 from app.core.llm.costs import (
     Tool,
@@ -194,6 +195,7 @@ class MeteredModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         async with self._reserved(messages, kwargs) as call:
+            messages = self._sent(messages)
             while True:
                 try:
                     result = await self._model._agenerate(
@@ -217,6 +219,7 @@ class MeteredModel(BaseChatModel):
         # `run_manager` stays here: LangChain tells the callbacks of each chunk it receives from
         # this method. The contained model would tell them a second time.
         async with self._reserved(messages, kwargs) as call:
+            messages = self._sent(messages)
             received = False
             while True:
                 usage: UsageMetadata | None = None
@@ -263,6 +266,10 @@ class MeteredModel(BaseChatModel):
             yield call
         finally:
             await whatever_happens(self._account.settle(reservation, call.spent))
+
+    def _sent(self, messages: list[BaseMessage]) -> list[BaseMessage]:
+        """With the marks of the cache, for the models that use it (spec 038)."""
+        return marked(messages) if self._entry.cached else messages
 
     def _count(self, call: _Call, usage: Mapping[str, Any] | None) -> None:
         if self._account is not None:

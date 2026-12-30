@@ -205,19 +205,22 @@ def test_only_confirmed_prices_are_in_the_catalog() -> None:
         above = LongPromptCost(272_000, 2 * read, 1.5 * written)
         return ModelCost(read, written, above)
 
+    def claude(read: float, written: float, *, cache: float) -> ModelCost:  # spec 038
+        return ModelCost(read, written, cache_read_ratio=cache)
+
     assert {e.id: (e.pricing, e.cost) for e in PLATFORM_CATALOG.entries} == {
         "anthropic:claude-opus-5-5": (
             "per_token",
-            ModelCost(input_usd_per_mtok=4.0, output_usd_per_mtok=20.0),
+            claude(4.0, 20.0, cache=0.05),
         ),
         "google_genai:gemini-3.5-flash": ("unconfirmed", None),
         "openai:gpt-5.5": ("per_token", gpt(5.0, 30.0)),
-        "anthropic:claude-fable-5-2": ("per_token", ModelCost(8.0, 40.0)),
-        "anthropic:claude-opus-5-6": ("per_token", ModelCost(4.0, 20.0)),
-        "anthropic:claude-sonnet-5-6": ("per_token", ModelCost(2.0, 10.0)),
+        "anthropic:claude-fable-5-2": ("per_token", claude(8.0, 40.0, cache=0.025)),
+        "anthropic:claude-opus-5-6": ("per_token", claude(4.0, 20.0, cache=0.05)),
+        "anthropic:claude-sonnet-5-6": ("per_token", claude(2.0, 10.0, cache=0.05)),
         "anthropic:claude-haiku-5-5": (
             "per_token",
-            ModelCost(0.1, 0.5, LongPromptCost(100_000, 0.5, 2.5)),
+            ModelCost(0.1, 0.5, LongPromptCost(100_000, 0.5, 2.5), 0.1),
         ),
         "google_genai:gemini-4-carbon": ("per_token", ModelCost(4.0, 20.0)),
         "google_genai:gemini-4-neon": ("per_token", ModelCost(3.0, 15.0)),

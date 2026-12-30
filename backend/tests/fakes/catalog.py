@@ -7,7 +7,7 @@ tests of specs 000 and 001 run unchanged. `TEST_CATALOG_V2` adds one Gemini mode
 """
 
 import dataclasses
-from typing import Final
+from typing import Final, Literal
 
 from app.core.llm import PLATFORM_CATALOG, Catalog, ModelEntry
 from app.core.llm.catalog import ModelCost
@@ -145,3 +145,24 @@ def retired(catalog: Catalog, model_id: str) -> Catalog:
             for entry in catalog.entries
         )
     )
+
+
+# A cheap model, that the automatic choice may ask for facts, and one of each strength (spec 038).
+FREE_FAST: Final = "google_genai:gemini-fast-test"
+FREE_CATALOG: Final = Catalog(
+    (
+        *TEST_CATALOG.entries,
+        dataclasses.replace(
+            TEST_CATALOG.require("google_genai:gemini-test"),
+            id=FREE_FAST,
+            model_name="gemini-fast-test",
+            display_name="Gemini rapide (test)",
+            cost=ModelCost(input_usd_per_mtok=0.1, output_usd_per_mtok=0.4),
+        ),
+    )
+)
+FREE_RANKS: Final[dict[Literal["fast", "balanced", "strong"], str]] = {
+    "fast": FREE_FAST,
+    "balanced": "google_genai:gemini-test",
+    "strong": "anthropic:claude-opus-5-5",
+}

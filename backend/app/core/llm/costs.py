@@ -25,6 +25,10 @@ from app.core.llm.errors import refusal_status
 
 # Covers the structure around what `input_bytes` counts: roles, separators, names of the fields.
 INPUT_MARGIN_TOKENS: Final = 2_000
+# What Anthropic bills for an input that it keeps, five minutes or one hour (spec 038): compared
+# with the others. Forge only asks for five minutes.
+CACHE_WRITE_RATIO: Final = Decimal("1.25")
+CACHE_WRITE_HOUR_RATIO: Final = Decimal(2)
 
 # A tool, as given to `bind_tools` or already in the form of a provider.
 Tool = dict[str, Any] | type | Callable[..., Any] | BaseTool
@@ -75,8 +79,10 @@ def _bytes(value: Any) -> int:
 
 def reserved_micros(entry: ModelEntry, size: int) -> int:
     """The most one call of `size` input bytes can cost, with the maximum output of `entry` (an
-    entry given by `bounded`)."""
-    return _micros(_price(entry), size + INPUT_MARGIN_TOKENS, entry.max_output_tokens)
+    entry given by `bounded`). All of its input may have to be written in the cache."""
+    size += INPUT_MARGIN_TOKENS
+    counted = size * CACHE_WRITE_RATIO if entry.cached else Decimal(size)
+    return _micros(_price(entry), size, entry.max_output_tokens, counted)
 
 
 def spent_micros(entry: ModelEntry, usage: Mapping[str, Any] | None) -> int | None:
@@ -87,7 +93,29 @@ def spent_micros(entry: ModelEntry, usage: Mapping[str, Any] | None) -> int | No
     read, written = usage.get("input_tokens"), usage.get("output_tokens")
     if not isinstance(read, int) or not isinstance(written, int) or read <= 0 or written < 0:
         return None
-    return _micros(_price(entry), read, written)
+    return _micros(_price(entry), read, written, _counted(entry, read, usage))
+
+
+def _counted(entry: ModelEntry, read: int, usage: Mapping[str, Any]) -> Decimal:
+    """`read` input tokens, those of the cache at their price: as many tokens at the full one."""
+    ratio, told = _price(entry).cache_read_ratio, usage.get("input_token_details") or {}
+    if ratio is None:
+        return Decimal(read)
+
+    def of(name: str) -> int:
+        value = told.get(name)
+        return value if isinstance(value, int) and value > 0 else 0
+
+    again, hour = of("cache_read"), of("ephemeral_1h_input_tokens")
+    kept = of("cache_creation") + of("ephemeral_5m_input_tokens")
+    if again + kept + hour > read:  # the parts do not agree with the whole
+        return Decimal(read)
+    return (
+        (read - again - kept - hour)
+        + again * Decimal(str(ratio))
+        + kept * CACHE_WRITE_RATIO
+        + hour * CACHE_WRITE_HOUR_RATIO
+    )
 
 
 def refused_unbilled(entry: ModelEntry, error: BaseException) -> bool:
@@ -130,11 +158,15 @@ def _price(entry: ModelEntry) -> ModelCost:
     return entry.cost
 
 
-def _micros(price: ModelCost, input_tokens: int, output_tokens: int) -> int:
+def _micros(
+    price: ModelCost, input_tokens: int, output_tokens: int, counted: Decimal | None = None
+) -> int:
+    """`counted`: the input tokens at the full price, when some of them have another one."""
     long = price.long_prompt
     rate = long if long is not None and input_tokens > long.over_tokens else price
     # Through the decimal form of the prices: a float product may fall just under or over.
-    amount = input_tokens * Decimal(str(rate.input_usd_per_mtok)) + output_tokens * Decimal(
+    read = Decimal(input_tokens) if counted is None else counted
+    amount = read * Decimal(str(rate.input_usd_per_mtok)) + output_tokens * Decimal(
         str(rate.output_usd_per_mtok)
     )
     return int(amount.to_integral_value(rounding=ROUND_CEILING))

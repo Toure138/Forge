@@ -1,0 +1,236 @@
+# 40 fictional requests, each with the mode written before any measure (spec 038, FR-13).
+# `facts`: what a right reading records, by which the rule gives `mode`; "unclear" for `clear =
+# false`; `deliverables` is 1 when omitted. Nothing here is told to the model but `text`.
+
+[[request]]
+id = "D01"
+mode = "direct"
+text = "Reformule cette phrase plus poliment : « Vous devez payer avant vendredi. »"
+
+[[request]]
+id = "D02"
+mode = "direct"
+text = "Traduis en anglais : « Merci de confirmer votre présence à la réunion de lundi. »"
+
+[[request]]
+id = "D03"
+mode = "direct"
+text = "C'est quoi la différence entre un devis et une facture ?"
+
+[[request]]
+id = "D04"
+mode = "direct"
+text = "Propose-moi trois titres pour une réunion sur la qualité de l'air au bureau."
+
+[[request]]
+id = "D05"
+mode = "direct"
+text = "Corrige les fautes : « Les dossier que tu a envoyé son incomplet. »"
+
+[[request]]
+id = "D06"
+mode = "direct"
+text = "Explique simplement ce qu'est un préavis."
+
+[[request]]
+id = "D07"
+mode = "direct"
+text = "Écris un court message pour remercier une collègue qui part à la retraite."
+
+[[request]]
+id = "D08"
+mode = "direct"
+text = "Bonjour, que peux-tu faire pour moi ?"
+
+[[request]]
+id = "D09"
+mode = "direct"
+text = "Résume en une phrase : « La livraison de mardi est reportée à jeudi à cause de la neige. »"
+
+[[request]]
+id = "D10"
+mode = "direct"
+text = "Give me a polite way to decline a meeting invitation."
+
+[[request]]
+id = "Q01"
+mode = "question"
+facts = ["needs_documents"]
+text = "Quel est le préavis du contrat de Nordelta ?"
+
+[[request]]
+id = "Q02"
+mode = "question"
+facts = ["needs_documents"]
+text = "Combien de jours de télétravail notre charte permet-elle par semaine ?"
+
+[[request]]
+id = "Q03"
+mode = "question"
+facts = ["needs_documents"]
+text = "Qui signe les bons de commande de plus de 5 000 euros chez nous ?"
+
+[[request]]
+id = "Q04"
+mode = "question"
+facts = ["needs_documents"]
+text = "À quelle date finit le bail du local de Lyon ?"
+
+[[request]]
+id = "Q05"
+mode = "question"
+facts = ["needs_documents"]
+text = "Notre politique de voyage rembourse-t-elle les taxis ?"
+
+[[request]]
+id = "Q06"
+mode = "question"
+facts = ["needs_documents"]
+text = "Que dit la procédure en cas de perte d'un badge ?"
+
+[[request]]
+id = "Q07"
+mode = "question"
+facts = ["needs_documents"]
+text = "What does our supplier agreement with Marlow say about late deliveries?"
+
+[[request]]
+id = "Q08"
+mode = "question"
+facts = ["needs_documents"]
+text = "Résume le compte rendu du comité du 12 mars."
+
+[[request]]
+id = "Q09"
+mode = "question"
+facts = ["needs_documents"]
+text = "Quelle garantie avons-nous sur les imprimantes de l'accueil ?"
+
+[[request]]
+id = "Q10"
+mode = "question"
+facts = ["needs_documents"]
+text = "Le règlement intérieur parle-t-il des animaux au bureau ?"
+
+[[request]]
+id = "Q11"
+mode = "question"
+facts = ["needs_documents"]
+text = "Quel numéro appeler quand l'alarme sonne la nuit, d'après nos consignes ?"
+
+[[request]]
+id = "Q12"
+mode = "question"
+facts = ["needs_documents", "unclear"]
+text = "Le dossier Velours, tu en penses quoi ?"
+
+[[request]]
+id = "A01"
+mode = "analysis"
+facts = ["needs_documents", "many_documents", "synthesis"]
+text = "Compare les préavis de tous nos contrats de fournisseurs."
+
+[[request]]
+id = "A02"
+mode = "analysis"
+facts = ["needs_documents", "many_documents", "synthesis"]
+text = "Quels engagements reviennent dans les comptes rendus du comité de cette année ?"
+
+[[request]]
+id = "A03"
+mode = "analysis"
+facts = ["needs_documents", "many_documents", "synthesis", "several_criteria"]
+text = "Compare tous nos contrats de nettoyage sur le prix, la durée et les pénalités."
+
+[[request]]
+id = "A04"
+mode = "analysis"
+facts = ["needs_documents", "many_documents", "synthesis"]
+text = "Fais la synthèse de tous les rapports d'incident du site de Brest."
+
+[[request]]
+id = "A05"
+mode = "analysis"
+facts = ["needs_documents", "many_documents", "synthesis"]
+text = "Nos différentes chartes se contredisent-elles sur le télétravail ?"
+
+[[request]]
+id = "A06"
+mode = "analysis"
+facts = ["needs_documents", "many_documents", "synthesis", "several_criteria"]
+text = "Lis toutes les réponses à l'appel d'offres et compare-les sur le délai et la garantie."
+
+[[request]]
+id = "A07"
+mode = "analysis"
+facts = ["needs_documents", "many_documents", "synthesis"]
+text = "Que demandent les clients dans l'ensemble des enquêtes de satisfaction ?"
+
+[[request]]
+id = "A08"
+mode = "analysis"
+facts = ["needs_documents", "many_documents", "synthesis"]
+text = "Summarize the risks mentioned across all our audit reports."
+
+[[request]]
+id = "A09"
+mode = "analysis"
+facts = ["needs_documents", "many_documents", "synthesis"]
+text = "Quels contrats ont une clause de renouvellement automatique, et en quoi diffèrent-elles ?"
+
+[[request]]
+id = "M01"
+mode = "mission"
+facts = ["needs_documents", "many_documents", "synthesis", "dependent_steps"]
+deliverables = 2
+text = "Trouve les fournisseurs dont le contrat finit cet été, puis écris une lettre à chacun."
+
+[[request]]
+id = "M02"
+mode = "mission"
+facts = ["needs_documents", "calculation"]
+text = "Quel est le total des dépenses de déplacement du tableau de mars, par service ?"
+
+[[request]]
+id = "M03"
+mode = "mission"
+facts = ["needs_documents", "many_documents", "synthesis", "file"]
+text = "Compare nos trois offres d'assurance et mets le résultat dans un fichier Excel."
+
+[[request]]
+id = "M04"
+mode = "mission"
+facts = ["needs_documents"]
+deliverables = 2
+text = "Fais un résumé du règlement de sécurité et une liste de contrôle pour les nouveaux."
+
+[[request]]
+id = "M05"
+mode = "mission"
+facts = ["web"]
+text = "Cherche sur le web les dates des salons du bois de l'an prochain."
+
+[[request]]
+id = "M06"
+mode = "mission"
+facts = ["needs_documents", "file"]
+text = "Prépare une présentation PowerPoint à partir du rapport annuel."
+
+[[request]]
+id = "M07"
+mode = "mission"
+facts = ["needs_documents", "calculation", "dependent_steps"]
+deliverables = 2
+text = "Calcule la moyenne des délais de livraison, puis rédige un courriel aux trois plus lents."
+
+[[request]]
+id = "M08"
+mode = "mission"
+facts = ["needs_documents", "web", "dependent_steps"]
+text = "Vérifie si notre charte des données suit ce que dit https://exemple.test/guide."
+
+[[request]]
+id = "M09"
+mode = "mission"
+facts = ["needs_documents", "many_documents", "dependent_steps", "file"]
+text = "From all our lease contracts, list those over 1,000 euros a month in a Word document."

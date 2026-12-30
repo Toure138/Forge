@@ -39,6 +39,10 @@ from app.services.search import Passage
 # Of one writing, measured as they are sent: escaped.
 PASSAGES_BYTES: Final = 40_000
 PREVIOUS_TEXT_BYTES: Final = 50_000
+# The share of each sort of material in a call, whatever the others take (`write_from`, `shares`).
+TEXTS_SHARE: Final = MAX_INPUT_BYTES * 30 // 100
+NOTES_SHARE: Final = MAX_INPUT_BYTES * 40 // 100
+PASSAGES_SHARE: Final = MAX_INPUT_BYTES * 30 // 100
 WRITING_ATTEMPTS: Final = 2  # of each writing, both paid in advance (`_attempts`)
 _NUMBER: Final = re.compile(r"\[([0-9]{1,3})\]")
 
@@ -227,12 +231,14 @@ async def write_from(
     texts: Sequence[WrittenText],
     messages_of: MaterialMessages,
     wanted: frozenset[str] = frozenset(),
+    fixed_shares: bool = False,
 ) -> Draft:
     """The draft of a text from notes, passages and texts already written, with the rights of the
     moment, read again before each attempt. `AccessLost` or `NothingRead` when nothing of them can
     be used any more; « not found », without a call, when they hold nothing. The `documents` of the
     draft are those given, then those of the texts taken up. `wanted`: the words by which to choose
-    what to give of what is too long (`useful`); none: its beginning."""
+    what to give of what is too long (`useful`); none: its beginning. `fixed_shares`: each sort of
+    material has its own share, even when the others leave room (spec 038, FR-11)."""
     material = Material((), ())
     sources: list[Passage] = []
     used: list[WrittenText] = []
@@ -256,7 +262,7 @@ async def write_from(
                 raise AccessLost
         if not used and not any(d.lines or d.passages for d in documents):
             return None
-        material = _material(messages_of, documents, shown, wanted)
+        material = _material(messages_of, documents, shown, wanted, fixed=fixed_shares)
         return messages_of(material)
 
     text, truncated = await _attempts(model, meter, prepare)
@@ -416,9 +422,15 @@ def _material(
     documents: Sequence[DocumentNotes],
     texts: Sequence[WrittenText | None],
     wanted: frozenset[str],
+    *,
+    fixed: bool,
 ) -> Material:
     """What fits in one call: the texts first, half of the room at most when there are documents,
-    then the notes and the passages, half of the rest each when there are both."""
+    then the notes and the passages, half of the rest each when there are both. `fixed`: no sort
+    takes more than its share."""
+    most_texts, most_notes, most_passages = PREVIOUS_TEXT_BYTES, NOTES_BYTES, PASSAGES_BYTES
+    if fixed:
+        most_texts, most_notes, most_passages = TEXTS_SHARE, NOTES_SHARE, PASSAGES_SHARE
     noted = [document for document in documents if document.lines]
     found = [document for document in documents if document.passages and not document.lines]
     bare = [replace(document, lines=(), passages=()) for document in [*noted, *found]]
@@ -426,17 +438,17 @@ def _material(
     around = messages_of(Material(tuple(bare), tuple(None if t is None else "" for t in texts)))
     room = MAX_INPUT_BYTES - input_bytes(around)
 
-    for_texts = min(PREVIOUS_TEXT_BYTES, room // 2 if bare else room)
+    for_texts = min(most_texts, room // 2 if bare else room)
     shown = [
         None if text is None else shortened(text.text, for_texts // len(written), wanted)
         for text in texts
     ]
     room -= sum(note_size(line) for text in shown if text for line in text.split("\n"))
     if noted:
-        for_notes = min(NOTES_BYTES, room // 2 if found else room)
+        for_notes = min(most_notes, room // 2 if found else room)
         noted = _notes_within(noted, for_notes, wanted)
     if found:
-        found = _shared(found, min(PASSAGES_BYTES, room // 2 if noted else room))
+        found = _shared(found, min(most_passages, room // 2 if noted else room))
     return Material((*noted, *found), tuple(shown))
 
 

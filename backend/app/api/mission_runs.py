@@ -328,6 +328,7 @@ class _Execution(ApprovedStream):
             names=self._names,
             parallel=settings.missions_parallel,
             verifying=settings.missions_verify,
+            fixed_shares=settings.context_shares,
             calculations=self.run.state.calculations,
             calculated=self._calculated.append,
             web=self._web,

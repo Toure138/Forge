@@ -147,6 +147,7 @@ class Executing:
     names: Mapping[UUID, str] = field(default_factory=dict)
     parallel: int = 3
     verifying: bool = True
+    fixed_shares: bool = False  # of the material of a writing (spec 038, FR-11)
     calculations: Calculations | None = field(default=None, repr=False, compare=False)
     web: WebSession | None = field(default=None, repr=False, compare=False)
     agree: Callable[[Proposed], Awaitable[tuple[str, ...] | None]] = _nobody_agrees

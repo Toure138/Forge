@@ -11,6 +11,7 @@ from app.agents.blocks.limits import MAX_INPUT_BYTES
 from app.agents.blocks.prompts import passage_element
 from app.agents.blocks.read import DocumentNotes
 from app.agents.blocks.write import (
+    NOTES_SHARE,
     AccessLost,
     Material,
     NothingRead,
@@ -124,3 +125,16 @@ async def test_everything_fits_in_one_call(bench: Bench) -> None:
     assert MAX_INPUT_BYTES * 0.6 < input_bytes(given) <= MAX_INPUT_BYTES
     assert draft.truncated
     assert draft.documents[0].reading == "partial" and draft.documents[1].passages
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+async def test_a_fixed_share_leaves_room_that_nothing_takes(bench: Bench, fixed: bool) -> None:
+    """Spec 038, FR-11: notes alone take the whole call, or 40 % of it; what is cut is told."""
+    document = bench.world.indexed_document(bench.world.contrats, ["x"], name="Long.pdf")
+    noted = dataclasses.replace(notes_of(document, "x"), lines=("fait " * 50,) * 400)
+    models = FakeModels(default=[f"Fait [{short_id(document.chunks[0])}]"])
+    draft, _ = await written(bench, models, documents=[noted], fixed_shares=fixed)
+    (given,) = models.received
+    assert draft.documents[0].reading == "partial"
+    assert (input_bytes(given) <= NOTES_SHARE + 1_000) is fixed
+    assert input_bytes(given) > NOTES_SHARE * 0.9

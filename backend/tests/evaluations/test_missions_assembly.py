@@ -49,6 +49,11 @@ def test_the_real_assembly_carries_out_the_missions(
         script[chain.sha256_hex(content)] = parsed_document(blocks)
     base = settings_for_tests()
     entry = PLATFORM_CATALOG.require(campaign.DEFAULT_MODEL)
+    ranks: campaign.Ranks = {
+        "fast": PLATFORM_CATALOG.require(campaign.DEFAULT_FAST),
+        "balanced": entry,
+        "strong": PLATFORM_CATALOG.require(campaign.DEFAULT_STRONG),
+    }
     providers = dataclasses.replace(
         fake_providers(PhaseLog(), [], lambda: True),
         reader=lambda _: ReaderFactory(
@@ -62,7 +67,7 @@ def test_the_real_assembly_carries_out_the_missions(
         1,
         base=base,
         urls=forge_test_urls(),
-        dataset=campaign.as_evaluation(dataset, entry),
+        dataset=campaign.as_evaluation(dataset, *ranks.values()),
         cache=cache,
         providers=providers,
         catalog=PLATFORM_CATALOG,
@@ -73,17 +78,19 @@ def test_the_real_assembly_carries_out_the_missions(
         entry,
         kind="real",
         part="tuning",
-        modes=("alone", "question", "analyst", "witness"),
+        modes=("alone", "question", "analyst", "witness", "automatic"),
         series=(1,),
         budget="equal",
         cap_usd=5,
         only=("R06",),
+        ranks=ranks,
     )
     named = dataclasses.replace(sheet, campaign="assembled")
     summary = campaign.assemble(
         campaign.Plan(named, tuple(sheet.wanted()), date(2026, 12, 29), (), ()),
         dataset,
         entry,
+        ranks=ranks,
         backend=backend,
         cache=cache,
         base=base,

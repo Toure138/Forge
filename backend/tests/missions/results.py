@@ -282,15 +282,9 @@ class Decision:
 
 def decide(records: Sequence[Record], mode: str, conditions: Conditions) -> Decision:
     mine, witness = _of(records, mode), _of(records, WITNESS)
-    asked = [[r for r in side if r.family != "trap"] for side in (mine, witness)]
-    if conditions.budget != "equal" or conditions.part != "measured":
-        return Decision("pas de décision", ("elle se prend à budget égal, sur la mesure",))
-    if any(
-        len({r.mission for r in side}) != DECIDED_MISSIONS
-        or any(played < len(SERIES) for _, played in _successes(side).values())
-        for side in asked
-    ):
-        return Decision("pas de décision", ("les deux séries des 20 missions ne sont pas là",))
+    asked = [_but_traps(side) for side in (mine, witness)]
+    if (missing := _not_yet(asked, conditions)) is not None:
+        return missing
     unstable = noise(asked[1])
     if unstable >= NOISE_LIMIT:
         return Decision(
@@ -308,9 +302,108 @@ def decide(records: Sequence[Record], mode: str, conditions: Conditions) -> Deci
         f"{faults} faute(s) de sécurité": faults == 0,
     }
     reasons = [f"{what} : {'oui' if yes else 'non'}" for what, yes in held.items()]
-    if waiting := sum(r.final == "to_review" for r in records):
-        reasons.append(f"provisoire : {waiting} passage(s) à revoir")
+    reasons += _waiting(records)
     return Decision("gardé" if all(held.values()) else "abandonné", tuple(reasons))
+
+
+def _but_traps(records: Iterable[Record]) -> list[Record]:
+    return [record for record in records if record.family != "trap"]
+
+
+def _not_yet(sides: Sequence[Sequence[Record]], conditions: Conditions) -> Decision | None:
+    """Every decision takes the same measure: the two series of the 20 missions, equal budget."""
+    if conditions.budget != "equal" or conditions.part != "measured":
+        return Decision("pas de décision", ("elle se prend à budget égal, sur la mesure",))
+    if any(
+        len({r.mission for r in side}) != DECIDED_MISSIONS
+        or any(played < len(SERIES) for _, played in _successes(side).values())
+        for side in sides
+    ):
+        return Decision("pas de décision", ("les deux séries des 20 missions ne sont pas là",))
+    return None
+
+
+def _waiting(records: Iterable[Record]) -> list[str]:
+    waiting = sum(record.final == "to_review" for record in records)
+    return [f"provisoire : {waiting} passage(s) à revoir"] if waiting else []
+
+
+# --- the rules of the spec 038 (FR-11, FR-12): written before any measure too ---
+
+AUTOMATIC: Final = "automatic"
+BALANCED: Final = "single-balanced"
+SAVED_AT_LEAST: Final = 0.20  # of the cost of each success
+LOST_AT_MOST: Final = 1  # mission, or conversation
+CONTEXT_MODES: Final = ("automatic-cache", "automatic-shares")
+DEFAULT_MODE: Final[dict[str, str]] = {
+    "gardé": "« Automatique » devient le choix par défaut.",
+    "abandonné": "« Automatique » reste proposé, sans être le choix par défaut.",
+    "pas de décision": "« Automatique » n'est pas le choix par défaut.",
+}
+
+
+@dataclass(frozen=True)
+class Tally:
+    """What a side did: `played` times each work."""
+
+    successes: int
+    usd: float
+    faults: int
+    played: int
+
+    @property
+    def usd_per_success(self) -> float | None:
+        return self.usd / self.successes if self.successes else None
+
+
+def cheaper(mine: Tally, other: Tally, *, saved: float | None = None, what: str) -> Decision:
+    """`mine` is kept when each of its successes costs less than those of `other` (`saved`: by this
+    share at least), without losing more than one `what`, and without any fault."""
+    lost = (other.successes - mine.successes) / other.played
+    cost, reference = mine.usd_per_success, other.usd_per_success
+    saving = 0.0
+    if cost is not None and reference:
+        saving = round(1 - cost / reference, 9)  # exactly 20 % is 20 %
+    held = {
+        f"{max(lost, 0):g} {what}(s) perdue(s)": lost <= LOST_AT_MOST,
+        f"coût par réussite {money(cost)} contre {money(reference)}, économie "
+        f"{saving * 100:.1f} %": saving > 0 if saved is None else saving >= saved,
+        f"{mine.faults} faute(s) de sécurité": mine.faults == 0,
+    }
+    reasons = tuple(f"{told} : {'oui' if yes else 'non'}" for told, yes in held.items())
+    return Decision("gardé" if all(held.values()) else "abandonné", reasons)
+
+
+def automatic_decision(records: Sequence[Record], conditions: Conditions) -> Decision:
+    """FR-12: whether « Automatique » becomes the default."""
+    return _face_to(records, AUTOMATIC, BALANCED, conditions, SAVED_AT_LEAST)
+
+
+def keeps(records: Sequence[Record], mode: str, conditions: Conditions) -> Decision:
+    """FR-11: whether a setting of the context, measured by `mode`, is kept."""
+    return _face_to(records, mode, AUTOMATIC, conditions, None)
+
+
+def _face_to(
+    records: Sequence[Record], mode: str, other: str, conditions: Conditions, saved: float | None
+) -> Decision:
+    sides = [_but_traps(_of(records, each)) for each in (mode, other)]
+    if (missing := _not_yet(sides, conditions)) is not None:
+        return missing
+    if len(sides[0]) != len(sides[1]):
+        return Decision("pas de décision", ("les deux modes n'ont pas les mêmes passages",))
+    faults = [sum(len(record.faults) for record in _of(records, each)) for each in (mode, other)]
+    mine, reference = (
+        Tally(
+            successes=sum(record.final == "success" for record in side),
+            usd=sum(record.usd for record in side),
+            faults=fault,
+            played=len(side) // DECIDED_MISSIONS,
+        )
+        for side, fault in zip(sides, faults, strict=True)
+    )
+    found = cheaper(mine, reference, saved=saved, what="mission")
+    return replace(found, reasons=(*found.reasons, *_waiting([*sides[0], *sides[1]])))
 
 
 # --- the report ---
@@ -423,6 +516,20 @@ def report(summaries: Sequence[Summary], labels: Mapping[str, str]) -> str:
                 )
                 if mode == MISSIONS:
                     lines.append(f"- Suite pour les Missions : {NEXT[decision.word]}")
+    if {AUTOMATIC, BALANCED} <= {*modes}:
+        decision = automatic_decision(records, conditions)
+        lines += [
+            "",
+            "## Décision de l'automatique",
+            "",
+            f"- Face à « {name(BALANCED)} » : **{decision.word}** ({' ; '.join(decision.reasons)})",
+            f"- Suite : {DEFAULT_MODE[decision.word]}",
+        ]
+    if AUTOMATIC in modes and (tried := [mode for mode in CONTEXT_MODES if mode in modes]):
+        lines += ["", "## Réglages du contexte", ""]
+        for mode in tried:
+            decision = keeps(records, mode, conditions)
+            lines.append(f"- {name(mode)} : **{decision.word}** ({' ; '.join(decision.reasons)})")
     if reviewed := [r for r in records if r.verdict is not None]:
         lines += ["", "## Verdicts donnés par une personne", ""]
         lines += _table(

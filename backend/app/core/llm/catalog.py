@@ -10,7 +10,7 @@ The status of an entry is a pure function of the entry and `Settings` (FR-4): a 
 Model names and generation settings live in `app/core/llm/` only (constitution V).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Final, Literal
 
 from pydantic import SecretStr
@@ -43,11 +43,15 @@ class LongPromptCost:
 @dataclass(frozen=True)
 class ModelCost:
     """Indicative public price, in US dollars per million tokens. `long_prompt`: the higher price
-    some providers publish for a long prompt (spec 013), None when there is a single price."""
+    some providers publish for a long prompt (spec 013), None when there is a single price.
+    `cache_read_ratio`: what an input read again from the cache costs, compared with the others;
+    None when it is not confirmed, or when nothing is to be marked (spec 038): it then counts as
+    any other, never less than what is billed."""
 
     input_usd_per_mtok: float
     output_usd_per_mtok: float
     long_prompt: LongPromptCost | None = None
+    cache_read_ratio: float | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +73,9 @@ class ModelEntry:
     retired: bool = False
     # SDK retries on the SAME model; None = the SDK's default. At Google it counts TOTAL attempts.
     max_retries: int | None = None
+    # Spec 038: whether the beginning of its messages is marked for the cache (`core.llm.cache`).
+    # What a call can cost depends on it (`costs`); set by `Catalog.cached`, never here.
+    cached: bool = False
 
     def __post_init__(self) -> None:
         if (self.pricing == "per_token") != (self.cost is not None):
@@ -98,6 +105,17 @@ class Catalog:
     def get(self, model_id: str) -> ModelEntry | None:
         return self._by_id.get(model_id)
 
+    def cached(self) -> "Catalog":
+        """The same models, those whose cache has a known price using it (`CONTEXT_CACHE`)."""
+        return Catalog(
+            tuple(
+                replace(entry, cached=True)
+                if entry.cost is not None and entry.cost.cache_read_ratio is not None
+                else entry
+                for entry in self.entries
+            )
+        )
+
     def require(self, model_id: str) -> ModelEntry:
         entry = self.get(model_id)
         if entry is None:
@@ -117,13 +135,16 @@ _TOOLS: Final[frozenset[Capability]] = frozenset({"tools", "streaming", "reasoni
 
 # Entries of 2026-12-22: limits and prices read that day on each provider's official pages
 # (platform.claude.com, aistudio.google.com/docs, developers.openai.com). Only current models:
-# those a provider deprecates, reroutes, keeps in preview or restricts are left out.
+# those a provider deprecates, reroutes, keeps in preview or restricts are left out. The ratios of
+# the cache: Claude API reference (its version of 2026-12-10), read on 2026-12-30.
 def _claude(
     model: str,
     name: str,
     description: str,
     price: tuple[float, float],
     long_prompt: LongPromptCost | None = None,
+    *,
+    cache_read_ratio: float,
 ) -> ModelEntry:
     return ModelEntry(
         id=f"anthropic:{model}",
@@ -135,7 +156,7 @@ def _claude(
         context_window=1_000_000,
         max_output_tokens=128_000,
         pricing="per_token",
-        cost=ModelCost(*price, long_prompt),
+        cost=ModelCost(*price, long_prompt, cache_read_ratio),
         data_destination="anthropic",
         refused_settings=_CLAUDE_REFUSED,
         reasoning=None,
@@ -210,7 +231,7 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             # Anthropic first-party price, from the Claude API reference (cached 2026-11-03),
             # read on 2026-11-26.
             pricing="per_token",
-            cost=ModelCost(input_usd_per_mtok=4.0, output_usd_per_mtok=20.0),
+            cost=ModelCost(input_usd_per_mtok=4.0, output_usd_per_mtok=20.0, cache_read_ratio=0.05),
             data_destination="anthropic",
             # Opus 5.5 rejects (HTTP 400) temperature, budget_tokens, thinking disabled and a
             # forced tool_choice (`any` / `tool`).
@@ -222,18 +243,21 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             "Claude Fable 5.2",
             "Modèle haut de gamme d'Anthropic, pour les tâches les plus difficiles.",
             (8.0, 40.0),
+            cache_read_ratio=0.025,
         ),
         _claude(
             "claude-opus-5-6",
             "Claude Opus 5.6",
             "Successeur d'Opus 5.5, pour le raisonnement et les agents.",
             (4.0, 20.0),
+            cache_read_ratio=0.05,
         ),
         _claude(
             "claude-sonnet-5-6",
             "Claude Sonnet 5.6",
             "Modèle équilibré d'Anthropic, moitié moins cher qu'Opus.",
             (2.0, 10.0),
+            cache_read_ratio=0.05,
         ),
         # Prompts over 100,000 tokens cost five times more.
         _claude(
@@ -242,6 +266,7 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             "Modèle rapide et économique d'Anthropic (prix valable jusqu'à 100 000 tokens).",
             (0.10, 0.50),
             LongPromptCost(100_000, 0.50, 2.50),
+            cache_read_ratio=0.1,
         ),
         ModelEntry(
             id="google_genai:gemini-3.5-flash",

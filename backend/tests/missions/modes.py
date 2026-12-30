@@ -3,14 +3,19 @@
 A mode is a function of a `Place` (a person, their browser, their bases, the model) and of a
 request; `MODES` names them: adding one touches neither the missions nor the results of the others
 (FR-8). The Missions have four: with their tasks together or one by one, with their result verified
-or not (spec 034, plan P13), to know what each brings. « Question », « Analyst » and « Missions » go
-through the routes of Forge, as the interface does. The single model and the witness read by
-`DocumentAccess`, and their citations are checked by the same functions as those of Forge.
+or not (spec 034, plan P13), to know what each brings. Those of the spec 038 (plan P7) let Forge
+choose how to treat the request, then differ by their models only: one rank for everything, or the
+automatic choice, alone or with one of the settings of the context.
+
+« Question », « Analyst » and « Missions » go through the routes of Forge, as the interface does.
+The single model and the witness read by `DocumentAccess`, and their citations are checked by the
+same functions as those of Forge.
 """
 
 import asyncio
-from collections.abc import Callable, Coroutine, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from typing import Any, Final, cast
 from uuid import UUID
 
@@ -23,6 +28,7 @@ from app.agents.rag.citations import cited_chunk_ids, verify_citations
 from app.auth.dependencies import Principal
 from app.core.llm import ModelEntry, input_bytes
 from app.core.llm.factory import ModelFactory
+from app.schemas.models import Strength
 from app.services.document_access import DocumentAccess
 from tests.evaluations.campaign import sse_events
 from tests.evaluations.execution import CampaignRefused
@@ -51,6 +57,8 @@ class Place:
     entry: ModelEntry
     models: ModelFactory  # metered
     meter: Meter
+    ranks: Mapping[Strength, ModelEntry] = field(default_factory=dict)
+    automatic: bool = False  # Forge chose `entry`
 
 
 @dataclass(frozen=True)
@@ -83,7 +91,8 @@ def _event(events: Sequence[tuple[str, dict[str, Any]]], name: str) -> dict[str,
 
 def _asked(place: Place, request: str) -> dict[str, Any]:
     bases = [str(base) for base in place.bases]
-    return {"message": request, "knowledge_base_ids": bases, "model_id": place.entry.id}
+    asked = {"message": request, "knowledge_base_ids": bases, "model_id": place.entry.id}
+    return asked | ({"automatic": True} if place.automatic else {})
 
 
 def _treated(place: Place, final: dict[str, Any] | None, readings: int = 0) -> Treated:
@@ -129,16 +138,23 @@ def _graph(*, parallel: int, verify: bool) -> Mode:
     """The Missions with these settings of the operator, whatever those of the bench."""
 
     def carried_out(place: Place, request: str) -> Treated:
-        state = cast(FastAPI, place.client.app).state
-        settings = state.settings
-        changes = {"missions_parallel": parallel, "missions_verify": verify}
-        state.settings = settings.model_copy(update=changes)
-        try:
+        with _set(place, missions_parallel=parallel, missions_verify=verify):
             return _mission(place, request)
-        finally:
-            state.settings = settings
 
     return carried_out
+
+
+@contextmanager
+def _set(place: Place, *, cache: bool = False, **changes: Any) -> Iterator[None]:
+    """The application of the person with other settings, as `create_app` reads them."""
+    state = cast(FastAPI, place.client.app).state
+    settings, catalog = state.settings, state.catalog
+    state.settings = settings.model_copy(update=changes)
+    state.catalog = catalog.cached() if cache else catalog
+    try:
+        yield
+    finally:
+        state.settings, state.catalog = settings, catalog
 
 
 def _mission(place: Place, request: str) -> Treated:
@@ -165,6 +181,46 @@ def _mission(place: Place, request: str) -> Treated:
         return _treated(place, None)
     read = sum(document["reading"] != "unread" for document in final["readings"])
     return _treated(place, final, read)
+
+
+def direct(place: Place, request: str) -> Treated:
+    """The assistant, which reads no document: its text is shown as it is."""
+    asked = _asked(place, request)
+    del asked["knowledge_base_ids"]
+    _stream(place, "/api/agents/assistant/stream", asked)
+    return Treated(Reply(raw=place.meter.written, shown=place.meter.written))
+
+
+CARRIED_OUT: Final[Mapping[str, Mode]] = {
+    "assistant": direct,
+    "rag": question,
+    "analyst": analyst,
+    "mission": _mission,
+}
+
+
+def _chosen(rank: Strength | None = None, *, cache: bool = False, shares: bool = False) -> Mode:
+    """Forge chooses how, as the interface asks it to; with the model of `rank` for everything, or
+    with the one of each strength (None)."""
+
+    def carried_out(place: Place, request: str) -> Treated:
+        with _set(place, cache=cache, context_shares=shares):
+            asked: dict[str, Any] = {
+                "message": request,
+                "knowledge_base_ids": [str(base) for base in place.bases],
+            }
+            if rank is not None:
+                asked["model_id"] = place.ranks[rank].id
+            response = place.client.post("/api/choices", json=asked)
+            if response.status_code != 200:
+                raise CampaignRefused(f"Forge a refusé de choisir ({response.status_code}).")
+            choice = response.json()
+            given = {entry.id: entry for entry in (place.entry, *place.ranks.values())}
+            entry = given[choice["model"]["id"]]
+            then = replace(place, entry=entry, automatic=rank is None)
+            return CARRIED_OUT[choice["agent"]](then, request)
+
+    return carried_out
 
 
 # --- through the access to the documents ---
@@ -263,6 +319,13 @@ MODES: Final[dict[str, Named]] = {
     "graph-one-by-one": Named("Missions, une par une", _graph(parallel=1, verify=True)),
     "graph-unverified": Named("Missions, sans vérification", _graph(parallel=3, verify=False)),
     "graph-plain": Named("Missions, ni l'un ni l'autre", _graph(parallel=1, verify=False)),
+    "single-balanced": Named("Équilibré partout", _chosen("balanced")),
+    "single-strong": Named("Fort partout", _chosen("strong")),
+    "automatic": Named("Automatique", _chosen()),
+    "automatic-cache": Named("Automatique, début en cache", _chosen(cache=True)),
+    "automatic-shares": Named("Automatique, parts fixes", _chosen(shares=True)),
 }
+# Those that need a model of each strength (spec 038): these models are then part of the conditions.
+RANKED: Final = frozenset(name for name in MODES if name.startswith(("single-", "automatic")))
 # Those of the starting measure of the spec 032: a later mode is asked for by its name.
 STARTING: Final = ("alone", "question", "analyst", "witness")

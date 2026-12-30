@@ -8,6 +8,8 @@
 - `review CAMPAIGN MISSION MODE SERIES right|wrong --reason …`: a person decides a passage
   « à revoir ».
 - `report CAMPAIGN…`: campaigns made in the same conditions, compared.
+- `requests`, `conversations` (spec 038): `plan`, then `run --confirm CODE`, of the 40 requests
+  whose mode is known, or of the 5 long conversations.
 """
 
 import argparse
@@ -30,8 +32,8 @@ from tests.evaluations.execution import (
     campaign_database_guard,
     eval_database_urls,
 )
-from tests.fakes.catalog import TEST_CATALOG
-from tests.missions import campaign, missions, results
+from tests.fakes.catalog import FREE_CATALOG, FREE_RANKS
+from tests.missions import campaign, conversations, missions, requests, results
 from tests.missions.meter import LIMITS
 from tests.missions.missions import Dataset, DatasetError
 from tests.missions.modes import MODES, STARTING
@@ -86,7 +88,7 @@ def _run(arguments: argparse.Namespace, out: Callable[[str], None]) -> int:
 def _run_free(arguments: argparse.Namespace, out: Callable[[str], None]) -> int:
     """Its summary stays out of the repository: its grades mean nothing."""
     dataset, urls = missions.load(), _test_urls()
-    entry = TEST_CATALOG.require(campaign.FREE_MODEL)
+    entry = FREE_CATALOG.require(campaign.FREE_MODEL)
     sheet = campaign.describe(
         dataset,
         settings_for_tests(),
@@ -97,6 +99,7 @@ def _run_free(arguments: argparse.Namespace, out: Callable[[str], None]) -> int:
         series=(1,),
         budget=arguments.budget,
         cap_usd=DEFAULT_CAP_USD,
+        ranks={strength: FREE_CATALOG.require(model) for strength, model in FREE_RANKS.items()},
     )
     sheet = replace(sheet, campaign=f"{datetime.now():%Y%m%d-%H%M}-free")
     campaign_database_guard(1, urls)
@@ -139,6 +142,8 @@ def _planned(arguments: argparse.Namespace) -> tuple[Dataset, Settings, campaign
         modes=arguments.modes,
         budget=arguments.budget,
         model=arguments.model,
+        fast=arguments.fast,
+        strong=arguments.strong,
         cap_usd=arguments.cap,
         completes=arguments.completes,
         memory=available_memory_gib,
@@ -184,6 +189,44 @@ def _report(arguments: argparse.Namespace, out: Callable[[str], None]) -> int:
     return 0
 
 
+def _requests(arguments: argparse.Namespace, out: Callable[[str], None]) -> int:
+    settings = Settings()
+    made = requests.plan(settings, day=date.today(), model=arguments.model)
+    if not _given(arguments, made, out):
+        out("\n".join(made.lines))
+        return 1 if arguments.what == "run" or made.code is None else 0
+    done = requests.run(made, arguments.confirm, base=settings)
+    assert done is not None
+    verdict, told = done
+    out(f"{'Accepté' if verdict.accepted else 'Refusé'} : {told}")
+    return 0
+
+
+def _conversations(arguments: argparse.Namespace, out: Callable[[str], None]) -> int:
+    settings, tokens = Settings(), arguments.tokens
+    made = conversations.plan(
+        settings, day=date.today(), model=arguments.model, summary_tokens=tokens
+    )
+    if not _given(arguments, made, out):
+        out("\n".join(made.lines))
+        return 1 if arguments.what == "run" or made.code is None else 0
+    done = conversations.run(made, arguments.confirm, base=settings, summary_tokens=tokens)
+    assert done is not None
+    decision, told = done
+    out(f"{decision.word} : {told}")
+    return 0
+
+
+def _given(arguments: argparse.Namespace, made: requests.Plan, out: Callable[[str], None]) -> bool:
+    """Whether this very campaign is to be started."""
+    if arguments.what == "plan":
+        return False
+    if made.code is not None and (arguments.confirm or "").strip().lower() == made.code:
+        return True
+    out("Aucun appel : le code de cette campagne est exigé, donné par l'utilisateur.\n")
+    return False
+
+
 def _modes(value: str) -> tuple[str, ...]:
     names = tuple(name.strip() for name in value.split(",") if name.strip())
     if not names or set(names) - set(MODES) or len(set(names)) != len(names):
@@ -221,6 +264,8 @@ def _parser() -> argparse.ArgumentParser:
         each.add_argument("--modes", type=_modes, default=STARTING)
         each.add_argument("--budget", choices=tuple(LIMITS), default="equal")
         each.add_argument("--model", default=campaign.DEFAULT_MODEL)
+        each.add_argument("--fast", default=campaign.DEFAULT_FAST)
+        each.add_argument("--strong", default=campaign.DEFAULT_STRONG)
         each.add_argument("--cap", type=_cap, default=DEFAULT_CAP_USD)
         each.add_argument("--completes", default="")
     show, review = command("show", _show), command("review", _review)
@@ -232,6 +277,13 @@ def _parser() -> argparse.ArgumentParser:
     review.add_argument("verdict", choices=("right", "wrong"))
     review.add_argument("--reason", required=True)
     command("report", _report).add_argument("campaigns", nargs="+")
+    asked, talks = command("requests", _requests), command("conversations", _conversations)
+    asked.add_argument("--model", default=requests.DEFAULT_FAST)
+    talks.add_argument("--model", default=conversations.DEFAULT_MODEL)
+    talks.add_argument("--tokens", type=int, default=conversations.SUMMARY_TOKENS)
+    for each in (asked, talks):
+        each.add_argument("what", choices=("plan", "run"))
+        each.add_argument("--confirm")
     return parser
 
 

@@ -132,7 +132,11 @@ def test_assistant_compiled_without_checkpointer() -> None:
     registry = AgentRegistry(FakeModels())
     for entry in (CLAUDE, GEMINI):
         assert registry.get("assistant", entry, FakeAccount()).checkpointer is None
-    assert list(inspect.signature(AgentRegistry).parameters) == ["models", "missions"]
+    assert list(inspect.signature(AgentRegistry).parameters) == [
+        "models",
+        "missions",
+        "summary_tokens",
+    ]
     assert "InMemorySaver" not in inspect.getsource(registry_module)
 
 
@@ -241,3 +245,19 @@ def test_configured_is_a_reserved_name() -> None:
     assert CONFIGURED_AGENT_NAME == "configured"
     assert CONFIGURED_AGENT_NAME not in AGENTS
     assert all(spec.name != CONFIGURED_AGENT_NAME for spec in AGENTS.values())
+
+
+@pytest.mark.parametrize(("tokens", "summaries"), [(None, 0), (5_000, 1)])
+async def test_the_assistant_summarizes_from_the_size_that_is_set(
+    tokens: int | None, summaries: int
+) -> None:
+    """Spec 038, FR-11: about 12 000 tokens of earlier exchanges, then what their summary leaves."""
+    long = "Le bail prévoit un préavis de trois mois. " * 200
+    models = FakeModels(default=lambda messages: AIMessage("D'accord"), usage=(1_000, 50))
+    registry = AgentRegistry(models, summary_tokens=tokens)
+    turns = [m for _ in range(6) for m in (HumanMessage(long), AIMessage("Noté"))]
+    graph = registry.get("assistant", GEMINI, FakeAccount())
+    await graph.ainvoke({"messages": [*turns, HumanMessage("Quel est le préavis ?")]})
+    assert len(models.received) == 1 + summaries
+    sent = "".join(message.text for message in models.received[-1])
+    assert (sent.count(long) < 6) is bool(summaries)

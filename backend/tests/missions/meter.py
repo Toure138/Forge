@@ -11,7 +11,7 @@ cost of a call is known after it only: a limit holds within the error of one est
 import hashlib
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal
 from uuid import UUID
@@ -21,10 +21,10 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 
-from app.core.llm import ModelEntry, refused_unbilled
+from app.core.llm import ModelEntry, refused_unbilled, spent_micros
 from app.core.llm.factory import ModelFactory
 from tests.evaluations.execution import CapReached, CostCap
-from tests.evaluations.metrics import Cost, estimated_cost
+from tests.evaluations.metrics import Cost
 
 StopReason = Literal["cost", "time", "turns"]
 
@@ -155,8 +155,7 @@ class Meter:
         if call is None:
             return
         usage = answer.usage_metadata if answer is not None else None
-        tokens = (usage["input_tokens"], usage["output_tokens"]) if usage else (None, None)
-        self._spend(passage, call, *tokens)
+        self._spend(passage, call, usage)
         if answer is not None and answer.text:
             passage.written = answer.text
         asked = answer.tool_calls if answer is not None else []
@@ -173,14 +172,14 @@ class Meter:
         if call is None:
             return
         free = isinstance(error, Exception) and refused_unbilled(call.entry, error)
-        self._spend(passage, call, *((0, 0) if free else (None, None)))
+        self._spend(passage, call, {"input_tokens": 0, "output_tokens": 0} if free else None)
         passage.failed = True
         passage.work = replace(passage.work, errors=passage.work.errors + 1)
 
-    def _spend(
-        self, passage: _Passage, call: _Call, given: int | None, written: int | None
-    ) -> None:
-        actual = estimated_cost(call.entry, given, written)
+    def _spend(self, passage: _Passage, call: _Call, usage: Mapping[str, Any] | None) -> None:
+        given = usage["input_tokens"] if usage else None
+        written = usage["output_tokens"] if usage else None
+        actual = _cost(call.entry, usage)
         self.cap.after_call(actual, estimate=call.estimate)
         if written:
             self.cap.observe(call.entry.id, written)
@@ -202,6 +201,19 @@ class Meter:
         seen = digest in passage.seen
         passage.seen.add(digest)
         return seen
+
+
+def _cost(entry: ModelEntry, usage: Mapping[str, Any] | None) -> Cost:
+    """What Forge counts for this call: the price of a long prompt, and that of the cache (spec
+    038)."""
+    if entry.pricing == "platform":
+        return Cost("platform")
+    if entry.cost is None or usage is None:
+        return Cost("unknown")
+    if not usage["input_tokens"] and not usage["output_tokens"]:
+        return Cost("estimated", 0.0)
+    micros = spent_micros(entry, usage)
+    return Cost("unknown") if micros is None else Cost("estimated", micros / 1_000_000)
 
 
 def _sum(total: int | None, more: int | None) -> int | None:

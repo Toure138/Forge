@@ -1,7 +1,6 @@
 """What the API tests of the automatic choice share (spec 038): a catalog with a cheap model, and
 the three ranks of Acme."""
 
-import dataclasses
 import uuid
 from typing import Any, Final
 
@@ -9,28 +8,15 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.agents.choice.facts import RecordFacts
-from app.core.llm import Catalog
-from app.core.llm.catalog import ModelCost
 from tests.agents.test_choice_reader import recorded
 from tests.api.analyst import CLAUDE, GEMINI, allow
 from tests.factories import KnowledgeBase, Person, World
-from tests.fakes.catalog import TEST_CATALOG
+from tests.fakes.catalog import FREE_CATALOG, FREE_FAST, FREE_RANKS
 from tests.fakes.models import FakeModels, Script
 
-FAST: Final = "google_genai:gemini-fast-test"
-CATALOG: Final = Catalog(
-    (
-        *TEST_CATALOG.entries,
-        dataclasses.replace(
-            TEST_CATALOG.require(GEMINI),
-            id=FAST,
-            model_name="gemini-fast-test",
-            display_name="Gemini rapide (test)",
-            cost=ModelCost(input_usd_per_mtok=0.1, output_usd_per_mtok=0.4),
-        ),
-    )
-)
-RANKS: Final = {"fast": FAST, "balanced": GEMINI, "strong": CLAUDE}
+FAST: Final = FREE_FAST
+CATALOG: Final = FREE_CATALOG
+RANKS: Final = FREE_RANKS
 REQUEST: Final = "Compare les préavis de nos contrats"
 
 

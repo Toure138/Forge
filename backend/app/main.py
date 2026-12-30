@@ -139,6 +139,8 @@ def create_app(
     """
     settings = settings or get_settings()
     catalog = catalog or PLATFORM_CATALOG
+    if settings.context_cache:
+        catalog = catalog.cached()
     model_factory: ModelFactory = models or partial(get_chat_model, settings=settings)
     docs = settings.environment == "dev"  # outside dev, no exposed function beyond the API (R9)
 
@@ -184,7 +186,11 @@ def create_app(
                 resolver=mcp_resolver,
                 transport_factory=mcp_transport_factory,
             )
-            app.state.registry = AgentRegistry(model_factory, missions=settings.missions_enabled)
+            app.state.registry = AgentRegistry(
+                model_factory,
+                missions=settings.missions_enabled,
+                summary_tokens=settings.context_summary_tokens,
+            )
             yield
         finally:
             await drive_http.aclose()

@@ -28,11 +28,11 @@ created: 2026-12-30
 
 ## Phase 3 — Banc
 
-- [ ] **T013** Trois modes et leur décision. Test : `test_automatic.py`. (FR-12 ; AC-7)
-- [ ] **T014** 40 demandes, contrôle, campagne avec code. Test : `test_requests.py`. (FR-13 ; AC-8)
-- [ ] **T015** `CONTEXT_CACHE` et son compte. Test : `tests/llm`. (FR-11)
-- [ ] **T016** `CONTEXT_SHARES`. Test : `test_blocks_write_from.py`. (FR-11)
-- [ ] **T017** `CONTEXT_SUMMARY_TOKENS`, longues conversations, décision de FR-11. (FR-11 ; AC-7)
+- [x] **T013** Trois modes et leur décision. Test : `test_automatic.py`. (FR-12 ; AC-7)
+- [x] **T014** 40 demandes, contrôle, campagne avec code. Test : `test_requests.py`. (FR-13 ; AC-8)
+- [x] **T015** `CONTEXT_CACHE` et son compte. Test : `tests/llm`. (FR-11)
+- [x] **T016** `CONTEXT_SHARES`. Test : `test_blocks_write_from.py`. (FR-11)
+- [x] **T017** `CONTEXT_SUMMARY_TOKENS`, longues conversations, décision de FR-11. (FR-11 ; AC-7)
 
 ## Phase 4 — Écran
 

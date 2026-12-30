@@ -80,7 +80,8 @@ Une tâche « Calculer » ou « Rédiger » dont le modèle a donné deux répon
 
 ### P7. Banc
 
-- Modes `single-balanced`, `single-strong`, `automatic` : tous passent par le choix du mode ; seuls les modèles changent.
+- Modes `single-balanced`, `single-strong`, `automatic` : tous passent par le choix du mode ; seuls les modèles changent. Les trois rangs se donnent à `plan` (`--model`, `--fast`, `--strong`), sont annoncés et font partie des conditions comparées.
+- « Une mission perdue » compte deux passages, la mesure ayant deux séries.
 - `automatic_decision` : FR-12. `keeps` : FR-11.
 - `requests.toml` : 40 demandes fictives et leur mode. `accepted` : FR-13. Commandes `plan` et `run` avec code, comme les missions.
 - Trois réglages de l'opérateur, éteints :
@@ -89,7 +90,9 @@ Une tâche « Calculer » ou « Rédiger » dont le modèle a donné deux répon
   |---|---|---|
   | `CONTEXT_CACHE` | début commun marqué pour Anthropic, compté au prix du cache ; Google le fait seul | mode `automatic-cache` |
   | `CONTEXT_SHARES` | part fixe des notes, passages et textes dans une rédaction | mode `automatic-shares` |
-  | `CONTEXT_SUMMARY_TOKENS` | l'Assistant résume plus tôt | 5 longues conversations fictives |
+  | `CONTEXT_SUMMARY_TOKENS` | l'Assistant résume plus tôt | 5 longues conversations fictives (`conversations plan`, puis `run` avec code) |
+
+  Le cache de Google et d'OpenAI est automatique : ses lectures restent comptées au prix plein, faute d'un prix confirmé dans le catalogue. Le coût affiché est donc un maximum, et `automatic-cache` est refusé si aucun des trois modèles n'est d'Anthropic. Un résumé garde toujours les 6 derniers messages tels quels.
 
   Documents, Analyste et Missions ne renvoient déjà que les derniers échanges : seul l'Assistant renvoie toute la conversation, d'où sa mesure à part.
 
