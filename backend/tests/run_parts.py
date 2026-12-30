@@ -39,6 +39,7 @@ API: Final = ("api",)
 # else, and three parts at the same time double it.
 ALONE: Final = (
     "calculation/test_process.py::test_fifty_thousand_rows_and_a_join_take_less_than_ten_seconds",
+    "agents/test_mission_parallel.py::test_eight_documents_take_half_the_time",
 )
 # Run at the end of every phase, whatever changed: who may do what, isolation between organizations
 # and bases, rights read again, nothing of a document in a log, a document is never an instruction.

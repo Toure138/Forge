@@ -34,7 +34,8 @@ def test_a_timed_test_runs_after_the_parts() -> None:
     for name in ALONE:
         file, _, test = name.partition("::")
         assert f"def {test}(" in (TESTS / file).read_text(encoding="utf-8")
-    assert alone(whole()) == list(ALONE) == alone(of_phase(["calculation"]))
+    phase = of_phase(["calculation", "agents/test_mission_parallel.py"])
+    assert alone(whole()) == list(ALONE) == alone(phase)
     assert alone(of_phase([])) == []
 
 

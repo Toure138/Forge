@@ -25,10 +25,14 @@ SIX_WRITINGS = [("search", ()), *[("write", (0,))] * 6, ("write", (1, 2, 3, 4, 5
 
 class Slow:
     """A model that takes a while, and counts how many calls are at work together. Each one runs in
-    a thread of its own."""
+    a thread of its own. The first `together` calls wait for each other, so that a loaded computer
+    does not hide that they left at the same time."""
 
-    def __init__(self, seconds: Callable[[], float], reply: Any = writer) -> None:
+    def __init__(
+        self, seconds: Callable[[], float], reply: Any = writer, *, together: int = 1
+    ) -> None:
         self.seconds, self.reply = seconds, reply
+        self._first, self._left = threading.Barrier(together, timeout=20), together
         self.now = self.most = 0
         self._lock = threading.Lock()
 
@@ -36,6 +40,10 @@ class Slow:
         with self._lock:
             self.now += 1
             self.most = max(self.most, self.now)
+            self._left -= 1
+            early = self._left >= 0
+        if early:
+            self._first.wait()
         time.sleep(self.seconds())
         with self._lock:
             self.now -= 1
@@ -55,7 +63,7 @@ async def test_three_tasks_at_most_and_the_same_result(bench: Bench) -> None:
     plan = approved(*SIX_WRITINGS, bases=[world.contrats])
 
     async def play(parallel: int, seconds: Callable[[], float]) -> tuple[Any, ...]:
-        slow, meter = Slow(seconds), meter_of(bench, plan)
+        slow, meter = Slow(seconds, together=parallel), meter_of(bench, plan)
         models = FakeModels(default=slow, usage=(1_000, 100))
         done, _ = await run(models, executing(bench, plan, meter=meter, parallel=parallel))
         assert slow.most == parallel
@@ -165,7 +173,7 @@ async def test_a_call_waits_for_the_others_before_it_is_refused(bench: Bench) ->
     not fit waits for them: only alone is it refused."""
     messages = [SystemMessage("Règles"), HumanMessage("Rédige.")]
     largest = reserved_micros(bounded(GEMINI, 16_000), input_bytes(messages))
-    slow = Slow(lambda: 0.05, lambda _: "Trois mois")
+    slow = Slow(lambda: 0.05, lambda _: "Trois mois", together=2)
     model = model_of(FakeModels(default=slow, usage=(10, 1)))
     meter = bench.meter(ApprovedRun(bench.world.now, permitted), cost_micros=int(largest * 2.5))
     await asyncio.gather(*(meter.call(model, messages, stage="write") for _ in range(6)))
