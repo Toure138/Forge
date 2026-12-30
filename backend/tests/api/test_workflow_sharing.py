@@ -141,6 +141,7 @@ def test_each_person_does_only_what_the_scope_allows(
             "total_knowledge_bases": 2,
             "waiting_runs": [],
             "scope": SCOPE.get(scope, "organization") if owns else None,
+            "method": None,
         }
         assert (answer.status_code, answer.json()) == (200, [item] if listed else [])
 

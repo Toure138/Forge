@@ -29,6 +29,7 @@ from app.schemas.agents import RagOutcome
 from app.schemas.analyses import DocumentReading
 from app.schemas.answer_blocks import AnswerBlocks
 from app.schemas.calculations import CalculationRef
+from app.schemas.common import MissionCapability as MissionCapability
 from app.schemas.models import ModelRef
 from app.schemas.search import CitedSource
 from app.schemas.web import WebUse
@@ -61,16 +62,14 @@ MissionStatus = Literal[
     "interrupted",
     "failed",
 ]
-MissionCapability = Literal[
-    "search", "read", "table", "calculate", "write", "web_search", "web_read"
-]
 # « avoided »: the result was already there without it.
 TaskState = Literal["waiting", "running", "done", "failed", "skipped", "avoided"]
 MissionLimit = Literal["documents", "volume", "duration", "cost"]
 RecentDays = Literal[7, 30, 90]
 ItemForm = Literal["text", "table", "list"]
 Language = Literal["fr", "en", "es", "de", "it", "pt"]
-# From a method (spec 039): one of its own, or one that somebody shared with the person.
+# Of the plan of a Mission launched from a method (spec 039): one that is the person's, or one that
+# somebody shared with them.
 MissionOrigin = Literal["own", "received"]
 MissionEnding = Literal["complete", "incomplete", "failed"]
 # What is wrong with an expected item. « not_found » also stands for a right that was lost: nothing
@@ -260,8 +259,9 @@ class MissionTaskView(BaseModel):
 
 class MissionView(BaseModel):
     """The data of the SSE `mission` event. `offer`: only while the plan waits, if it can still be
-    approved. `tasks`: those of the plan; `added`: those of its revisions, in their order. `ending`:
-    of a Mission that gave a result."""
+    approved. `from_method`: launched from a method (spec 039); « received » from somebody else, the
+    `instructions` and `expected` of its tasks are empty. `tasks`: those of the plan; `added`: those
+    of its revisions, in their order. `ending`: of a Mission that gave a result."""
 
     mission_id: UUID
     status: MissionStatus
@@ -277,6 +277,7 @@ class MissionView(BaseModel):
     findings: list[Finding]
     offer: MissionOffer | None
     expires_at: datetime
+    from_method: MissionOrigin | None = None
 
 
 class ApproveMission(BaseModel):

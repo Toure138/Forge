@@ -31,7 +31,12 @@ from pydantic import (
 from app.schemas.agents import RagOutcome
 from app.schemas.analyses import DocumentReading
 from app.schemas.answer_blocks import AnswerCharts
-from app.schemas.configured_agents import ConfiguredAgentScope, ConfiguredAgentShare
+from app.schemas.common import MissionCapability
+from app.schemas.configured_agents import (
+    ConfiguredAgentScope,
+    ConfiguredAgentShare,
+    ConfiguredAgentShareAdd,
+)
 from app.schemas.drive import DriveNotice
 from app.schemas.invitations import UserRef
 from app.schemas.mail import ApprovalEmail, EmailSource, MailLaunch
@@ -329,6 +334,30 @@ class RunStep(BaseModel):
     name: str
 
 
+class MethodStep(BaseModel):
+    """What anyone who may launch a method sees of a task: never its instructions (spec 039,
+    FR-12)."""
+
+    name: str
+    capability: MissionCapability
+
+
+class MethodUse(BaseModel):
+    """The launches of a method by its owner alone (spec 039, FR-15): the number of other people
+    stays unknown. `average_cost_usd`: null before any."""
+
+    launches: int = Field(ge=0)
+    complete: int = Field(ge=0)
+    average_cost_usd: float | None = Field(default=None, ge=0)
+
+
+class MethodSummary(BaseModel):
+    """What the list says of a method besides what it says of a workflow. `use`: for its owner."""
+
+    steps: list[MethodStep]
+    use: MethodUse | None
+
+
 class WorkflowSummary(BaseModel):
     """A workflow I may launch, mine or shared with me (spec 020, FR-5): none of its other texts,
     nor who else has it. The bases I cannot read are counted, never named."""
@@ -345,6 +374,8 @@ class WorkflowSummary(BaseModel):
     waiting_runs: list[WaitingRun]  # mine; the first to expire first
     # For its owner only; null for anyone else, whom it would tell that others were named.
     scope: ConfiguredAgentScope | None
+    # Of a method (spec 039), whose `steps` are empty.
+    method: MethodSummary | None = None
 
 
 class WorkflowKnowledgeBase(BaseModel):
@@ -373,15 +404,27 @@ class WorkflowDetail(BaseModel):
 # --- sharing and administration (spec 020) ---
 
 
+# Needed to share a method that comes from a confidential base (spec 039, FR-13): its owner read all
+# its texts again.
+ReadAgain = Annotated[bool, Field(strict=True)]
+
+
 class WorkflowSharingUpdate(_Strict):
     """Body of `PUT /workflows/{workflow_id}/sharing`: with the whole organization, but for its
     Guests, or not. The shares by name stay as they are (FR-1)."""
 
     shared_with_organization: bool = Field(strict=True)
+    read_again: ReadAgain = False
+
+
+class WorkflowShareAdd(ConfiguredAgentShareAdd):
+    """Body of `POST /workflows/{workflow_id}/shares`."""
+
+    read_again: ReadAgain = False
 
 
 class WorkflowAdminItem(BaseModel):
-    """The administration view of a workflow (FR-14): these five facts, nothing else. No
+    """The administration view of a workflow (FR-14): these facts, nothing else. No
     description, step, instruction, base nor run."""
 
     id: UUID
@@ -389,6 +432,7 @@ class WorkflowAdminItem(BaseModel):
     owner: UserRef | None  # null: no owner left (FR-17)
     scope: ConfiguredAgentScope
     created_at: datetime
+    is_method: bool  # spec 039
 
 
 # --- launch (FR-9 to FR-13) ---

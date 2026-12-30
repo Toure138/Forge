@@ -34,6 +34,7 @@ def item(world: World, workflow: Workflow, owner: Person | None, scope: str) -> 
         "owner": owner and {"user_id": str(owner.id), "name": owner.name},
         "scope": scope,
         "created_at": world.now.isoformat().replace("+00:00", "Z"),
+        "is_method": False,
     }
 
 

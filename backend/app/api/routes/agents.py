@@ -224,6 +224,7 @@ from app.services import (
     drive_access,
     galleries,
     knowledge_bases,
+    methods,
     missions,
     model_gateway,
     organizations,
@@ -536,7 +537,7 @@ async def _knowledge_base_scope(
     )
 
 
-def _report_failure(
+def report_failure(
     ctx: OrgContext, agent: RunAgent, mode: RunMode, entry: ModelEntry, exc: Exception
 ) -> ProviderErrorCategory | None:
     """Log the failure being handled on `forge.agents`, with who, where and which model; never
@@ -879,7 +880,7 @@ def _opening(ctx: OrgContext, agent: RunAgent, mode: RunMode, entry: ModelEntry)
     except ApiError:
         raise
     except Exception as exc:
-        _report_failure(ctx, agent, mode, entry, exc)
+        report_failure(ctx, agent, mode, entry, exc)
         raise ApiError(500, "agent_error", AGENT_ERROR_MESSAGE) from None
 
 
@@ -1983,7 +1984,8 @@ async def mission_view(
     state, now, offer, models = request.app.state, clock.now(), None, None
     recorded = await conversations.knowledge_bases_of(db, mission.conversation_id)
     readable = await knowledge_bases.readable_now(db, ctx, recorded)
-    if mission.status == "pending" and mission.expires_at > now and readable:
+    waiting = mission.status == "pending" and mission.expires_at > now
+    if waiting and readable and await methods.still_open(db, ctx, mission):
         confidential = knowledge_bases.confidential_scope(readable)
         decided = await _choice(
             db,
@@ -2015,6 +2017,16 @@ async def approved_mission(
     (those of the conversation when it only uses the web, spec 037),
     and what it agrees to: a refusal is journaled, then raised."""
     name, state = missions.AGENT_NAME, request.app.state
+    if not await methods.still_open(db, ctx, mission):
+        await _refuse_run(
+            db,
+            methods.method_unavailable(),
+            mission.model_id,
+            state.catalog,
+            clock,
+            RunAgent(name),
+            "stream",
+        )
     run = await _approved(db, ctx, clock, request, name, mission)
     planned = missions.bases_of(mission.plan)
     everything = await knowledge_bases.readable_now(db, ctx, run.knowledge_base_ids)
@@ -2038,12 +2050,40 @@ async def approved_mission(
             "stream",
         )
     used = [base.id for base in offer.knowledge_bases] or list(run.knowledge_base_ids)
-    return replace(
-        run,
-        knowledge_base_ids=used,
-        still_permitted=partial(_still_permitted, request, ctx, name, used, crew.entries),
-        crew=crew,
-    ), offer
+
+    async def still_permitted() -> bool:
+        if mission.from_method is not None:
+            async with organization_transaction(
+                state.engine, ctx.principal, ctx.organization_id
+            ) as tx:
+                if not await methods.still_open(tx, ctx, mission):
+                    raise AccessLost
+        return await _still_permitted(request, ctx, name, used, crew.entries)
+
+    return replace(run, knowledge_base_ids=used, still_permitted=still_permitted, crew=crew), offer
+
+
+async def method_model(
+    db: RequestDb,
+    clock: Clock,
+    request: Request,
+    *,
+    requested_model_id: str | None,
+    confidential: bool,
+) -> ModelEntry:
+    """The model of a Mission launched from a method (spec 039, FR-9): the one that the person
+    chose, else the organization's. A refusal is journaled like that of a Mission, and raised."""
+    decided = await _decided(
+        db,
+        clock,
+        request,
+        "stream",
+        RunAgent(missions.AGENT_NAME),
+        requested_model_id=requested_model_id,
+        conversation_model_id=None,
+        confidential=confidential,
+    )
+    return decided.entry
 
 
 async def pay_mission(
@@ -2467,7 +2507,7 @@ async def _fail_invoke(
             reason=over.code,
         )
         return over
-    category = _report_failure(ctx, agent, "invoke", run.entry, exc)
+    category = report_failure(ctx, agent, "invoke", run.entry, exc)
     result = _failure_result(category)
     await _record_run(ctx, request, clock, agent, run, "invoke", result, category, rag, calls=calls)
     if category is not None:
@@ -2883,7 +2923,7 @@ def _assistant_response(
                 yield sse("error", {"code": over.code, "message": over.message})
                 yield sse("done", {})
                 return
-            end.category = _report_failure(ctx, agent, mode, run.entry, exc)
+            end.category = report_failure(ctx, agent, mode, run.entry, exc)
             end.result = _failure_result(end.category)
             code = "agent_error" if end.category is None else "model_unavailable"
             message = AGENT_ERROR_MESSAGE if end.category is None else MODEL_UNAVAILABLE_MESSAGE
@@ -3272,7 +3312,7 @@ async def _rag_events(
             yield sse("error", {"code": over.code, "message": over.message})
             yield sse("done", {})
             return
-        end.category = _report_failure(ctx, agent, "stream", run.entry, exc)
+        end.category = report_failure(ctx, agent, "stream", run.entry, exc)
         end.result = _failure_result(end.category)
         code = "agent_error" if end.category is None else "model_unavailable"
         message_text = AGENT_ERROR_MESSAGE if end.category is None else MODEL_UNAVAILABLE_MESSAGE

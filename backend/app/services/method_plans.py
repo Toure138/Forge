@@ -35,6 +35,7 @@ from app.schemas.missions import (
     MissionTask,
     Understanding,
 )
+from app.schemas.workflows import MethodStep
 from app.services.method_texts import fill, variables_in
 from app.web.addresses import written_by_a_person
 
@@ -223,7 +224,10 @@ def filled(name: str, method: Method, answers: Sequence[str]) -> Filled:
         )
     except ValidationError:
         raise TooLong from None
-    if checked_again(tasks) != tasks:  # the words of a search, too long once filled
+    checked = checked_again(tasks)
+    if not isinstance(checked, list) or [_texts(one) for one in checked] != [
+        _texts(one) for one in tasks
+    ]:  # the words of a search, too long once filled
         raise TooLong
     asked = [
         f"{variable.question} {quoted[variable.name]}"
@@ -246,10 +250,25 @@ def filled(name: str, method: Method, answers: Sequence[str]) -> Filled:
         plan.model_copy(
             update={
                 "understanding": understanding,
-                "tasks": tuple(tasks),
+                "tasks": tuple(checked),
                 "expected_items": items,
             }
         ),
         request,
         full,
     )
+
+
+def _texts(task: MissionTask) -> tuple[str, str, str]:
+    return task.name, task.instructions, task.expected
+
+
+def steps_of(plan: MissionPlan) -> list[MethodStep]:
+    """The tasks as anyone sees them; a variable is shown by its name."""
+    return [
+        MethodStep(
+            name=fill(task.name, {name: f"[{name}]" for name in variables_in(task.name)}),
+            capability=task.capability,
+        )
+        for task in plan.tasks
+    ]

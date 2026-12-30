@@ -27,6 +27,7 @@ from app.api.routes import (
     invitations,
     knowledge_bases,
     members,
+    methods,
     missions,
     organizations,
     previews,
@@ -246,6 +247,7 @@ def create_app(
     app.include_router(missions.router, prefix="/api")
     app.include_router(configured_agents.router, prefix="/api")
     app.include_router(agents.configured_router, prefix="/api")
+    app.include_router(methods.router, prefix="/api")
     app.include_router(workflows.router, prefix="/api")
     app.include_router(workflow_runs.router, prefix="/api")
     app.include_router(workflow_proposals.router, prefix="/api")

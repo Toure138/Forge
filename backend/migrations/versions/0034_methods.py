@@ -57,9 +57,15 @@ def upgrade() -> None:
         "CREATE INDEX ix_missions_method ON missions (organization_id, method_id) "
         "WHERE method_id IS NOT NULL"
     )
+    # The launches of a method by one person (FR-15).
+    op.execute(
+        "CREATE INDEX ix_audit_events_methods ON audit_events (organization_id, actor_user_id) "
+        "WHERE details ? 'method_id'"
+    )
 
 
 def downgrade() -> None:
+    op.execute("DROP INDEX ix_audit_events_methods")
     op.execute(
         "ALTER TABLE missions DROP COLUMN from_method, DROP COLUMN method_id, DROP COLUMN executed"
     )

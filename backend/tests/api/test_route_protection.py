@@ -910,6 +910,11 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/agents/{name}/invoke"),
         ("POST", "/api/agents/{name}/stream"),
         ("POST", "/api/choices"),  # spec 038: it names a model of the catalog, never changes it
+        # Spec 039: a method of a person, never the catalog.
+        ("POST", "/api/methods/variables"),
+        ("POST", "/api/methods"),
+        ("PUT", "/api/methods/{workflow_id}"),
+        ("POST", "/api/methods/{workflow_id}/launch"),
         # spec 004: knowledge bases and their members, never the catalog
         ("POST", "/api/knowledge-bases"),
         ("PATCH", "/api/knowledge-bases/{kb_id}"),

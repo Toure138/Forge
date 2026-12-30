@@ -331,3 +331,39 @@ async def model_uses(db: "RequestDb", *, since: datetime, agents: Sequence[str])
         ModelUse(row.target, row.models, row.runs, row.automatic, int(row.micros or 0))
         for row in rows
     ]
+
+
+# --- the launches of a method (spec 039, FR-15) ---
+
+
+@dataclass(frozen=True)
+class MethodRuns:
+    runs: int
+    complete: int
+    micros: int
+
+
+async def my_method_runs(db: "RequestDb") -> dict[UUID, MethodRuns]:
+    """The runs, by the current person alone, of the Missions launched from each method."""
+    a = tables.audit_events
+    method_id = a.c.details["method_id"].astext
+    statement = (
+        select(
+            method_id.label("method_id"),
+            func.count().label("runs"),
+            func.count().filter(a.c.details["ending"].astext == "complete").label("complete"),
+            func.sum(cast(a.c.details["cost_micros"].astext, BigInteger)).label("micros"),
+        )
+        .where(
+            a.c.organization_id == db.organization_id,
+            a.c.actor_user_id == db.user_id,
+            a.c.details.has_key("method_id"),
+            a.c.action == "agent.run",
+            a.c.outcome != "denied",
+        )
+        .group_by(method_id)
+    )
+    return {
+        UUID(row.method_id): MethodRuns(row.runs, row.complete, int(row.micros or 0))
+        for row in (await db.connection.execute(statement)).all()
+    }

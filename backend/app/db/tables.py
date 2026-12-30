@@ -613,6 +613,13 @@ audit_events = Table(
         "id",
         postgresql_where=text("outcome = 'error'"),
     ),
+    # The launches of a method by one person (spec 039, migration 0034).
+    Index(
+        "ix_audit_events_methods",
+        "organization_id",
+        "actor_user_id",
+        postgresql_where=text("details ? 'method_id'"),
+    ),
 )
 
 # --- Knowledge bases (spec 004, migration 0004) ----------------------------------------------

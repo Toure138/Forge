@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.schemas.methods import MethodRefusal
 from app.schemas.spending import SpendingRefusal
 from app.schemas.workflows import WorkflowRefusal
 
@@ -37,6 +38,8 @@ class ErrorBody(BaseModel):
 
     Spec 030 (FR-4), on `organization_suspended` only: `deletion_due_at`, when it is erased.
 
+    Spec 039 (FR-5), on `invalid_method` only: `method`, what is wrong with it.
+
     Spec 036 (FR-6), on `presentation_too_long` only: `slides`, how many there would be.
     """
 
@@ -47,6 +50,7 @@ class ErrorBody(BaseModel):
     retry_after_seconds: Annotated[int, Field(ge=0, strict=True)] | None = None
     spending: SpendingRefusal | None = None
     workflow: WorkflowRefusal | None = None
+    method: MethodRefusal | None = None
     used_bytes: Annotated[int, Field(ge=0, strict=True)] | None = None
     limit_bytes: Annotated[int, Field(gt=0, strict=True)] | None = None
     deletion_due_at: datetime | None = None

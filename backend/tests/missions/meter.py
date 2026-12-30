@@ -97,6 +97,12 @@ class Meter:
     def start(self, limit: Limit) -> None:
         self._passage = _Passage(limit, self._clock())
 
+    def again(self) -> None:
+        """What was done so far only prepared the passage: it is not measured, and the limit starts
+        afresh. The cap of the campaign keeps what it cost (spec 039)."""
+        before = self._now()
+        self._passage = _Passage(before.limit, self._clock(), campaign_over=before.campaign_over)
+
     def finish(self) -> Work:
         """What the passage used. `CapReached` when the campaign stopped it: it does not count."""
         passage = self._now()

@@ -620,6 +620,7 @@ class AnalysisRunUsage:
     tasks: "TasksUsage | None" = None
     models: Sequence[str] | None = None
     redone: int | None = None
+    method_id: UUID | None = None  # of a Mission launched from a method (spec 039)
 
 
 CalculationOutcome = Literal["done", "table_too_large", "no_table", "not_calculable"]
@@ -708,6 +709,8 @@ def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]
         details |= automatic_details(usage.models)
     if usage.redone is not None:
         details["tasks_redone"] = usage.redone
+    if usage.method_id is not None:
+        details["method_id"] = str(usage.method_id)
     return details
 
 

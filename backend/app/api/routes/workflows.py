@@ -53,7 +53,6 @@ from app.schemas.audit import AuditDetailValue
 from app.schemas.configured_agents import (
     ConfiguredAgentOwnerUpdate,
     ConfiguredAgentShare,
-    ConfiguredAgentShareAdd,
 )
 from app.schemas.mail import MailLaunch
 from app.schemas.models import ModelId, UsableModels
@@ -65,6 +64,7 @@ from app.schemas.workflows import (
     WorkflowAdminItem,
     WorkflowDetail,
     WorkflowInput,
+    WorkflowShareAdd,
     WorkflowSharingUpdate,
     WorkflowSummary,
 )
@@ -183,7 +183,14 @@ async def set_workflow_sharing(
     catalog: CatalogDep,
 ) -> Response:
     shared = body.shared_with_organization
-    await workflows.set_sharing(db, ctx, with_organization=shared, catalog=catalog, now=clock.now())
+    await workflows.set_sharing(
+        db,
+        ctx,
+        with_organization=shared,
+        read_again=body.read_again,
+        catalog=catalog,
+        now=clock.now(),
+    )
     return Response(status_code=204)
 
 
@@ -194,9 +201,11 @@ async def set_workflow_sharing(
     status_code=201,
 )
 async def share_workflow(
-    body: ConfiguredAgentShareAdd, ctx: ManagedWorkflow, db: RequestDbDep, clock: ClockDep
+    body: WorkflowShareAdd, ctx: ManagedWorkflow, db: RequestDbDep, clock: ClockDep
 ) -> ConfiguredAgentShare:
-    return await workflows.share(db, ctx, email=body.email, now=clock.now())
+    return await workflows.share(
+        db, ctx, email=body.email, read_again=body.read_again, now=clock.now()
+    )
 
 
 @router.delete(

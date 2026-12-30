@@ -7,7 +7,8 @@ adds that field next to `code` and `message` (`duplicate_content`); an error wit
 `{code, message}`. Spec 006: `reason=` (a value of a closed list, e.g. the reason of a suspended
 Drive mount) and `retry_after_seconds=` (a whole number of seconds, never negative) are added the
 same way, only when set. Spec 013: so is `spending=` (`spending_limit_reached`). Spec 018: so is
-`workflow=` (`invalid_workflow`). Spec 030: so is `deletion_due_at=` (`organization_suspended`).
+`workflow=` (`invalid_workflow`), and spec 039 `method=` (`invalid_method`). Spec 030: so is
+`deletion_due_at=` (`organization_suspended`).
 """
 
 import json
@@ -18,6 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.schemas.errors import ErrorBody, ExistingDocument
+from app.schemas.methods import MethodRefusal
 from app.schemas.spending import SpendingRefusal
 from app.schemas.workflows import WorkflowRefusal
 
@@ -34,6 +36,7 @@ class ApiError(Exception):
         retry_after_seconds: int | None = None,
         spending: SpendingRefusal | None = None,
         workflow: WorkflowRefusal | None = None,
+        method: MethodRefusal | None = None,
         used_bytes: int | None = None,
         limit_bytes: int | None = None,
         deletion_due_at: datetime | None = None,
@@ -52,6 +55,7 @@ class ApiError(Exception):
         self.retry_after_seconds = retry_after_seconds
         self.spending = spending
         self.workflow = workflow
+        self.method = method
         self.used_bytes = used_bytes
         self.limit_bytes = limit_bytes
         self.deletion_due_at = deletion_due_at
@@ -68,6 +72,7 @@ async def api_error_handler(request: Request, exc: Exception) -> JSONResponse:
         retry_after_seconds=exc.retry_after_seconds,
         spending=exc.spending,
         workflow=exc.workflow,
+        method=exc.method,
         used_bytes=exc.used_bytes,
         limit_bytes=exc.limit_bytes,
         deletion_due_at=exc.deletion_due_at,

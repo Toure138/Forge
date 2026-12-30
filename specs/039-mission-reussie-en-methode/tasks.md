@@ -17,18 +17,18 @@ created: 2026-12-30
 
 ## Phase 2 — Créer, changer, partager
 
-- [ ] **T005** Agent `variables`, son coût. Test : `test_method_variables.py`. (FR-3 ; AC-2)
-- [ ] **T006** Brouillon, aide, création. Test : `test_methods.py`. (FR-1 à FR-5 ; AC-1 à AC-4)
-- [ ] **T007** Lire, changer ; routes d'un workflow fermées à une méthode. (FR-6 ; AC-4)
-- [ ] **T008** Liste, administration, suppression, confirmation avant un partage. (FR-12 à FR-14 ; AC-3, AC-8)
+- [x] **T005** Agent `variables`, son coût. Test : `test_method_variables.py`. (FR-3 ; AC-2)
+- [x] **T006** Brouillon, aide, création. Test : `test_methods.py`. (FR-1 à FR-5 ; AC-1 à AC-4)
+- [x] **T007** Lire, changer ; routes d'un workflow fermées à une méthode. (FR-6 ; AC-4)
+- [x] **T008** Liste, administration, suppression, confirmation avant un partage. (FR-12 à FR-14 ; AC-3, AC-8)
 
 ## Phase 3 — Lancer
 
-- [ ] **T009** `GET` et `POST /methods/{id}/launch`. Test : `test_method_launch.py`. (FR-7, FR-8, FR-10 ; AC-5)
-- [ ] **T010** Accord, exécution, correction, historique d'une mission venue d'une méthode. (FR-9, FR-11, FR-12 ; AC-6, AC-7)
-- [ ] **T011** `test_method_rights.py` dans `SECURITY`, inventaires. (FR-9, FR-10, FR-12 ; AC-6, AC-8)
-- [ ] **T012** Journal, ses propres lancements. Test : `test_method_logs.py` dans `SECURITY`. (FR-15, FR-16 ; AC-9)
-- [ ] **T013** Banc : mode `replayed`. Test : `tests/missions`. (mesure)
+- [x] **T009** `GET` et `POST /methods/{id}/launch`. Test : `test_method_launch.py`. (FR-7, FR-8, FR-10 ; AC-5)
+- [x] **T010** Accord, exécution, correction, historique d'une mission venue d'une méthode. (FR-9, FR-11, FR-12 ; AC-6, AC-7)
+- [x] **T011** `test_method_rights.py` dans `SECURITY`, inventaires. (FR-9, FR-10, FR-12 ; AC-6, AC-8)
+- [x] **T012** Journal, ses propres lancements. Test : `test_method_logs.py` dans `SECURITY`. (FR-15, FR-16 ; AC-9)
+- [x] **T013** Banc : mode `replayed`. Test : `tests/missions`. (mesure)
 
 ## Phase 4 — Écran
 

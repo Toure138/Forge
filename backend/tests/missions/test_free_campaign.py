@@ -60,7 +60,7 @@ def test_every_mode_carries_out_its_missions(kb_world: World, tmp_path: Path) ->
         free_stage(kb_world, DATASET, tmp_path) as stage,
     ):
         summary = carry_out(stage, DATASET, sheet, sheet.wanted(), reports=reports, details=details)
-    assert summary.complete and len(summary.records) == 24
+    assert summary.complete and len(summary.records) == 27
     done = _by_key(summary.records)
 
     assert done["M06", "alone"].reason == "out_of_capacity"
@@ -82,6 +82,13 @@ def test_every_mode_carries_out_its_missions(kb_world: World, tmp_path: Path) ->
     # Spec 034, AC-10: the opinion is one more call; together or not, the work is the same.
     assert calls["graph"] == calls["graph-one-by-one"] == calls["graph-plain"] + 1
     assert calls["graph-unverified"] == calls["graph-plain"]
+    # Spec 039: the launch of the method has the same tasks, and nothing to prepare.
+    again = done["M01", "replayed"]
+    assert again.calls == calls["graph"] - 1 and again.usd < done["M01", "graph"].usd
+    assert (again.readings, again.grade) == (
+        done["M01", "graph"].readings,
+        done["M01", "graph"].grade,
+    )
     report = (reports / "free" / "summary.md").read_text("utf-8")
     assert all(f"| {MODES[mode].label} |" in report for mode in graphs)
     assert done["M01", "alone"].readings == len(DATASET.texts(["Fournisseurs"]))
@@ -165,7 +172,7 @@ def test_the_limit_is_the_same_for_every_mode(kb_world: World, tmp_path: Path) -
 
         nothing = played("nothing", 0.000001)
         assert {(r.calls, r.stopped, r.grade) for r in nothing} == {(0, "cost", "failure")}
-        assert models.calls == [] and len(nothing) == 16
+        assert models.calls == [] and len(nothing) == 18
 
         once = _by_key(played("once", call))
         for mission in ("M01", "M02"):

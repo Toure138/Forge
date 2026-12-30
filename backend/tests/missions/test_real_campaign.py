@@ -82,6 +82,13 @@ def test_the_announcement_says_everything(tmp_path: Path) -> None:
         assert text in told
 
 
+def test_a_mode_that_does_the_work_twice_says_so(tmp_path: Path) -> None:
+    """Spec 039: the launch of a method needs the Mission that it comes from, which costs too."""
+    told = "\n".join(_plan(tmp_path, modes=("graph", "replayed")).lines)
+    assert "Passages : 12" in told and "Coût maximal : 3.60 $" in told
+    assert "« Missions, rejouée en méthode » fait la demande deux fois" in told
+
+
 def test_the_measure_waits_for_the_tuning_missions(tmp_path: Path) -> None:
     """AC-14, FR-22: the whole tuning set, in the same conditions; it then gives the estimate."""
     refused = _plan(tmp_path, part="measured")

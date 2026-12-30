@@ -15,7 +15,7 @@ from typing import Final
 REMOVED: Final = "[…]"
 WORDS_IN_A_ROW: Final = 8
 
-_ADDRESS: Final = re.compile(r"\b(?:https?://|www\.)\S+", re.IGNORECASE)
+_ADDRESS: Final = re.compile(r"\b(?:https?://|www\.)\S*[^\s,.;:)»]", re.IGNORECASE)
 _EMAIL: Final = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _FILE: Final = re.compile(
     r"[^\s«»\"“”()<>,;:]+\.(?:pdf|docx?|xlsx?|xlsm|pptx?|csv|txt|md|odt|ods|html?|png|jpe?g|eml)\b",

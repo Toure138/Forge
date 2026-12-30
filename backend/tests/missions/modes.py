@@ -5,7 +5,8 @@ request; `MODES` names them: adding one touches neither the missions nor the res
 (FR-8). The Missions have four: with their tasks together or one by one, with their result verified
 or not (spec 034, plan P13), to know what each brings. Those of the spec 038 (plan P7) let Forge
 choose how to treat the request, then differ by their models only: one rank for everything, or the
-automatic choice, alone or with one of the settings of the context.
+automatic choice, alone or with one of the settings of the context. That of the spec 039 carries a
+Mission out, makes a method from it, and measures its launch only.
 
 « Question », « Analyst » and « Missions » go through the routes of Forge, as the interface does.
 The single model and the witness read by `DocumentAccess`, and their citations are checked by the
@@ -158,8 +159,12 @@ def _set(place: Place, *, cache: bool = False, **changes: Any) -> Iterator[None]
 
 
 def _mission(place: Place, request: str) -> Treated:
+    return _followed(place, request)[0]
+
+
+def _followed(place: Place, request: str) -> tuple[Treated, str | None]:
     """A Mission (spec 033): its plan is approved as it is, by the person of the mission. A simple
-    request goes to « Question », as the interface proposes."""
+    request goes to « Question », as the interface proposes. Its id, when its result is complete."""
     stream = "/api/agents/mission/stream"
     events = _stream(place, stream, _asked(place, request))
     made = _event(events, "mission")
@@ -168,19 +173,56 @@ def _mission(place: Place, request: str) -> Treated:
         events = _stream(place, stream, {"message": NO_ANSWER, "thread_id": thread})
         made = _event(events, "mission")
     if made is None:
-        return _treated(place, None)
+        return _treated(place, None), None
     if made["status"] == "simple":
-        return question(place, request)
+        return question(place, request), None
     if made["offer"] is None:  # nothing that Forge can do
         shown = "\n".join(made["not_possible"])
-        return Treated(Reply(raw=place.meter.written, shown=shown, found_nothing=True))
+        return Treated(Reply(raw=place.meter.written, shown=shown, found_nothing=True)), None
+    return _approved(place, made)
+
+
+def _approved(place: Place, made: Mapping[str, Any]) -> tuple[Treated, str | None]:
     agreed = {"offer": made["offer"]["fingerprint"]}
     events = _stream(place, f"/api/missions/{made['mission_id']}/approve", agreed)
     final = _event(events, "final")
     if final is None:
-        return _treated(place, None)
+        return _treated(place, None), None
     read = sum(document["reading"] != "unread" for document in final["readings"])
-    return _treated(place, final, read)
+    complete = made["mission_id"] if final["ending"] == "complete" else None
+    return _treated(place, final, read), complete
+
+
+def replayed(place: Place, request: str) -> Treated:
+    """A Mission, then the method that a person makes from it, its texts as they are proposed
+    (spec 039): only the launch of the method is measured. Without a complete result there is no
+    method: the Mission is measured itself."""
+    first, mission = _followed(place, request)
+    if mission is None:
+        return first
+    draft = _json(place, "GET", f"/api/methods/draft?mission_id={mission}")
+    if draft["variables"]:  # addresses of pages: the bench has no web
+        return first
+    tasks = [
+        {key: task[key] for key in ("name", "instructions", "expected")}
+        | {"knowledge_base_ids": [base["id"] for base in task["knowledge_bases"]]}
+        for task in draft["tasks"]
+    ]
+    texts = {key: draft[key] for key in ("goal", "deliverable", "constraints", "expected_items")}
+    body = texts | {"name": "Banc", "tasks": tasks, "mission_id": mission, "confirmed": True}
+    method = _json(place, "POST", "/api/methods", body)
+    place.meter.again()
+    path = f"/api/methods/{method['id']}/launch"
+    launched = _json(place, "POST", path, {"model_id": place.entry.id})
+    return _approved(place, _json(place, "GET", f"/api/missions/{launched['mission_id']}"))[0]
+
+
+def _json(place: Place, verb: str, path: str, body: Mapping[str, Any] | None = None) -> Any:
+    response = place.client.request(verb, path, json=body)
+    if response.is_error:
+        code = response.json().get("code")
+        raise CampaignRefused(f"Forge a refusé la méthode ({response.status_code}, {code}).")
+    return response.json()
 
 
 def direct(place: Place, request: str) -> Treated:
@@ -319,6 +361,7 @@ MODES: Final[dict[str, Named]] = {
     "graph-one-by-one": Named("Missions, une par une", _graph(parallel=1, verify=True)),
     "graph-unverified": Named("Missions, sans vérification", _graph(parallel=3, verify=False)),
     "graph-plain": Named("Missions, ni l'un ni l'autre", _graph(parallel=1, verify=False)),
+    "replayed": Named("Missions, rejouée en méthode", replayed),
     "single-balanced": Named("Équilibré partout", _chosen("balanced")),
     "single-strong": Named("Fort partout", _chosen("strong")),
     "automatic": Named("Automatique", _chosen()),
@@ -327,5 +370,8 @@ MODES: Final[dict[str, Named]] = {
 }
 # Those that need a model of each strength (spec 038): these models are then part of the conditions.
 RANKED: Final = frozenset(name for name in MODES if name.startswith(("single-", "automatic")))
+# Those that carry the request out twice, and measure the second time only (spec 039): a passage may
+# then cost twice its limit.
+TWICE: Final = frozenset({"replayed"})
 # Those of the starting measure of the spec 032: a later mode is asked for by its name.
 STARTING: Final = ("alone", "question", "analyst", "witness")

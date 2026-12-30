@@ -48,7 +48,7 @@ uv run python -m tests.evaluations export-fixtures   # réponses obéissantes po
 # Banc d'essai des missions (dans backend/ ; spec 032)
 uv run python -m tests.missions check                # le jeu est cohérent et publié
 uv run python -m tests.missions run --free           # toute la chaîne, faux modèles, forge_test : gratuit
-uv run python -m tests.missions plan --part tuning|measured [--modes alone,question,analyst,witness,graph,graph-one-by-one,graph-unverified,graph-plain] [--budget equal|capped] [--completes <campagne>]
+uv run python -m tests.missions plan --part tuning|measured [--modes alone,question,analyst,witness,graph,graph-one-by-one,graph-unverified,graph-plain,replayed] [--budget equal|capped] [--completes <campagne>]
 uv run python -m tests.missions run --real … --confirm <code donné par l'utilisateur>   # campagne réelle (forge_eval)
 uv run python -m tests.missions report <campagne> [<campagne> …]   # comparaison et décision face au témoin
 uv run python -m tests.missions plan --modes single-balanced,single-strong,automatic[,automatic-cache,automatic-shares] [--model …] [--fast …] [--strong …]   # spec 038 : un modèle, deux rangs, le choix automatique

@@ -33,6 +33,7 @@ from app.agents.assistant import graph as assistant
 from app.agents.assistant.external import ExternalTools
 from app.agents.blocks.limits import OUTPUT_TOKENS
 from app.agents.choice import reader as choice
+from app.agents.method import variables
 from app.agents.mission import graph as mission
 from app.agents.proposal import agent as proposal
 from app.agents.rag import graph as rag
@@ -144,6 +145,19 @@ AGENTS: dict[str, AgentSpec] = {
         uses_knowledge_bases=False,
         persistence="messages",
         max_output_tokens=choice.MOST_OUTPUT,
+        requires_known_price=True,
+        retries=0,
+        listed=False,
+    ),
+    # Spec 039: not a graph; its route runs it (`variables.VariablesAgent`).
+    variables.NAME: AgentSpec(
+        variables.NAME,
+        variables.DESCRIPTION,
+        variables.build,
+        variables.REQUIRED_CAPABILITIES,
+        uses_knowledge_bases=False,
+        persistence="messages",
+        max_output_tokens=variables.MOST_OUTPUT,
         requires_known_price=True,
         retries=0,
         listed=False,

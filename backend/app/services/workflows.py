@@ -20,6 +20,7 @@ from typing import Any, Final
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    ColumnElement,
     FromClause,
     Row,
     and_,
@@ -55,8 +56,12 @@ from app.db.context import RequestDb
 from app.schemas.audit import AuditAction, AuditDetailValue
 from app.schemas.configured_agents import ConfiguredAgentScope, ConfiguredAgentShare
 from app.schemas.invitations import UserRef
+from app.schemas.methods import Method
 from app.schemas.workflows import (
     AskStep,
+    MethodSummary,
+    MethodUse,
+    Question,
     RunStep,
     SearchStep,
     WaitingRun,
@@ -77,6 +82,8 @@ from app.services import (
     workflow_access,
     workflow_runs,
 )
+from app.services.method_plans import steps_of
+from app.services.spending import MICROS_PER_DOLLAR
 
 MAX_WORKFLOWS: Final = 50  # per person and organization; for a creation only
 # Why a share by name ended without being taken back by the owner (`workflow.unshared`).
@@ -202,6 +209,7 @@ async def list_mine(db: RequestDb, ctx: OrgContext) -> list[WorkflowSummary]:
             _workflows.c.name,
             _workflows.c.description,
             _workflows.c.steps,
+            _workflows.c.method,
             _workflows.c.owner_user_id,
             _workflows.c.shared_with_organization,
             shared_by_name.label("shared_by_name"),
@@ -232,14 +240,33 @@ async def list_mine(db: RequestDb, ctx: OrgContext) -> list[WorkflowSummary]:
     ]
     counts = await _count_bases(db, ctx, [row.id for row in rows])
     waiting = await workflow_runs.waiting(db)
-    return [_summary(row, me, counts[row.id], waiting.get(row.id, [])) for row in rows]
+    mine = any(row.method is not None and row.owner_user_id == me for row in rows)
+    runs = await audit.my_method_runs(db) if mine else {}
+    return [
+        _summary(row, me, counts[row.id], waiting.get(row.id, []), runs.get(row.id)) for row in rows
+    ]
+
+
+def _use(runs: audit.MethodRuns | None) -> MethodUse:
+    if runs is None:
+        return MethodUse(launches=0, complete=0)
+    return MethodUse(
+        launches=runs.runs,
+        complete=runs.complete,
+        average_cost_usd=runs.micros / runs.runs / MICROS_PER_DOLLAR,
+    )
 
 
 def _summary(
-    row: Row[Any], me: UUID, bases: tuple[int, int], waiting: list[WaitingRun]
+    row: Row[Any],
+    me: UUID,
+    bases: tuple[int, int],
+    waiting: list[WaitingRun],
+    runs: audit.MethodRuns | None,
 ) -> WorkflowSummary:
     is_owner = row.owner_user_id == me
-    steps = workflow_runs.STEPS.validate_python(row.steps)
+    method = None if row.method is None else Method.model_validate(row.method)
+    steps = [] if method else workflow_runs.STEPS.validate_python(row.steps)
     readable, total = bases
     return WorkflowSummary(
         id=row.id,
@@ -248,22 +275,54 @@ def _summary(
         is_owner=is_owner,
         owner_name=row.owner_name,
         steps=[RunStep(block=step.block, name=step.name) for step in steps],
-        questions=[q for step in steps if isinstance(step, AskStep) for q in step.questions],
+        questions=[Question(text=one.question, kind="short") for one in method.variables]
+        if method
+        else [q for step in steps if isinstance(step, AskStep) for q in step.questions],
         readable_knowledge_bases=readable,
         total_knowledge_bases=total,
         waiting_runs=waiting,
         scope=_scope(row) if is_owner else None,
+        method=MethodSummary(steps=steps_of(method.plan), use=_use(runs) if is_owner else None)
+        if method
+        else None,
     )
 
 
-async def _row(db: RequestDb, workflow_id: UUID) -> Row[Any]:
-    """The current person's own workflow; 404 `not_found` for any other."""
+def method_confirmation_required() -> ApiError:
+    return ApiError(
+        409, "method_confirmation_required", "Read all the texts of this method before sharing it."
+    )
+
+
+async def _require_read_again(db: RequestDb, workflow_id: UUID, *, read_again: bool) -> None:
+    """Spec 039, FR-13: a method that comes from a confidential base is shared once its owner said
+    that they read all its texts again."""
+    if read_again:
+        return
+    organization_id, _ = person_runs.owner(db)
+    confidential = (
+        select(_workflows.c.method["confidential"].as_boolean())
+        .where(_workflows.c.organization_id == organization_id)
+        .where(_workflows.c.id == workflow_id)
+    )
+    if (await db.connection.execute(confidential)).scalar_one():
+        raise method_confirmation_required()
+
+
+def is_method(yes: bool) -> ColumnElement[bool]:
+    """A method (spec 039) is a row of `workflows` that its own routes read (`services/methods.py`):
+    neither is found by the routes of the other."""
+    return _workflows.c.method.is_not(None) if yes else _workflows.c.method.is_(None)
+
+
+async def own_row(db: RequestDb, workflow_id: UUID, *, method: bool = False) -> Row[Any]:
+    """The current person's own workflow, or `method`; 404 `not_found` for any other."""
     organization_id, user_id = person_runs.owner(db)
     statement = (
         select(_workflows)
         .where(_workflows.c.organization_id == organization_id)
         .where(_workflows.c.owner_user_id == user_id)
-        .where(_workflows.c.id == workflow_id)
+        .where(_workflows.c.id == workflow_id, is_method(method))
     )
     row = (await db.connection.execute(statement)).one_or_none()
     if row is None:
@@ -271,7 +330,7 @@ async def _row(db: RequestDb, workflow_id: UUID) -> Row[Any]:
     return row
 
 
-async def _plugged_ids(db: RequestDb, workflow_id: UUID) -> list[UUID]:
+async def plugged_ids(db: RequestDb, workflow_id: UUID) -> list[UUID]:
     """The bases plugged into a workflow that the caller has just read for the current person,
     readable or not."""
     organization_id, _ = person_runs.owner(db)
@@ -284,7 +343,7 @@ async def _plugged_ids(db: RequestDb, workflow_id: UUID) -> list[UUID]:
     return list((await db.connection.execute(statement)).scalars())
 
 
-async def _named(db: RequestDb, workflow_id: UUID) -> list[ConfiguredAgentShare]:
+async def named(db: RequestDb, workflow_id: UUID) -> list[ConfiguredAgentShare]:
     """The people a workflow, that the caller has just read for its owner, is shared with by
     name."""
     organization_id, _ = person_runs.owner(db)
@@ -305,8 +364,8 @@ async def _named(db: RequestDb, workflow_id: UUID) -> list[ConfiguredAgentShare]
 async def get(db: RequestDb, ctx: OrgContext, workflow_id: UUID) -> WorkflowDetail:
     """The whole workflow, for its owner. A base they can no longer read has no name, whatever the
     reason (FR-27); it comes after the others."""
-    row = await _row(db, workflow_id)
-    plugged = await _plugged_ids(db, workflow_id)
+    row = await own_row(db, workflow_id)
+    plugged = await plugged_ids(db, workflow_id)
     readable = {
         base.knowledge_base_id: base.name
         for base in await knowledge_bases.readable_now(db, ctx, plugged)
@@ -323,7 +382,7 @@ async def get(db: RequestDb, ctx: OrgContext, workflow_id: UUID) -> WorkflowDeta
         ],
         steps=list(workflow_runs.STEPS.validate_python(row.steps)),
         shared_with_organization=row.shared_with_organization,
-        shares=await _named(db, workflow_id),
+        shares=await named(db, workflow_id),
     )
 
 
@@ -362,7 +421,7 @@ async def to_launch(
             _workflows.c.steps,
         )
         .where(_workflows.c.organization_id == ctx.organization_id)
-        .where(_workflows.c.id == workflow_id)
+        .where(_workflows.c.id == workflow_id, is_method(False))
     )
     row = (await db.connection.execute(statement)).one_or_none()
     if row is None:  # deleted since
@@ -373,7 +432,7 @@ async def to_launch(
         name=row.name,
         default_model_id=row.default_model_id,
         steps=workflow_runs.STEPS.validate_python(row.steps),
-        knowledge_base_ids=await _plugged_ids(db, workflow_id),
+        knowledge_base_ids=await plugged_ids(db, workflow_id),
     )
 
 
@@ -393,10 +452,10 @@ async def _record(
     """FR-35: the names of the fields that changed, and the size of the workflow."""
     details: dict[str, AuditDetailValue] = {"fields": ",".join(sorted(fields))} if fields else {}
     details |= {"step_count": step_count, "knowledge_base_count": knowledge_base_count}
-    await _record_details(db, action, workflow_id, details, now=now)
+    await record_details(db, action, workflow_id, details, now=now)
 
 
-async def _record_details(
+async def record_details(
     db: RequestDb,
     action: AuditAction,
     workflow_id: UUID,
@@ -415,7 +474,7 @@ async def _record_details(
     )
 
 
-async def _plug(db: RequestDb, workflow_id: UUID, bases: Sequence[UUID], now: datetime) -> None:
+async def plug(db: RequestDb, workflow_id: UUID, bases: Sequence[UUID], now: datetime) -> None:
     """Plug `bases`, just checked as readable. One deleted meanwhile (foreign key) answers as a
     base that does not exist: the workflow itself cannot go, its owner's lock is held."""
     if not bases:
@@ -434,6 +493,17 @@ async def _plug(db: RequestDb, workflow_id: UUID, bases: Sequence[UUID], now: da
         await db.connection.execute(insert(_plugged), rows)
     except IntegrityError:
         raise knowledge_base_not_found() from None
+
+
+async def unplug(db: RequestDb, workflow_id: UUID, bases: Sequence[UUID]) -> None:
+    if bases:
+        organization_id, _ = person_runs.owner(db)
+        await db.connection.execute(
+            delete(_plugged)
+            .where(_plugged.c.organization_id == organization_id)
+            .where(_plugged.c.workflow_id == workflow_id)
+            .where(_plugged.c.knowledge_base_id.in_(bases))
+        )
 
 
 def _steps(body: WorkflowInput) -> list[dict[str, Any]]:
@@ -496,7 +566,7 @@ async def create(
             updated_at=now,
         )
     )
-    await _plug(db, workflow_id, body.knowledge_base_ids, now)
+    await plug(db, workflow_id, body.knowledge_base_ids, now)
     await _record(
         db,
         "workflow.created",
@@ -549,9 +619,9 @@ async def change(
     with. The right to change it is read again on the locked workflow."""
     await person_runs.lock(db)
     await authorize(db, ctx, workflow_id, "workflow:manage", now=now, lock=True)
-    current = await _row(db, workflow_id)
+    current = await own_row(db, workflow_id)
     _require_possible(body)
-    plugged = await _plugged_ids(db, workflow_id)
+    plugged = await plugged_ids(db, workflow_id)
     added = [base for base in body.knowledge_base_ids if base not in plugged]
     removed = [base for base in plugged if base not in body.knowledge_base_ids]
     wanted = {
@@ -585,15 +655,8 @@ async def change(
         .where(_workflows.c.id == workflow_id)
         .values(**values, **renewed, updated_at=now)
     )
-    if removed:
-        await db.connection.execute(
-            delete(_plugged)
-            .where(_plugged.c.organization_id == organization_id)
-            .where(_plugged.c.workflow_id == workflow_id)
-            .where(_plugged.c.knowledge_base_id.in_(removed))
-        )
-    if added:
-        await _plug(db, workflow_id, added, now)
+    await unplug(db, workflow_id, removed)
+    await plug(db, workflow_id, added, now)
     await _record(
         db,
         "workflow.updated",
@@ -617,10 +680,16 @@ async def delete_workflow(
     await person_runs.lock(db)
     held = await authorize(db, ctx.org, workflow_id, "workflow:delete", now=now, lock=True)
     mine = and_(_workflows.c.organization_id == organization_id, _workflows.c.id == workflow_id)
-    size = select(func.jsonb_array_length(_workflows.c.steps)).where(mine)
-    details: dict[str, AuditDetailValue] = {
-        "step_count": (await db.connection.execute(size)).scalar_one(),
-        "knowledge_base_count": len(await _plugged_ids(db, workflow_id)),
+    m = _workflows.c.method
+    size = select(
+        func.jsonb_array_length(func.coalesce(m["plan"]["tasks"], _workflows.c.steps)).label("n"),
+        m.is_not(None).label("is_method"),
+    ).where(mine)
+    held_size = (await db.connection.execute(size)).one()
+    details: dict[str, AuditDetailValue] = {"method": True} if held_size.is_method else {}
+    details |= {
+        "step_count": held_size.n,
+        "knowledge_base_count": len(await plugged_ids(db, workflow_id)),
         "by_administrator": not held.is_owner,
     }
     await db.connection.execute(
@@ -630,7 +699,7 @@ async def delete_workflow(
     )
     await workflow_runs.end_for_deletion(db, workflow_id, catalog=catalog, now=now)
     await db.connection.execute(delete(_workflows).where(mine))
-    await _record_details(db, "workflow.deleted", workflow_id, details, now=now)
+    await record_details(db, "workflow.deleted", workflow_id, details, now=now)
 
 
 # --- administration (spec 020, FR-14 to FR-17) ---
@@ -640,8 +709,8 @@ async def list_all(
     db: RequestDb, organization_id: UUID, *, workflow_id: UUID | None = None
 ) -> list[WorkflowAdminItem]:
     """FR-14: every workflow of the organization (or `workflow_id` alone), private ones included,
-    by name, for its administrators. Neither its description, a step, a base nor a run is even
-    selected, and an owner who left has no name (FR-17)."""
+    by name, for its administrators; a method is told as one. Neither its description, a step, a
+    base nor a run is even selected, and an owner who left has no name (FR-17)."""
     statement = (
         select(
             _workflows.c.id,
@@ -651,6 +720,7 @@ async def list_all(
             _workflows.c.shared_with_organization,
             workflow_access.has_shares().label("shared_with_people"),
             _workflows.c.created_at,
+            is_method(True).label("is_method"),
         )
         .select_from(_with_owners())
         .where(_workflows.c.organization_id == organization_id)
@@ -667,6 +737,7 @@ async def list_all(
             else UserRef(user_id=row.owner_id, name=row.owner_name),
             scope=_scope(row),
             created_at=row.created_at,
+            is_method=row.is_method,
         )
         for row in (await db.connection.execute(statement)).all()
     ]
@@ -701,9 +772,9 @@ async def assign_owner(
     )
     came: dict[str, AuditDetailValue] = {"user_id": str(user_id)}
     changed = came | {"from_user_id": None if former is None else str(former)}
-    await _record_details(db, "workflow.owner_changed", ctx.workflow_id, changed, now=now)
+    await record_details(db, "workflow.owner_changed", ctx.workflow_id, changed, now=now)
     if user_id == ctx.org.principal.user_id:
-        await _record_details(db, "workflow.admin_access", ctx.workflow_id, came, now=now)
+        await record_details(db, "workflow.admin_access", ctx.workflow_id, came, now=now)
     ended = await db.connection.execute(
         delete(_shares)
         .where(_shares.c.organization_id == organization_id)
@@ -713,7 +784,7 @@ async def assign_owner(
     )
     if ended.one_or_none() is not None:
         useless = came | {"scope": "person", "reason": BECAME_OWNER}
-        await _record_details(db, "workflow.unshared", ctx.workflow_id, useless, now=now)
+        await record_details(db, "workflow.unshared", ctx.workflow_id, useless, now=now)
     (assigned,) = await list_all(db, organization_id, workflow_id=ctx.workflow_id)
     await _end_runs_without_access(db, ctx, catalog=catalog, now=now)
     return assigned
@@ -750,6 +821,7 @@ async def set_sharing(
     ctx: WorkflowContext,
     *,
     with_organization: bool,
+    read_again: bool = False,
     catalog: Catalog,
     now: datetime,
 ) -> None:
@@ -757,6 +829,8 @@ async def set_sharing(
     runs of those it is not shared with by name then end (FR-12). The shares by name stay. Nothing
     is written when it is so already."""
     await authorize(db, ctx.org, ctx.workflow_id, "workflow:manage", now=now, lock=True)
+    if with_organization:
+        await _require_read_again(db, ctx.workflow_id, read_again=read_again)
     changed = (
         update(_workflows)
         .where(_workflows.c.organization_id == ctx.org.organization_id)
@@ -769,13 +843,18 @@ async def set_sharing(
     if (await db.connection.execute(changed)).one_or_none() is None:
         return
     action: AuditAction = "workflow.shared" if with_organization else "workflow.unshared"
-    await _record_details(db, action, ctx.workflow_id, {"scope": "organization"}, now=now)
+    await record_details(db, action, ctx.workflow_id, {"scope": "organization"}, now=now)
     if not with_organization:
         await _end_runs_without_access(db, ctx, catalog=catalog, now=now)
 
 
 async def share(
-    db: RequestDb, ctx: WorkflowContext, *, email: str, now: datetime
+    db: RequestDb,
+    ctx: WorkflowContext,
+    *,
+    email: str,
+    read_again: bool = False,
+    now: datetime,
 ) -> ConfiguredAgentShare:
     """FR-1, FR-2: share the workflow by name with the member of the organization who has this
     address: 422 `person_not_eligible` for anyone else, a Guest included; 409
@@ -792,6 +871,7 @@ async def share(
     if person is None:
         raise people.person_not_eligible("workflow")
     await authorize(db, ctx.org, ctx.workflow_id, "workflow:manage", now=now, lock=True)
+    await _require_read_again(db, ctx.workflow_id, read_again=read_again)
     if person.user_id == ctx.org.principal.user_id:  # the owner: only they manage it
         raise workflow_already_shared()
     created = (
@@ -808,7 +888,7 @@ async def share(
     if (await db.connection.execute(created)).one_or_none() is None:
         raise workflow_already_shared()
     details = {"scope": "person", "user_id": str(person.user_id)}
-    await _record_details(db, "workflow.shared", ctx.workflow_id, details, now=now)
+    await record_details(db, "workflow.shared", ctx.workflow_id, details, now=now)
     return ConfiguredAgentShare(user_id=person.user_id, name=person.name, email=person.email)
 
 
@@ -828,7 +908,7 @@ async def unshare(
     if (await db.connection.execute(deleted)).one_or_none() is None:
         raise share_not_found()
     details = {"scope": "person", "user_id": str(user_id)}
-    await _record_details(db, "workflow.unshared", ctx.workflow_id, details, now=now)
+    await record_details(db, "workflow.unshared", ctx.workflow_id, details, now=now)
     await _end_runs_without_access(db, ctx, catalog=catalog, now=now)
 
 
@@ -870,7 +950,7 @@ async def release_person(
     ).scalars()
     details = {"scope": "person", "user_id": str(user_id), "reason": reason}
     for workflow_id in sorted(lost):
-        await _record_details(db, "workflow.unshared", workflow_id, details, now=now)
+        await record_details(db, "workflow.unshared", workflow_id, details, now=now)
     left = (
         select(_workflows.c.id)
         .select_from(_with_owners())
@@ -880,4 +960,4 @@ async def release_person(
     )
     for workflow_id in (await db.connection.execute(left)).scalars().all():
         who = {"user_id": str(user_id)}
-        await _record_details(db, "workflow.ownerless", workflow_id, who, now=now)
+        await record_details(db, "workflow.ownerless", workflow_id, who, now=now)

@@ -64,6 +64,7 @@ from app.services.analyses import plan_not_pending
 from app.services.conversations import (
     append_exchange,
     conversation_not_found,
+    knowledge_bases_of,
     require_alive,
     visible,
 )
@@ -122,6 +123,8 @@ class Preparation:
     previous: MissionPlan | None = None  # the plan corrected
     asked: bool = False  # a question was already asked
     earlier: tuple[str, ...] = ()
+    method_id: UUID | None = None  # launched from this method (spec 039), its plan as it is
+    from_method: MissionOrigin | None = None
 
 
 # The offer of the moment for a waiting plan, or its own `ApiError`: given by the route, since
@@ -235,6 +238,58 @@ async def calculations_of(
     return read_calculations(kept)
 
 
+@dataclass(frozen=True)
+class FinishedMission:
+    """What a method may be made from (spec 039): the Mission, the bases of its conversation, the
+    documents that it read, the passages that its result cites, and its web pages."""
+
+    mission: Mission
+    knowledge_base_ids: list[UUID]
+    document_ids: list[UUID]
+    chunk_ids: list[UUID]
+    web: WebUse | None
+
+
+def mission_not_reusable() -> ApiError:
+    return ApiError(409, "mission_not_reusable", "This mission cannot become a method.")
+
+
+async def finished(
+    db: RequestDb, ctx: OrgContext, mission_id: UUID, *, now: datetime, retention_days: int
+) -> FinishedMission:
+    """The current person's Mission, over and still in their history; 404 `conversation_not_found`
+    for any other, 409 `mission_not_reusable` if its result is not complete, or if it was launched
+    from a method that somebody else shared: its instructions are not theirs (spec 039, FR-1,
+    FR-12)."""
+    m, c, answer = _missions, tables.conversations, tables.conversation_messages
+    statement = (
+        select(m, c.c.model_id, answer.c.citations.label("cited"))
+        .select_from(
+            m.join(c, c.c.id == m.c.conversation_id).join(answer, answer.c.id == m.c.message_id)
+        )
+        .where(
+            _of_person(db),
+            m.c.id == mission_id,
+            m.c.status == "completed",
+            answer.c.discarded.is_(False),
+            visible(ctx, now, retention_days),
+        )
+    )
+    row = (await db.connection.execute(statement)).one_or_none()
+    if row is None:
+        raise conversation_not_found()
+    mission = from_row(row)
+    if mission.ending != "complete" or mission.is_received:
+        raise mission_not_reusable()
+    return FinishedMission(
+        mission,
+        await knowledge_bases_of(db, mission.conversation_id),
+        list(dict.fromkeys(UUID(one["document_id"]) for one in row.readings)),
+        list(dict.fromkeys(UUID(one["chunk_id"]) for one in row.cited if "chunk_id" in one)),
+        read_web(row.web),
+    )
+
+
 def read_calculations(kept: Sequence[Any]) -> list[KeptCalculation]:
     """Those of a row. One that the code of today cannot read is left out: a recipe is never
     guessed, and the result is shown all the same."""
@@ -263,7 +318,9 @@ async def next_preparation(
         db, m.c.conversation_id == conversation_id, m.c.status.in_(_WAITING), m.c.expires_at > now
     )
     prepared = Preparation(message, message)
-    if waiting:
+    # What was launched from a method is not corrected: its plan is frozen, and a correction would
+    # tell the instructions of somebody else (spec 039). The message asks for a new Mission.
+    if waiting and waiting[0].from_method is None:
         before = waiting[0]
         full = f"{before.full_request}\n\n{message}"
         if len(full) > MAX_FULL_REQUEST:
@@ -367,6 +424,8 @@ async def record(
             created_at=now,
             expires_at=now + person_runs.APPROVAL_LIFETIME,
             finished_at=None if status in _WAITING else now,
+            method_id=preparation.method_id,
+            from_method=preparation.from_method,
         )
     )
     return await find(db, mission_id)
@@ -697,8 +756,9 @@ def view(
             MissionTaskView(
                 name=task.name,
                 capability=task.capability,
-                instructions=task.instructions,
-                expected=task.expected,
+                # Those of a method that somebody shared are its owner's (spec 039, FR-12).
+                instructions="" if mission.is_received else task.instructions,
+                expected="" if mission.is_received else task.expected,
                 after=list(task.after),
                 knowledge_bases=[names[b] for b in task.knowledge_base_ids if b in names],
                 max_documents=task.max_documents,
@@ -719,4 +779,5 @@ def view(
         findings=list(mission.findings),
         offer=offer,
         expires_at=mission.expires_at,
+        from_method=mission.from_method,
     )

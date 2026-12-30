@@ -175,7 +175,8 @@ def test_nothing_of_the_work_is_kept(story: Story) -> None:
         "understanding": {"missions"},
         "task": {"missions"},
         "item": {"missions"},
-        "revision": set(),
+        # The plan that gave the result, with the tasks that a revision added (spec 039).
+        "revision": {"missions"},
         "name": {"documents", "chunks"},
         "passage": {"chunks"},
         "heading": {"chunks", "conversation_messages"},  # the address of a citation

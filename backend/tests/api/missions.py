@@ -8,6 +8,7 @@ import httpx
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, BaseMessage
 
+from app.agents.method.variables import VARIABLES_PROMPT
 from app.agents.mission.prompts import (
     OPINION_PROMPT,
     PREPARE_PROMPT,
@@ -34,6 +35,7 @@ STAGES = {
     WRITE_PROMPT: "write",
     REVISE_PROMPT[:200]: "revise",  # it tells how many documents are left
     OPINION_PROMPT: "opinion",
+    VARIABLES_PROMPT: "variables",
 }
 Step = Callable[[list[BaseMessage]], AIMessage | str]
 

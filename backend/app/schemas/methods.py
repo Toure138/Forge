@@ -40,6 +40,7 @@ from app.schemas.workflows import (
     MAX_KNOWLEDGE_BASES,
     MAX_NAME_LENGTH,
     MAX_QUESTION_LENGTH,
+    MethodStep,
 )
 
 MAX_VARIABLES: Final = 5
@@ -55,6 +56,7 @@ MethodRule = Literal[
     "unused_variable",
     "address_in_text",
     "tasks_changed",  # not as many as in its plan, or bases for a task that searches nothing
+    "too_many_bases",
     "wrong_plan",  # see `problems`
 ]
 
@@ -140,13 +142,6 @@ class MethodRefusal(BaseModel):
 # --- what is shown ---
 
 
-class MethodStep(BaseModel):
-    """What anyone who may launch it sees of a task: never its instructions (FR-12)."""
-
-    name: str
-    capability: MissionCapability
-
-
 class MethodBase(BaseModel):
     """`name`: null when the owner cannot read it any more."""
 
@@ -213,15 +208,6 @@ class ProposedVariables(BaseModel):
     variables: list[ProposedVariable]
 
 
-class MethodUse(BaseModel):
-    """The launches of its owner alone (FR-15): the number of other people stays unknown.
-    `average_cost_usd`: null before any."""
-
-    launches: int = Field(ge=0)
-    complete: int = Field(ge=0)
-    average_cost_usd: float | None = Field(default=None, ge=0)
-
-
 class MethodDetail(_WholeMethod):
     """The whole method, for its owner only."""
 
@@ -232,13 +218,6 @@ class MethodDetail(_WholeMethod):
     confidential: bool
     shared_with_organization: bool
     shares: list[ConfiguredAgentShare]
-
-
-class MethodSummary(BaseModel):
-    """What the list says of a method besides what it says of a workflow. `use`: for its owner."""
-
-    steps: list[MethodStep]
-    use: MethodUse | None
 
 
 # --- launch ---

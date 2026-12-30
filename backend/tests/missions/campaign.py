@@ -78,7 +78,7 @@ from tests.fakes.models import FakeModels, Reply
 from tests.missions import grading, missions, results, witness
 from tests.missions.meter import LIMITS, Budget, Limit, Meter, metered
 from tests.missions.missions import DATASET, READERS, Dataset, Part
-from tests.missions.modes import MODES, RANKED, STARTING, Named, Place, Treated
+from tests.missions.modes import MODES, RANKED, STARTING, TWICE, Named, Place, Treated
 from tests.missions.results import Conditions, Record, Sheet, Summary
 
 REAL_LEVEL: Final = 3
@@ -664,7 +664,8 @@ def _announcement(
     refusals: Sequence[str],
 ) -> list[str]:
     conditions = sheet.conditions
-    most = len(keys) * conditions.usd
+    times = sum(2 if mode in TWICE else 1 for _, mode, _ in keys)
+    most = times * conditions.usd
     names = ", ".join(MODES[mode].label for mode in sheet.modes)
     which = "mesurées" if conditions.part == "measured" else "de réglage"
     lines = [
@@ -692,6 +693,12 @@ def _announcement(
             f"Si tous les passages atteignaient leur limite : {most:.2f} $, soit "
             f"{math.ceil(most / sheet.cap_usd)} campagnes, chacune avec son accord"
         )
+    lines += [
+        f"« {MODES[mode].label} » fait la demande deux fois et ne mesure que la seconde : jusqu'à "
+        "deux fois la limite d'un passage ; une estimation ne compte pas la première"
+        for mode in sheet.modes
+        if mode in TWICE
+    ]
     if tuning is None:
         lines.append("Coût et durée estimés : inconnus avant les missions de réglage")
     else:
@@ -702,7 +709,7 @@ def _announcement(
             f"Estimation d'après les missions de réglage : {usd:.2f} $, {seconds / 60:.0f} minutes"
         )
     lines += [
-        f"Durée maximale : {len(keys) * conditions.seconds / 3600:.1f} heures",
+        f"Durée maximale : {times * conditions.seconds / 3600:.1f} heures",
         f"Mémoire : {MEMORY_THRESHOLDS['real_reading']:.1f} Gio libres exigés, {memory} "
         "disponibles ; aucun modèle Ollama chargé",
         "Base : `forge_eval`, vidée avant et après",
