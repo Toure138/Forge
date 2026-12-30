@@ -1,7 +1,7 @@
 ---
 id: "037"
 title: Recherche web sans fuite de données privées
-status: draft  # draft → planned → ready → in-progress → review → done
+status: in-progress  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---
@@ -36,7 +36,7 @@ Le web pose deux dangers. **Ce qui sort** : une recherche est un message envoyé
 
 ### Les capacités
 
-- **FR-1** : Le registre DOIT recevoir deux capacités : **Chercher sur le web** (des mots, 10 résultats au plus : titre, site, extrait, date si connue) et **Lire une page** (le texte d'une page trouvée). Toutes deux **font sortir** des données.
+- **FR-1** : Le registre DOIT recevoir deux capacités : **Chercher sur le web** (des mots, 10 résultats au plus : titre, site, date si connue ; l'extrait du moteur n'est ni gardé ni utilisé, Q5) et **Lire une page** (le texte d'une page trouvée). Toutes deux **font sortir** des données.
 - **FR-2** : Lire une page NE DOIT accepter que deux sortes d'adresses : celles rendues par le moteur dans la même demande, et celles que la personne a écrites elle-même. Une adresse composée ou modifiée par un modèle, ou lue dans un document ou une page, est refusée (Q1).
 - **FR-3** : Forge DOIT lire le texte seulement : ni image, ni script, ni fichier joint, ni formulaire, ni connexion à un compte, ni contournement d'un péage ou d'un test « je ne suis pas un robot ». Un site qui refuse la lecture automatique est respecté.
 - **FR-4** : Joindre une page DOIT suivre les protections de la 024 (FR-6) : adresse publique vérifiée, HTTPS, jamais le réseau interne, même après une redirection. Une redirection vers un autre site est refusée. Forge n'envoie ni identité, ni cookie, ni page d'origine.
@@ -52,7 +52,7 @@ Le web pose deux dangers. **Ce qui sort** : une recherche est un message envoyé
   | Privé standard | Forge s'arrête et montre le texte exact ; la personne approuve, corrige ou refuse |
   | Privé confidentiel | Refusée, sans proposer d'accord |
 
-- **FR-7** : La même règle DOIT valoir pour l'ouverture d'une page : choisir une page après avoir lu un document privé demande l'accord sur l'adresse. Un accord vaut une fois, pour ce texte, et expire après 24 heures. Un refus n'arrête pas le travail : il continue sans le web et le dit.
+- **FR-7** : La même règle DOIT valoir pour l'ouverture d'une page : choisir une page après avoir lu un document privé demande l'accord sur l'adresse. Un accord vaut une fois, pour ce texte, et expire après 10 minutes ou dès que la personne quitte la demande (Q6). Un refus n'arrête pas le travail : il continue sans le web et le dit.
 - **FR-8** : Une demande DOIT être limitée à 10 recherches et 15 pages, de 60 000 caractères chacune, dans le coût maximal annoncé. Le prix du moteur y est compris et compte dans la dépense de la personne.
 - **FR-9** : La personne DOIT retrouver, avec le résultat, toutes les recherches parties et les sites lus.
 
@@ -71,7 +71,7 @@ Le web pose deux dangers. **Ce qui sort** : une recherche est un message envoyé
 
 ### Garder et journaliser
 
-- **FR-17** : Forge NE DOIT garder ni le texte des pages, ni les résultats du moteur, au-delà de la demande. Une source garde son site, son titre, son adresse et l'extrait cité, dans l'historique de son auteur.
+- **FR-17** : Forge NE DOIT garder ni le texte des pages, ni les résultats du moteur, au-delà de la demande. Une source garde son site, son titre, son adresse et l'extrait cité ; ces sources, les recherches parties et les sites lus (FR-9) restent dans l'historique de son auteur seulement.
 - **FR-18** : Le journal d'usage dit le nombre de recherches, de pages, d'accords demandés et de refus, et le coût. Aucun journal NE DOIT contenir une recherche, une adresse, un site ou un texte.
 - **FR-19** : Approuver une recherche, la corriger, la refuser et lire une source DOIVENT être possibles au clavier et annoncés.
 
@@ -104,7 +104,7 @@ Moteur et sites factices, sans réseau.
 - **AC-9** (FR-12, FR-13) : Une page et un document contraires apparaissent tous les deux, chacun avec sa vraie origine.
 - **AC-10** (US-3, FR-14, FR-15) : Coupé par défaut ; Bob l'active, interdit un site, puis coupe pendant une exécution : l'appel suivant ne part pas. Carole ne peut pas régler ; Dave ne peut pas utiliser.
 - **AC-11** (FR-16) : Sans clé, « non disponible ». La clé témoin n'apparaît dans aucune réponse, erreur ou journal.
-- **AC-12** (FR-17, FR-18) : Aucun témoin de recherche, d'adresse ou de page ne reste en base ni dans un journal, hors l'extrait cité dans l'historique de l'auteur.
+- **AC-12** (FR-17, FR-18) : Aucun témoin de recherche, d'adresse ou de page ne reste en base ni dans un journal, hors ce que FR-17 garde dans l'historique de l'auteur.
 - **AC-13** (FR-19) : L'accord et la lecture des sources sont possibles au clavier.
 
 ## Exigences non fonctionnelles
@@ -120,9 +120,9 @@ Moteur et sites factices, sans réseau.
 - Fichiers PDF trouvés sur le web, images, vidéos.
 - La recherche web fournie par le modèle lui-même (Q3).
 
-## À décider par l'utilisateur avant le code
+## À décider par l'utilisateur
 
-Le **moteur** et son compte : c'est un service payant ou limité, lié à une clé. Le plan comparera deux ou trois moteurs avec leurs prix et leurs règles de conservation. Aucun compte n'est créé par l'agent.
+Le **compte du moteur** : un service payant, lié à une clé. Le [plan](plan.md) compare les moteurs et retient Brave Search (5 $ pour 1 000 recherches). Le code est prêt sans la clé : le web reste « non disponible ». Aucun compte n'est créé par l'agent.
 
 ## Décisions prises par l'agent (2026-12-29)
 
@@ -132,3 +132,5 @@ Le **moteur** et son compte : c'est un service payant ou limité, lié à une cl
 | Q2 | Les recherches du plan sont approuvées avec lui | Aucun accord de plus dans le cas courant | Un accord par recherche |
 | Q3 | Un moteur à part, pas la recherche intégrée au modèle | On ne peut montrer et contrôler le texte exact que si Forge l'envoie lui-même. À confirmer au plan | Recherche faite par le fournisseur du modèle |
 | Q4 | Confidentiel : aucune sortie, même avec accord | Même règle que l'envoi vers Google (022) | Un accord renforcé |
+| Q5 | Ne pas utiliser l'extrait donné par le moteur | Ses conditions interdisent de le garder, et une source doit avoir été lue par Forge | Citer l'extrait |
+| Q6 | L'accord vit 10 minutes, avec la demande | Une Mission s'arrête quand la personne quitte l'écran ; un accord plus long ne servirait à rien | 24 heures |
