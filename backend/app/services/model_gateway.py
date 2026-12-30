@@ -605,7 +605,8 @@ class AnalysisRunUsage:
     033, FR-29), whatever its end: identifiers, counts and names of limits. The tokens are None when
     a call did not tell them. `cost_micros` is what the account of the run counts (spec 013). Of an
     approved run (None for a preparation): the limits reached, the documents read; and, once
-    completed, its citations. `tasks`: of a Mission that has a plan."""
+    completed, its citations. `tasks`: of a Mission that has a plan. `models`: those called, when
+    Forge chose them (spec 038), and how many tasks were `redone` by the rank above."""
 
     stage: RunStage
     knowledge_base_ids: Sequence[UUID]
@@ -617,6 +618,8 @@ class AnalysisRunUsage:
     document_ids: Sequence[UUID] | None = None
     citations: tuple[int, int] | None = None  # kept, removed
     tasks: "TasksUsage | None" = None
+    models: Sequence[str] | None = None
+    redone: int | None = None
 
 
 CalculationOutcome = Literal["done", "table_too_large", "no_table", "not_calculable"]
@@ -701,7 +704,16 @@ def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]
         if (web := usage.tasks.web) is not None:
             details["web_searches"], details["web_pages"] = web.searches, web.pages
             details["web_agreements"], details["web_refused"] = web.agreements, web.refused
+    if usage.models is not None:
+        details |= automatic_details(usage.models)
+    if usage.redone is not None:
+        details["tasks_redone"] = usage.redone
     return details
+
+
+def automatic_details(models: Sequence[str]) -> dict[str, AuditDetailValue]:
+    """A run whose model Forge chose, and all those that it called (spec 038, FR-15)."""
+    return {"automatic": True, "models": AUDIT_ID_SEPARATOR.join(models)}
 
 
 async def journal_run(
@@ -742,13 +754,15 @@ async def record_run(
     agent_kind: str | None = None,
     agent_version: int | Literal["trial"] | None = None,
     external: ExternalRunUsage | None = None,
+    models: Sequence[str] | None = None,
 ) -> None:
     """Journal a run in the active organization's audit log (`agent.run`), AFTER it, in a short
     transaction of its own: no connection is held while the model answers. `cost_micros`: what the
     account of the run counts, never computed again (spec 013, FR-22); `model_calls`: those that
     `assistant` finished; `reached`: the spending limit that stopped it. A RAG run adds its
     usage (`rag_run_details`). A configured agent (spec 009) is journaled by its id (`agent`), with
-    its `agent_kind` and the number of its version, or `trial` (spec 015); never by its name."""
+    its `agent_kind` and the number of its version, or `trial` (spec 015); never by its name.
+    `models`: those called, when Forge chose them (spec 038)."""
     details = run_details(entry, mode, result, category) | {"cost_micros": cost_micros}
     if model_calls is not None:
         details["model_calls"] = model_calls
@@ -764,5 +778,7 @@ async def record_run(
         details["agent_version"] = agent_version
     if external is not None:
         details |= external_run_details(external)
+    if models is not None:
+        details |= automatic_details(models)
     async with organization_transaction(engine, ctx.principal, ctx.organization_id) as db:
         await journal_run(db, agent=agent, result=result, details=details, now=now)

@@ -395,7 +395,9 @@ ROUTES_ADDED_BY_037: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
-ROUTES_ADDED_BY_038: frozenset[tuple[str, str]] = frozenset({("POST", "/api/choices")})
+ROUTES_ADDED_BY_038: frozenset[tuple[str, str]] = frozenset(
+    {("POST", "/api/choices"), ("GET", "/api/organization/usage")}
+)
 
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is

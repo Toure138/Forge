@@ -1,6 +1,6 @@
 ---
 spec: "038"
-status: ready
+status: in-progress
 created: 2026-12-30
 ---
 
@@ -18,13 +18,13 @@ created: 2026-12-30
 
 ## Phase 2 — Un modèle par tâche
 
-- [ ] **T006** Le prix suit le modèle appelé. Test : `test_blocks_limits.py`. (FR-10)
-- [ ] **T007** `crew.py` et coûts. Test : `test_mission_crew.py`. (FR-7, FR-10 ; AC-4)
-- [ ] **T008** Exécution avec une équipe : plan, tâches, révision, avis. (FR-7 ; AC-4)
-- [ ] **T009** Refaire une fois, un rang au-dessus. (FR-8 ; AC-5)
-- [ ] **T010** Conversation automatique, offre, empreinte, accord, historique. Test : `tests/api/test_mission_crew.py`, dans `SECURITY`. (FR-7, FR-9, FR-10 ; AC-4, AC-6)
-- [ ] **T011** Recherche préparée par le rang rapide. Test : `test_rag_queries.py`. (FR-7)
-- [ ] **T012** Journal des modèles, `GET /organization/usage`. Test : `test_usage.py`. (FR-15 ; AC-10)
+- [x] **T006** Le prix suit le modèle appelé. Test : `test_blocks_limits.py`. (FR-10)
+- [x] **T007** `crew.py` et coûts. Test : `test_mission_crew.py`. (FR-7, FR-10 ; AC-4)
+- [x] **T008** Exécution avec une équipe : plan, tâches, révision, avis. (FR-7 ; AC-4)
+- [x] **T009** Refaire une fois, un rang au-dessus. (FR-8 ; AC-5)
+- [x] **T010** Conversation automatique, offre, empreinte, accord, historique. Test : `tests/api/test_mission_crew.py`, dans `SECURITY`. (FR-7, FR-9, FR-10 ; AC-4, AC-6)
+- [x] **T011** Recherche préparée par le rang rapide. Test : `test_rag_queries.py`. (FR-7)
+- [x] **T012** Journal des modèles, `GET /organization/usage`. Test : `test_usage.py`. (FR-15 ; AC-10)
 
 ## Phase 3 — Banc
 

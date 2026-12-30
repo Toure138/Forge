@@ -135,6 +135,7 @@ from app.agents.assistant.graph import INSTRUCTIONS_BYTES
 from app.agents.blocks.write import AccessLost
 from app.agents.checkpoints import conversation_checkpointer, kept_messages
 from app.agents.mission.cost import first_call_bytes as first_mission_call_bytes
+from app.agents.mission.crew import Crew
 from app.agents.proposal import agent as proposal
 from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext, RunClosed
 from app.agents.rag.graph import NAME as RAG_NAME
@@ -759,10 +760,14 @@ class CopilotRun:
 @dataclass(frozen=True)
 class Decided:
     """The model of a run and, for a refusal of the account (spec 013, FR-11), whether the person
-    may use one of the platform here: permitted for this agent and these bases."""
+    may use one of the platform here: permitted for this agent and these bases. `automatic`: Forge
+    chose it, and those of the other ranks may serve too (spec 038); `preparing`: the fast one, if
+    it may word the searches of `rag`."""
 
     entry: ModelEntry
     free_model_available: bool
+    automatic: bool = False
+    preparing: ModelEntry | None = None
 
 
 @dataclass(frozen=True)
@@ -1030,6 +1035,7 @@ async def _prepare(
                     clock.now(),
                     tool_server_id=selected_server.id if selected_server is not None else None,
                     question=body.message,
+                    automatic=asked.decided.automatic,
                 )
             elif entry.pricing != "platform":  # read again whole, at each message
                 account = run_account(request.app.state, ctx)
@@ -1137,6 +1143,15 @@ async def _ask(
         conversation_model_id=conversation_model_id,
         confidential=external_confidential or (scope is not None and scope.confidential),
     )
+    automatic = (
+        body.automatic if thread_id is None else await conversations.is_automatic(db, thread_id)
+    )
+    decided = replace(decided, automatic=automatic)
+    if automatic and name == "rag":
+        assert scope is not None  # `uses_knowledge_bases`
+        fast = await ranked_model(db, request, name, "fast", confidential=scope.confidential)
+        if isinstance(fast, Decided) and fast.entry.id != decided.entry.id:
+            decided = replace(decided, preparing=fast.entry)
     return Asked(decided, question, thread_id, scope, selection)
 
 
@@ -1421,6 +1436,7 @@ async def _start_rag(
                     trial_agent_id=trial_of,
                     question=question,
                     from_copilot=copilot is not None,
+                    automatic=decided.automatic,
                 )
             account = await _open_account(
                 tx, ctx, clock, request, mode, agent, decided, size, answer=True
@@ -1696,6 +1712,7 @@ async def _stream_plan(
                     clock.now(),
                     knowledge_base_ids=asked.scope.knowledge_base_ids,
                     question=asked.question,
+                    automatic=decided.automatic,
                 )
             else:
                 await analyses.abandon_pending(
@@ -1749,6 +1766,8 @@ async def _approved(
         conversation_model_id=plan.model_id,
         confidential=scope.confidential,
     )
+    automatic = await conversations.is_automatic(db, plan.conversation_id)
+    decided = replace(decided, automatic=automatic)
     return await _plan_run(db, ctx, request, name, decided, plan.conversation_id, scope)
 
 
@@ -1817,7 +1836,8 @@ async def _plan_run(
         knowledge_base_ids=bases,
         partial_access=scope.partial_access,
         drive_may_be_missing=await search.mounted(db, ctx.principal.user_id, bases),
-        still_permitted=partial(_still_permitted, request, ctx, name, bases, entry),
+        still_permitted=partial(_still_permitted, request, ctx, name, bases, [entry]),
+        automatic=decided.automatic,
     )
 
 
@@ -1826,11 +1846,11 @@ async def _still_permitted(
     ctx: OrgContext,
     name: str,
     knowledge_base_ids: Sequence[UUID],
-    entry: ModelEntry,
+    entries: Sequence[ModelEntry],
 ) -> bool:
-    """Whether `entry` may still be given the bases of a run of the agent `name`, asked before each
-    call to it (FR-15, FR-18): the person's permission, the bases they can read, their levels and
-    the rules, all read again. `AccessLost` when they can read none."""
+    """Whether all of `entries` may still be given the bases of a run of the agent `name`, asked
+    before each call to one of them (FR-15, FR-18): the person's permission, the bases they can
+    read, their levels and the rules, all read again. `AccessLost` when they can read none."""
 
     async def bases(db: RequestDb) -> Sequence[UUID]:
         return knowledge_base_ids
@@ -1838,7 +1858,7 @@ async def _still_permitted(
     async with organization_transaction(
         request.app.state.engine, ctx.principal, ctx.organization_id
     ) as tx:
-        return await _may_receive(tx, request, ctx, name, "agents:use", bases, entry)
+        return await _may_receive(tx, request, ctx, name, "agents:use", bases, entries)
 
 
 async def _may_receive(
@@ -1848,7 +1868,7 @@ async def _may_receive(
     agent_name: str,
     permission: OrganizationPermission,
     bases_now: BasesNow,
-    entry: ModelEntry,
+    entries: Sequence[ModelEntry],
 ) -> bool:
     """What `_still_permitted` asks, for the run of any agent, in the transaction `db`."""
     await organizations.require_open(db)
@@ -1858,21 +1878,50 @@ async def _may_receive(
     if permission not in permissions or not readable:
         raise AccessLost
     rules = await model_gateway.read_rules(db)
-    decision = model_gateway.decide(
-        rules=rules,
-        catalog=request.app.state.catalog,
-        settings=request.app.state.settings,
-        required=spec.required_capabilities,
-        requested_model_id=None,
-        conversation_model_id=entry.id,
-        agent_default_model_id=None,
-        confidential=knowledge_bases.confidential_scope(readable),
-        requires_known_price=spec.requires_known_price,
-    )
-    return isinstance(decision, ModelEntry)
+    decisions = [
+        model_gateway.decide(
+            rules=rules,
+            catalog=request.app.state.catalog,
+            settings=request.app.state.settings,
+            required=spec.required_capabilities,
+            requested_model_id=None,
+            conversation_model_id=entry.id,
+            agent_default_model_id=None,
+            confidential=knowledge_bases.confidential_scope(readable),
+            requires_known_price=spec.requires_known_price,
+        )
+        for entry in entries
+    ]
+    return all(isinstance(decision, ModelEntry) for decision in decisions)
 
 
 # --- the Missions (spec 033): their streams are in `api/mission_runs.py` ---
+
+
+async def _crew(
+    db: RequestDb, request: Request, decided: Decided, *, confidential: bool
+) -> Crew | ModelRefusal:
+    """The models of a Mission (spec 038, FR-7): that of its conversation and, if Forge chose it,
+    the strong one of the organization. One that may not be used here is refused, never replaced."""
+    rules = await model_gateway.read_rules(db) if decided.automatic else None
+    if rules is None or rules.ranks.strong in (None, decided.entry.id):
+        return Crew.alone(decided.entry)
+    strong = await ranked_model(
+        db, request, missions.AGENT_NAME, "strong", confidential=confidential
+    )
+    return strong if isinstance(strong, ModelRefusal) else Crew(decided.entry, strong.entry)
+
+
+async def _crew_of_run(
+    db: RequestDb, clock: Clock, request: Request, decided: Decided, *, confidential: bool
+) -> Crew:
+    """The same, a refusal being journaled, then raised."""
+    crew = await _crew(db, request, decided, confidential=confidential)
+    if isinstance(crew, ModelRefusal):
+        error, catalog = model_refused(crew), request.app.state.catalog
+        agent = RunAgent(missions.AGENT_NAME)
+        await _refuse_run(db, error, crew.model_id, catalog, clock, agent, "stream")
+    return crew
 
 
 async def _stream_mission(
@@ -1891,6 +1940,7 @@ async def _stream_mission(
     readable = await knowledge_bases.readable_now(db, ctx, scope.knowledge_base_ids)
     engine = request.app.state.web_engine
     web = engine is not None and (await web_settings.rules_now(db, ctx.principal.user_id)).allowed
+    crew = await _crew_of_run(db, clock, request, decided, confidential=scope.confidential)
     with _opening(ctx, agent, "stream", decided.entry):
         if thread_id is None:
             thread_id = await conversations.create(
@@ -1900,8 +1950,11 @@ async def _stream_mission(
                 clock.now(),
                 knowledge_base_ids=scope.knowledge_base_ids,
                 question=question,
+                automatic=decided.automatic,
             )
         run = await _plan_run(db, ctx, request, name, decided, thread_id, scope)
+        used = partial(_still_permitted, request, ctx, name, scope.knowledge_base_ids, crew.entries)
+        run = replace(run, crew=crew, still_permitted=used)
         account = await _open_account(
             db,
             ctx,
@@ -1909,7 +1962,7 @@ async def _stream_mission(
             request,
             "stream",
             agent,
-            decided,
+            replace(decided, entry=crew.strong),
             first_mission_call_bytes(),
             answer=False,
         )
@@ -1927,10 +1980,11 @@ async def mission_view(
 ) -> MissionView:
     """`mission` as its person sees it now, with what an approval would agree to. Without an offer
     when it cannot be approved any more: an expired plan, no base left, a model refused."""
-    state, now, offer = request.app.state, clock.now(), None
+    state, now, offer, models = request.app.state, clock.now(), None, None
     recorded = await conversations.knowledge_bases_of(db, mission.conversation_id)
     readable = await knowledge_bases.readable_now(db, ctx, recorded)
     if mission.status == "pending" and mission.expires_at > now and readable:
+        confidential = knowledge_bases.confidential_scope(readable)
         decided = await _choice(
             db,
             request,
@@ -1938,12 +1992,20 @@ async def mission_view(
             requested_model_id=None,
             conversation_model_id=mission.model_id,
             agent_default_model_id=None,
-            confidential=knowledge_bases.confidential_scope(readable),
+            confidential=confidential,
         )
-        if not isinstance(decided, ModelRefusal):
-            offer = missions.offer(mission, readable, decided.entry, state.settings)
+        crew: Crew | ModelRefusal
+        if isinstance(decided, ModelRefusal):
+            crew = decided
+        else:
+            automatic = await conversations.is_automatic(db, mission.conversation_id)
+            decided = replace(decided, automatic=automatic)
+            crew = await _crew(db, request, decided, confidential=confidential)
+        if not isinstance(crew, ModelRefusal):
+            offer = missions.offer(mission, readable, crew, state.settings)
+            models = missions.models_of(mission.plan, crew)
     names = {base.knowledge_base_id: base.name for base in readable}
-    return missions.view(mission, names, now=now, offer=offer)
+    return missions.view(mission, names, now=now, offer=offer, models=models)
 
 
 async def approved_mission(
@@ -1955,8 +2017,16 @@ async def approved_mission(
     name, state = missions.AGENT_NAME, request.app.state
     run = await _approved(db, ctx, clock, request, name, mission)
     planned = missions.bases_of(mission.plan)
-    readable = await knowledge_bases.readable_now(db, ctx, planned or run.knowledge_base_ids)
-    offer = missions.offer(mission, readable, run.entry, state.settings)
+    everything = await knowledge_bases.readable_now(db, ctx, run.knowledge_base_ids)
+    readable = [one for one in everything if not planned or one.knowledge_base_id in planned]
+    crew = await _crew_of_run(
+        db,
+        clock,
+        request,
+        Decided(run.entry, run.free_model_available, run.automatic),
+        confidential=knowledge_bases.confidential_scope(everything),
+    )
+    offer = missions.offer(mission, readable, crew, state.settings)
     if offer is None:
         await _refuse_run(
             db,
@@ -1971,7 +2041,8 @@ async def approved_mission(
     return replace(
         run,
         knowledge_base_ids=used,
-        still_permitted=partial(_still_permitted, request, ctx, name, used, run.entry),
+        still_permitted=partial(_still_permitted, request, ctx, name, used, crew.entries),
+        crew=crew,
     ), offer
 
 
@@ -1984,7 +2055,7 @@ async def pay_mission(
     mission: Mission,
 ) -> PrepaidAccount:
     """What pays for the whole run of `mission`: the most that its offer announced."""
-    limits = missions.limits_of(mission, run.entry, request.app.state.settings)
+    limits = missions.limits_of(mission, run.models, request.app.state.settings)
     return await _pay_approved(
         db, ctx, clock, request, missions.AGENT_NAME, run, mission.id, limits.cost_micros
     )
@@ -2042,7 +2113,7 @@ async def workflow_may_go_on(
         )
         return isinstance(decision, ModelEntry)
     bases = plugged_bases(run.workflow_id, run.knowledge_base_ids)
-    return await _may_receive(db, request, ctx, workflow.NAME, "workflows:use", bases, entry)
+    return await _may_receive(db, request, ctx, workflow.NAME, "workflows:use", bases, [entry])
 
 
 def workflow_segment(
@@ -2153,9 +2224,7 @@ async def _scope_for_model(
     return [base.knowledge_base_id for base in bases], attached
 
 
-def _rag_context(
-    request: Request, ctx: OrgContext, rag: RagRun, entry: ModelEntry, conversation_id: UUID
-) -> RagContext:
+def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, run: PreparedRun) -> RagContext:
     """The run context of the RAG graph (plan « Contexte d'exécution »): the search and the
     citation check bound to the organization, the user and the bases of the conversation; each call
     is a short transaction of its own, closed before the model is called, and reads the memberships
@@ -2167,6 +2236,7 @@ def _rag_context(
     settings: Settings = request.app.state.settings
     engine: AsyncEngine = request.app.state.engine
     user_id = ctx.principal.user_id
+    entry, conversation_id, preparing = run.entry, run.thread_id, run.decided.preparing
 
     scope = rag.drive or drive_access.DriveScope(has_mount=False, state="unavailable")
     attached = search.AttachedTo(conversation_id) if rag.files.total else None
@@ -2241,6 +2311,9 @@ def _rag_context(
         as_table=rag.as_table,
         page=None if rag.copilot is None else rag.copilot.page,
         questions_only=rag.files.pages or rag.copilot is not None,
+        preparing=(
+            None if preparing is None else _registry(request).model("rag", preparing, run.account)
+        ),
     )
 
 
@@ -2266,6 +2339,15 @@ class _FinishedCalls(AsyncCallbackHandler):
 
     async def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
         self.count += 1
+
+
+def _models_called(run: PreparedRun) -> list[str] | None:
+    """Those of an automatic conversation (spec 038, FR-15); None for any other."""
+    if not run.decided.automatic:
+        return None
+    preparing, calls = run.decided.preparing, [] if run.rag is None else run.rag.calls
+    prepared = preparing is not None and any(call.preparing for call in calls)
+    return [run.entry.id, *([preparing.id] if preparing is not None and prepared else [])]
 
 
 async def _record_run(
@@ -2319,6 +2401,7 @@ async def _record_run(
             agent_kind=agent.configured_kind,
             agent_version=agent.configured_version,
             external=usage,
+            models=_models_called(run),
         )
     except Exception:
         logger.exception(
@@ -2532,7 +2615,7 @@ async def _invoke_rag(
     try:
         async with paying(run.account):
             graph = _registry(request).get(agent.name, run.entry, run.account)
-            context = _rag_context(request, ctx, rag, run.entry, run.thread_id)
+            context = _rag_context(request, ctx, rag, run)
             state = await graph.ainvoke(_rag_input(rag), config=run.config, context=context)
         message_id, sources, blocks = await _append_exchange(ctx, request, clock, run, rag, state)
     except Exception as exc:
@@ -3151,7 +3234,7 @@ async def _rag_events(
             chunks = graph.astream(
                 _rag_input(rag),
                 config=run.config,
-                context=_rag_context(request, ctx, rag, run.entry, run.thread_id),
+                context=_rag_context(request, ctx, rag, run),
                 stream_mode=["messages", "custom", "values"],
             )
             async with aclosing(chunks):

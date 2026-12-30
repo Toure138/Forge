@@ -17,7 +17,9 @@ refused only when none is under way: the limits stay those of one call after the
 refuses every call that follows, and lets those under way end, to count their real cost.
 
 The bound relies on a model built from `bounded(entry, OUTPUT_TOKENS)`: one request per call, its
-output capped, the reasoning included.
+output capped, the reasoning included. A run may call several models (spec 038): each call is
+counted at the price of the one it is given, which a `MeteredModel` tells; any other is that of the
+meter.
 """
 
 import asyncio
@@ -37,6 +39,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from app.core.clock import Clock
 from app.core.config import Settings
 from app.core.llm import (
+    MeteredModel,
     ModelEntry,
     ProviderErrorCategory,
     Tool,
@@ -188,6 +191,7 @@ class Meter:
         self.max_documents = limits.documents
         # For the usage log; the tokens are None once a call did not tell them.
         self.calls = 0
+        self.models: set[str] = set()  # those called
         self._tokens = [0, 0]
         self._untold = 0  # calls under way, or that never told what they used
         self._under_way = 0
@@ -212,8 +216,15 @@ class Meter:
     def keep_for_writings(self, writings: int, time: timedelta) -> None:
         """What the next readings leave: a run that knows its writings to come says so again as they
         are done (spec 033)."""
-        self._writing_reserve = writings * self._largest_call
-        self._writing_time = time
+        self.keep(writings * self._largest_call, time)
+
+    def keep(self, micros: int, time: timedelta) -> None:
+        """The same, when the writings to come do not all have the same model (spec 038)."""
+        self._writing_reserve, self._writing_time = micros, time
+
+    def has_room(self, micros: int) -> bool:
+        """Whether that much is left now, beside the calls under way and what is kept."""
+        return self.spent_micros + micros + self._writing_reserve <= self._limits.cost_micros
 
     async def check(self) -> None:
         """The model is still permitted, then the run still at work, its lease extended."""
@@ -233,8 +244,9 @@ class Meter:
         tools: Sequence[Tool] = (),
     ) -> AIMessage:
         """One answer of `model`, once (module docstring). `tools` are only described to it."""
+        entry = self._entry_of(model)
         size = _size(messages, tools)
-        reserve = reserved_micros(self._entry, size)
+        reserve = reserved_micros(entry, size)
         while True:
             await self.check()
             seconds, last = self._seconds(stage)
@@ -248,6 +260,7 @@ class Meter:
 
         self.spent_micros += reserve
         self.calls += 1
+        self.models.add(entry.id)
         self._under_way += 1
         self._untold += 1  # until this call tells its own: the run may be cut and logged meanwhile
         asked = model.bind_tools(tools) if tools else model
@@ -264,19 +277,19 @@ class Meter:
         except Exception as error:
             if last and timer.expired():
                 raise LimitReached("duration") from None
-            if not timer.expired() and refused_unbilled(self._entry, error):
+            if not timer.expired() and refused_unbilled(entry, error):
                 usage = _NOTHING
             category = "timeout" if timer.expired() else classify_provider_error(error)
             logger.warning(
                 "analysis_call_failed stage=%s model_id=%s category=%s error_class=%s",
                 stage,
-                self._entry.id,
+                entry.id,
                 category,
                 type(error).__name__,
             )
             raise CallFailed(category) from error
         finally:
-            spent = 0 if usage is _NOTHING else spent_micros(self._entry, usage)
+            spent = 0 if usage is _NOTHING else spent_micros(entry, usage)
             if spent is not None:
                 self.spent_micros += spent - reserve
                 self._untold -= 1
@@ -288,6 +301,11 @@ class Meter:
                 self.spent_micros = self._spent_before + self._account.spent_micros
             self._ended.set()
         return answer
+
+    def _entry_of(self, model: BaseChatModel) -> ModelEntry:
+        if isinstance(model, MeteredModel) and model.entry.id != self._entry.id:
+            return bounded(model.entry, OUTPUT_TOKENS)
+        return self._entry
 
     @property
     def seconds_left(self) -> float:

@@ -199,8 +199,7 @@ class AgentRegistry:
         paid by `account`; without any checkpointer. KeyError: unknown agent. ValueError: a paid
         model without an account."""
         spec = self._agents[name]
-        capped = spec.capped(entry)
-        model = MeteredModel(self._model_client(capped), capped, account, retries=spec.retries)
+        model = self.model(name, entry, account)
         if external is not None and name != assistant.NAME:
             raise ValueError("External tools are only available for the assistant.")
         if alive is not None and name != assistant.NAME:
@@ -208,6 +207,13 @@ class AgentRegistry:
         if name == assistant.NAME:
             return assistant.build(model, None, external, alive)
         return spec.build(model, None)
+
+    def model(self, name: str, entry: ModelEntry, account: Account | None) -> MeteredModel:
+        """The model of `entry` as the agent `name` calls it, paid by `account`: for an agent that
+        works with several of them (spec 038)."""
+        spec = self._agents[name]
+        capped = spec.capped(entry)
+        return MeteredModel(self._model_client(capped), capped, account, retries=spec.retries)
 
     def reader(self, name: str) -> Any:
         """Compile only the assistant's graph for state reading, using no provider client."""

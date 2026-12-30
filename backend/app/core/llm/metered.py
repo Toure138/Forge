@@ -136,6 +136,11 @@ class MeteredModel(BaseChatModel):
         marked._answer = True
         return marked
 
+    @property
+    def entry(self) -> ModelEntry:
+        """What its calls are paid from."""
+        return self._entry
+
     # --- what is read on a model, answered as by the contained one ---
 
     @property

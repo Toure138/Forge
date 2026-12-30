@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 
 from app.agents.mission import prompts
 from app.agents.mission.cost import maximum_micros, opinion_micros, revision_micros, tasks_micros
+from app.agents.mission.crew import Crew
 from app.schemas.missions import ExpectedItem, Finding
 from tests.agents.bench import GEMINI, PASSAGE_ID, Bench, sent
 from tests.agents.missions import approved, called, executing, meter_of, run, writer
@@ -163,9 +164,10 @@ def test_the_most_it_can_cost_is_announced(bench: Bench) -> None:
     """Plan P10: the revisions and the opinion are in the maximum; what works together is not."""
     plan = approved(*SEARCH_WRITE, bases=[bench.world.contrats], items=["Le préavis"])
     tasks, given = plan.tasks, meter_of(bench, plan).limits
-    checked = maximum_micros(GEMINI, tasks, given)
-    alone = maximum_micros(GEMINI, tasks, given, verifying=False)
-    assert alone == tasks_micros(GEMINI, tasks, 5)
+    crew = Crew.alone(GEMINI)
+    checked = maximum_micros(crew, tasks, given)
+    alone = maximum_micros(crew, tasks, given, verifying=False)
+    assert alone == tasks_micros(crew, tasks, 5)
     assert checked == min(
         alone + 2 * revision_micros(GEMINI) + opinion_micros(GEMINI), given.cost_micros
     )

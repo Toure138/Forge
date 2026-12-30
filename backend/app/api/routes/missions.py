@@ -54,6 +54,7 @@ from app.schemas.missions import (
     MissionOffer,
     MissionView,
     PreparationCost,
+    TaskModels,
 )
 from app.services import missions, model_gateway, result_files
 from app.services.calculations import Calculations, OutOfReach, view_of
@@ -246,10 +247,10 @@ async def approve_mission(
 ) -> EventSourceResponse:
     runs: list[PlanRun] = []
 
-    async def offer_now(mission: Mission) -> MissionOffer:
+    async def offer_now(mission: Mission) -> tuple[MissionOffer, TaskModels | None]:
         run, offer = await approved_mission(db, ctx, clock, request, mission)
         runs.append(run)
-        return offer
+        return offer, missions.models_of(mission.plan, run.models)
 
     now = clock.now()
     mission = await missions.approve(

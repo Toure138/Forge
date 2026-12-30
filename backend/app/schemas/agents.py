@@ -98,6 +98,9 @@ class RunRequest(BaseModel):
     tool_server_id: UUID | None = None  # spec 024: fixed for an assistant conversation
     stopped_answer_ids: StoppedAnswerIds | None = None
     as_table: AsTable = False
+    # Spec 038: Forge chose the model of this NEW conversation (`POST /choices`), and may use those
+    # of the other ranks. Nothing for a conversation that exists: it keeps what it was created with.
+    automatic: bool = False
 
 
 class PartialAccess(BaseModel):

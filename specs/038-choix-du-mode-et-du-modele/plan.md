@@ -54,7 +54,7 @@ La conversation est ensuite créée par les routes d'aujourd'hui, avec l'agent d
 ### P4. Un modèle par tâche
 
 - `RunRequest.automatic` : au premier message, la conversation garde `automatic = true`. Les forces de l'organisation servent alors ; sinon un seul modèle, comme avant.
-- `mission/crew.py` : `Crew(fast, balanced, strong)`, trois entrées du catalogue ; `Crew.alone(entry)` pour un modèle choisi par la personne. `strength_of(plan, n)`, pure :
+- `mission/crew.py` : `Crew(balanced, strong)`, deux entrées du catalogue : aucune tâche d'une Mission ne demande le rang rapide, une troisième entrée serait offerte et vérifiée sans jamais servir. L'équilibré de l'équipe est le modèle de la conversation ; `Crew.alone(entry)` pour un modèle choisi par la personne. `strength_of(plan, n)`, pure :
 
   | Travail | Force |
   |---|---|
@@ -65,7 +65,7 @@ La conversation est ensuite créée par les routes d'aujourd'hui, avec l'agent d
 - Coûts (`mission/cost.py`) : chaque fonction reçoit l'équipe. Avec `Crew.alone`, mêmes nombres qu'avant.
 - `Meter.call` prend le prix du modèle reçu (`MeteredModel.entry`) ; un modèle nu garde celui du compteur.
 - `still_permitted` vérifie toutes les entrées de l'équipe.
-- Offre : nom du modèle par tâche, empreinte sur les trois entrées. À l'accord, `missions.models` garde les identifiants des tâches et celles refaites : l'historique ne dépend pas des rangs du jour.
+- Offre : nom du modèle par tâche, empreinte sur les deux entrées, et inchangée quand il n'y en a qu'une. À l'accord, `missions.models` garde les identifiants des tâches et celles refaites : l'historique ne dépend pas des rangs du jour.
 - Question sur documents : la préparation de la recherche (008) prend le rang rapide s'il est utilisable ici, sinon le modèle affiché de la conversation.
 - Analyse : un seul modèle pour toute l'analyse, celui de P3.
 
@@ -76,7 +76,7 @@ Une tâche « Calculer » ou « Rédiger » dont le modèle a donné deux répon
 ### P6. Journal et totaux
 
 - `agent.run` ajoute `automatic`, `models` (identifiants utilisés) et `redone`.
-- `GET /organization/usage` (`spending:manage`) : ce mois-ci, par mode et par ensemble de modèles, nombre et coût. Calculé en SQL sur le journal de l'organisation. Ni personne, ni demande.
+- `GET /organization/usage` (`spending:manage`) : ce mois-ci, par mode et par ensemble de modèles, nombre et coût. Le choix lui-même est un mode à part, et la préparation d'un plan compte avec son exécution. Calculé en SQL sur le journal de l'organisation. Ni personne, ni demande.
 
 ### P7. Banc
 

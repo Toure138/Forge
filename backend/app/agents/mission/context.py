@@ -18,6 +18,7 @@ from app.agents.blocks.read import DocumentNotes
 from app.agents.blocks.search import Found
 from app.agents.blocks.write import WrittenText
 from app.agents.capabilities.labels import Label
+from app.agents.mission.crew import Team
 from app.agents.rag.citations import VerifiedAnswer
 from app.core.authz import OrganizationPermission
 from app.schemas.analyses import DocumentReading
@@ -64,6 +65,10 @@ OpenAccess = Callable[[Sequence[UUID] | None], DocumentAccess]
 
 
 async def _ignore(states: Sequence[TaskState], revisions: Sequence[MissionRevision]) -> None:
+    return None
+
+
+async def _untold(task: int) -> None:
     return None
 
 
@@ -126,7 +131,8 @@ class Executing:
     checked against what is expected, and the plan revised. `calculations`: what reads tables and
     calculates (spec 035). `web`: the web of this run (spec 037), whose pages `open_access` serves;
     `agree`: asks the person whether these exact texts may leave, and gives what may, None when they
-    refuse or do not answer."""
+    refuse or do not answer. `team`: the models of an automatic choice (spec 038), None for the one
+    the graph was built with; `redone`: told of a task about to be done again by the rank above."""
 
     meter: Meter
     plan: MissionPlan
@@ -145,6 +151,8 @@ class Executing:
     web: WebSession | None = field(default=None, repr=False, compare=False)
     agree: Callable[[Proposed], Awaitable[tuple[str, ...] | None]] = _nobody_agrees
     kept: Kept = field(default_factory=Kept, repr=False, compare=False)
+    team: Team | None = field(default=None, repr=False, compare=False)
+    redone: Callable[[int], Awaitable[None]] = _untold
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,10 @@ the permission of the capability. The first task to learn that the run is over h
 others finish the call under way, and make no other. A task that fails has already been tried twice
 by the parts. It is « failed », and those that wait for it « skipped », except the last one, which
 writes with what exists.
+
+Each task works with the model of its strength (`crew`). A calculation or a writing whose model gave
+no usable answer, twice, is done once again with the one of the rank above, if what is left holds
+the most that it can cost (spec 038, FR-8): never for a failure of the provider, a limit or a right.
 """
 
 import asyncio
@@ -18,16 +22,16 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Final, get_args
 from uuid import UUID
 
-from langchain_core.language_models import BaseChatModel
-
 from app.agents.blocks.limits import AnalysisStopped, Halted, LimitReached, ModelNotPermitted
 from app.agents.blocks.read import shares
-from app.agents.blocks.write import AccessLost
+from app.agents.blocks.write import AccessLost, WritingFailed
 from app.agents.capabilities.labels import Label, label_of, may_leave, strictest
 from app.agents.capabilities.registry import SHOWN_FIRST, WEB, WEB_READ, Declaration, Registry
 from app.agents.mission.context import Executing, SendingNotAgreed
-from app.agents.mission.cost import writing_reserve
-from app.agents.mission.tasks import Outcome, Runner, Work
+from app.agents.mission.cost import again_micros, writing_reserve
+from app.agents.mission.crew import Team, strength_of
+from app.agents.mission.tasks import NoUsableRecipe, Outcome, Runner, Work
+from app.core.llm import ModelEntry
 from app.schemas.analyses import AnalysisLimit
 from app.schemas.missions import (
     MissionLimit,
@@ -99,7 +103,7 @@ class Running:
 
     def __init__(
         self,
-        model: BaseChatModel,
+        team: Team,
         context: Executing,
         progress: Progress,
         *,
@@ -108,7 +112,7 @@ class Running:
         announce: Announce,
         enough: Callable[[int], bool],
     ) -> None:
-        self.model, self.context, self.progress = model, context, progress
+        self.team, self.context, self.progress = team, context, progress
         self._capabilities, self._runners = capabilities, runners
         self._announce, self._enough = announce, enough
         self._places = asyncio.Semaphore(context.parallel)
@@ -266,9 +270,9 @@ class Running:
             added = 0 < progress.first <= n
             if added and declared.name in SHOWN_FIRST:
                 labels.append(await self._read_until_now())
-            outcome = await self._runners[current.capability](
+            outcome = await self._work(
                 Work(
-                    model=self.model,
+                    model=self.team.model(self._entry(n)),
                     context=context,
                     task=current,
                     given=given,
@@ -299,11 +303,41 @@ class Running:
             await self._move(n, "done")
         self._keep_for_writings()
 
-    def _keep_for_writings(self) -> None:
+    @property
+    def _items(self) -> int:
+        return len(self.context.plan.expected_items)
+
+    def _entry(self, n: int) -> ModelEntry:
+        return self.team.crew.of(strength_of(self.progress.tasks, n, items=self._items))
+
+    async def _work(self, work: Work) -> Outcome:
+        """The task, and once more with the rank above (module docstring)."""
+        run = self._runners[work.task.capability]
+        try:
+            return await run(work)
+        except (NoUsableRecipe, WritingFailed) as failure:
+            n, crew = work.place, self.team.crew
+            above = crew.above(strength_of(self.progress.tasks, n, items=self._items))
+            if above is None or not self._has_room(n, again_micros(above, work.task)):
+                raise
+            await self.context.redone(n)
+            self._announce(MissionProgress(task=n, redone=True))
+            try:
+                return await run(replace(work, model=self.team.model(above)))
+            except LimitReached:
+                raise failure from None
+
+    def _has_room(self, n: int, micros: int) -> bool:
+        """What the writings after `n` need is not for it."""
+        self._keep_for_writings(but=n)
+        room = self.context.meter.has_room(micros)
+        self._keep_for_writings()
+        return room
+
+    def _keep_for_writings(self, but: int | None = None) -> None:
         progress, meter = self.progress, self.context.meter
-        later = [
-            task
-            for task, state in zip(progress.tasks, progress.states, strict=True)
-            if state not in _ENDED
-        ]
-        meter.keep_for_writings(*writing_reserve(meter.entry, later, meter.limits))
+        left = [n for n, state in enumerate(progress.states) if state not in _ENDED and n != but]
+        micros, time = writing_reserve(
+            self.team.crew, progress.tasks, left, meter.limits, items=self._items
+        )
+        meter.keep(micros if but is None or left else 0, time)

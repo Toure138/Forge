@@ -208,6 +208,15 @@ class MissionPlan(_Strict):
         return self
 
 
+class TaskModels(_Strict):
+    """What `missions.models` keeps of an automatic Mission (spec 038, FR-7): the model of each task
+    of the plan as it was approved (None: a task that asks nothing of one), and the positions of
+    those done again. The history does not depend on the ranks of the day."""
+
+    tasks: Annotated[tuple[ModelRef | None, ...], Field(max_length=MAX_TASKS)]
+    redone: Annotated[tuple[int, ...], Field(max_length=MAX_RUN_TASKS)] = ()
+
+
 # --- what is shown before the approval (FR-11) ---
 
 
@@ -223,12 +232,16 @@ class MissionOffer(BaseModel):
     fingerprint: str
     knowledge_bases: list[MissionBase]  # empty: a plan on the web alone (spec 037)
     model: ModelRef  # with the provider that will receive the texts
+    models: list[ModelRef]  # all those that may: another one too, in automatic (spec 038)
     max_documents: int = Field(ge=1, le=MAX_WORKFLOW_DOCUMENTS)
     max_minutes: int = Field(ge=1)
     max_cost_usd: float = Field(ge=0, le=MAX_WORKFLOW_COST_USD)
 
 
 class MissionTaskView(BaseModel):
+    """`model`: the one that does it, when the Mission may use several (spec 038); `redone`: it was
+    done again by that of the rank above."""
+
     name: str
     capability: MissionCapability
     instructions: str
@@ -239,6 +252,8 @@ class MissionTaskView(BaseModel):
     recent_days: RecentDays | None
     addresses: list[str]
     state: TaskState
+    model: ModelRef | None = None
+    redone: bool = False
 
 
 class MissionView(BaseModel):
@@ -280,12 +295,14 @@ class PreparationCost(BaseModel):
 
 class MissionProgress(BaseModel):
     """The data of the SSE `step` event. While preparing, `task` is null. The documents read, out of
-    those found, while a task « Lire » works."""
+    those found, while a task « Lire » works. `redone`: it is done once again, by the model of the
+    rank above (spec 038)."""
 
     task: int | None = Field(default=None, ge=0, lt=MAX_RUN_TASKS)
     state: TaskState = "running"
     documents_read: int | None = Field(default=None, ge=0)
     documents_total: int | None = Field(default=None, ge=0)
+    redone: bool | None = None
 
 
 class MissionSending(BaseModel):

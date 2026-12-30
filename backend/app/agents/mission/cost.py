@@ -1,7 +1,8 @@
 """What a Mission can cost: its preparation, then the tasks of its plan (spec 033, plan P3; FR-11,
 FR-14, FR-16), its revisions and the opinion on its result (spec 034, plan P10). Known before
-anything runs, from the plan, the model and the limits, never from a document. `Meter` then refuses
-any call that would exceed it.
+anything runs, from the plan, the models and the limits, never from a document. `Meter` then refuses
+any call that would exceed it. Each work counts at the price of its model, and a task that may be
+done again by the rank above counts that as well (spec 038, FR-8 and FR-10).
 """
 
 from collections.abc import Sequence
@@ -11,6 +12,7 @@ from typing import Final
 from app.agents.blocks.limits import CALL_TIME, OUTPUT_TOKENS, Limits, largest_call
 from app.agents.blocks.write import WRITING_ATTEMPTS
 from app.agents.capabilities.registry import CAPABILITIES
+from app.agents.mission.crew import MAY_BE_REDONE, Crew, strength_of
 from app.agents.mission.plan import PrepareWebMission
 from app.agents.mission.prompts import OPINION_BYTES, PREPARE_BYTES, REVISE_BYTES
 from app.agents.mission.revision import Opinion, RevisePlanWithWeb
@@ -38,16 +40,28 @@ def documents_at_most(tasks: Sequence[MissionTask], limits: Limits) -> int:
 
 
 def tasks_micros(
-    entry: ModelEntry, tasks: Sequence[MissionTask], documents: int, *, first: int = 0
+    crew: Crew, tasks: Sequence[MissionTask], documents: int, *, items: int = 0, first: int = 0
 ) -> int:
     """The most the tasks from `first` on can cost: what each capability counts for the documents
-    it may receive (`Declaration.cost`)."""
-    return sum(
-        CAPABILITIES[task.capability].cost(
-            entry, min(documents, sum(tasks[n].max_documents or 0 for n in task.after))
-        )
-        for task in tasks[first:]
-    )
+    it may receive (`Declaration.cost`). `items`: how many the result must hold."""
+    return sum(_task_micros(crew, tasks, n, documents, items) for n in range(first, len(tasks)))
+
+
+def _task_micros(
+    crew: Crew, tasks: Sequence[MissionTask], n: int, documents: int, items: int
+) -> int:
+    task, strength = tasks[n], strength_of(tasks, n, items=items)
+    received = min(documents, sum(tasks[waited].max_documents or 0 for waited in task.after))
+    micros = CAPABILITIES[task.capability].cost(crew.of(strength), received)
+    above = crew.above(strength)
+    return micros if above is None else micros + again_micros(above, task)
+
+
+def again_micros(above: ModelEntry, task: MissionTask) -> int:
+    """The most that doing `task` again with `above` can cost; 0 if it never is."""
+    if task.capability not in MAY_BE_REDONE:
+        return 0
+    return CAPABILITIES[task.capability].cost(above, 0)
 
 
 def opinion_micros(entry: ModelEntry) -> int:
@@ -62,23 +76,37 @@ def revision_micros(entry: ModelEntry) -> int:
 
 
 def maximum_micros(
-    entry: ModelEntry, tasks: Sequence[MissionTask], limits: Limits, *, verifying: bool = True
+    crew: Crew,
+    tasks: Sequence[MissionTask],
+    limits: Limits,
+    *,
+    items: int = 0,
+    verifying: bool = True,
 ) -> int:
     """The most a Mission can cost, its revisions and the opinion on its result included, within
     the cap, and the limit of the operator if it is lower."""
-    wanted = tasks_micros(entry, tasks, documents_at_most(tasks, limits))
+    wanted = tasks_micros(crew, tasks, documents_at_most(tasks, limits), items=items)
     if verifying:
-        wanted += MAX_REVISIONS * revision_micros(entry) + opinion_micros(entry)
+        wanted += MAX_REVISIONS * revision_micros(crew.strong) + opinion_micros(crew.balanced)
     return min(wanted, CAP_MICROS, limits.cost_micros)
 
 
 def writing_reserve(
-    entry: ModelEntry, later: Sequence[MissionTask], limits: Limits
+    crew: Crew, tasks: Sequence[MissionTask], left: Sequence[int], limits: Limits, *, items: int = 0
 ) -> tuple[int, timedelta]:
-    """What a reading leaves for the tasks after it (`Meter.keep_for_writings`): both attempts of
-    each writing, but never so many that nothing is left to read; and five minutes for each, half
-    of the whole time at most."""
-    writes = sum(task.capability == "write" for task in later)
-    affordable = limits.cost_micros // largest_call(entry) - 1  # one is for the reading
-    writings = max(1, min(WRITING_ATTEMPTS * writes, affordable))
-    return writings, min(writes * CALL_TIME, limits.duration / 2)
+    """What a reading leaves for the tasks `left`, by their positions (`Meter.keep`): both attempts
+    of each writing, the last one first, but never so many that nothing is left to read; and five
+    minutes for each, half of the whole time at most."""
+    writings = [n for n in left if tasks[n].capability == "write"]
+    calls = [
+        largest_call(crew.of(strength_of(tasks, n, items=items)))
+        for n in reversed(writings)
+        for _ in range(WRITING_ATTEMPTS)
+    ]
+    room = limits.cost_micros - largest_call(crew.balanced)  # one call is for the reading
+    kept, *others = calls or [largest_call(crew.balanced)]
+    for micros in others:
+        if kept + micros > room:
+            break
+        kept += micros
+    return kept, min(len(writings) * CALL_TIME, limits.duration / 2)

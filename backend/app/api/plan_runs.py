@@ -41,6 +41,7 @@ from app.agents.blocks.limits import (
     ModelNotPermitted,
 )
 from app.agents.blocks.write import AccessLost
+from app.agents.mission.crew import Crew
 from app.api.events import (
     AGENT_ERROR_MESSAGE,
     MODEL_UNAVAILABLE_MESSAGE,
@@ -88,7 +89,8 @@ class PlanRun:
     the conversation that the person can read when it starts. `still_permitted`, given by the only
     caller of `decide()`, says whether the model may still receive them; it raises `AccessLost`
     when the person can read none of them any more. `free_model_available`: told with a spending
-    limit reached (FR-11 of the spec 013)."""
+    limit reached (FR-11 of the spec 013). `automatic`: Forge chose the model (spec 038); `crew`: of
+    a Mission, whose strong model prepares the plan."""
 
     state: State  # of the application
     ctx: OrgContext
@@ -100,6 +102,12 @@ class PlanRun:
     drive_may_be_missing: bool  # a folder is mounted, whatever it holds (FR-17)
     still_permitted: Callable[[], Awaitable[bool]]
     preparation_budget: CheckBudget | None = None
+    automatic: bool = False
+    crew: Crew | None = None
+
+    @property
+    def models(self) -> Crew:
+        return self.crew or Crew.alone(self.entry)
 
 
 @dataclass(frozen=True)
@@ -197,6 +205,7 @@ class PlanStream(ABC):
             input_tokens=meter.input_tokens,
             output_tokens=meter.output_tokens,
             cost_micros=self.account.spent_micros,
+            models=sorted(meter.models) if self.run.automatic else None,
             **more,
         )
 
@@ -237,7 +246,7 @@ class PlanStream(ABC):
             yield sse("notice", {"code": "drive_may_be_missing"})
         try:
             output: dict[str, Any] = {}
-            graph = run.state.registry.get(self.agent_name, run.entry, self.account)
+            graph = run.state.registry.get(self.agent_name, self.meter.entry, self.account)
             # Never the mode `messages`: it would show the notes and the draft.
             chunks = graph.astream({}, context=self._context(), stream_mode=["custom", "values"])
             async with aclosing(chunks):
@@ -331,8 +340,8 @@ class PlanStream(ABC):
             "stage": self.stage,
             "organization_id": str(self.run.ctx.organization_id),
             "user_id": str(self.run.ctx.principal.user_id),
-            "model_id": self.run.entry.id,
-            "provider": self.run.entry.provider,
+            "model_id": self.meter.entry.id,
+            "provider": self.meter.entry.provider,
             "exception": type(exc).__name__,
             "cause": None if cause is None else type(cause).__name__,
             "at": line_of(exc),
@@ -357,7 +366,7 @@ class PreparationStream(PlanStream):
             return await run.still_permitted()
 
         meter = Meter(
-            run.entry,
+            run.models.strong,
             Limits.from_settings(state.settings),
             still_permitted=still_permitted,
             run=None,

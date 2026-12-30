@@ -17,13 +17,13 @@ members list and its authors' names already show, never anyone else (an id from 
 its id alone).
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Final, get_args
+from typing import TYPE_CHECKING, Any, Final, get_args
 from uuid import UUID
 
-from sqlalchemy import exists, insert, or_, select
+from sqlalchemy import BigInteger, case, cast, exists, func, insert, or_, select
 
 from app.db import tables
 from app.schemas.audit import AuditAction, AuditDetailValue, AuditOutcome, AuditTargetType
@@ -280,3 +280,54 @@ async def list_events(
     ]
     next_before_id = entries[-1].id if len(rows) > limit else None
     return entries, next_before_id
+
+
+# --- what the models did (spec 038, FR-15) ---
+
+
+@dataclass(frozen=True)
+class ModelUse:
+    """`target`: the agent, « choice » for a mode that was chosen, « configured » for any other
+    agent. `models`: their ids, joined as the entry holds them."""
+
+    target: str
+    models: str
+    runs: int
+    automatic: int
+    micros: int
+
+
+async def model_uses(db: "RequestDb", *, since: datetime, agents: Sequence[str]) -> list[ModelUse]:
+    """The runs and the choices of a mode since `since`, in the active organization, by agent of
+    `agents` and by models. Whatever their end, except what was refused: it called nothing. Neither
+    a person nor a conversation is read."""
+    a = tables.audit_events
+    chose = a.c.action == "agent.mode_chosen"
+    target = case((chose, "choice"), (a.c.target_id.in_(agents), a.c.target_id), else_="configured")
+    detail: Callable[[str], Any] = lambda name: a.c.details[name].astext  # noqa: E731
+    models = case(
+        (chose, detail("facts_model_id")),
+        else_=func.coalesce(detail("models"), detail("model_id")),
+    )
+    statement = (
+        select(
+            target.label("target"),
+            models.label("models"),
+            func.count().label("runs"),
+            func.count().filter(detail("automatic") == "true").label("automatic"),
+            func.sum(cast(detail("cost_micros"), BigInteger)).label("micros"),
+        )
+        .where(
+            a.c.organization_id == db.organization_id,
+            a.c.action.in_(("agent.run", "agent.mode_chosen")),
+            a.c.outcome != "denied",
+            a.c.occurred_at >= since,
+            models.is_not(None),  # a mode that was chosen without any call
+        )
+        .group_by(target, models)
+    )
+    rows = (await db.connection.execute(statement)).all()
+    return [
+        ModelUse(row.target, row.models, row.runs, row.automatic, int(row.micros or 0))
+        for row in rows
+    ]

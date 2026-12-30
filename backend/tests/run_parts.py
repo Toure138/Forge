@@ -133,6 +133,8 @@ SECURITY: Final = (
     "api/test_calculation_rights.py",
     "api/test_choice_logs.py",
     "api/test_choices.py",
+    "api/test_mission_crew.py",
+    "api/test_usage.py",
     "api/test_mission_logs.py",
     "api/test_mission_rights.py",
     "api/test_answer_blocks.py",

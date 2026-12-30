@@ -34,6 +34,8 @@ from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
+from langchain_core.language_models import BaseChatModel
+
 from app.agents.rag.page import SharedPage
 from app.services.search import Passage
 
@@ -57,10 +59,12 @@ class QueryEmbeddingError(Exception):
 
 @dataclass(frozen=True)
 class ModelCall:
-    """The tokens of one finished call; None when the provider gives none."""
+    """The tokens of one finished call; None when the provider gives none. `preparing`: made by the
+    model that only prepares the search (`RagContext.preparing`)."""
 
     input_tokens: int | None
     output_tokens: int | None
+    preparing: bool = False
 
 
 def _ignore(call: ModelCall) -> None:
@@ -83,3 +87,5 @@ class RagContext:
     as_table: bool = False
     page: SharedPage | None = None
     questions_only: bool = False
+    # Spec 038 (FR-7): the model that words the searches; None: the one that answers.
+    preparing: BaseChatModel | None = None

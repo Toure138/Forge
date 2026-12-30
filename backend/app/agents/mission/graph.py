@@ -52,6 +52,7 @@ from app.agents.mission.context import (
     SendingNotAgreed,
 )
 from app.agents.mission.cost import opinion_micros, tasks_micros
+from app.agents.mission.crew import Team
 from app.agents.mission.plan import (
     Prepared,
     PrepareMission,
@@ -129,6 +130,11 @@ def _announce(runtime: Runtime[Any], progress: MissionProgress) -> None:
     runtime.stream_writer({"event": "step", "data": progress.model_dump(exclude_none=True)})
 
 
+def _team(model: BaseChatModel, context: Executing) -> Team:
+    """`model` alone, unless the run was given one for each strength (spec 038)."""
+    return context.team or Team.alone(model, context.meter.entry)
+
+
 def build(
     model: BaseChatModel,
     checkpointer: BaseCheckpointSaver | None = None,
@@ -160,7 +166,7 @@ def build(
             return not _short(progress, n) and not _findings(context, outcome, "not_found")
 
         await Running(
-            model,
+            _team(model, context),
             context,
             progress,
             capabilities=capabilities,
@@ -177,13 +183,14 @@ def build(
         if _verifies(context):
             if _may_revise(progress, shown):
                 return {"progress": progress}
-            shown = await _doubted(model, context, progress, shown)
+            team = _team(model, context)
+            shown = await _doubted(team.model(team.crew.balanced), context, progress, shown)
         return {"done": _done(context, progress, shown)}
 
     async def revise(state: MissionState, runtime: Runtime[Any]) -> dict[str, Any]:
         context: Executing = runtime.context
         progress = state["progress"]
-        change = await _revise(model, context, progress)
+        change = await _revise(_team(model, context), context, progress)
         if change is None:
             progress.settled = True
         else:
@@ -489,11 +496,10 @@ def _may_revise(progress: Progress, shown: _Shown) -> bool:
     )
 
 
-async def _revise(
-    model: BaseChatModel, context: Executing, progress: Progress
-) -> MissionRevision | None:
+async def _revise(team: Team, context: Executing, progress: Progress) -> MissionRevision | None:
     """Add the tasks of a revision to `progress`; None: refused, impossible, or useless. Asked
-    once, and paid by what the approval set aside."""
+    once, of the strong model, and paid by what the approval set aside."""
+    crew = team.crew
     plan, meter, tasks = context.plan, context.meter, progress.tasks
     shown = await _shown(context, progress)
     readable = await context.levels()
@@ -517,13 +523,14 @@ async def _revise(
     )
     tool = RevisePlanWithWeb if web else RevisePlan
     try:
-        answer = await ask(model, meter, messages, tool)
+        answer = await ask(team.model(crew.strong), meter, messages, tool)
     except (CallFailed, LimitReached):
         return None
 
     def affordable(wanted: Sequence[MissionTask]) -> bool:
-        most = tasks_micros(meter.entry, wanted, meter.max_documents, first=len(tasks))
-        left = meter.limits.cost_micros - meter.spent_micros - opinion_micros(meter.entry)
+        items = len(plan.expected_items)
+        most = tasks_micros(crew, wanted, meter.max_documents, items=items, first=len(tasks))
+        left = meter.limits.cost_micros - meter.spent_micros - opinion_micros(crew.balanced)
         return most <= left
 
     found = revised(

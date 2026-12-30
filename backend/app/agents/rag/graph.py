@@ -293,12 +293,15 @@ def build(
         await context.check_alive()
         response = await asked.ainvoke(messages)
         usage = response.usage_metadata
-        context.record_call(
-            ModelCall(None, None)
-            if usage is None
-            else ModelCall(usage["input_tokens"], usage["output_tokens"])
+        read, written = (
+            (None, None) if usage is None else (usage["input_tokens"], usage["output_tokens"])
         )
+        context.record_call(ModelCall(read, written, preparing=asked is context.preparing))
         return response
+
+    async def prepared(messages: list[BaseMessage], context: RagContext) -> str:
+        """The words of a search, by the model that prepares them."""
+        return (await ask(messages, context, context.preparing or model)).text
 
     async def contextualize(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
         runtime.stream_writer(_step("contextualization"))
@@ -307,7 +310,7 @@ def build(
             history = [(past_question, "") for past_question, _ in history]
         try:
             messages = contextualize_messages(question, history)
-            query = search_query((await ask(messages, _context(runtime))).text)
+            query = search_query(await prepared(messages, _context(runtime)))
         except ENDS_THE_RUN:
             raise
         except Exception as error:
@@ -346,8 +349,7 @@ def build(
         runtime.stream_writer(_step("rephrasing"))
         searched = state.get("query") or state["question"]
         try:
-            response = await ask(rephrase_messages(searched), _context(runtime))
-            query = search_query(response.text)
+            query = search_query(await prepared(rephrase_messages(searched), _context(runtime)))
         except ENDS_THE_RUN:
             raise
         except Exception as error:

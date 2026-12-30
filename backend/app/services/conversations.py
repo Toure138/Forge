@@ -193,6 +193,16 @@ async def find(
     return row.id, row.model_id
 
 
+async def is_automatic(db: RequestDb, conversation_id: UUID) -> bool:
+    """Whether Forge chose the model of this conversation of the current user (spec 038)."""
+    organization_id, user_id = _owner(db)
+    c = tables.conversations
+    statement = select(c.c.automatic).where(
+        c.c.organization_id == organization_id, c.c.user_id == user_id, c.c.id == conversation_id
+    )
+    return bool((await db.connection.execute(statement)).scalar_one_or_none())
+
+
 async def create(
     db: RequestDb,
     agent_name: str,
@@ -206,6 +216,7 @@ async def create(
     question: str | None = None,
     unasked_until: datetime | None = None,
     from_copilot: bool = False,
+    automatic: bool = False,
 ) -> UUID:
     """A new conversation of the current user with `agent_name` in the active organization, made
     by the server, with `model_id` as its model for its whole life (FR-18). Called only once the
@@ -220,7 +231,9 @@ async def create(
 
     Spec 009: a conversation with a configured agent records its id and ALL its bases, readable or
     not. If the agent was deleted meanwhile (foreign key), it answers as one that does not
-    exist."""
+    exist.
+
+    Spec 038: `automatic`, Forge chose its model, and may use those of the other ranks."""
     organization_id, user_id = _owner(db)
     conversation_id = uuid4()
     statement = insert(tables.conversations).values(
@@ -239,6 +252,7 @@ async def create(
         had_tool_server=tool_server_id is not None,
         unasked_until=unasked_until,
         from_copilot=from_copilot,
+        automatic=automatic,
     )
     try:
         await db.connection.execute(statement)

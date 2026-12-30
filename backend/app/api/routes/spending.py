@@ -2,6 +2,8 @@
 
 GET /organization/spending/me  -> my account of the month, nothing else (`spending:read_own`)
 GET /organization/spending     -> limits, total, each person, two months (`spending:manage`)
+GET /organization/usage        -> the month by mode and by models, totals only (`spending:manage`;
+                                  spec 038)
 PUT /organization/spending/limits -> the three limits of the organization (`spending:manage`)
 PUT /organization/members/{user_id}/spending-limit -> the one of a person (`spending:manage`)
 
@@ -13,7 +15,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Response
 
-from app.api.dependencies import ClockDep, SettingsDep
+from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.core.authz import OrgContext, require
 from app.core.clock import Clock
 from app.core.config import Settings
@@ -27,7 +29,8 @@ from app.schemas.spending import (
     SpendingLimits,
     SpendingOverview,
 )
-from app.services import memberships, spending
+from app.schemas.usage import OrganizationUsage
+from app.services import memberships, spending, usage
 from app.services.spending import Caps, OrganizationLimits, to_dollars, to_micros
 
 router = APIRouter(prefix="/organization", tags=["spending"])
@@ -97,6 +100,16 @@ async def get_spending(
     clock: ClockDep,
 ) -> SpendingOverview:
     return await _overview(db, settings, clock)
+
+
+@router.get("/usage", name="get_usage", response_model=OrganizationUsage)
+async def get_usage(
+    _: Annotated[OrgContext, require("spending:manage")],
+    db: RequestDbDep,
+    catalog: CatalogDep,
+    clock: ClockDep,
+) -> OrganizationUsage:
+    return await usage.of_month(db, catalog, clock.now())
 
 
 @router.put("/spending/limits", name="update_spending_limits", response_model=SpendingOverview)

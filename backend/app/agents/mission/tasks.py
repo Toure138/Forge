@@ -164,6 +164,13 @@ class Outcome:
 Runner = Callable[[Work], Awaitable[Outcome]]
 
 
+class NoUsableRecipe(NotCalculable):
+    """Two answers of the model, and none that Forge can calculate."""
+
+    def __init__(self) -> None:
+        super().__init__("not_calculable")
+
+
 async def _twice[Given](
     context: Executing,
     bases: Sequence[UUID] | None,
@@ -400,7 +407,7 @@ async def _recipe(work: Work, tables: Sequence[RecipeInput]) -> Recipe:
             continue
         title = "".join(c if c.isprintable() else " " for c in " ".join(recipe.title.split()))
         return recipe.model_copy(update={"title": title[:MAX_TASK_NAME].strip() or work.task.name})
-    raise failure or NotCalculable("not_calculable")
+    raise failure or NoUsableRecipe
 
 
 async def write(work: Work) -> Outcome:

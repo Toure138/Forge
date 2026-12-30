@@ -33,6 +33,7 @@ from app.agents.mission.context import (
     Proposed,
     SendingNotAgreed,
 )
+from app.agents.mission.crew import Team
 from app.agents.mission.plan import Prepared
 from app.api.events import sse
 from app.api.plan_runs import (
@@ -222,7 +223,7 @@ class _Execution(ApprovedStream):
         state = run.state
         meter = Meter(
             run.entry,
-            missions.limits_of(mission, run.entry, state.settings),
+            missions.limits_of(mission, run.models, state.settings),
             still_permitted=run.still_permitted,
             run=ApprovedRun(approved_at, self._still_running),
             clock=state.clock,
@@ -239,6 +240,8 @@ class _Execution(ApprovedStream):
         self._limits: list[MissionLimit] = []
         self._readings: list[MissionReading] = []
         self._calculated: list[Calculated | NotCalculable] = []
+        self._models = missions.models_of(mission.plan, run.models)
+        self._redone: list[int] = []
         self._asking = asyncio.Lock()  # one text at a time is shown to the person
         self._web: WebSession | None = None
         if state.web_engine is not None and any(t.capability in WEB for t in mission.plan.tasks):
@@ -329,7 +332,25 @@ class _Execution(ApprovedStream):
             calculated=self._calculated.append,
             web=self._web,
             agree=self._agree,
+            team=self._team(),
+            redone=self._record_redone,
         )
+
+    def _team(self) -> Team | None:
+        """The clients of the models agreed to, all paid by the account of the run."""
+        run, crew = self.run, self.run.models
+        if crew.is_alone:
+            return None
+        registry = run.state.registry
+        clients = {e.id: registry.model(self.agent_name, e, self.account) for e in crew.entries}
+        return Team(crew, clients)
+
+    async def _record_redone(self, task: int) -> None:
+        self._redone.append(task)
+        assert self._models is not None  # there is a rank above
+        models = self._models.model_copy(update={"redone": tuple(self._redone)})
+        async with self._transaction() as db:
+            await missions.record_models(db, self._mission.id, models)
 
     def _ending_of(self, exc: Exception) -> Ending:
         if isinstance(exc, NotCalculable):
@@ -379,6 +400,7 @@ class _Execution(ApprovedStream):
                 self._calculated,
                 self._web,
             ),
+            redone=len(self._redone) if self.run.automatic else None,
             **more,
         )
 

@@ -13,6 +13,7 @@ from app.agents.mission import graph as mission
 from app.agents.mission import prompts
 from app.agents.mission.context import Done, Executing
 from app.agents.mission.cost import maximum_micros
+from app.agents.mission.crew import Crew
 from app.core.authz import OrganizationPermission
 from app.schemas.missions import (
     ExpectedItem,
@@ -114,9 +115,9 @@ def _cited(text: str) -> list[str]:
 
 def meter_of(bench: Bench, plan: MissionPlan, **given: Any) -> Meter:
     """The meter of a run: its maximum is the one that was announced."""
-    limits = Limits.from_settings(settings_for_tests())
+    limits, crew = Limits.from_settings(settings_for_tests()), Crew.alone(GEMINI)
     run = given.pop("run", ApprovedRun(bench.world.now, permitted))
-    return bench.meter(run, **{"cost_micros": maximum_micros(GEMINI, plan.tasks, limits), **given})
+    return bench.meter(run, **{"cost_micros": maximum_micros(crew, plan.tasks, limits), **given})
 
 
 def executing(

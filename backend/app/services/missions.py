@@ -29,6 +29,7 @@ from app.agents.blocks.limits import Limits
 from app.agents.capabilities.labels import Label
 from app.agents.mission.context import DocumentRead
 from app.agents.mission.cost import documents_at_most, maximum_micros
+from app.agents.mission.crew import Crew
 from app.agents.mission.plan import Outcome
 from app.core.authz import KbContext, OrgContext
 from app.core.config import Settings
@@ -51,6 +52,7 @@ from app.schemas.missions import (
     MissionStatus,
     MissionTaskView,
     MissionView,
+    TaskModels,
     TaskState,
 )
 from app.schemas.models import ModelRef
@@ -95,6 +97,7 @@ class Mission:
     ending: MissionEnding | None
     findings: tuple[Finding, ...]
     revisions: tuple[MissionRevision, ...]
+    models: TaskModels | None  # of an automatic Mission, once approved (spec 038)
     created_at: datetime
     expires_at: datetime
     message_id: UUID | None
@@ -113,8 +116,8 @@ class Preparation:
 
 
 # The offer of the moment for a waiting plan, or its own `ApiError`: given by the route, since
-# `decide()` is only called there.
-OfferNow = Callable[[Mission], Awaitable[MissionOffer]]
+# `decide()` is only called there; with the model of each task, if there are several.
+OfferNow = Callable[[Mission], Awaitable[tuple[MissionOffer, TaskModels | None]]]
 
 
 def mission_changed() -> ApiError:
@@ -174,10 +177,17 @@ def from_row(row: Any) -> Mission:
         ending=row.ending,
         findings=tuple(map(Finding.model_validate, row.findings)),
         revisions=tuple(map(MissionRevision.model_validate, row.revisions)),
+        models=_read_models(row.models),
         created_at=row.created_at,
         expires_at=row.expires_at,
         message_id=row.message_id,
     )
+
+
+def _read_models(kept: Any) -> TaskModels | None:
+    with suppress(ValidationError):
+        return None if kept is None else TaskModels.model_validate(kept)
+    return None
 
 
 async def find(db: RequestDb, mission_id: UUID) -> Mission:
@@ -379,12 +389,18 @@ async def approve(
     (`offer_now`), the same offer as the one that was shown (409), nothing else at work (409). A
     refusal leaves the plan waiting."""
     mission = await _waiting_plan(db, mission_id, catalog=catalog, now=now)
-    if (await offer_now(mission)).fingerprint != fingerprint:
+    offered, models = await offer_now(mission)
+    if offered.fingerprint != fingerprint:
         raise mission_changed()
     if await person_runs.at_work(db, catalog=catalog, now=now) is not None:
         raise person_runs.run_in_progress()
     await _change(
-        db, mission_id, "pending", status="running", lease_expires_at=now + person_runs.LEASE
+        db,
+        mission_id,
+        "pending",
+        status="running",
+        lease_expires_at=now + person_runs.LEASE,
+        models=null() if models is None else models.model_dump(mode="json"),
     )
     await _record_decision(db, mission, "approved", catalog=catalog, now=now)
     return await find(db, mission_id)
@@ -411,6 +427,11 @@ async def record_states(
 ) -> None:
     """Where the tasks are, those of `revisions` included; nothing once the Mission is over."""
     await _change(db, mission_id, "running", task_states=list(states), revisions=_dumped(revisions))
+
+
+async def record_models(db: RequestDb, mission_id: UUID, models: TaskModels) -> None:
+    """The same, for the tasks done again (spec 038)."""
+    await _change(db, mission_id, "running", models=models.model_dump(mode="json"))
 
 
 def _dumped(models: Sequence[BaseModel]) -> list[Any]:
@@ -565,7 +586,19 @@ def bases_of(plan: MissionPlan) -> list[UUID]:
     return list(dict.fromkeys(base for task in plan.tasks for base in task.knowledge_base_ids))
 
 
-def limits_of(mission: Mission, entry: ModelEntry, settings: Settings) -> Limits:
+def model_ref(entry: ModelEntry) -> ModelRef:
+    return ModelRef(id=entry.id, display_name=entry.display_name, provider=entry.provider)
+
+
+def models_of(plan: MissionPlan, crew: Crew) -> TaskModels | None:
+    """The model of each task; None when the same one does everything."""
+    if crew.is_alone:
+        return None
+    entries = crew.for_tasks(plan.tasks, items=len(plan.expected_items))
+    return TaskModels(tasks=tuple(None if one is None else model_ref(one) for one in entries))
+
+
+def limits_of(mission: Mission, crew: Crew, settings: Settings) -> Limits:
     """What the run of this plan may use: the most that it can need, within the limits of the
     operator."""
     limits = Limits.from_settings(settings)
@@ -574,16 +607,17 @@ def limits_of(mission: Mission, entry: ModelEntry, settings: Settings) -> Limits
         limits,
         documents=documents_at_most(tasks, limits),
         cost_micros=maximum_micros(
-            entry,
+            crew,
             tasks,
             limits,
+            items=len(mission.plan.expected_items),
             verifying=settings.missions_verify and bool(mission.plan.expected_items),
         ),
     )
 
 
 def offer(
-    mission: Mission, readable: Sequence[KbContext], entry: ModelEntry, settings: Settings
+    mission: Mission, readable: Sequence[KbContext], crew: Crew, settings: Settings
 ) -> MissionOffer | None:
     """What an approval would agree to now, on the bases of the plan among those that the person can
     read, `readable`; None without any. A plan on the web alone needs none of them (spec 037)."""
@@ -594,7 +628,7 @@ def offer(
     )
     if not bases and (used or not readable):
         return None
-    limits = limits_of(mission, entry, settings)
+    limits, entry = limits_of(mission, crew, settings), crew.balanced
     minutes = int(limits.duration.total_seconds() // 60)
     agreed = {
         "mission": str(mission.id),
@@ -603,11 +637,14 @@ def offer(
         "model": [entry.id, entry.provider, repr(entry.cost)],
         "limits": [limits.documents, minutes, limits.cost_micros],
     }
+    if not crew.is_alone:
+        agreed["strong_model"] = [crew.strong.id, crew.strong.provider, repr(crew.strong.cost)]
     canonical = json.dumps(agreed, sort_keys=True, ensure_ascii=True).encode()
     return MissionOffer(
         fingerprint=hashlib.sha256(canonical).hexdigest(),
         knowledge_bases=[MissionBase(id=base.knowledge_base_id, name=base.name) for base in bases],
-        model=ModelRef(id=entry.id, display_name=entry.display_name, provider=entry.provider),
+        model=model_ref(entry),
+        models=[model_ref(one) for one in crew.entries],
         max_documents=limits.documents,
         max_minutes=minutes,
         max_cost_usd=limits.cost_micros / 1_000_000,
@@ -620,14 +657,18 @@ def view(
     *,
     now: datetime,
     offer: MissionOffer | None = None,
+    models: TaskModels | None = None,
 ) -> MissionView:
-    """`names`: those of the bases that the person can read now. What waited too long is abandoned,
+    """`names`: those of the bases that the person can read now. `models`: those that `offer` would
+    give to the tasks; once approved, those that were agreed to. What waited too long is abandoned,
     even if nothing wrote it yet; a task at work, or still to come, of a Mission that is over was
     not done."""
     plan, status = mission.plan, mission.status
     if status in _WAITING and mission.expires_at <= now:
         status, offer = "abandoned", None
     over = status in ("completed", "interrupted", "failed")
+    given = mission.models or models or TaskModels(tasks=())
+    by_task = [*given.tasks, *(None for _ in plan.tasks)]
     states: list[TaskState] = [
         "skipped" if over and state in ("waiting", "running") else state
         for state in mission.task_states
@@ -649,8 +690,10 @@ def view(
                 recent_days=task.recent_days,
                 addresses=list(task.addresses),
                 state=state,
+                model=model,
+                redone=n in given.redone,
             )
-            for task, state in zip(plan.tasks, states, strict=False)
+            for n, (task, state, model) in enumerate(zip(plan.tasks, states, by_task, strict=False))
         ],
         not_possible=list(plan.not_possible),
         expected_items=list(plan.expected_items),
