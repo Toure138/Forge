@@ -182,9 +182,9 @@ async def reserve(
     organization_id, user_id = _owner(db)
     if amount_micros < 0:
         raise ValueError("a reservation cannot be negative")
-    await organizations.require_open(db)  # the last net under a paid call (spec 030, FR-5)
     month = spending_month(now)
     with _unavailable_on_error():
+        await organizations.require_open(db)  # the last net under a paid call (spec 030, FR-5)
         await _lock_platform(db, month)
         role, limits, particular = await _settings_of(db)
         known = await _reservation(db, reservation_id)
