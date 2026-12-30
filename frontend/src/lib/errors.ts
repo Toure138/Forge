@@ -257,6 +257,13 @@ const MESSAGES: Readonly<Record<string, string>> = {
   copilot_off: 'Le copilote est coupé dans votre organisation.',
   copilot_confidential_off: "Votre organisation n'autorise pas les pages confidentielles.",
   copilot_site_forbidden: 'Ce site est interdit au copilote.',
+  // Spec 043: the copilot acts on the page.
+  copilot_actions_off: "Votre organisation n'autorise pas le copilote à agir.",
+  copilot_link_cannot_act: 'Reliez de nouveau ce navigateur pour agir.',
+  copilot_site_not_listed: "Le copilote ne peut pas agir sur ce site.",
+  copilot_actions_confidential: "Une base confidentielle ne peut pas servir à remplir une page.",
+  copilot_no_proposal: "Le copilote n'a rien pu proposer. Reformulez la demande.",
+  copilot_sources_changed: 'Une source n’est plus accessible. Recommencez.',
   // Spec 031: the support access.
   support_request_not_found: "Cette demande n'existe plus.",
   support_request_closed: "Cette demande n'est plus en attente.",
@@ -388,7 +395,7 @@ export const PROCESSING_ERROR_MESSAGES: Readonly<Record<DocumentErrorReason, str
 
 /** A RAG answer without an answer (FR-43, FR-45, FR-48): shown in its place. */
 export const OUTCOME_MESSAGES: Readonly<
-  Record<Exclude<RagOutcome, 'answered' | 'unsourced'>, string>
+  Record<Exclude<RagOutcome, 'answered' | 'unsourced' | 'acted'>, string>
 > = {
   not_found: 'Je ne trouve pas cette information dans les documents.',
   no_source: "Je n'ai pas trouvé de source vérifiable pour répondre à cette question.",

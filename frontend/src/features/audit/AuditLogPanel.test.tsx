@@ -340,6 +340,8 @@ const NEW_ACTION_LABELS = [
   // Spec 042 (FR-20, FR-21).
   ['organization.copilot_access_changed', "Copilote modifié pour l'organisation"],
   ['organization.copilot_sites_changed', 'Sites interdits au copilote modifiés'],
+  ['organization.copilot_actions_changed', 'Actions du copilote sur les pages modifiées'],
+  ['copilot.acted', 'Copilote : action sur une page'],
   // Spec 037 (FR-14).
   ['organization.web_changed', "Accès au web modifié pour l'organisation"],
   // Spec 030.
@@ -1276,6 +1278,19 @@ it('copilote : le réglage, et le nombre de sites sans dire lesquels', () => {
     details: { added: 2, removed: 1, site: 'secret.example' },
   })
   expect(detailLines(sites)).toEqual(['Sites ajoutés : 2 ; retirés : 1'])
+})
+
+it('copilote qui agit : des nombres, jamais une page, une valeur ni un site (spec 043, FR-21)', () => {
+  const changed = event(1, {
+    action: 'organization.copilot_actions_changed',
+    details: { before: false, after: true, added: 1, removed: 0, site: 'secret.example' },
+  })
+  expect(detailLines(changed)).toEqual(['Agir : coupé → permis', 'Sites ajoutés : 1 ; retirés : 0'])
+  const acted = event(2, {
+    action: 'copilot.acted',
+    details: { filled: 6, clicked: 1, confirmed: 1, refused: 0, undone: false, ending: 'done', value: 'TEMOIN' },
+  })
+  expect(detailLines(acted)).toEqual(['Champs remplis : 6', 'Clics : 1', 'Confirmés à part : 1', 'Fin : terminé'])
 })
 
 it('web : le réglage et des nombres, jamais un site ni une recherche (spec 037, AC-12)', () => {

@@ -851,6 +851,12 @@ describe('message propre à chaque refus du copilote (spec 042)', () => {
     'copilot_off',
     'copilot_confidential_off',
     'copilot_site_forbidden',
+    'copilot_actions_off',
+    'copilot_link_cannot_act',
+    'copilot_site_not_listed',
+    'copilot_actions_confidential',
+    'copilot_no_proposal',
+    'copilot_sources_changed',
   ])('code %s', (code) => {
     expectHumanMessage(messageFor(code))
   })

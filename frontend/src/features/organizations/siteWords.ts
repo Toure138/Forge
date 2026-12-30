@@ -19,6 +19,16 @@ export const FORBIDDEN_SITES: SiteWords = {
   list: 'Sites interdits',
 }
 
+/** Where the copilot may act (spec 043). */
+export const ACTION_SITES: SiteWords = {
+  label: 'Site où agir',
+  add: 'Ajouter',
+  added: 'Site ajouté.',
+  remove: 'Retirer',
+  removed: 'Site retiré.',
+  list: 'Sites où agir',
+}
+
 export const ALLOWED_SITES: SiteWords = {
   label: 'Autoriser un site',
   add: 'Autoriser',

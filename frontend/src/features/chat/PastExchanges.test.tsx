@@ -74,6 +74,16 @@ it('opens on the last exchanges, then keeps the reading place when older ones co
   focus.mockRestore()
 })
 
+it('says what was done on a page, in numbers (spec 043)', () => {
+  const acted: HistoryExchange = { ...shown, question: 'Action sur une page', answer: {
+    ...shown.answer, text: '6 champs remplis, 1 envoi confirmé', outcome: 'acted', citations: [], page_sources: [], calculations: [], web: null, outside: null,
+  } as HistoryExchange['answer'] }
+  render(<PastExchanges orgId="org" conversationId="conv" exchanges={[acted]}
+    hasOlder={false} olderLoading={false} olderError={false} onOlder={vi.fn()} canDownload={false} />)
+  expect(screen.getByText('6 champs remplis, 1 envoi confirmé')).toBeInTheDocument()
+  expect(screen.queryByText('Sans source')).toBeNull()
+})
+
 it('names the site of a page, and says that it was not kept', () => {
   const cited: HistoryExchange = { ...shown, page_site: 'guide.example.com', answer: {
     ...shown.answer, text: 'Le plafond est de 800 euros [1]. Le devis attend [2].', page_sources: [2], calculations: [],

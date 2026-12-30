@@ -41,6 +41,8 @@ export function manifest(origin: string) {
     side_panel: { default_path: 'panel.html' },
     permissions: ['activeTab', 'scripting', 'sidePanel', 'storage'],
     host_permissions: [`${origin}/*`],
+    // Spec 043 (ADR-0036): none at the installation; asked for one site, at its first use.
+    optional_host_permissions: ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'],
     externally_connectable: { matches: [`${origin}/*`] },
     incognito: 'not_allowed',
     content_security_policy: {

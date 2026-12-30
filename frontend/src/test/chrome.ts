@@ -1,5 +1,6 @@
 /** A fake of the parts of Chrome that the copilot uses (spec 042), and the page in its tab. */
 import { vi } from 'vitest'
+import { type Answers, type Order, type SeenElement, hands } from '../extension/hands'
 import type { PageSigns, ReadText } from '../extension/readPage'
 import { inspectPage, readPage } from '../extension/readPage'
 
@@ -28,6 +29,22 @@ export interface FakeTab {
   read?: Partial<ReadText> | null
   /** Chrome refuses the script. */
   closed?: boolean
+  active?: boolean
+  /** What `hands` finds there (spec 043). */
+  elements?: SeenElement[]
+  /** What it answers to an order; else, what it says when all goes well. */
+  answers?: (order: Order) => unknown
+}
+
+const WELL: { [K in keyof Answers]: Answers[K] } = {
+  look: [],
+  mark: true,
+  start: true,
+  act: 'done',
+  form: { to: null, fields: [], hidden: 0 },
+  said: [],
+  undo: { restored: 1, kept: 0 },
+  forget: true,
 }
 
 export const PAGE_TEXT = 'Le plafond des achats sans devis est de 800 euros par commande.'
@@ -40,13 +57,24 @@ export function fakeChrome(tabs: Record<number, FakeTab> = {}) {
   const messages: chrome.ExternalListener[] = []
   /** The functions run in a tab, in order: `inspect 1`, `read 1`. */
   const ran: string[] = []
-  const executeScript = vi.fn(async (injection: { target: { tabId: number }; func: unknown }) => {
-    const { target, func } = injection
+  /** The orders given to `hands`, in order. */
+  const orders: Order[] = []
+  /** The sites that the person allowed. */
+  const granted = new Set<string>()
+  const executeScript = vi.fn(async (injection: { target: { tabId: number }; func: unknown; args?: unknown[] }) => {
+    const { target, func, args } = injection
     const tab = tabs[target.tabId]
     if (tab === undefined || tab.closed) throw new Error('Cannot access this page.')
     if (func === inspectPage) {
       ran.push(`inspect ${target.tabId}`)
       return [{ result: { password: false, card: false, ...tab.signs } }]
+    }
+    if (func === hands) {
+      const order = structuredClone(args?.[0]) as Order
+      orders.push(order)
+      const answer = tab.answers?.(order)
+      if (answer !== undefined) return [{ result: await answer }]
+      return [{ result: order.do === 'look' ? (tab.elements ?? []) : WELL[order.do] }]
     }
     if (func !== readPage) throw new Error('Unknown function.')
     ran.push(`read ${target.tabId}`)
@@ -59,10 +87,21 @@ export function fakeChrome(tabs: Record<number, FakeTab> = {}) {
     tabs: {
       get: vi.fn(async (id: number) => {
         if (tabs[id] === undefined) throw new Error('No tab.')
-        return { id, windowId: 1, url: tabs[id].url }
+        return { id, windowId: 1, url: tabs[id].url, active: tabs[id].active ?? true }
       }),
     },
     scripting: { executeScript },
+    permissions: {
+      request: vi.fn(async ({ origins }: { origins: string[] }) => {
+        origins.forEach((origin) => granted.add(origin))
+        return true
+      }),
+      remove: vi.fn(async ({ origins }: { origins: string[] }) => {
+        origins.forEach((origin) => granted.delete(origin))
+        return true
+      }),
+      getAll: vi.fn(async () => ({ origins: ['http://localhost:5173/*', ...granted] })),
+    },
     storage: {
       local,
       session,
@@ -83,6 +122,7 @@ export function fakeChrome(tabs: Record<number, FakeTab> = {}) {
     session,
     tabs,
     ran,
+    orders,
     executeScript,
     /** The gesture: the icon, or the shortcut, which is the same event. */
     click: (tabId: number) => clicked.forEach((f) => f({ id: tabId, windowId: 1 })),

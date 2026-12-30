@@ -4,6 +4,8 @@ import { messageFor } from '../lib/errors'
 import { PROVIDER_LABELS, modelRefLabel } from '../lib/models'
 import { BUTTON, DANGER_BUTTON, FIELD, MAIN_BUTTON } from '../features/agents/styles'
 import { CopilotExchange } from './CopilotExchange'
+import { HandsPanel } from './HandsPanel'
+import { nameOf, type Hands, useHands } from './useHands'
 import { FORGE_ORIGIN } from './origin'
 import { MAX_TEXT } from './pageAccess'
 import { refusalMessage } from './refusals'
@@ -16,6 +18,7 @@ const COUNT = new Intl.NumberFormat('fr-FR')
 /** The panel beside the page (spec 042): every text of a page, a base or a model is plain React. */
 export function CopilotPanel() {
   const copilot = useCopilot()
+  const hands = useHands(copilot)
   const { link, failure, setup } = copilot
 
   return (
@@ -24,7 +27,7 @@ export function CopilotPanel() {
       {link === 'unlinked' && <Unlinked />}
       {link === 'linked' && (
         <>
-          <Header copilot={copilot} />
+          <Header copilot={copilot} hands={hands} />
           {failure !== null && (
             <div role="alert" className="space-y-2 px-4 py-3 text-danger">
               <p>{failure}</p>
@@ -41,8 +44,8 @@ export function CopilotPanel() {
               {messageFor('copilot_off')}
             </p>
           )}
-          <Thread copilot={copilot} />
-          {setup !== null && setup.access !== 'off' && <Question copilot={copilot} />}
+          <Thread copilot={copilot} hands={hands} />
+          {setup !== null && setup.access !== 'off' && <Question copilot={copilot} hands={hands} />}
         </>
       )}
     </main>
@@ -61,7 +64,7 @@ function Unlinked() {
 }
 
 /** Which page it is about, and what will leave of it. */
-function Header({ copilot }: { copilot: Copilot }) {
+function Header({ copilot, hands }: { copilot: Copilot; hands: Hands }) {
   const { page, isLevelAllowed } = copilot
   const removed = useRef<HTMLDivElement>(null)
   const levelId = useId()
@@ -141,7 +144,31 @@ function Header({ copilot }: { copilot: Copilot }) {
             >
               {page.page.text}
             </p>
+            {page.page.elements !== null && page.page.elements.length > 0 && (
+              <>
+                <h2 className="pt-2 font-semibold">Pour agir, aussi</h2>
+                <ul
+                  aria-label="Champs et boutons qui partent"
+                  className="max-h-48 list-disc overflow-y-auto py-1 pl-5 break-words"
+                >
+                  {page.page.elements.map((element) => (
+                    <li key={element.n}>
+                      {nameOf(element)}
+                      {element.options.length > 0 && ` (${element.options.filter(Boolean).join(', ')})`}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </details>
+          {hands.needsNewLink && (
+            <p className="text-sm text-warn">
+              {messageFor('copilot_link_cannot_act')}{' '}
+              <a href={FORGE_ORIGIN} target="_blank" rel="noopener noreferrer" className="underline">
+                Ouvrir Forge
+              </a>
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
@@ -170,7 +197,7 @@ function Header({ copilot }: { copilot: Copilot }) {
   )
 }
 
-function Thread({ copilot }: { copilot: Copilot }) {
+function Thread({ copilot, hands }: { copilot: Copilot; hands: Hands }) {
   const { exchanges, orgId, canAsk } = copilot
   const last = exchanges.at(-1)
   return (
@@ -190,24 +217,24 @@ function Thread({ copilot }: { copilot: Copilot }) {
             onAnswerHere={() => void copilot.send(exchange.question, exchange)}
           />
         ))}
+      <HandsPanel hands={hands} />
       <Settings copilot={copilot} />
     </div>
   )
 }
 
-function Question({ copilot }: { copilot: Copilot }) {
+function Question({ copilot, hands }: { copilot: Copilot; hands: Hands }) {
   const { isRunning, canAsk, selected, models, isNew, setup, bases } = copilot
   const [text, setText] = useState('')
   const [refused, setRefused] = useState<string | null>(null)
   const field = useRef<HTMLTextAreaElement>(null)
-  const isReady = canAsk && text.trim() !== ''
+  const isReady = canAsk && !hands.isBusy && text.trim() !== ''
 
-  const submit = async () => {
-    if (!isReady) return
+  const submit = async (send: (question: string) => Promise<{ refused: string } | null>) => {
     const question = text.trim()
     setText('')
     setRefused(null)
-    const answer = await copilot.send(question)
+    const answer = await send(question)
     if (answer === null) return
     setRefused(answer.refused)
     setText((typed) => (typed === '' ? question : typed))
@@ -216,7 +243,7 @@ function Question({ copilot }: { copilot: Copilot }) {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
     e.preventDefault()
-    void submit()
+    if (isReady) void submit(copilot.send)
   }
 
   const toggle = (id: string, isChecked: boolean) =>
@@ -226,7 +253,7 @@ function Question({ copilot }: { copilot: Copilot }) {
     <form
       onSubmit={(e: FormEvent) => {
         e.preventDefault()
-        void submit()
+        if (isReady) void submit(copilot.send)
       }}
       className="shrink-0 space-y-2 border-t border-line px-4 py-3"
     >
@@ -254,6 +281,16 @@ function Question({ copilot }: { copilot: Copilot }) {
         ) : (
           <button type="submit" aria-disabled={!isReady} className={`${MAIN_BUTTON} aria-disabled:bg-control aria-disabled:text-muted`}>
             Envoyer
+          </button>
+        )}
+        {hands.canAct && (
+          <button
+            type="button"
+            aria-disabled={text.trim() === ''}
+            onClick={() => text.trim() !== '' && void submit(hands.propose)}
+            className={`${BUTTON} aria-disabled:text-muted`}
+          >
+            Agir sur la page
           </button>
         )}
         {!isNew && (
@@ -346,16 +383,31 @@ function ModelChoice({
   )
 }
 
+/** What Chrome lets the copilot act on, site by site (spec 043, FR-18). */
+function useGivenSites() {
+  const [sites, setSites] = useState<string[]>([])
+  const load = async () => {
+    const { origins = [] } = await chrome.permissions.getAll()
+    setSites(origins.map((origin) => origin.replace(/\/\*$/, '')).filter((site) => site !== FORGE_ORIGIN))
+  }
+  const withdraw = async (site: string) => {
+    await chrome.permissions.remove({ origins: [`${site}/*`] })
+    await load()
+  }
+  return { sites, load, withdraw }
+}
+
 function Settings({ copilot }: { copilot: Copilot }) {
   const { organizations, orgId, mySites } = copilot
   const [isCutting, setCutting] = useState(false)
+  const { sites: actionSites, load, withdraw } = useGivenSites()
   const confirm = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (isCutting) confirm.current?.focus()
   }, [isCutting])
 
   return (
-    <details className="text-sm">
+    <details className="text-sm" onToggle={(e) => e.currentTarget.open && void load()}>
       <summary className="min-h-11 cursor-pointer content-center text-muted">Réglages</summary>
       <div className="space-y-4 pt-2">
         {organizations.length > 1 && (
@@ -388,6 +440,26 @@ function Settings({ copilot }: { copilot: Copilot }) {
                     className={BUTTON}
                   >
                     Autoriser
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {actionSites.length > 0 && (
+          <div>
+            <h2 className="font-semibold">Sites où j'ai permis d'agir</h2>
+            <ul>
+              {actionSites.map((site) => (
+                <li key={site} className="flex items-center justify-between gap-2 py-1">
+                  <span className="min-w-0 break-all">{site}</span>
+                  <button
+                    type="button"
+                    aria-label={`Retirer ${site}`}
+                    onClick={() => void withdraw(site)}
+                    className={BUTTON}
+                  >
+                    Retirer
                   </button>
                 </li>
               ))}

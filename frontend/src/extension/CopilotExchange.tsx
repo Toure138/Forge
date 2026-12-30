@@ -153,6 +153,7 @@ function Final({ orgId, threadId, isPageAlone, final }: FinalProps) {
   )
 
   if (outcome === 'not_found' && isPageAlone) return <p>{NOT_IN_THE_PAGE}</p>
+  if (outcome === 'acted') return null // only in the history of Forge (spec 043)
   if (outcome !== 'answered' && outcome !== 'unsourced') return <p>{OUTCOME_MESSAGES[outcome]}</p>
 
   const open = (n: number, from: HTMLElement) => {

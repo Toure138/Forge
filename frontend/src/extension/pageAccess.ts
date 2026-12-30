@@ -6,6 +6,7 @@
  * Chrome lets the extension read the tab until it goes to another SITE (T001): it reads once, here,
  * and never again without a new gesture.
  */
+import { type Answers, type Order, type SeenElement, hands } from './hands'
 import { type PageSigns, type ReadText, inspectPage, readPage } from './readPage'
 import { isForbidden, siteOf } from './siteLevels'
 
@@ -33,6 +34,11 @@ export interface OpenedPage {
   text: string
   cut: boolean
   selected: boolean
+  /** Where it was read, to act there and nowhere else: neither ever leaves (spec 043). */
+  tabId: number
+  address: string
+  /** Null: the copilot may not act on this site. */
+  elements: SeenElement[] | null
 }
 
 export type PageResult = OpenedPage | { refusal: Refusal }
@@ -51,23 +57,40 @@ async function inTab<A extends unknown[], R>(
   tabId: number,
   func: (...args: A) => R,
   args: A,
-): Promise<R | undefined> {
+): Promise<Awaited<R> | undefined> {
   // The main frame only: the pages of others inside it are not read.
   const [frame] = await chrome.scripting.executeScript({ target: { tabId }, func, args })
   return frame?.result
 }
 
-/** `forbidden` reads the settings again: it may throw (link cut, copilot off), before any reading. */
+export const MAX_ELEMENTS = 150
+
+/** One order to the page (`hands.ts`); undefined: the page has gone. */
+export async function toHands<O extends Order>(
+  tabId: number,
+  order: O,
+): Promise<Answers[O['do']] | undefined> {
+  const answer = await inTab(tabId, hands, [order]).catch(() => undefined)
+  return answer as Answers[O['do']] | undefined
+}
+
+/** The same rule as `copilot_sites.may_act_on` of the server: the site itself, with its port. */
+export function isActionSite(site: string, sites: readonly string[]): boolean {
+  return sites.includes(site.toLowerCase().replace(/^www\./, ''))
+}
+
+/** `settings` reads them again: it may throw (link cut, copilot off), before any reading. */
 export async function openPage(
   tabId: number,
-  forbidden: () => Promise<readonly string[]>,
+  settings: () => Promise<{ forbidden: readonly string[]; actionSites: readonly string[] }>,
 ): Promise<PageResult> {
   const tab = await chrome.tabs.get(tabId).catch(() => undefined)
   const address = tab?.url
   const refusal = refusalOf(address)
   if (refusal !== null || address === undefined) return { refusal: refusal ?? 'browser_page' }
   const site = siteOf(address)
-  if (isForbidden(site, await forbidden())) return { refusal: 'copilot_site_forbidden' }
+  const { forbidden, actionSites } = await settings()
+  if (isForbidden(site, forbidden)) return { refusal: 'copilot_site_forbidden' }
 
   let signs: PageSigns | undefined
   let read: ReadText | null | undefined
@@ -85,5 +108,7 @@ export async function openPage(
   const { selected, cut, text } = read
   if (text.length < (selected ? 1 : MIN_TEXT)) return { refusal: 'empty' }
   const title = read.title.trim().slice(0, MAX_TITLE)
-  return { site, title, text, cut, selected }
+  const look: Order = { do: 'look', address, most: MAX_ELEMENTS }
+  const elements = isActionSite(site, actionSites) ? await toHands(tabId, look) : null
+  return { site, title, text, cut, selected, tabId, address, elements: elements ?? null }
 }

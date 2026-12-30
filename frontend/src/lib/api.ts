@@ -64,6 +64,8 @@ export type Permission =
   // Spec 042: use the browser copilot; decide what the organization allows of it.
   | 'copilot:use'
   | 'copilot:manage'
+  // Spec 043: have it act on a page.
+  | 'copilot:act'
   // Spec 037: send searches to the web; decide what the organization allows of it.
   | 'web:use'
   | 'web:manage'
@@ -260,6 +262,9 @@ export type AuditAction =
   // Spec 042: what is allowed of the copilot; how many forbidden sites, never which ones.
   | 'organization.copilot_access_changed'
   | 'organization.copilot_sites_changed'
+  // Spec 043: on or off and how many sites; what was done on a page, in numbers.
+  | 'organization.copilot_actions_changed'
+  | 'copilot.acted'
   // Spec 037: the web allowed or stopped; how many sites, never which ones.
   | 'organization.web_changed'
   // Spec 030 (FR-16).
@@ -547,8 +552,15 @@ export interface OpenedAction {
   knowledge_base_ids?: string[]
 }
 /** Mirror of `RagOutcome` (`app/schemas/agents.py`). */
-/** `unsourced` (spec 042): written from the page of a browser without any citation; shown, and said. */
-export type RagOutcome = 'answered' | 'not_found' | 'no_source' | 'no_documents' | 'unsourced'
+/** `unsourced` (spec 042): written from the page of a browser without any citation; shown, and said.
+ * `acted` (spec 043): what was done on a page, in numbers; only in the history. */
+export type RagOutcome =
+  | 'answered'
+  | 'not_found'
+  | 'no_source'
+  | 'no_documents'
+  | 'unsourced'
+  | 'acted'
 /** FR-47: the user can still read `readable` of the `total` bases of the conversation. */
 export interface PartialAccess {
   readable: number
@@ -2647,7 +2659,7 @@ const PROPOSAL_ERRORS: readonly ProposalErrorCode[] = [
 ]
 const MODEL_PROVIDERS: readonly ModelProvider[] = ['anthropic', 'google_genai', 'openai', 'ollama']
 const RAG_OUTCOMES: readonly RagOutcome[] = [
-  'answered', 'not_found', 'no_source', 'no_documents', 'unsourced',
+  'answered', 'not_found', 'no_source', 'no_documents', 'unsourced', 'acted',
 ]
 const DRIVE_NOTICES: readonly DriveNotice[] = [
   'drive_not_connected',
@@ -5346,6 +5358,13 @@ export interface CopilotLink {
   name: string
   created_at: string
   last_used_at: string
+  /** Said once, when it was linked (spec 043). */
+  may_act: boolean
+}
+/** Where the copilot may act (spec 043): these sites only, without their sub-domains. */
+export interface CopilotActionsSetting {
+  enabled: boolean
+  sites: string[]
 }
 
 export function setCopilotAccess(orgId: string, access: CopilotAccess): Promise<ActiveOrganization> {
@@ -5361,13 +5380,26 @@ export async function setCopilotSites(orgId: string, sites: string[]): Promise<s
     await requestJson<{ sites: string[] }>('/organization/copilot/sites', { method: 'PUT', orgId, body })
   ).sites
 }
+export function getCopilotActions(orgId: string): Promise<CopilotActionsSetting> {
+  return requestJson('/organization/copilot/actions', { orgId })
+}
+export function setCopilotActions(
+  orgId: string,
+  setting: CopilotActionsSetting,
+): Promise<CopilotActionsSetting> {
+  return requestJson('/organization/copilot/actions', { method: 'PUT', orgId, body: setting })
+}
 /** My linked browsers, whatever the organization. */
 export function listCopilotLinks(): Promise<CopilotLink[]> {
   return requestJson('/copilot/links')
 }
 /** 409 `copilot_links_limit` beyond five. */
-export function createCopilotLink(name: string, challenge: string): Promise<CopilotLinkCode> {
-  return requestJson('/copilot/links', { method: 'POST', body: { name, challenge } })
+export function createCopilotLink(
+  name: string,
+  challenge: string,
+  may_act: boolean,
+): Promise<CopilotLinkCode> {
+  return requestJson('/copilot/links', { method: 'POST', body: { name, challenge, may_act } })
 }
 export function cutCopilotLink(linkId: string): Promise<void> {
   return requestVoid('/copilot/links/' + id(linkId), { method: 'DELETE' })
@@ -6147,6 +6179,7 @@ export type SupportSheet =
       calendar_access: CalendarAccessMode
       mail_sending: MailSendingMode
       copilot_access: CopilotAccess
+      copilot_acts: boolean
       web_enabled: boolean
     }
   | { part: 'documents'; bases: SupportSheetBase[] }

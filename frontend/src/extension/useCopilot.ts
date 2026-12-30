@@ -160,7 +160,10 @@ export function useCopilot() {
           setFailure(null)
           access = now.access
           if (access === 'off') throw new ApiError(403, 'copilot_off', 'Off.')
-          return [...now.forbidden_sites, ...(await ownSites())]
+          return {
+            forbidden: [...now.forbidden_sites, ...(await ownSites())],
+            actionSites: now.may_act ? now.action_sites : [],
+          }
         })
         if ('refusal' in read) return show({ status: 'refused', refusal: read.refusal })
         const level = await levelOf(read.site)

@@ -5,7 +5,8 @@ import { forbid, isForbidden, keepLevel, levelOf, ownSites, siteOf } from './sit
 
 const FORBIDDEN = ['mabanque.fr', 'example.org']
 const PAGE = 'https://guide.example.com/eleve?id=42#paiements'
-const forbidden = async () => FORBIDDEN
+const forbidden = async () => ({ forbidden: FORBIDDEN, actionSites: ['crm.example.com'] })
+const HERE = { tabId: 1, address: PAGE, elements: null }
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -62,7 +63,21 @@ describe('la page lue', () => {
       text: PAGE_TEXT,
       cut: false,
       selected: false,
+      ...HERE,
     })
+  })
+
+  it.each([
+    ['https://crm.example.com/fiche?id=TEMOIN', true],
+    ['https://www.crm.example.com/', true],
+    ['https://autre.crm.example.com/', false],
+    ['https://crm.example.com:8443/', false],
+    ['https://crm.example.com.evil.example/', false],
+  ])('%s : ses champs ne sont relevés que sur un site de la liste (spec 043, AC-1)', async (url, isListed) => {
+    const { orders } = fakeChrome({ 1: { url } })
+    const read = await openPage(1, forbidden)
+    expect('elements' in read && read.elements).toEqual(isListed ? [] : null)
+    expect(orders).toEqual(isListed ? [{ do: 'look', address: url, most: 150 }] : [])
   })
 
   it('sur l’ordinateur lui-même, sans HTTPS', async () => {

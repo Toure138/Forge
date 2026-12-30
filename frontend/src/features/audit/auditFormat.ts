@@ -230,6 +230,8 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'mail.batch_ended': 'Envoi de courriels terminé',
   'organization.copilot_access_changed': "Copilote modifié pour l'organisation",
   'organization.copilot_sites_changed': 'Sites interdits au copilote modifiés',
+  'organization.copilot_actions_changed': 'Actions du copilote sur les pages modifiées',
+  'copilot.acted': 'Copilote : action sur une page',
   'organization.web_changed': "Accès au web modifié pour l'organisation",
   'organization.deletion_scheduled': "Suppression de l'organisation programmée",
   'organization.deletion_cancelled': "Suppression de l'organisation annulée",
@@ -328,6 +330,7 @@ const PERMISSION_LABELS: Readonly<
   'calendar:manage': "gérer la lecture de l'agenda dans l’organisation",
   'copilot:use': 'utiliser le copilote',
   'copilot:manage': 'régler le copilote de l’organisation',
+  'copilot:act': 'faire agir le copilote sur une page',
   'web:use': 'utiliser le web',
   'web:manage': "régler l'accès au web de l'organisation",
   'support:read': 'voir les accès de support ouverts',
@@ -412,6 +415,11 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   copilot_off: 'copilote coupé',
   copilot_confidential_off: 'pages confidentielles non autorisées',
   copilot_site_forbidden: 'site interdit au copilote',
+  // Spec 043.
+  copilot_actions_off: 'actions du copilote coupées',
+  copilot_site_not_listed: 'site où le copilote ne peut pas agir',
+  copilot_actions_confidential: 'base confidentielle',
+  copilot_sources_changed: 'source devenue inaccessible',
 }
 
 /** Why a launch was refused, or a run or a share ended; else one of `REASON_LABELS`. */
@@ -727,7 +735,29 @@ const SERVICE_COUNTERS: Readonly<Record<string, string>> = {
   services_agreements: 'Accords demandés pour ces services',
   services_refused: 'Services refusés ou sans réponse',
 }
+/** Spec 043 (FR-21): a proposal, then what was done, numbers only. */
+const HANDS_COUNTERS: Readonly<Record<string, string>> = {
+  proposed: 'Gestes proposés',
+  by_hand: 'Laissés à la personne',
+  flagged: 'À vérifier',
+}
+const ACTED_COUNTS: Readonly<Record<string, string>> = {
+  filled: 'Champs remplis',
+  chosen: 'Choix faits',
+  checked: 'Cases changées',
+  clicked: 'Clics',
+  confirmed: 'Confirmés à part',
+  refused: 'Refusés',
+  uncertain: 'Incertains',
+}
+const ACTED_ENDINGS: Readonly<Record<string, string>> = {
+  done: 'terminé',
+  stopped: 'arrêté',
+  changed: 'la page a changé',
+  declined: 'refusé par la personne',
+}
 const AGENT_KEYS: ReadonlySet<string> = new Set([
+  ...Object.keys(HANDS_COUNTERS),
   'agent_kind',
   // Spec 015: a publication, a copy, and the version that answered.
   'version',
@@ -945,6 +975,10 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (action === 'organization.mail_sending_changed') return SENDING_SETTING_KEYS
   if (action === 'mail.batch_ended') return EMAIL_BATCH_KEYS
   if (action === 'organization.copilot_sites_changed') return new Set(['added', 'removed'])
+  if (action === 'organization.copilot_actions_changed') {
+    return new Set(['before', 'after', 'added', 'removed'])
+  }
+  if (action === 'copilot.acted') return new Set([...Object.keys(ACTED_COUNTS), 'undone', 'ending'])
   if (action === 'organization.web_changed') {
     return new Set(['enabled', 'only_listed', 'added', 'removed'])
   }
@@ -1089,6 +1123,24 @@ export function detailLines(event: AuditEntry): string[] {
   if (event.action === 'organization.copilot_sites_changed') {
     const count = (value: AuditDetailValue | undefined) => (typeof value === 'number' ? value : 'inconnu')
     return [`Sites ajoutés : ${count(take('added'))} ; retirés : ${count(take('removed'))}`]
+  }
+  if (event.action === 'organization.copilot_actions_changed') {
+    const count = (value: AuditDetailValue | undefined) => (typeof value === 'number' ? value : 'inconnu')
+    const state = (value: AuditDetailValue | undefined) => (value === true ? 'permis' : 'coupé')
+    return [
+      `Agir : ${state(take('before'))} → ${state(take('after'))}`,
+      `Sites ajoutés : ${count(take('added'))} ; retirés : ${count(take('removed'))}`,
+    ]
+  }
+  if (event.action === 'copilot.acted') {
+    for (const [key, name] of Object.entries(ACTED_COUNTS)) {
+      const value = take(key)
+      if (typeof value === 'number' && value > 0) lines.push(`${name} : ${value}`)
+    }
+    if (take('undone') === true) lines.push('Anciennes valeurs remises')
+    const ending = take('ending')
+    if (typeof ending === 'string') lines.push(`Fin : ${lookup(ACTED_ENDINGS, ending)}`)
+    return lines
   }
   if (event.action === 'organization.web_changed') {
     const count = (value: AuditDetailValue | undefined) => (typeof value === 'number' ? value : 'inconnu')
@@ -1327,7 +1379,11 @@ export function detailLines(event: AuditEntry): string[] {
   }
   const rowsRead = take('calculation_rows')
   if (rowsRead !== undefined) lines.push(`Lignes lues : ${lookup(ROW_LABELS, rowsRead)}`)
-  for (const [key, label] of Object.entries({ ...WEB_COUNTERS, ...SERVICE_COUNTERS })) {
+  for (const [key, label] of Object.entries({
+    ...WEB_COUNTERS,
+    ...SERVICE_COUNTERS,
+    ...HANDS_COUNTERS,
+  })) {
     const count = take(key)
     if (count !== undefined) lines.push(`${label} : ${text(count)}`)
   }

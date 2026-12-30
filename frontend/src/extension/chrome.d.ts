@@ -12,6 +12,7 @@ declare namespace chrome {
     windowId: number
     /** Only of the tab that the person gave (`activeTab`). */
     url?: string
+    active?: boolean
   }
   interface Area {
     get(key: string): Promise<Record<string, unknown>>
@@ -30,11 +31,18 @@ declare namespace chrome {
   const sidePanel: { open(options: { windowId: number }): Promise<void> }
   const tabs: { get(tabId: number): Promise<Tab> }
   const scripting: {
+    /** A promise of the function is awaited. */
     executeScript<A extends unknown[], R>(injection: {
       target: { tabId: number }
       func: (...args: A) => R
       args?: A
-    }): Promise<{ result?: R }[]>
+    }): Promise<{ result?: Awaited<R> }[]>
+  }
+  /** The sites where the person lets the copilot act (spec 043). */
+  const permissions: {
+    request(asked: { origins: string[] }): Promise<boolean>
+    remove(given: { origins: string[] }): Promise<boolean>
+    getAll(): Promise<{ origins?: string[] }>
   }
   const storage: {
     /** On this computer, until the extension is removed. Never a text of a page. */

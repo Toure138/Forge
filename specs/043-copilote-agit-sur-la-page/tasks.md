@@ -22,10 +22,10 @@
 
 ## Phase 4 — Écrans
 
-- [ ] **T012** Client, manifeste, droit par site. Test : `manifest.test.ts`. (FR-18 ; AC-10)
-- [ ] **T013** `useHands` : de la demande à la fin. Test : `useHands.test.tsx`. (P4, P5 ; AC-1, AC-3, AC-11)
-- [ ] **T014** Panneau : liste, correction, accord, suite, confirmation. Test : `HandsPanel.test.tsx`. (FR-6 à FR-8, FR-22 ; AC-12)
-- [ ] **T015** Réglage de l'organisation, « Mes navigateurs », historique, journal d'audit.
+- [x] **T012** Client, manifeste, droit par site. Test : `manifest.test.ts`. (FR-18 ; AC-10)
+- [x] **T013** `useHands` : de la demande à la fin. Test : `useHands.test.tsx`. (P4, P5 ; AC-1, AC-3, AC-11)
+- [x] **T014** Panneau : liste, correction, accord, suite, confirmation. Test : `HandsPanel.test.tsx`. (FR-6 à FR-8, FR-22 ; AC-12)
+- [x] **T015** Réglage de l'organisation, « Mes navigateurs », historique, journal d'audit.
 
 ## Phase 5 — Fin
 

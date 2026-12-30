@@ -153,9 +153,11 @@ import {
   setMailAccess,
   createCopilotLink,
   cutCopilotLink,
+  getCopilotActions,
   getCopilotSites,
   listCopilotLinks,
   setCopilotAccess,
+  setCopilotActions,
   setCopilotSites,
   setWorkflowSharing,
   shareConfiguredAgent,
@@ -2390,7 +2392,7 @@ describe('api client: previews (spec 028)', () => {
 
 describe('api client: copilote (spec 042)', () => {
   it('copilote : mes navigateurs, le réglage et les sites', async () => {
-    const link = { id: RUN, name: 'Chrome', created_at: '2026-12-29T12:00:00Z', last_used_at: '2026-12-29T12:00:00Z' }
+    const link = { id: RUN, name: 'Chrome', created_at: '2026-12-29T12:00:00Z', last_used_at: '2026-12-29T12:00:00Z', may_act: true }
     const code = { id: RUN, code: 'c'.repeat(43), expires_at: '2026-12-29T12:02:00Z' }
     const spy = mockFetch({
       'GET /api/copilot/links': json([link]),
@@ -2399,16 +2401,22 @@ describe('api client: copilote (spec 042)', () => {
       'PUT /api/organization/copilot': json({ copilot_access: 'standard' }),
       'GET /api/organization/copilot/sites': json({ sites: ['paie.example'] }),
       'PUT /api/organization/copilot/sites': json({ sites: ['rh.example'] }),
+      'GET /api/organization/copilot/actions': json({ enabled: false, sites: [] }),
+      'PUT /api/organization/copilot/actions': json({ enabled: true, sites: ['crm.example'] }),
     })
     setCsrfToken('csrf-1')
     expect(await listCopilotLinks()).toEqual([link])
-    expect(await createCopilotLink('Chrome', 'x'.repeat(43))).toEqual(code)
-    expect(callsTo(spy, 'POST /api/copilot/links')[0].body).toEqual({ name: 'Chrome', challenge: 'x'.repeat(43) })
+    expect(await createCopilotLink('Chrome', 'x'.repeat(43), true)).toEqual(code)
+    expect(callsTo(spy, 'POST /api/copilot/links')[0].body).toEqual({ name: 'Chrome', challenge: 'x'.repeat(43), may_act: true })
     await cutCopilotLink(RUN)
     expect(await setCopilotAccess(ORG, 'standard')).toMatchObject({ copilot_access: 'standard' })
     expect(callsTo(spy, 'PUT /api/organization/copilot')[0].body).toEqual({ access: 'standard' })
     expect(await getCopilotSites(ORG)).toEqual(['paie.example'])
     expect(await setCopilotSites(ORG, ['https://rh.example/x'])).toEqual(['rh.example'])
     expect(callsTo(spy, 'PUT /api/organization/copilot/sites')[0].body).toEqual({ sites: ['https://rh.example/x'] })
+    expect(await getCopilotActions(ORG)).toEqual({ enabled: false, sites: [] })
+    const acting = { enabled: true, sites: ['crm.example'] }
+    expect(await setCopilotActions(ORG, acting)).toEqual(acting)
+    expect(callsTo(spy, 'PUT /api/organization/copilot/actions')[0].body).toEqual(acting)
   })
 })

@@ -126,6 +126,7 @@ function PastAnswerView({ orgId, conversationId, answer, missionId, slides, depo
     if (answer.status === 'stopped') return <p>{ANSWER_STOPPED}</p>
     return <p>Aucun résultat</p>
   }
+  if (shown.outcome === 'acted') return <p>{shown.text}</p>
   if (shown.outcome !== null && shown.outcome !== 'answered' && shown.outcome !== 'unsourced') {
     return <><p>{OUTCOME_MESSAGES[shown.outcome]}</p><SentToWeb web={shown.web} /><NotCalled outside={outside} /></>
   }

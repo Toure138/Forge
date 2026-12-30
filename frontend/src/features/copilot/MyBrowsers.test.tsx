@@ -8,11 +8,12 @@ import { MyBrowsers } from './MyBrowsers'
 const LIST = 'GET /api/copilot/links'
 const CREATE = 'POST /api/copilot/links'
 const CHALLENGE = 'c'.repeat(43)
-const link = (id: string, name: string) => ({
+const link = (id: string, name: string, may_act = false) => ({
   id,
   name,
   created_at: '2026-12-01T10:00:00Z',
   last_used_at: '2026-12-28T10:00:00Z',
+  may_act,
 })
 const WORK = link('link-1', 'Chrome du travail')
 const HOME = link('link-2', 'Edge')
@@ -61,10 +62,25 @@ describe('relier (AC-11)', () => {
 
     await user.keyboard('Edge{Enter}')
     expect(await screen.findByText('Navigateur relié.')).toBeVisible()
-    expect(callsTo(spy, CREATE)[0].body).toEqual({ name: 'Edge', challenge: CHALLENGE })
+    expect(callsTo(spy, CREATE)[0].body).toEqual({ name: 'Edge', challenge: CHALLENGE, may_act: false })
     expect(told[1]).toEqual({ type: 'forge.copilot.code', code: 'the-code' })
     expect(await screen.findByText('Edge')).toBeVisible()
     expect(screen.getByRole('heading', { name: 'Mes navigateurs' })).toHaveFocus()
+  })
+
+  it('agir se choisit en reliant, et se voit ensuite (spec 043, FR-19)', async () => {
+    const user = userEvent.setup()
+    extension()
+    const spy = mockFetch({
+      [LIST]: [json([]), json([link('link-3', 'Chrome', true)])],
+      [CREATE]: json({ id: 'link-3', code: 'the-code', expires_at: '2026-12-29T10:02:00Z' }, 201),
+    })
+    render(<MyBrowsers />)
+    await user.click(await screen.findByRole('button', { name: 'Relier ce navigateur' }))
+    await user.click(await screen.findByLabelText('Il pourra aussi agir sur les pages'))
+    await user.click(screen.getByRole('button', { name: 'Relier' }))
+    expect(await screen.findByText(/peut agir sur les pages/)).toBeVisible()
+    expect(callsTo(spy, CREATE)[0].body).toMatchObject({ may_act: true })
   })
 
   it('annuler ne crée rien', async () => {

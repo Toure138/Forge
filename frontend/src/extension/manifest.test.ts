@@ -19,6 +19,7 @@ const EXPECTED = {
   side_panel: { default_path: 'panel.html' },
   permissions: ['activeTab', 'scripting', 'sidePanel', 'storage'],
   host_permissions: ['https://forge.example.com/*'],
+  optional_host_permissions: ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'],
   externally_connectable: { matches: ['https://forge.example.com/*'] },
   incognito: 'not_allowed',
   content_security_policy: {

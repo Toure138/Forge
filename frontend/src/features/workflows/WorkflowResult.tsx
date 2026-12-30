@@ -146,9 +146,10 @@ const capitalized = (word: string) => word[0].toUpperCase() + word.slice(1)
 
 /** Instead of a text: a fixed sentence, which says nothing of a document out of reach. */
 const NO_TEXT: Readonly<Record<WorkflowFinal['outcome'], string>> = {
-  // Never expected with an empty text; `unsourced` only comes from a browser (spec 042).
+  // Never expected with an empty text; `unsourced` and `acted` only come from a browser.
   answered: OUTCOME_MESSAGES.no_source,
   unsourced: OUTCOME_MESSAGES.no_source,
+  acted: OUTCOME_MESSAGES.no_source,
   not_found: OUTCOME_MESSAGES.not_found,
   no_source: OUTCOME_MESSAGES.no_source,
   no_documents:

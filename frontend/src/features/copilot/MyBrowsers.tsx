@@ -67,12 +67,12 @@ export function MyBrowsers() {
       else setChallenge(given)
     })
 
-  const link = (name: string) =>
+  const link = (name: string, mayAct: boolean) =>
     act(async () => {
       if (challenge === null) return
       setChallenge(null)
       heading.current?.focus()
-      const { code } = await createCopilotLink(name, challenge)
+      const { code } = await createCopilotLink(name, challenge, mayAct)
       if (await giveCode(code)) setMessage('Navigateur relié.')
       else setError("Le navigateur n'a pas pu être relié. Recommencez.")
       await load()
@@ -111,6 +111,7 @@ export function MyBrowsers() {
                   <p className="font-medium break-words">{linked.name}</p>
                   <p className="text-sm text-muted">
                     Utilisé le {DAY.format(new Date(linked.last_used_at))}
+                    {linked.may_act && ' · peut agir sur les pages'}
                   </p>
                 </div>
                 <button
@@ -146,15 +147,22 @@ export function MyBrowsers() {
           Relier ce navigateur
         </button>
       ) : (
-        <LinkForm onLink={(name) => void link(name)} onCancel={() => setChallenge(null)} />
+        <LinkForm onLink={(...given) => void link(...given)} onCancel={() => setChallenge(null)} />
       )}
     </section>
   )
 }
 
 /** The person confirms, knowing what this browser will be able to do. */
-function LinkForm({ onLink, onCancel }: { onLink: (name: string) => void; onCancel: () => void }) {
+function LinkForm({
+  onLink,
+  onCancel,
+}: {
+  onLink: (name: string, mayAct: boolean) => void
+  onCancel: () => void
+}) {
   const [name, setName] = useState(thisBrowser)
+  const [mayAct, setMayAct] = useState(false)
   const id = useId()
   const field = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -163,7 +171,7 @@ function LinkForm({ onLink, onCancel }: { onLink: (name: string) => void; onCanc
   }, [])
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (name.trim() !== '') onLink(name.trim())
+    if (name.trim() !== '') onLink(name.trim(), mayAct)
   }
   return (
     <form
@@ -185,6 +193,10 @@ function LinkForm({ onLink, onCancel }: { onLink: (name: string) => void; onCanc
       <p id={`${id}-gives`} className="text-sm text-muted">
         Il pourra poser des questions et lire vos bases en votre nom.
       </p>
+      <label className="flex min-h-11 items-center gap-2 text-sm">
+        <input type="checkbox" checked={mayAct} onChange={(e) => setMayAct(e.target.checked)} />
+        Il pourra aussi agir sur les pages
+      </label>
       <div className="flex flex-wrap gap-2">
         <button type="submit" disabled={name.trim() === ''} className={MAIN_BUTTON}>
           Relier

@@ -65,6 +65,7 @@ export function SupportSheetView({ sheet }: { sheet: SupportSheet }) {
             ['Agenda', ACCESS[sheet.calendar_access]],
             ['Envoi de courriels', MAIL_SENDING_LABELS[sheet.mail_sending]],
             ['Copilote', ACCESS[sheet.copilot_access]],
+            ['Copilote : agir sur les pages', yes(sheet.copilot_acts)],
             ['Web', yes(sheet.web_enabled)],
           ]}
         />

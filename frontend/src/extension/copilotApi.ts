@@ -8,6 +8,7 @@ import {
   type ActionKind,
   type CitationView,
   type CopilotAccess,
+  type ModelRef,
   type RagFinal,
   type StreamEvent,
   type UsableModels,
@@ -15,6 +16,7 @@ import {
   toStreamEvent,
 } from '../lib/api'
 import { readSSE } from '../lib/sse'
+import type { ElementKind } from './hands'
 import { FORGE_ORIGIN } from './origin'
 import { LINK } from './storageKeys'
 
@@ -33,6 +35,57 @@ export interface CopilotSetup {
   access: CopilotAccess
   forbidden_sites: string[]
   knowledge_bases: CopilotBase[]
+  /** Spec 043: this browser may act on the pages of `action_sites`, exactly; or it could, once
+   * linked again for that. */
+  may_act: boolean
+  needs_new_link: boolean
+  action_sites: string[]
+}
+/** An element of the page, without what is already typed in it (spec 043). */
+export interface PageElement {
+  n: number
+  kind: ElementKind
+  label: string
+  options: string[]
+  filled: boolean
+  blocked: boolean
+}
+export interface CopilotActionsRequest {
+  question: string
+  page: PageInput
+  elements: PageElement[]
+  knowledge_base_ids: string[]
+  model_id?: string
+}
+export type Origin = 'person' | 'page' | 'document' | 'written'
+export type PageAction = 'fill' | 'choose' | 'check' | 'uncheck' | 'click' | 'scroll'
+export interface ProposedAction {
+  element: number
+  kind: PageAction
+  /** Untrusted, like the source: plain text only. */
+  value: string
+  /** Null: a click or a scroll. */
+  origin: Origin | null
+  source: { document_name: string; text: string } | null
+  flagged: boolean
+}
+export interface CopilotActionsProposal {
+  actions: ProposedAction[]
+  by_hand: number[]
+  model: ModelRef
+}
+/** What was done, in numbers only (FR-20). */
+export interface CopilotActed {
+  filled: number
+  chosen: number
+  checked: number
+  clicked: number
+  confirmed: number
+  refused: number
+  uncertain: number
+  undone: boolean
+  ending: 'done' | 'stopped' | 'changed' | 'declined'
+  model_id: string
 }
 /** All that leaves of a page: never its address (FR-5). */
 export interface PageInput {
@@ -159,6 +212,19 @@ export async function whereToAsk(
     signal,
   })
   return found.forge
+}
+
+/** What a model proposes to do on the page (spec 043); `rules.ts` judges it before it is shown. */
+export function proposeActions(
+  orgId: string,
+  body: CopilotActionsRequest,
+  signal: AbortSignal,
+): Promise<CopilotActionsProposal> {
+  return read('/actions', { method: 'POST', orgId, body, signal })
+}
+
+export async function endActions(orgId: string, body: CopilotActed): Promise<void> {
+  await request('/actions/done', { method: 'POST', orgId, body })
 }
 
 /** A passage of a base; the extract of a page came with its answer. */
