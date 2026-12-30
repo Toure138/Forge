@@ -31,6 +31,12 @@ function show(organization = ACME, schedule = json({ due_at: PREVIEW.due_at, can
     [`GET ${PATH}`]: json(PREVIEW),
     [`POST ${PATH}`]: schedule,
     'GET /api/organization/copilot/sites': json({ sites: [] }),
+    'GET /api/organization/web': json({
+      enabled: false,
+      only_listed: false,
+      sites: [],
+      available: true,
+    }),
   })
   const onChanged = vi.fn()
   render(<OrganizationSettings organization={organization} onChanged={onChanged} />)

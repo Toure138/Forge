@@ -189,6 +189,10 @@ const MESSAGES: Readonly<Record<string, string>> = {
   mission_no_table: "Aucun tableau Excel ou CSV lisible n'a été trouvé pour ce calcul.",
   mission_not_calculable:
     "Le calcul n'a pas pu être fait. Précisez les colonnes et l'opération voulues.",
+  // Spec 037.
+  mission_no_web:
+    "Rien n'a pu être lu sur le web, et le reste ne suffit pas pour répondre.",
+  sending_not_pending: "La mission n'attend plus cette réponse.",
   calculation_unavailable:
     "Ce calcul ne peut pas être refait : un document a changé ou n'est plus accessible.",
   // Spending limits (spec 013), without their details: see `spendingMessage`.
@@ -465,6 +469,7 @@ export const MISSION_PROBLEM_MESSAGES: Readonly<Record<MissionProblem, string>> 
   several_results: 'Le plan menait à plusieurs résultats.',
   no_result: 'Le plan ne menait à aucun résultat.',
   unknown_knowledge_base: "Le plan utilisait une base que vous n'avez pas choisie.",
+  unknown_address: "Le plan ouvrait une adresse que vous n'avez pas écrite.",
   too_many_documents: 'Le plan lisait trop de documents.',
   empty_text: 'Une tâche était incomplète.',
   wrong_items: "Le plan ne disait pas ce qu'il faut attendre du résultat.",

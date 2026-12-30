@@ -1,4 +1,4 @@
-import { type RefObject, useId, useRef } from 'react'
+import { type RefObject, useRef } from 'react'
 import type { Citation, SourcePreview } from '../../lib/api'
 import { formatPassageSource } from '../../lib/drive'
 import { CITATION_STATUS_MESSAGES, messageFor } from '../../lib/errors'
@@ -8,12 +8,13 @@ import { Icon } from '../layout/Icon'
 import { EnlargeButton } from '../previews/PreviewDialog'
 import { PreviewImage } from '../previews/PreviewImage'
 import { sourceLabel } from '../previews/previewLabel'
+import { PassageFrame, PassagePaper } from './PassageFrame'
 import { placeOf } from './groupSources'
-import { type OpenedCitation, type OriginalPlace, useOriginalDownload } from './useCitationViewer'
+import { type OpenedDocument, type OriginalPlace, useOriginalDownload } from './useCitationViewer'
 
 interface Props {
   orgId: string
-  opened: OpenedCitation
+  opened: OpenedDocument
   /** « Source n », which takes the focus. */
   titleRef: RefObject<HTMLParagraphElement | null>
   /** Offers the original document: `knowledge_bases:use`, without which it is refused. */
@@ -43,7 +44,6 @@ export function Passage({
   onBack,
   onClose,
 }: Props) {
-  const titleId = useId()
   const { state, download } = useOriginalDownload(orgId)
   // Once: a source that is still given, without its image, is shown without it.
   const hasReadAgain = useRef(false)
@@ -67,37 +67,23 @@ export function Passage({
   } else if (kbId !== null && original?.drive_path === null) copy = { knowledgeBaseId: kbId }
 
   return (
-    <section aria-labelledby={titleId} className="flex min-h-0 flex-1 flex-col bg-desk">
-      {onBack !== undefined && (
-        <button
-          type="button"
-          onClick={onBack}
-          className="mx-4 mt-2 -mb-1 inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 self-start rounded-lg text-[0.9375rem] font-medium hover:underline"
-        >
-          <Icon name="back" />
-          Toutes les sources
-        </button>
-      )}
-      <div className="flex min-h-19 shrink-0 items-center gap-3 border-b border-line px-4 py-3 split:px-6">
-        <div className="min-w-0 flex-1">
-          <p
-            id={titleId}
-            ref={titleRef}
-            tabIndex={-1}
-            // On a phone, its focus brings the start of the passage on the screen too.
-            className="-mx-1 w-fit rounded-sm px-1 text-[0.8125rem] leading-snug text-muted outline-offset-0 max-split:scroll-mb-80"
-          >
-            {`Source ${opened.n}`}
-          </p>
-          {citation !== null && (
-            <div className="leading-snug wrap-anywhere">
-              <p className="font-semibold">{citation.document_name}</p>
-              {place !== '' && <p className="text-sm text-muted">{place}</p>}
-              {from !== null && <p className="text-sm text-muted">{from}</p>}
-            </div>
-          )}
-        </div>
-        {original !== null && copy !== null && (
+    <PassageFrame
+      n={opened.n}
+      titleRef={titleRef}
+      onBack={onBack}
+      onClose={onClose}
+      about={
+        citation !== null && (
+          <div className="leading-snug wrap-anywhere">
+            <p className="font-semibold">{citation.document_name}</p>
+            {place !== '' && <p className="text-sm text-muted">{place}</p>}
+            {from !== null && <p className="text-sm text-muted">{from}</p>}
+          </div>
+        )
+      }
+      actions={
+        original !== null &&
+        copy !== null && (
           <button
             type="button"
             aria-label="Télécharger l'original"
@@ -112,46 +98,39 @@ export function Passage({
           >
             <Icon name="download" />
           </button>
-        )}
-        {onClose !== undefined && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={`Fermer la source ${opened.n}`}
-            className="min-h-11 shrink-0 cursor-pointer rounded-full bg-control px-4 text-[0.9375rem] font-medium hover:bg-control-hover"
-          >
-            Fermer
-          </button>
-        )}
-      </div>
-      {original !== null && kbId !== null && original.drive_path !== null && (
-        <div className="shrink-0 border-b border-line px-4 py-3 text-[0.9375rem] split:px-6">
-          <OpenInDrive
-            orgId={orgId}
-            kbId={kbId}
-            documentId={original.document_id}
-            name={original.document_name}
-          />
-        </div>
+        )
+      }
+      notices={
+        <>
+          {original !== null && kbId !== null && original.drive_path !== null && (
+            <div className="shrink-0 border-b border-line px-4 py-3 text-[0.9375rem] split:px-6">
+              <OpenInDrive
+                orgId={orgId}
+                kbId={kbId}
+                documentId={original.document_id}
+                name={original.document_name}
+              />
+            </div>
+          )}
+          {original !== null && state.status === 'error' && (
+            <p role="alert" className="border-b border-line px-4 py-3 text-danger split:px-6">
+              {messageFor(state.code)}
+            </p>
+          )}
+        </>
+      }
+    >
+      {citation !== null && opened.status === 'ready' && opened.view.preview != null && (
+        <PageView
+          boxRef={pageView}
+          orgId={orgId}
+          citation={citation}
+          preview={opened.view.preview}
+          onGone={onGone}
+        />
       )}
-      {original !== null && state.status === 'error' && (
-        <p role="alert" className="border-b border-line px-4 py-3 text-danger split:px-6">
-          {messageFor(state.code)}
-        </p>
-      )}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 split:px-6 split:py-7">
-        {citation !== null && opened.status === 'ready' && opened.view.preview != null && (
-          <PageView
-            boxRef={pageView}
-            orgId={orgId}
-            citation={citation}
-            preview={opened.view.preview}
-            onGone={onGone}
-          />
-        )}
-        <PassageText opened={opened} />
-      </div>
-    </section>
+      <PassageText opened={opened} />
+    </PassageFrame>
   )
 }
 
@@ -203,7 +182,7 @@ function PageView({
   )
 }
 
-function PassageText({ opened }: { opened: OpenedCitation }) {
+function PassageText({ opened }: { opened: OpenedDocument }) {
   if (opened.status === 'loading') {
     return <p className="text-muted">Ouverture de la source…</p>
   }
@@ -219,11 +198,5 @@ function PassageText({ opened }: { opened: OpenedCitation }) {
     // FR-49: nothing of the passage, only why it cannot be opened.
     return <p className="text-warn">{CITATION_STATUS_MESSAGES[view.status]}</p>
   }
-  return (
-    <div className="mx-auto max-w-150 bg-paper px-6 py-8 font-serif text-base leading-[1.75] text-paper-ink shadow-md split:min-h-120 split:px-14 split:py-13">
-      <p className="break-words whitespace-pre-wrap">
-        <span className="highlighter motion-safe:animate-mark">{view.citation.text}</span>
-      </p>
-    </div>
-  )
+  return <PassagePaper text={view.citation.text} />
 }

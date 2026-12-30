@@ -49,7 +49,8 @@ export function MissionTasks({ label, tasks, states }: Props) {
               {states === undefined && (
                 <>
                   <p className="wrap-anywhere text-pretty">{task.expected}</p>
-                  <details className="text-sm">
+                  <Leaving task={task} />
+                  {task.capability !== 'web_search' && <details className="text-sm">
                     {/* Not `sr-only`: out of the flow, it would make the whole page scroll. */}
                     <summary
                       aria-label={`Consigne de la tâche ${place + 1}`}
@@ -58,7 +59,7 @@ export function MissionTasks({ label, tasks, states }: Props) {
                       Consigne
                     </summary>
                     <p className="wrap-anywhere whitespace-pre-wrap">{task.instructions}</p>
-                  </details>
+                  </details>}
                 </>
               )}
             </div>
@@ -66,6 +67,27 @@ export function MissionTasks({ label, tasks, states }: Props) {
         )
       })}
     </ol>
+  )
+}
+
+/** Spec 037 (FR-5): what an approval lets leave for the web, exactly. */
+function Leaving({ task }: { task: MissionTask }) {
+  if (task.capability === 'web_search') {
+    return (
+      <p className="wrap-anywhere">
+        Mots envoyés : <q className="font-semibold">{task.instructions}</q>
+      </p>
+    )
+  }
+  if (task.addresses.length === 0) return null
+  return (
+    <ul aria-label="Pages ouvertes">
+      {task.addresses.map((address) => (
+        <li key={address} dir="ltr" className="text-left break-all">
+          {address}
+        </li>
+      ))}
+    </ul>
   )
 }
 

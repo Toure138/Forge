@@ -1,18 +1,22 @@
 import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef } from 'react'
-import type { CitedSource } from '../../lib/api'
+import type { CitedSource, WebSource } from '../../lib/api'
 import { formatDrivePath } from '../../lib/drive'
+import { formatDate } from '../../lib/format'
 import { formatAddress } from '../../lib/knowledgeBases'
 import { BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import { Passage } from './Passage'
-import { type SourceDocument, groupSources, placeOf } from './groupSources'
-import type { CitationViewer } from './useCitationViewer'
+import { WebPassage } from './WebPassage'
+import { type SourceDocument, groupPages, groupSources, placeOf } from './groupSources'
+import type { CitationViewer, OpenedCitation } from './useCitationViewer'
 import { useIsWide } from './useIsWide'
 
 interface Props {
   orgId: string
   /** The verified sources of the answer, in its order. */
   sources: readonly CitedSource[]
+  /** The pages of the web that it cites (spec 037), numbered with them. */
+  pages?: readonly WebSource[]
   /** The hook of the same answer, given these sources (shared with the numbers in its text). */
   viewer: CitationViewer
   /** Offers the original of a document: `knowledge_bases:use`, without which it is refused. */
@@ -29,7 +33,9 @@ interface Props {
  * `data-source` tells the frame to make room for it. On a phone, the list is under the answer, and
  * the passage under its line. Both show the same state: turning the screen loses nothing.
  */
-export function Sources({ orgId, sources, viewer, canDownload }: Props) {
+const NO_PAGES: readonly WebSource[] = []
+
+export function Sources({ orgId, sources, pages = NO_PAGES, viewer, canDownload }: Props) {
   const isWide = useIsWide()
   const zoneId = useId()
   const { opened, isOpen, titleRef, listTitleRef } = viewer
@@ -42,8 +48,9 @@ export function Sources({ orgId, sources, viewer, canDownload }: Props) {
     title?.focus()
   }, [isWide, titleRef, listTitleRef])
 
-  if (sources.length === 0) return null
-  const title = `Sources (${sources.length})`
+  const count = sources.length + pages.length
+  if (count === 0) return null
+  const title = `Sources (${count})`
   const isListShown = isOpen && !(isWide && opened !== null)
 
   // From « Sources » too, where the focus may have stayed.
@@ -74,14 +81,12 @@ export function Sources({ orgId, sources, viewer, canDownload }: Props) {
           className="mt-2 flex flex-col overflow-hidden rounded-lg border border-line bg-page split:absolute split:inset-y-0 split:right-0 split:z-1 split:m-0 split:w-(--source) split:rounded-none split:border-0 split:border-l"
         >
           {isWide && opened !== null ? (
-            <Passage
+            <OpenedSource
               key={opened.n}
               orgId={orgId}
               opened={opened}
-              titleRef={titleRef}
+              viewer={viewer}
               canDownload={canDownload}
-              conversationId={viewer.conversationId}
-              onImageGone={viewer.readAgain}
               onBack={viewer.backToList}
               onClose={viewer.close}
             />
@@ -90,6 +95,7 @@ export function Sources({ orgId, sources, viewer, canDownload }: Props) {
               title={title}
               orgId={orgId}
               sources={sources}
+              pages={pages}
               viewer={viewer}
               canDownload={canDownload}
               isWide={isWide}
@@ -101,16 +107,66 @@ export function Sources({ orgId, sources, viewer, canDownload }: Props) {
   )
 }
 
+/** The passage of a document, asked to the server, or the page of the web kept with the answer. */
+function OpenedSource({
+  orgId,
+  opened,
+  viewer,
+  canDownload,
+  onBack,
+  onClose,
+}: Pick<Props, 'orgId' | 'viewer' | 'canDownload'> & {
+  opened: OpenedCitation
+  onBack?: () => void
+  onClose?: () => void
+}) {
+  const { titleRef } = viewer
+  if (opened.status === 'web') {
+    return (
+      <WebPassage source={opened.source} titleRef={titleRef} onBack={onBack} onClose={onClose} />
+    )
+  }
+  return (
+    <Passage
+      orgId={orgId}
+      opened={opened}
+      titleRef={titleRef}
+      canDownload={canDownload}
+      conversationId={viewer.conversationId}
+      onImageGone={viewer.readAgain}
+      onBack={onBack}
+      onClose={onClose}
+    />
+  )
+}
+
 function SourceList({
   title,
   orgId,
   sources,
+  pages = NO_PAGES,
   viewer,
   canDownload,
   isWide,
 }: Props & { title: string; isWide: boolean }) {
   const titleId = useId()
   const { opened, refused } = viewer
+  // On a large screen, the passage takes the place of the list.
+  const passageOf =
+    isWide || opened === null
+      ? null
+      : {
+          n: opened.n,
+          passage: (
+            <OpenedSource
+              key={opened.n}
+              orgId={orgId}
+              opened={opened}
+              viewer={viewer}
+              canDownload={canDownload}
+            />
+          ),
+        }
 
   return (
     <section aria-labelledby={titleId} className="flex min-h-0 flex-1 flex-col">
@@ -142,31 +198,24 @@ function SourceList({
             document={document}
             isRefused={refused.has(document.documentId)}
             viewer={viewer}
-            // On a large screen, the passage takes the place of the list.
-            passageOf={
-              isWide || opened === null
-                ? null
-                : {
-                    n: opened.n,
-                    passage: (
-                      <Passage
-                        key={opened.n}
-                        orgId={orgId}
-                        opened={opened}
-                        titleRef={viewer.titleRef}
-                        canDownload={canDownload}
-                        conversationId={viewer.conversationId}
-                        onImageGone={viewer.readAgain}
-                      />
-                    ),
-                  }
-            }
+            passageOf={passageOf}
+          />
+        ))}
+        {groupPages(pages).map((ofPage) => (
+          <PageSources
+            key={ofPage[0].address}
+            sources={ofPage}
+            viewer={viewer}
+            passageOf={passageOf}
           />
         ))}
       </ul>
     </section>
   )
 }
+
+/** What is open under its line; null when it is not here. */
+type PassageOf = { n: number; passage: ReactNode } | null
 
 /** A document, once, then its sources. Refused at its last opening: their numbers only (FR-7). */
 function DocumentSources({
@@ -178,35 +227,86 @@ function DocumentSources({
   document: SourceDocument
   isRefused: boolean
   viewer: CitationViewer
-  /** What is open under its line; null when it is not here. */
-  passageOf: { n: number; passage: ReactNode } | null
+  passageOf: PassageOf
 }) {
-  const nameId = useId()
   const [source] = sources
   const { document_name: name, drive_path } = source
-  const place = placeOf(source)
   const path = drive_path === null ? '' : formatDrivePath(drive_path)
+  return (
+    <SourceGroup
+      name={isRefused ? null : name}
+      details={isRefused ? [] : [path, placeOf(source) ?? '']}
+      lines={sources.map(({ n, address }) => ({
+        n,
+        where: isRefused ? '' : formatAddress(address),
+      }))}
+      viewer={viewer}
+      passageOf={passageOf}
+    />
+  )
+}
+
+/** A page of the web (spec 037, FR-11), never mistaken for a document. */
+function PageSources({
+  sources,
+  viewer,
+  passageOf,
+}: {
+  sources: readonly [WebSource, ...WebSource[]]
+  viewer: CitationViewer
+  passageOf: PassageOf
+}) {
+  const [{ title, site }] = sources
+  return (
+    <SourceGroup
+      name={title || site}
+      details={[`Web : ${site}`]}
+      lines={sources.map(({ n, read_at }) => ({ n, where: `lue le ${formatDate(read_at)}` }))}
+      viewer={viewer}
+      passageOf={passageOf}
+    />
+  )
+}
+
+function SourceGroup({
+  name,
+  details,
+  lines,
+  viewer,
+  passageOf,
+}: {
+  /** Null: out of reach. */
+  name: string | null
+  details: readonly string[]
+  lines: readonly { n: number; where: string }[]
+  viewer: CitationViewer
+  passageOf: PassageOf
+}) {
+  const nameId = useId()
 
   return (
     <li className="py-3">
       <div className="px-2 leading-snug wrap-anywhere">
-        {isRefused ? (
+        {name === null ? (
           <p id={nameId} className="text-warn">
             Document indisponible
           </p>
         ) : (
-          <>
-            <p id={nameId} className="font-semibold">
-              {name}
-            </p>
-            {path !== '' && <p className="text-sm text-muted">{path}</p>}
-            {place !== null && <p className="text-sm text-muted">{place}</p>}
-          </>
+          <p id={nameId} className="font-semibold">
+            {name}
+          </p>
+        )}
+        {details.map(
+          (detail) =>
+            detail !== '' && (
+              <p key={detail} className="text-sm text-muted">
+                {detail}
+              </p>
+            ),
         )}
       </div>
       <ul aria-labelledby={nameId} className="mt-1">
-        {sources.map(({ n, address }) => {
-          const where = isRefused ? '' : formatAddress(address)
+        {lines.map(({ n, where }) => {
           const isShown = passageOf?.n === n
           return (
             <li key={n}>

@@ -9,20 +9,20 @@ import { HOSTILE_NAME, KB_CONTRATS } from '../../test/fixtures'
 import { jpeg, previewRef, previewRoute, stubObjectUrls } from '../../test/previews'
 import { Passage } from './Passage'
 import { Sources } from './Sources'
-import { type OpenedCitation, useCitationViewer } from './useCitationViewer'
+import { type OpenedDocument, useCitationViewer } from './useCitationViewer'
 
 const DOCUMENT = `/api/knowledge-bases/${KB_CONTRATS.id}/documents/${CITATION.document_id}`
 const ORIGINAL = `GET ${DOCUMENT}/original`
 const LINK = `GET ${DOCUMENT}/drive-link`
 const DRIVE: Partial<Citation> = { drive_path: ['Contrats partagés', 'Archives'] }
 
-const ready = (extra: Partial<Citation> = {}): OpenedCitation => ({
+const ready = (extra: Partial<Citation> = {}): OpenedDocument => ({
   n: 3,
   status: 'ready',
   view: { status: 'available', citation: { ...CITATION, n: 3, ...extra } },
 })
 
-function show(opened: OpenedCitation, props: Partial<Parameters<typeof Passage>[0]> = {}) {
+function show(opened: OpenedDocument, props: Partial<Parameters<typeof Passage>[0]> = {}) {
   return render(
     <Passage
       orgId="org-acme"
@@ -69,7 +69,7 @@ describe('le passage ouvert', () => {
 
   it('en ouverture, refusé ou en panne : rien du passage, ni du document', () => {
     const { rerender } = show({ n: 3, status: 'loading' })
-    const again = (opened: OpenedCitation) =>
+    const again = (opened: OpenedDocument) =>
       rerender(
         <Passage orgId="org-acme" opened={opened} titleRef={{ current: null }} canDownload />,
       )
@@ -250,7 +250,7 @@ describe('voir la page (spec 028)', () => {
   beforeEach(() => (urls = stubObjectUrls()))
   afterEach(() => urls.restore())
 
-  const page = (preview: SourcePreview | null, name = 'Rapport.pdf'): OpenedCitation => ({
+  const page = (preview: SourcePreview | null, name = 'Rapport.pdf'): OpenedDocument => ({
     n: 3,
     status: 'ready',
     view: { status: 'available', citation: { ...CITATION, n: 3, document_name: name }, preview },

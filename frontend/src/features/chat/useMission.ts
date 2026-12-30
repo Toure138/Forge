@@ -4,10 +4,12 @@ import {
   type MissionFinal,
   type MissionProblem,
   type MissionRevision,
+  type MissionSending,
   type MissionTaskState,
   type MissionView,
   type ModelRef,
   type PartialAccess,
+  answerSending,
   approveMission,
   getMission,
   prepareMission,
@@ -39,6 +41,7 @@ export type MissionState =
       states: MissionTaskState[]
       revisions: MissionRevision[]
       reads: Readonly<Record<number, { done: number; total: number }>>
+      asked: AskedSending | null
       stopping: boolean
     }
   | {
@@ -52,6 +55,17 @@ export type MissionState =
   | { status: 'replaced' }
   | { status: 'stopped'; during: 'preparation' | 'mission' }
   | ({ status: 'failed'; problems: MissionProblem[] } & Refusal)
+
+/**
+ * The last thing that the Mission asked to send to the web (spec 037), and what became of it:
+ * `left` and `kept` were chosen here; `unanswered`: it went on without; `over`: it no longer waits,
+ * and an answer whose confirmation was lost may have reached it.
+ */
+export interface AskedSending {
+  sending: MissionSending
+  answer: 'waiting' | 'sending' | 'left' | 'kept' | 'unanswered' | 'over'
+  error: Refusal | null
+}
 
 export interface MissionTurn {
   id: number
@@ -94,6 +108,16 @@ function stateOf(mission: MissionView): MissionState {
     : { status: 'answered', mission }
 }
 
+function withAsked(
+  turn: MissionTurn,
+  sendingId: string,
+  change: (asked: AskedSending) => AskedSending,
+): MissionTurn {
+  const { state } = turn
+  if (state.status !== 'running' || state.asked?.sending.sending_id !== sendingId) return turn
+  return { ...turn, state: { ...state, asked: change(state.asked) } }
+}
+
 function applyEvent(turn: MissionTurn, ev: MissionEvent): MissionTurn {
   if (ev.type === 'notice') {
     if (ev.code === 'drive_may_be_missing') return { ...turn, driveMayBeMissing: true }
@@ -105,6 +129,17 @@ function applyEvent(turn: MissionTurn, ev: MissionEvent): MissionTurn {
     const { type: _, ...revision } = ev
     const states = [...state.states, ...ev.added.map((): MissionTaskState => 'waiting')]
     return { ...turn, state: { ...state, states, revisions: [...state.revisions, revision] } }
+  }
+  if (ev.type === 'sending' && state.status === 'running') {
+    const { type: _, ...sending } = ev
+    return { ...turn, state: { ...state, asked: { sending, answer: 'waiting', error: null } } }
+  }
+  if (ev.type === 'sending_over') {
+    return withAsked(turn, ev.sending_id, (asked) =>
+      asked.answer === 'waiting'
+        ? { ...asked, answer: asked.error === null ? 'unanswered' : 'over', error: null }
+        : asked,
+    )
   }
   if (ev.type !== 'step' || ev.task === null || state.status !== 'running') return turn
   const { task, documents_read: done, documents_total: total } = ev
@@ -306,6 +341,7 @@ export function useMission(orgId: string, initial?: MissionStart) {
             states,
             revisions: [],
             reads: {},
+            asked: null,
             stopping: false,
           })
         }
@@ -355,6 +391,31 @@ export function useMission(orgId: string, initial?: MissionStart) {
       await refused(turnId, mission, error)
     }
   }, [orgId, refused, show])
+
+  /** For these exact texts, once. `words`: those that leave instead of the ones of a search. */
+  const answer = useCallback(
+    async (sendingId: string, agreed: boolean, words: string | null = null) => {
+      const run = running.current
+      if (run === null || run.missionId === null) return
+      const say = (told: Pick<AskedSending, 'answer' | 'error'>) =>
+        update(run.turnId, (turn) =>
+          withAsked(turn, sendingId, (asked) => ({ ...asked, ...told })),
+        )
+      say({ answer: 'sending', error: null })
+      try {
+        await answerSending(orgId, run.missionId, { sending_id: sendingId, agreed, words })
+        say({ answer: agreed ? 'left' : 'kept', error: null })
+      } catch (error) {
+        const why = refusalOf(error, LOST)
+        say(
+          why.code === 'sending_not_pending'
+            ? { answer: 'over', error: null }
+            : { answer: 'waiting', error: why },
+        )
+      }
+    },
+    [orgId, update],
+  )
 
   /** The route first, then the stream: as `useAnalysis`. */
   const stop = useCallback(async () => {
@@ -410,6 +471,7 @@ export function useMission(orgId: string, initial?: MissionStart) {
     send,
     approve,
     refuse,
+    answer,
     stop,
     reset,
   }

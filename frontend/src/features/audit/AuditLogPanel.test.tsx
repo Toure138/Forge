@@ -332,6 +332,8 @@ const NEW_ACTION_LABELS = [
   // Spec 042 (FR-20, FR-21).
   ['organization.copilot_access_changed', "Copilote modifié pour l'organisation"],
   ['organization.copilot_sites_changed', 'Sites interdits au copilote modifiés'],
+  // Spec 037 (FR-14).
+  ['organization.web_changed', "Accès au web modifié pour l'organisation"],
   // Spec 030.
   ['organization.deletion_scheduled', "Suppression de l'organisation programmée"],
   ['organization.deletion_cancelled', "Suppression de l'organisation annulée"],
@@ -1266,6 +1268,31 @@ it('copilote : le réglage, et le nombre de sites sans dire lesquels', () => {
     details: { added: 2, removed: 1, site: 'secret.example' },
   })
   expect(detailLines(sites)).toEqual(['Sites ajoutés : 2 ; retirés : 1'])
+})
+
+it('web : le réglage et des nombres, jamais un site ni une recherche (spec 037, AC-12)', () => {
+  const changed = event(1, {
+    action: 'organization.web_changed',
+    details: { enabled: true, only_listed: false, added: 2, removed: 1, site: 'secret.example' },
+  })
+  expect(detailLines(changed)).toEqual([
+    'Web : permis',
+    'Liste : sites interdits',
+    'Sites ajoutés : 2 ; retirés : 1',
+  ])
+  const run = event(2, {
+    action: 'agent.run',
+    details: {
+      web_searches: 3, web_pages: 4, web_agreements: 2, web_refused: 1, reason: 'mission_no_web',
+      web_words: 'secret',
+    },
+  })
+  const lines = detailLines(run)
+  expect(lines).toEqual(expect.arrayContaining([
+    'Recherches sur le web : 3', 'Pages web lues : 4', 'Accords demandés : 2', 'Envois non faits : 1',
+    "Motif : rien n'a pu être lu sur le web",
+  ]))
+  expect(lines.join(' ')).not.toContain('secret')
 })
 
 it('courriels : le réglage et les compteurs sans contenu des courriels', () => {

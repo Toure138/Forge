@@ -21,6 +21,7 @@ const task = (name: string, changes: Partial<MissionTask>): MissionTask => ({
   knowledge_bases: [],
   max_documents: null,
   recent_days: null,
+  addresses: [],
   state: 'waiting',
   ...changes,
 })
@@ -101,6 +102,7 @@ export const FINAL: MissionFinal = {
   truncated: false,
   blocks: [],
   calculations: [],
+  web: null,
 }
 
 export const METADATA = ev('metadata', { thread_id: THREAD, model: PLAN.model })

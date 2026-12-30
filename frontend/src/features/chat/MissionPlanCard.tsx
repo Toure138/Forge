@@ -67,9 +67,13 @@ export function MissionPlanCard({ mission, busy, refusal, onApprove, onRefuse }:
 
       {offer !== null && (
         <dl className="grid gap-x-6 gap-y-4 split:grid-cols-2">
-          <Fact term="Bases">
-            <dd className="wrap-anywhere">{offer.knowledge_bases.map((b) => b.name).join(', ')}</dd>
-          </Fact>
+          {offer.knowledge_bases.length > 0 && (
+            <Fact term="Bases">
+              <dd className="wrap-anywhere">
+                {offer.knowledge_bases.map((b) => b.name).join(', ')}
+              </dd>
+            </Fact>
+          )}
           <Fact term="Modèle">
             <dd className="break-words">{modelRefLabel(offer.model)}</dd>
             <dd className="text-sm text-muted">{DOCUMENTS_SENTENCES[offer.model.provider]}</dd>

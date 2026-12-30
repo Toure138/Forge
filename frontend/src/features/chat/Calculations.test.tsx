@@ -152,7 +152,7 @@ it("dans l'historique : le même calcul, de la même Mission", async () => {
     mission: { ...PENDING, status: 'completed', offer: null, ending: 'complete' },
     answer: {
       status: 'shown', text: TEXT, outcome: 'answered', citations: [SOURCE], message_id: MESSAGE,
-      blocks: [], limits: [], page_sources: [], calculations: CALCULATIONS,
+      blocks: [], limits: [], page_sources: [], calculations: CALCULATIONS, web: null,
     },
   }
   render(

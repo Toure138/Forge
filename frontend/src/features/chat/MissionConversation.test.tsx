@@ -511,7 +511,7 @@ describe('Mission : dans l’historique (FR-25)', () => {
           message_id: MESSAGE,
           blocks: [],
           limits: [],
-          page_sources: [], calculations: [],
+          page_sources: [], calculations: [], web: null,
         },
       }),
     ])

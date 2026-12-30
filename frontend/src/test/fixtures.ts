@@ -67,6 +67,7 @@ export const GUEST_PERMISSIONS: Permission[] = [
 // Spec 018 (FR-1): `workflows:use` from Member up. Spec 020: `workflows:administer` from Admin.
 // Spec 017 (FR-2): `attachments:add` from Member up.
 // Spec 022: `results:export` from Member up, `results:manage_export` from Admin.
+// Spec 037: `web:use` from Member up, `web:manage` from Admin.
 // Spec 042: `copilot:use` from Member up, `copilot:manage` from Admin.
 export const MEMBER_PERMISSIONS: Permission[] = [
   'agents:use',
@@ -78,6 +79,7 @@ export const MEMBER_PERMISSIONS: Permission[] = [
   'mail:connect',
   'results:export',
   'results:download',
+  'web:use',
   'workflows:use',
   ...GUEST_PERMISSIONS,
 ]
@@ -96,6 +98,7 @@ export const ADMIN_PERMISSIONS: Permission[] = [
   'spending:manage',
   'support:read',
   'tool_servers:manage',
+  'web:manage',
   'workflows:administer',
 ]
 export const OWNER_PERMISSIONS: Permission[] = [

@@ -204,6 +204,7 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'organization.mail_access_changed': "Lecture des courriels modifiée pour l'organisation",
   'organization.copilot_access_changed': "Copilote modifié pour l'organisation",
   'organization.copilot_sites_changed': 'Sites interdits au copilote modifiés',
+  'organization.web_changed': "Accès au web modifié pour l'organisation",
   'organization.deletion_scheduled': "Suppression de l'organisation programmée",
   'organization.deletion_cancelled': "Suppression de l'organisation annulée",
   // Spec 031.
@@ -297,6 +298,8 @@ const PERMISSION_LABELS: Readonly<
   'mail:manage': 'gérer la lecture des courriels dans l’organisation',
   'copilot:use': 'utiliser le copilote',
   'copilot:manage': 'régler le copilote de l’organisation',
+  'web:use': 'utiliser le web',
+  'web:manage': "régler l'accès au web de l'organisation",
   'support:read': 'voir les accès de support ouverts',
   'support:manage': 'gérer l’accès de support',
   'kb:read': 'lire le contenu de la base',
@@ -370,6 +373,7 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   mission_table_too_large: 'tableaux trop grands ou trop nombreux',
   mission_no_table: 'aucun tableau lisible',
   mission_not_calculable: 'calcul impossible',
+  mission_no_web: "rien n'a pu être lu sur le web",
   mission_changed: "plan, base, modèle ou prix changés depuis l'affichage",
   // Spec 013: a run refused, or stopped between two calls.
   spending_limit_reached: 'limite de dépense atteinte',
@@ -654,6 +658,13 @@ const ROW_LABELS: Readonly<Record<string, string>> = {
   '<10000': 'moins de 10 000',
   '<=50000': '10 000 ou plus',
 }
+/** Spec 037 (FR-18): what left for the web, numbers only. */
+const WEB_COUNTERS: Readonly<Record<string, string>> = {
+  web_searches: 'Recherches sur le web',
+  web_pages: 'Pages web lues',
+  web_agreements: 'Accords demandés',
+  web_refused: 'Envois non faits',
+}
 const AGENT_KEYS: ReadonlySet<string> = new Set([
   'agent_kind',
   // Spec 015: a publication, a copy, and the version that answered.
@@ -695,6 +706,7 @@ const AGENT_KEYS: ReadonlySet<string> = new Set([
   'calculation_outcome',
   'calculation_operations',
   'calculation_rows',
+  ...Object.keys(WEB_COUNTERS),
   'limits',
   'cost_micros',
   'spending_limit',
@@ -831,6 +843,9 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
     return new Set(['before', 'after'])
   }
   if (action === 'organization.copilot_sites_changed') return new Set(['added', 'removed'])
+  if (action === 'organization.web_changed') {
+    return new Set(['enabled', 'only_listed', 'added', 'removed'])
+  }
   if (action === 'organization.deletion_scheduled') return new Set(['due_at', 'invitations'])
   if (action === 'organization.deletion_cancelled') return new Set()
   if (action.startsWith('support.')) return new Set(['hours', 'part', 'reason', 'user_id'])
@@ -950,6 +965,14 @@ export function detailLines(event: AuditEntry): string[] {
   if (event.action === 'organization.copilot_sites_changed') {
     const count = (value: AuditDetailValue | undefined) => (typeof value === 'number' ? value : 'inconnu')
     return [`Sites ajoutés : ${count(take('added'))} ; retirés : ${count(take('removed'))}`]
+  }
+  if (event.action === 'organization.web_changed') {
+    const count = (value: AuditDetailValue | undefined) => (typeof value === 'number' ? value : 'inconnu')
+    return [
+      `Web : ${take('enabled') === true ? 'permis' : 'coupé'}`,
+      `Liste : ${take('only_listed') === true ? 'seuls sites permis' : 'sites interdits'}`,
+      `Sites ajoutés : ${count(take('added'))} ; retirés : ${count(take('removed'))}`,
+    ]
   }
   if (event.action === 'organization.deletion_scheduled') {
     const dueAt = take('due_at')
@@ -1138,6 +1161,10 @@ export function detailLines(event: AuditEntry): string[] {
   }
   const rowsRead = take('calculation_rows')
   if (rowsRead !== undefined) lines.push(`Lignes lues : ${lookup(ROW_LABELS, rowsRead)}`)
+  for (const [key, label] of Object.entries(WEB_COUNTERS)) {
+    const count = take(key)
+    if (count !== undefined) lines.push(`${label} : ${text(count)}`)
+  }
   const limits = take('limits')
   if (limits !== undefined) {
     lines.push(`Limites atteintes : ${knownNames(limits, ANALYSIS_LIMIT_LABELS) || 'aucune'}`)

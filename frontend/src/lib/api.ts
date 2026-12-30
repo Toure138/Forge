@@ -58,6 +58,9 @@ export type Permission =
   // Spec 042: use the browser copilot; decide what the organization allows of it.
   | 'copilot:use'
   | 'copilot:manage'
+  // Spec 037: send searches to the web; decide what the organization allows of it.
+  | 'web:use'
+  | 'web:manage'
   // Spec 031: know that a support access is open; the code, the requests and every decision.
   | 'support:read'
   | 'support:manage'
@@ -239,6 +242,8 @@ export type AuditAction =
   // Spec 042: what is allowed of the copilot; how many forbidden sites, never which ones.
   | 'organization.copilot_access_changed'
   | 'organization.copilot_sites_changed'
+  // Spec 037: the web allowed or stopped; how many sites, never which ones.
+  | 'organization.web_changed'
   // Spec 030 (FR-16).
   | 'organization.deletion_scheduled'
   | 'organization.deletion_cancelled'
@@ -1313,7 +1318,15 @@ export type MissionStatus =
   | 'completed'
   | 'interrupted'
   | 'failed'
-export type MissionCapability = 'search' | 'read' | 'table' | 'calculate' | 'write'
+export type MissionCapability =
+  | 'search'
+  | 'read'
+  | 'table'
+  | 'calculate'
+  | 'write'
+  // Spec 037: what makes something leave Forge.
+  | 'web_search'
+  | 'web_read'
 /** `avoided`: the result was already there without it (spec 034). */
 export type MissionTaskState = 'waiting' | 'running' | 'done' | 'failed' | 'skipped' | 'avoided'
 export type MissionLimit = 'documents' | 'volume' | 'duration' | 'cost'
@@ -1332,6 +1345,8 @@ export type MissionCause =
   | 'table_too_large'
   | 'no_table'
   | 'not_calculable'
+  // Spec 037: refused, not available, or no page that could be read.
+  | 'no_web'
 export type MissionEnding = 'complete' | 'incomplete' | 'failed'
 /** Something that the result must hold; written by a model: untrusted, plain text only. */
 export interface ExpectedItem {
@@ -1364,6 +1379,7 @@ export type MissionProblem =
   | 'several_results'
   | 'no_result'
   | 'unknown_knowledge_base'
+  | 'unknown_address'
   | 'too_many_documents'
   | 'empty_text'
   | 'wrong_items'
@@ -1377,6 +1393,7 @@ export type MissionErrorCode =
   | 'mission_table_too_large'
   | 'mission_no_table'
   | 'mission_not_calculable'
+  | 'mission_no_web'
 /** What Forge understood; written by a model: untrusted, plain text only. */
 export interface MissionUnderstanding {
   goal: string
@@ -1385,7 +1402,11 @@ export interface MissionUnderstanding {
   assumptions: string[]
   missing: string[]
 }
-/** `after`: the positions of the tasks whose results it receives. Every text is untrusted. */
+/**
+ * `after`: the positions of the tasks whose results it receives. Every text is untrusted. The
+ * `instructions` of a « web_search » are the exact words that leave; `addresses`: of a « web_read »,
+ * the pages that the person wrote.
+ */
 export interface MissionTask {
   name: string
   capability: MissionCapability
@@ -1395,11 +1416,13 @@ export interface MissionTask {
   knowledge_bases: string[]
   max_documents: number | null
   recent_days: 7 | 30 | 90 | null
+  addresses: string[]
   state: MissionTaskState
 }
 /** What an approval agrees to: it names `fingerprint`, and is refused once anything changed. */
 export interface MissionOffer {
   fingerprint: string
+  /** Empty: a plan on the web alone (spec 037). */
   knowledge_bases: { id: string; name: string }[]
   model: ModelRef
   max_documents: number
@@ -1457,6 +1480,45 @@ export interface MissionFinal {
   truncated: boolean
   blocks: GivenBlock[]
   calculations: CalculationRef[]
+  /** Null: the web had no part in it. */
+  web: WebUse | null
+}
+
+/**
+ * `app/schemas/web.py` (spec 037). A page cited by a result; `n`: its number between brackets, with
+ * those of the documents. Every text comes from the page: untrusted, and its address only opens
+ * once the person confirms.
+ */
+export interface WebSource {
+  n: number
+  site: string
+  title: string
+  address: string
+  read_at: string
+  extract: string
+}
+/** What left for the web, word for word. `not_sent`: what was kept from leaving. */
+export interface WebUse {
+  searches: string[]
+  sites: string[]
+  not_sent: number
+  sources: WebSource[]
+}
+/**
+ * The exact texts that would leave for the web, written from private documents: the Mission waits
+ * for an answer, `seconds` at most, then does without.
+ */
+export interface MissionSending {
+  sending_id: string
+  kind: 'search' | 'pages'
+  texts: string[]
+  seconds: number
+}
+/** `words`: those that leave instead, of a search only. */
+export interface AnswerSending {
+  sending_id: string
+  agreed: boolean
+  words: string | null
 }
 
 /**
@@ -1505,6 +1567,8 @@ export type MissionEvent =
   /** What the preparation gave: a plan, questions, or neither. */
   | { type: 'mission'; mission: MissionView }
   | ({ type: 'revision' } & MissionRevision)
+  | ({ type: 'sending' } & MissionSending)
+  | { type: 'sending_over'; sending_id: string }
   | ({ type: 'final' } & MissionFinal)
   | { type: 'error'; code: MissionErrorCode; problems: MissionProblem[] }
   | { type: 'error'; code: 'spending_limit_reached'; spending: SpendingRefusal | null }
@@ -1904,6 +1968,8 @@ const MISSION_CAPABILITIES: readonly MissionCapability[] = [
   'table',
   'calculate',
   'write',
+  'web_search',
+  'web_read',
 ]
 const MISSION_TASK_STATES: readonly MissionTaskState[] = [
   'waiting',
@@ -1926,6 +1992,7 @@ const MISSION_CAUSES: readonly MissionCause[] = [
   'table_too_large',
   'no_table',
   'not_calculable',
+  'no_web',
 ]
 const MISSION_ENDINGS: readonly MissionEnding[] = ['complete', 'incomplete', 'failed']
 const ITEM_FORMS: readonly ExpectedItem['form'][] = ['text', 'table', 'list']
@@ -1944,6 +2011,7 @@ const MISSION_PROBLEMS: readonly MissionProblem[] = [
   'several_results',
   'no_result',
   'unknown_knowledge_base',
+  'unknown_address',
   'too_many_documents',
   'empty_text',
   'wrong_items',
@@ -1958,6 +2026,7 @@ const MISSION_ERRORS: readonly MissionErrorCode[] = [
   'mission_table_too_large',
   'mission_no_table',
   'mission_not_calculable',
+  'mission_no_web',
 ]
 const WORKFLOW_BLOCKS: readonly WorkflowBlock[] = ['ask', 'search', 'read', 'write', 'approve']
 const WORKFLOW_LIMITS: readonly WorkflowLimit[] = ['documents', 'volume', 'duration', 'cost']
@@ -2940,9 +3009,10 @@ function toMissionTask(value: unknown): MissionTask | null {
   const state = toMissionState(value.state)
   const after = toList(value.after, (item) => (isCount(item) ? item : null))
   const knowledge_bases = toList(value.knowledge_bases, toSentence)
+  const addresses = toList(value.addresses, toSentence)
   if (typeof name !== 'string' || typeof instructions !== 'string') return null
   if (typeof expected !== 'string' || capability === null || state === null) return null
-  if (after === null || knowledge_bases === null) return null
+  if (after === null || knowledge_bases === null || addresses === null) return null
   if (max_documents !== null && !isCount(max_documents, 1)) return null
   if (recent_days !== null && recent_days !== 7 && recent_days !== 30 && recent_days !== 90) {
     return null
@@ -2956,6 +3026,7 @@ function toMissionTask(value: unknown): MissionTask | null {
     knowledge_bases,
     max_documents,
     recent_days,
+    addresses,
     state,
   }
 }
@@ -3038,6 +3109,33 @@ function toCalculationRef(item: unknown): CalculationRef | null {
   return { n: item.n, title: item.title }
 }
 
+function toWebSource(item: unknown): WebSource | null {
+  if (!isObject(item) || !isCount(item.n, 1)) return null
+  const { n, site, title, address, read_at, extract } = item
+  if (typeof site !== 'string' || typeof title !== 'string') return null
+  if (typeof address !== 'string' || typeof extract !== 'string') return null
+  if (typeof read_at !== 'string' || Number.isNaN(Date.parse(read_at))) return null
+  return { n, site, title, address, read_at, extract }
+}
+
+function toWebUse(value: unknown): WebUse | null {
+  if (!isObject(value) || !isCount(value.not_sent)) return null
+  const searches = toList(value.searches, toSentence)
+  const sites = toList(value.sites, toSentence)
+  const sources = toList(value.sources, toWebSource)
+  if (searches === null || sites === null || sources === null) return null
+  return { searches, sites, not_sent: value.not_sent, sources }
+}
+
+/** One text that cannot be shown, and nothing can be agreed to: the Mission does without the web. */
+function toMissionSending(payload: Record<string, unknown>): MissionSending | null {
+  const { sending_id, kind, seconds } = payload
+  const texts = toList(payload.texts, toSentence)
+  if (typeof sending_id !== 'string' || (kind !== 'search' && kind !== 'pages')) return null
+  if (texts === null || texts.length === 0 || !isCount(seconds, 1)) return null
+  return { sending_id, kind, texts, seconds }
+}
+
 /** Mirror of `MissionFinal`: what does not say what was done is never shown as if all had been. */
 function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
   const { text, message_id, incomplete, truncated } = payload
@@ -3062,6 +3160,8 @@ function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
   const calculations = toList(payload.calculations, toCalculationRef)
   if (ending === undefined || findings === null || calculations === null) return null
   if (typeof incomplete !== 'boolean' || typeof truncated !== 'boolean') return null
+  const web = payload.web === null ? null : toWebUse(payload.web)
+  if (web === null && payload.web !== null) return null
   const blocks = toAnswerBlocks(payload.blocks)
   return {
     text,
@@ -3077,6 +3177,7 @@ function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
     truncated,
     blocks,
     calculations,
+    web,
   }
 }
 
@@ -3103,6 +3204,14 @@ export function toMissionEvent(event: string, data: string): MissionEvent | null
       const revision = toMissionRevision(payload)
       return revision === null ? null : { type: 'revision', ...revision }
     }
+    case 'sending': {
+      const sending = toMissionSending(payload)
+      return sending === null ? null : { type: 'sending', ...sending }
+    }
+    case 'sending_over':
+      return typeof payload.sending_id === 'string'
+        ? { type: 'sending_over', sending_id: payload.sending_id }
+        : null
     case 'final': {
       const final = toMissionFinal(payload)
       return final === null ? null : { type: 'final', ...final }
@@ -3600,6 +3709,18 @@ export function approveMission(
 
 export function refuseMission(orgId: string, missionId: string): Promise<void> {
   return requestVoid(`/missions/${id(missionId)}/refuse`, { method: 'POST', orgId })
+}
+
+/**
+ * What a running Mission asks before something leaves for the web (spec 037). 409
+ * `sending_not_pending`: it no longer waits for this answer.
+ */
+export function answerSending(
+  orgId: string,
+  missionId: string,
+  answer: AnswerSending,
+): Promise<void> {
+  return requestVoid(`/missions/${id(missionId)}/sending`, { method: 'POST', orgId, body: answer })
 }
 
 /** As `stopAnalysis`: the caller then closes the stream, which cuts the call in progress. */
@@ -4178,6 +4299,26 @@ export function setResultFiles(orgId: string, enabled: boolean): Promise<ActiveO
 export function setMailAccess(orgId: string, mode: MailAccessMode): Promise<ActiveOrganization> {
   const body: MailAccessSetting = { mode }
   return requestJson('/organization/mail-access', { method: 'PUT', orgId, body })
+}
+
+// --- The web (spec 037, ADR-0029) --------------------------------------------------------------
+
+/** `sites`: those that are refused or, with `only_listed`, the only ones. */
+export interface WebSetting {
+  enabled: boolean
+  only_listed: boolean
+  sites: string[]
+}
+/** `available`: the platform has a search engine. */
+export interface WebSettings extends WebSetting {
+  available: boolean
+}
+export function getWebSettings(orgId: string): Promise<WebSettings> {
+  return requestJson('/organization/web', { orgId })
+}
+/** The whole setting; what is typed (`https://www.x.fr/y`) comes back as the site it means. */
+export function setWebSettings(orgId: string, setting: WebSetting): Promise<WebSettings> {
+  return requestJson('/organization/web', { method: 'PUT', orgId, body: setting })
 }
 
 // --- Browser copilot (spec 042, ADR-0027) ------------------------------------------------------
@@ -4778,7 +4919,9 @@ export type PastAnswer =
       /** Spec 042: the numbers that cite the page of a browser, which was not kept. */
       page_sources: number[]
       /** Spec 035: those of a Mission. */
-      calculations: CalculationRef[] }
+      calculations: CalculationRef[]
+      /** Spec 037: of a Mission, what left for the web and the pages cited. */
+      web: WebUse | null }
   | { status: 'hidden' | 'stopped' | 'none' }
 export interface HistoryExchange {
   position: number
@@ -4950,6 +5093,7 @@ export type SupportSheet =
       result_files_enabled: boolean
       mail_access: MailAccessMode
       copilot_access: CopilotAccess
+      web_enabled: boolean
     }
   | { part: 'documents'; bases: SupportSheetBase[] }
   | { part: 'drive'; folders: SupportSheetFolder[] }

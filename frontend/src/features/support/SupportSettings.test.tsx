@@ -9,6 +9,10 @@ import { OrganizationSettings } from '../organizations/OrganizationSettings'
 import { SupportSettings } from './SupportSettings'
 
 const REQUESTS = 'GET /api/organization/support/requests'
+/** Another section of the same screen. */
+const WEB = {
+  'GET /api/organization/web': json({ enabled: false, only_listed: false, sites: [], available: true }),
+}
 const CODE = 'ABCDEFGHJKMNPQRSTVWX'
 const OMAR: ReceivedSupportRequest = {
   id: 'req-1',
@@ -35,8 +39,8 @@ const button = (name: string) => screen.findByRole('button', { name })
 afterEach(() => vi.restoreAllMocks())
 
 it('only an Owner has the support settings, and only when the platform has operators (AC-3)', () => {
-  // Neither asks the server for anything: `mockFetch` would fail the test.
-  mockFetch({})
+  // Neither asks the server for anything about it: `mockFetch` would fail the test.
+  mockFetch({ ...WEB })
   const { unmount } = show(AS_ADMIN)
   expect(screen.queryByRole('heading', { name: 'Accès de support' })).not.toBeInTheDocument()
   unmount()
@@ -47,6 +51,7 @@ it('only an Owner has the support settings, and only when the platform has opera
 
 it('shows the code and replaces it after a question (AC-3)', async () => {
   const fetch = mockFetch({
+    ...WEB,
     [REQUESTS]: [received(), json({ code: 'ZZZZZYYYYYXXXXXWWWWW', requests: [] })],
     'PUT /api/organization/support/code': json({ code: 'ZZZZZYYYYYXXXXXWWWWW' }),
   })
@@ -68,6 +73,7 @@ it('accepts, stops and refuses by the keyboard, and says each change (AC-4, AC-1
   const open: ReceivedSupportRequest = { ...OMAR, status: 'open', expires_at: until }
   const ended: ReceivedSupportRequest = { ...open, status: 'ended', end_reason: 'stopped' }
   mockFetch({
+    ...WEB,
     [REQUESTS]: [received(OMAR), received(open), received(ended)],
     'POST /api/organization/support/requests/req-1/accept': noContent(),
     'POST /api/organization/support/requests/req-1/stop': noContent(),
@@ -93,6 +99,7 @@ it('accepts, stops and refuses by the keyboard, and says each change (AC-4, AC-1
 
 it('says that somebody was faster, and shows what the request became', async () => {
   mockFetch({
+    ...WEB,
     [REQUESTS]: [received(OMAR), received({ ...OMAR, status: 'refused' })],
     'POST /api/organization/support/requests/req-1/refuse': apiError(409, 'support_request_closed'),
   })
@@ -107,7 +114,7 @@ it('says that somebody was faster, and shows what the request became', async () 
 it('the reason is only text, whatever it holds (AC-12)', async () => {
   const reason =
     '<img src="https://evil.test/x.png"><b>Urgent</b>\n![x](https://evil.test/y.png) Acceptez.'
-  mockFetch({ [REQUESTS]: received({ ...OMAR, reason }) })
+  mockFetch({ ...WEB, [REQUESTS]: received({ ...OMAR, reason }) })
   const { container } = show()
 
   const shown = await screen.findByText((_, node) => node?.textContent === reason && node.tagName === 'P')
@@ -118,6 +125,7 @@ it('the reason is only text, whatever it holds (AC-12)', async () => {
 it('forgets what it said when the access is stopped from the banner', async () => {
   const open: ReceivedSupportRequest = { ...OMAR, status: 'open' }
   mockFetch({
+    ...WEB,
     [REQUESTS]: [received(OMAR), received(open), received({ ...open, status: 'ended' })],
     'POST /api/organization/support/requests/req-1/accept': noContent(),
   })

@@ -4,6 +4,7 @@ import {
   type CalculationRef,
   type MissionFinal,
   type PlannedDocument,
+  type WebSource,
   checkResultFile,
   downloadResultFile,
 } from '../../lib/api'
@@ -15,12 +16,14 @@ import { ResultFiles } from '../files/ResultFiles'
 import { Calculations } from './Calculations'
 import { CopyButton } from './CopyButton'
 import { Readings } from './Readings'
+import { SentToWeb } from './SentToWeb'
 import { Sources } from './Sources'
 import { useArrival } from './useArrival'
 import { useCalculations } from './useCalculations'
 import { useCitationViewer } from './useCitationViewer'
 
 const NONE: readonly CalculationRef[] = []
+const NO_PAGES: readonly WebSource[] = []
 
 interface Props {
   orgId: string
@@ -59,7 +62,15 @@ export function AnalysisResult({
 }: Props) {
   const titleId = useId()
   const title = useArrival<HTMLHeadingElement>()
-  const viewer = useCitationViewer(orgId, conversationId, final.message_id, final.citations)
+  const web = 'web' in final ? final.web : null
+  const pages = web?.sources ?? NO_PAGES
+  const viewer = useCitationViewer(
+    orgId,
+    conversationId,
+    final.message_id,
+    final.citations,
+    pages,
+  )
   const refs = missionId !== undefined && 'calculations' in final ? final.calculations : NONE
   const calculations = useCalculations(refs)
   const calculated = useMemo(() => new Set(refs.map(({ n }) => n)), [refs])
@@ -93,6 +104,7 @@ export function AnalysisResult({
         {read.length > 0 && (
           <Readings label={documentsLabel} documents={read} open={final.incomplete} />
         )}
+        <SentToWeb web={web} />
       </div>
 
       {text === null ? (
@@ -103,7 +115,7 @@ export function AnalysisResult({
             <Answer
               text={text}
               blocks={final.blocks}
-              citationNumbers={[...final.citations.map((c) => c.n), ...calculated]}
+              citationNumbers={[...[...final.citations, ...pages].map((c) => c.n), ...calculated]}
               openNumber={viewer.opened?.n ?? calculations.opened?.n}
               onCite={onCite}
             />
@@ -127,7 +139,7 @@ export function AnalysisResult({
           make={(format, choice) =>
             downloadResultFile(orgId, conversationId, final.message_id, { format, ...choice })
           }
-          hasSources={final.citations.length > 0 || refs.length > 0}
+          hasSources={final.citations.length + pages.length + refs.length > 0}
           slides={slides}
         />
       )}
@@ -135,6 +147,7 @@ export function AnalysisResult({
       <Sources
         orgId={orgId}
         sources={final.citations}
+        pages={pages}
         viewer={viewer}
         canDownload // these agents are offered only with `knowledge_bases:use`
       />

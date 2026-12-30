@@ -80,6 +80,7 @@ function backend(
     'GET /api/organizations': json(organizations),
     'GET /api/organization': active,
     'GET /api/invitations/mine': json(invitations),
+    'GET /api/organization/web': json({ enabled: false, only_listed: false, sites: [], available: true }),
     'GET /api/organization/members': json(MEMBERS),
     'GET /api/organization/invitations': json([]),
     'GET /api/organization/audit': json({ items: [], next_before_id: null }),

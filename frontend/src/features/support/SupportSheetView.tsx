@@ -62,6 +62,7 @@ export function SupportSheetView({ sheet }: { sheet: SupportSheet }) {
             ['Fichiers faits d’un résultat', yes(sheet.result_files_enabled)],
             ['Courriels', ACCESS[sheet.mail_access]],
             ['Copilote', ACCESS[sheet.copilot_access]],
+            ['Web', yes(sheet.web_enabled)],
           ]}
         />
       )

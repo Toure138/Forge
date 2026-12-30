@@ -16,6 +16,8 @@ export const CAPABILITY_LABELS: Readonly<Record<MissionCapability, string>> = {
   table: 'Lire un tableau',
   calculate: 'Calculer',
   write: 'Rédiger',
+  web_search: 'Chercher sur le web',
+  web_read: 'Lire des pages web',
 }
 
 export const TASK_STATE_LABELS: Readonly<Record<MissionTaskState, string>> = {
@@ -89,6 +91,7 @@ export const CAUSE_LABELS: Readonly<Record<MissionCause, string>> = {
   table_too_large: 'un tableau est trop grand',
   no_table: 'aucun tableau lisible',
   not_calculable: "le calcul n'a pas pu être fait",
+  no_web: "rien n'a pu être lu sur le web",
 }
 
 const FORMS: Readonly<Record<ExpectedItem['form'], string>> = {
@@ -118,6 +121,7 @@ export function allTasks(
       knowledge_bases: [],
       max_documents: null,
       recent_days: null,
+      addresses: [],
       state: 'waiting',
     })),
   ]

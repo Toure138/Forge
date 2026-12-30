@@ -12,6 +12,7 @@ import { ROLE_LABELS } from '../../lib/roles'
 import { CopilotSettings } from '../copilot/CopilotSettings'
 import { MoreAbout } from '../layout/MoreAbout'
 import { SupportSettings } from '../support/SupportSettings'
+import { WebSettings } from '../web/WebSettings'
 import { ORGANIZATION_NAME_MAX } from './CreateOrganizationForm'
 import { DeleteOrganization } from './DeleteOrganization'
 import { LeaveOrganization } from './LeaveOrganization'
@@ -93,6 +94,7 @@ export function OrganizationSettings({
       {organization.permissions.includes('copilot:manage') && (
         <CopilotSettings organization={organization} onSet={onChanged} />
       )}
+      {organization.permissions.includes('web:manage') && <WebSettings orgId={organization.id} />}
       {organization.support_available && organization.permissions.includes('support:manage') && (
         <SupportSettings
           orgId={organization.id}

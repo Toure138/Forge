@@ -11,6 +11,7 @@ import {
   ApiError,
   type CitationView,
   type CitedSource,
+  type WebSource,
   downloadAttachment,
   downloadOriginal,
   openCitation,
@@ -19,6 +20,10 @@ import {
 
 /** The citation shown under the list, one at a time. */
 export type OpenedCitation =
+  | OpenedDocument
+  /** A page of the web (spec 037): kept with the result, the server is not asked again. */
+  | { n: number; status: 'web'; source: WebSource }
+export type OpenedDocument =
   | { n: number; status: 'loading' }
   | { n: number; status: 'ready'; view: CitationView }
   /** A refusal (403 `not_a_knowledge_base_member`, 404...): its code, translated by the view. */
@@ -81,22 +86,24 @@ function isRefusal(error: unknown): boolean {
 }
 
 const NO_SOURCES: readonly CitedSource[] = []
+const NO_PAGES: readonly WebSource[] = []
 
 /**
  * The citations of one stored answer (`messageId`) of the conversation `conversationId`. `sources`:
- * those of its list, to know which ones a refusal concerns.
+ * those of its list, to know which ones a refusal concerns. `pages`: those of the web.
  */
 export function useCitationViewer(
   orgId: string,
   conversationId: string,
   messageId: string,
   sources: readonly CitedSource[] = NO_SOURCES,
+  pages: readonly WebSource[] = NO_PAGES,
 ): CitationViewer {
   const read = useCallback(
     (n: number) => openCitation(orgId, conversationId, messageId, n),
     [orgId, conversationId, messageId],
   )
-  return { ...useSourceViewer(messageId, read, sources), conversationId }
+  return { ...useSourceViewer(messageId, read, sources, pages), conversationId }
 }
 
 /** The sources of the text of a run (spec 018): the one that waits, or its result. */
@@ -120,6 +127,7 @@ export function useSourceViewer(
   messageId: string,
   read: (n: number) => Promise<CitationView>,
   sources: readonly CitedSource[],
+  pages: readonly WebSource[] = NO_PAGES,
 ): CitationViewer {
   /** Null: closed. `opened` null: the list alone. */
   const [panel, setPanel] = useState<{ opened: OpenedCitation | null } | null>(null)
@@ -164,13 +172,18 @@ export function useSourceViewer(
       }
       setAnswerId?.(messageId)
       setLastShown(n)
+      const page = pages.find((source) => source.n === n)
+      if (page !== undefined) {
+        setPanel({ opened: { n, status: 'web', source: page } })
+        return
+      }
       setPanel({ opened: { n, status: 'loading' } })
       read(n).then(
         (view) => settle({ n, status: 'ready', view }, view.status !== 'available'),
         (error: unknown) => settle({ n, status: 'error', code: codeOf(error) }, isRefusal(error)),
       )
     },
-    [read, sources, messageId, setAnswerId],
+    [read, sources, pages, messageId, setAnswerId],
   )
 
   const open = useCallback(

@@ -40,11 +40,11 @@ created: 2026-12-30
 
 ## Phase 5 — Écran
 
-- [ ] **T019** `lib/api.ts`, `lib/errors.ts` : contrat et messages.
-- [ ] **T020** Réglage de l'organisation, fiche de support, journal d'audit. (FR-14 ; AC-10)
-- [ ] **T021** Plan : recherches mot pour mot, adresses. (FR-5 ; AC-4)
-- [ ] **T022** Carte d'accord. (FR-7, FR-19 ; AC-5, AC-13)
-- [ ] **T023** Sources « Web » et ce qui est parti, y compris dans l'historique. (FR-9, FR-11, FR-19 ; AC-1, AC-7, AC-13)
+- [x] **T019** `lib/api.ts`, `lib/errors.ts` : contrat et messages.
+- [x] **T020** Réglage de l'organisation, fiche de support, journal d'audit. (FR-14 ; AC-10)
+- [x] **T021** Plan : recherches mot pour mot, adresses. (FR-5 ; AC-4)
+- [x] **T022** Carte d'accord. (FR-7, FR-19 ; AC-5, AC-13)
+- [x] **T023** Sources « Web » et ce qui est parti, y compris dans l'historique. (FR-9, FR-11, FR-19 ; AC-1, AC-7, AC-13)
 
 ## Phase 6 — Fin
 

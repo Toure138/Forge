@@ -14,6 +14,7 @@ import { Missing, MissionPlanCard, NotPossible, Understood } from './MissionPlan
 import { FoldedTasks, MissionTasks, Revisions } from './MissionTasks'
 import { PastMission, Questions } from './PastMission'
 import { useRefusalMessage } from './refusal'
+import { Sending } from './SendingCard'
 import { RunProgress } from './RunProgress'
 import { Ending, Notices } from './TurnParts'
 import { useArrival } from './useArrival'
@@ -117,7 +118,7 @@ function Turn({ orgId, turn: { request, state }, model, actions }: {
   orgId: string
   turn: MissionTurn
   model: string | undefined
-  actions: Pick<ReturnType<typeof useMission>, 'approve' | 'refuse' | 'stop'>
+  actions: Pick<ReturnType<typeof useMission>, 'approve' | 'refuse' | 'answer' | 'stop'>
 }) {
   switch (state.status) {
     case 'resuming':
@@ -149,7 +150,13 @@ function Turn({ orgId, turn: { request, state }, model, actions }: {
     case 'answered':
       return <WithoutPlan request={request} mission={state.mission} />
     case 'running':
-      return <Running state={state} onStop={() => void actions.stop()} />
+      return (
+        <Running
+          state={state}
+          onAnswer={(...given) => void actions.answer(...given)}
+          onStop={() => void actions.stop()}
+        />
+      )
     case 'finished': {
       const { mission, revisions, final } = state
       return (
@@ -218,8 +225,9 @@ function WithoutPlan({ request, mission }: { request: string; mission: MissionVi
   )
 }
 
-function Running({ state: { mission, states, revisions, reads, stopping }, onStop }: {
+function Running({ state: { mission, states, revisions, reads, asked, stopping }, onAnswer, onStop }: {
   state: Extract<MissionState, { status: 'running' }>
+  onAnswer: (sendingId: string, agreed: boolean, words: string | null) => void
   onStop: () => void
 }) {
   const tasks = allTasks(mission.tasks, revisions)
@@ -249,6 +257,7 @@ function Running({ state: { mission, states, revisions, reads, stopping }, onSto
         onStop={onStop}
         takesFocus
       />
+      {asked !== null && <Sending asked={asked} onAnswer={onAnswer} />}
       <div role="status">
         <Revisions revisions={revisions} expected={mission.expected_items} />
       </div>

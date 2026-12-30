@@ -1,4 +1,4 @@
-import type { CitedSource } from '../../lib/api'
+import type { CitedSource, WebSource } from '../../lib/api'
 
 /** Where a document comes from, in words; null when it is not known (spec 026, FR-5; spec 017). */
 export function placeOf(source: CitedSource): string | null {
@@ -28,4 +28,15 @@ export function groupSources(sources: readonly CitedSource[]): SourceDocument[] 
     }
   }
   return [...documents.values()]
+}
+
+/** The sources of one page of the web (spec 037), as those of a document. */
+export function groupPages(sources: readonly WebSource[]): [WebSource, ...WebSource[]][] {
+  const pages = new Map<string, [WebSource, ...WebSource[]]>()
+  for (const source of sources) {
+    const page = pages.get(source.address)
+    if (page === undefined) pages.set(source.address, [source])
+    else page.push(source)
+  }
+  return [...pages.values()]
 }
