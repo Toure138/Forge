@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 from app.agents.mission.prompts import (
     OPINION_PROMPT,
     PREPARE_PROMPT,
+    PREPARE_WEB_PROMPT,
     READ_PROMPT,
     RECIPE_PROMPT,
     REVISE_PROMPT,
@@ -20,12 +21,14 @@ from tests.agents.missions import THREE, answer, called, prepared, writer
 from tests.api.analyst import GEMINI, data_of, events_of
 from tests.factories import KnowledgeBase, Person, World
 from tests.fakes.models import FakeModels
+from tests.web.sites import FakeEngine, Sites
 
 REQUEST = "Compare les préavis de nos contrats"
 SETTINGS = {"missions_enabled": True}
 USAGE = (1_000, 100)
 STAGES = {
     PREPARE_PROMPT: "prepare",
+    PREPARE_WEB_PROMPT: "prepare",
     READ_PROMPT: "read",
     RECIPE_PROMPT: "recipe",
     WRITE_PROMPT: "write",
@@ -86,6 +89,14 @@ def desk_of(
     return world.client_as(
         person or world.carole, world.acme, models=models, settings=SETTINGS | settings
     )
+
+
+def open_the_web(world: World, app: Any, engine: FakeEngine, sites: Sites) -> None:
+    """Acme allows it, and `app` has a search engine and sites that do not exist (spec 037)."""
+    world.execute(
+        world.acme, "UPDATE organizations SET web_enabled = true WHERE id = %s", world.acme
+    )
+    app.state.web_engine, app.state.web_fetcher = engine, sites.fetcher
 
 
 def ask(

@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from typing import Final, Literal
 from uuid import UUID
 
-from sqlalchemy import Table, and_, func, or_, select, text, update
+from sqlalchemy import Table, and_, func, null, or_, select, text, update
 
 from app.core.errors import ApiError
 from app.core.llm import Catalog
@@ -239,7 +239,12 @@ async def _approved_at_work(
             update(a)
             .where(mine)
             .where(a.c.id == other.id)
-            .values(status="interrupted", lease_expires_at=None, finished_at=now)
+            .values(
+                status="interrupted",
+                lease_expires_at=None,
+                finished_at=now,
+                **({"sending": null()} if "sending" in a.c else {}),  # of a Mission (spec 037)
+            )
         )
         entry = catalog.require(other.model_id)
         details = model_gateway.run_details(entry, "stream", "interrupted") | {"stage": stage}

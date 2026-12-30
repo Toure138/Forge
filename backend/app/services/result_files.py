@@ -243,7 +243,15 @@ def _of_answer(past: PastResult, confidential: bool) -> Result | None:
         text=answer.text,
         blocks=[block for block in answer.blocks if isinstance(block, AnswerBlock)],
         sources={one.n: one.document_name for one in answer.citations}
-        | {one.n: f"Calcul : {one.title}" for one in answer.calculations},
+        | {one.n: f"Calcul : {one.title}" for one in answer.calculations}
+        | (
+            {}
+            if answer.web is None
+            else {
+                one.n: f"Web : {one.title}, {one.address}, page lue le {one.read_at:%d/%m/%Y}"
+                for one in answer.web.sources
+            }
+        ),
         incomplete=past.incomplete,
         confidential=confidential,
     )

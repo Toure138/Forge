@@ -23,7 +23,7 @@ from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import and_, insert, select, update
+from sqlalchemy import and_, insert, null, select, update
 
 from app.agents.blocks.limits import Limits
 from app.agents.capabilities.labels import Label
@@ -40,6 +40,7 @@ from app.schemas.agents import RagOutcome
 from app.schemas.calculations import KeptCalculation
 from app.schemas.missions import (
     MAX_FULL_REQUEST,
+    AnswerSending,
     Finding,
     MissionBase,
     MissionEnding,
@@ -54,6 +55,7 @@ from app.schemas.missions import (
 )
 from app.schemas.models import ModelRef
 from app.schemas.search import Citation
+from app.schemas.web import WebUse
 from app.services import audit, person_runs
 from app.services.analyses import plan_not_pending
 from app.services.conversations import (
@@ -123,6 +125,10 @@ def mission_request_too_long() -> ApiError:
     return ApiError(
         422, "mission_request_too_long", "This request, with its corrections, is too long."
     )
+
+
+def sending_not_pending() -> ApiError:
+    return ApiError(409, "sending_not_pending", "This is not what the Mission asks any more.")
 
 
 # --- reading ---
@@ -217,6 +223,13 @@ def read_calculations(kept: Sequence[Any]) -> list[KeptCalculation]:
     return found
 
 
+def read_web(kept: Any) -> WebUse | None:
+    """What a result took from the web, from its row."""
+    with suppress(ValidationError):
+        return None if kept is None else WebUse.model_validate(kept)
+    return None
+
+
 async def next_preparation(
     db: RequestDb, conversation_id: UUID, message: str, *, now: datetime
 ) -> Preparation:
@@ -250,8 +263,11 @@ async def next_preparation(
 
 
 async def _change(db: RequestDb, mission_id: UUID, before: MissionStatus, **values: Any) -> bool:
-    """Change the current person's Mission if its status is still `before`; whether it was."""
+    """Change the current person's Mission if its status is still `before`; whether it was. What it
+    was about to send is asked only while it runs (spec 037)."""
     m = _missions
+    if "status" in values:
+        values["sending"] = null()
     result = await db.connection.execute(
         update(m).where(_of_person(db), m.c.id == mission_id, m.c.status == before).values(**values)
     )
@@ -401,6 +417,48 @@ def _dumped(models: Sequence[BaseModel]) -> list[Any]:
     return [model.model_dump(mode="json") for model in models]
 
 
+async def ask_sending(db: RequestDb, mission_id: UUID, sending_id: UUID) -> bool:
+    """The Mission asks its person whether something may leave (spec 037, FR-7). What it is, only
+    the stream says: nothing of it is written here. False: it is not at work any more."""
+    return await _change(db, mission_id, "running", sending={"id": str(sending_id)})
+
+
+async def answer_sending(db: RequestDb, mission_id: UUID, answer: AnswerSending) -> None:
+    """The answer of its person, given once to the question of the moment; 409 otherwise."""
+    await find(db, mission_id)
+    m = _missions
+    asked = str(answer.sending_id)
+    given = {"id": asked, "agreed": answer.agreed, "words": answer.words}
+    result = await db.connection.execute(
+        update(m)
+        .where(_of_person(db), m.c.id == mission_id, m.c.status == "running")
+        .where(m.c.sending == {"id": asked})
+        .values(sending=given)
+    )
+    if result.rowcount != 1:
+        raise sending_not_pending()
+
+
+async def take_sending(
+    db: RequestDb, mission_id: UUID, sending_id: UUID, *, last: bool
+) -> AnswerSending | None:
+    """The answer, erased once read; None while there is none. `last`: it is not waited for any
+    more, and none will be accepted."""
+    m = _missions
+    statement = (
+        select(m.c.sending)
+        .where(_of_person(db), m.c.id == mission_id, m.c.status == "running")
+        .with_for_update()
+    )
+    found: dict[str, Any] = (await db.connection.execute(statement)).scalar_one_or_none() or {}
+    answered = found.get("id") == str(sending_id) and "agreed" in found
+    if answered or last:
+        await _change(db, mission_id, "running", sending=null())
+    if not answered:
+        return None
+    return AnswerSending(sending_id=sending_id, agreed=found["agreed"], words=found["words"])
+
+
 async def stop(db: RequestDb, mission_id: UUID) -> None:
     """The person stops their Mission (404 for any other); nothing if it is over. Without a
     `finished_at`, its end is still to be logged: by its stream (`close`), or by a later approval if
@@ -450,10 +508,12 @@ async def finish(
     revisions: Sequence[MissionRevision],
     label: Label,
     calculations: Sequence[KeptCalculation] = (),
+    web: WebUse | None = None,
     now: datetime,
 ) -> UUID | None:
     """Record the verified result, in one transaction: the exchange, the states of the tasks, how
-    each document was read and what gives its calculations again. Returns the id of the answer;
+    each document was read, what gives its calculations again, and what it took from the `web`.
+    `citations` and `readings`: of documents only. Returns the id of the answer;
     None, with nothing written, if the Mission is not at work any more."""
     await person_runs.lock(db)
     await require_alive(db, mission.conversation_id)
@@ -490,6 +550,7 @@ async def finish(
         findings=_dumped(findings),
         revisions=_dumped(revisions),
         calculations=_dumped(calculations),
+        web=null() if web is None else web.model_dump(mode="json"),
         label=label,
         message_id=message_id,
     )
@@ -525,13 +586,13 @@ def offer(
     mission: Mission, readable: Sequence[KbContext], entry: ModelEntry, settings: Settings
 ) -> MissionOffer | None:
     """What an approval would agree to now, on the bases of the plan among those that the person can
-    read, `readable`; None without any."""
+    read, `readable`; None without any. A plan on the web alone needs none of them (spec 037)."""
     used = set(bases_of(mission.plan))
     bases = sorted(
         (base for base in readable if base.knowledge_base_id in used),
         key=lambda base: str(base.knowledge_base_id),
     )
-    if not bases:
+    if not bases and (used or not readable):
         return None
     limits = limits_of(mission, entry, settings)
     minutes = int(limits.duration.total_seconds() // 60)

@@ -6,6 +6,7 @@ GET  /missions/{mission_id}          -> `MissionView`, with the offer of the mom
 POST /missions/{mission_id}/approve  -> the run, as Server-Sent Events (`api/mission_runs.py`)
 POST /missions/{mission_id}/refuse   -> 204: nothing was read, and nothing will be
 POST /missions/{mission_id}/stop     -> 204, even if it is over: no other call to the model
+POST /missions/{mission_id}/sending  -> 204: the answer to a text about to leave (037)
 GET  /missions/{mission_id}/calculations/{n}            -> a calculation of the result (spec 035)
 GET  /missions/{mission_id}/calculations/{n}/rows/{row} -> the rows of the files behind one of its
                                                            rows
@@ -47,7 +48,13 @@ from app.schemas.calculations import (
     KeptCalculation,
     RowsOfTable,
 )
-from app.schemas.missions import ApproveMission, MissionOffer, MissionView, PreparationCost
+from app.schemas.missions import (
+    AnswerSending,
+    ApproveMission,
+    MissionOffer,
+    MissionView,
+    PreparationCost,
+)
 from app.services import missions, model_gateway, result_files
 from app.services.calculations import Calculations, OutOfReach, view_of
 from app.services.document_access import DocumentAccess
@@ -264,3 +271,11 @@ async def refuse_mission(
 @router.post("/{mission_id}/stop", name="stop_mission", status_code=status.HTTP_204_NO_CONTENT)
 async def stop_mission(mission_id: UUID, ctx: MissionsUse, db: RequestDbDep) -> None:
     await missions.stop(db, mission_id)
+
+
+@router.post("/{mission_id}/sending", name="answer_sending", status_code=status.HTTP_204_NO_CONTENT)
+async def answer_sending(
+    mission_id: UUID, body: AnswerSending, ctx: MissionsUse, db: RequestDbDep
+) -> None:
+    """Once, for the text that is shown now; 409 `sending_not_pending` otherwise."""
+    await missions.answer_sending(db, mission_id, body)

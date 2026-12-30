@@ -74,14 +74,16 @@ def blocks_of(
     outcome: str,
     truncated: bool,
     calculated: Mapping[int, bool] | None = None,
+    web: Mapping[int, str] | None = None,
 ) -> list[AnswerBlock]:
     """The blocks of a verified answer, in the order of its tables. `truncated`: rows of the last
     one may be missing. `calculated`: the calculations of Forge that the text cites, by their
-    number, and whether the tables take the right numbers from them (spec 035, FR-12)."""
+    number, and whether the tables take the right numbers from them (spec 035, FR-12). `web`: the
+    extracts of the pages that it cites (spec 037)."""
     if outcome != "answered" or "|" not in text or len(text) > MAX_ANSWER_LENGTH:
         return []
     try:
-        passages = {citation.n: citation.text for citation in citations}
+        passages = {citation.n: citation.text for citation in citations} | dict(web or {})
         return _blocks(text, passages, truncated, calculated or {})
     except Exception as error:
         logger.warning("answer_blocks_not_made exception=%s", type(error).__name__)

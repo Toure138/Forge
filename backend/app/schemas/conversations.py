@@ -13,6 +13,7 @@ from app.schemas.calculations import CalculationRef
 from app.schemas.missions import MissionView
 from app.schemas.models import ModelRef
 from app.schemas.search import CitedSource
+from app.schemas.web import WebUse
 from app.services.conversation_titles import rename_title
 
 
@@ -93,6 +94,7 @@ class ShownPastAnswer(ClosedModel):
     # Spec 042 (FR-23): the numbers that cite the page shared with the question, not kept.
     page_sources: list[int] = []
     calculations: list[CalculationRef] = []  # of a Mission (spec 035)
+    web: WebUse | None = None  # of a Mission: what left and the pages cited (spec 037)
 
 
 class UnavailablePastAnswer(ClosedModel):

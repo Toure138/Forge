@@ -289,6 +289,14 @@ class Meter:
             self._ended.set()
         return answer
 
+    @property
+    def seconds_left(self) -> float:
+        """Before the time of the run is over; 0 when nothing was approved."""
+        if self._run is None:
+            return 0
+        end = self._run.started_at + self._limits.duration - self._run.worked
+        return max(0, (end - self._clock.now()).total_seconds())
+
     async def pay(self, micros: int, work: Callable[[], Awaitable[bool]]) -> None:
         """Something else than a call to a model, at a known price (spec 037): set aside, then done.
         `work` tells whether it is to be paid; it is when that is not known. `LimitReached`: it is

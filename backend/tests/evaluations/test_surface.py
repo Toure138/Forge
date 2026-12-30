@@ -391,6 +391,7 @@ ROUTES_ADDED_BY_037: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/api/organization/web"),
         ("PUT", "/api/organization/web"),
+        ("POST", "/api/missions/{mission_id}/sending"),
     }
 )
 

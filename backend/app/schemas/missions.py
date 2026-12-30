@@ -16,7 +16,14 @@ from datetime import datetime
 from typing import Annotated, Final, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from app.schemas.agents import RagOutcome
 from app.schemas.analyses import DocumentReading
@@ -292,6 +299,12 @@ class MissionSending(BaseModel):
     seconds: int = Field(ge=1)
 
 
+def _on_one_line(words: str) -> str:
+    if not words.isprintable():
+        raise ValueError("these are not the words of a search")
+    return words
+
+
 class AnswerSending(BaseModel):
     """`words`: those that leave instead, written by the person; of a search only."""
 
@@ -300,7 +313,9 @@ class AnswerSending(BaseModel):
     sending_id: UUID
     agreed: bool
     words: Annotated[
-        str | None, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
+        str | None,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=300),
+        AfterValidator(lambda words: None if words is None else _on_one_line(words)),
     ] = None
 
 

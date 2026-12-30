@@ -230,6 +230,7 @@ from app.services import (
     shown_sources,
     spending,
     tool_confirmations,
+    web_settings,
 )
 from app.services.analyses import Analysis
 from app.services.answer_blocks import blocks_of
@@ -1862,6 +1863,8 @@ async def _stream_mission(
     if thread_id is not None:
         preparation = await missions.next_preparation(db, thread_id, question, now=clock.now())
     readable = await knowledge_bases.readable_now(db, ctx, scope.knowledge_base_ids)
+    engine = request.app.state.web_engine
+    web = engine is not None and (await web_settings.rules_now(db, ctx.principal.user_id)).allowed
     with _opening(ctx, agent, "stream", decided.entry):
         if thread_id is None:
             thread_id = await conversations.create(
@@ -1890,7 +1893,7 @@ async def _stream_mission(
         return await mission_view(tx, ctx, clock, request, mission)
 
     bases = [(base.knowledge_base_id, base.name) for base in readable]
-    return mission_runs.preparation(run, preparation, bases, shown, account)
+    return mission_runs.preparation(run, preparation, bases, shown, account, web=web)
 
 
 async def mission_view(
@@ -1920,11 +1923,13 @@ async def mission_view(
 async def approved_mission(
     db: RequestDb, ctx: OrgContext, clock: Clock, request: Request, mission: Mission
 ) -> tuple[PlanRun, MissionOffer]:
-    """What the approval of `mission` starts (`routes/missions.py`), on the bases of its plan alone,
+    """What the approval of `mission` starts (`routes/missions.py`), on the bases of its plan alone
+    (those of the conversation when it only uses the web, spec 037),
     and what it agrees to: a refusal is journaled, then raised."""
     name, state = missions.AGENT_NAME, request.app.state
     run = await _approved(db, ctx, clock, request, name, mission)
-    readable = await knowledge_bases.readable_now(db, ctx, missions.bases_of(mission.plan))
+    planned = missions.bases_of(mission.plan)
+    readable = await knowledge_bases.readable_now(db, ctx, planned or run.knowledge_base_ids)
     offer = missions.offer(mission, readable, run.entry, state.settings)
     if offer is None:
         await _refuse_run(
@@ -1936,7 +1941,7 @@ async def approved_mission(
             RunAgent(name),
             "stream",
         )
-    used = [base.id for base in offer.knowledge_bases]
+    used = [base.id for base in offer.knowledge_bases] or list(run.knowledge_base_ids)
     return replace(
         run,
         knowledge_base_ids=used,

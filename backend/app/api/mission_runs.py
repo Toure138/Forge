@@ -7,19 +7,32 @@ and what is logged is in `plan_runs.py`, shared with the Analyst.
 and `done`. When neither answer of the model can be proposed: `error` `mission_not_planned`, with
 `problems`, and nothing is recorded. `execution` is opened by `POST /missions/{id}/approve`:
 `metadata`, `notice` if any, `step` for each change of a task, `revision` when
-tasks are added, `final`, `done`.
+tasks are added, `final`, `done`. `sending` (`MissionSending`, spec 037) asks the person whether an
+exact text may leave for the web, answered by `POST /missions/{id}/sending`; `sending_over` says
+that it is not asked any more.
 """
 
+import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Final
-from uuid import UUID
+from uuid import UUID, uuid4
 
+from langgraph.config import get_stream_writer
 from sse_starlette.sse import EventSourceResponse
 
 from app.agents.blocks.limits import AnalysisStopped, ApprovedRun, LimitReached, Meter
+from app.agents.capabilities.registry import WEB
 from app.agents.mission.calculations import to_keep
-from app.agents.mission.context import DocumentRead, Done, Executing, PlanRejected, Preparing
+from app.agents.mission.context import (
+    DocumentRead,
+    Done,
+    Executing,
+    PlanRejected,
+    Preparing,
+    Proposed,
+    SendingNotAgreed,
+)
 from app.agents.mission.plan import Prepared
 from app.api.events import sse
 from app.api.plan_runs import (
@@ -35,21 +48,29 @@ from app.api.plan_runs import (
 from app.core.authz import OrganizationPermission, permissions_now
 from app.db.context import RequestDb
 from app.schemas.missions import (
+    AnswerSending,
     MissionEnding,
     MissionFinal,
     MissionLimit,
     MissionPlan,
     MissionReading,
     MissionRevision,
+    MissionSending,
     MissionView,
     TaskState,
 )
-from app.services import galleries, knowledge_bases, missions, shown_sources
+from app.schemas.web import WebSource, WebUse
+from app.services import galleries, knowledge_bases, missions, shown_sources, web_settings
 from app.services.answer_blocks import blocks_of
 from app.services.calculations import Calculated, NotCalculable, refs_of
+from app.services.document_access import DocumentAccess
 from app.services.missions import Mission, Preparation
-from app.services.model_gateway import AnalysisRunUsage, CalculationUsage, TasksUsage
+from app.services.model_gateway import AnalysisRunUsage, CalculationUsage, TasksUsage, WebUsage
 from app.services.spending import PrepaidAccount, RunAccount
+from app.services.web_access import WebAccess, is_web
+from app.web.addresses import written_by_a_person
+from app.web.errors import WebError
+from app.web.session import WebRules, WebSession
 
 CODES: Final = Codes("mission_stopped", "mission_access_lost", "mission_model_not_allowed")
 MESSAGES: Final[dict[str, str]] = COMMON_MESSAGES | {
@@ -60,7 +81,14 @@ MESSAGES: Final[dict[str, str]] = COMMON_MESSAGES | {
     "mission_table_too_large": "The tables are too large, or too many, to be read whole.",
     "mission_no_table": "No table could be read in these documents.",
     "mission_not_calculable": "The calculation could not be made.",
+    "mission_no_web": "The web could not be used, and this Mission had nothing else.",
 }
+
+# How long a text waits for the agreement of its person (spec 037, Q6), half of the time left at
+# most; the answer is looked for each `SENDING_POLL`, and the lease extended now and then.
+SENDING_SECONDS: Final = 600
+SENDING_POLL: Final = 1.0
+_CHECK_EVERY: Final = 5
 
 # A Mission as its person may see it now, with its offer: given by the route, the only caller of
 # `decide()`.
@@ -73,11 +101,13 @@ def preparation(
     bases: Sequence[tuple[UUID, str]],
     shown: Shown,
     account: RunAccount,
+    *,
+    web: bool = False,
 ) -> EventSourceResponse:
     """The stream that ends with a plan to approve, questions, or neither. `bases`: those of the
     conversation that the person can read, with their names. `account` holds the opening of the
-    first call: the stream closes it."""
-    return response(_Preparation(run, asked, bases, shown, account))
+    first call: the stream closes it. `web`: the plan may use it (spec 037)."""
+    return response(_Preparation(run, asked, bases, shown, account, web))
 
 
 def execution(
@@ -94,6 +124,7 @@ def _tasks(
     revisions: Sequence[MissionRevision] = (),
     ending: MissionEnding | None = None,
     calculated: Sequence[Calculated | NotCalculable] = (),
+    web: WebSession | None = None,
 ) -> TasksUsage | None:
     if not plan.tasks:
         return None
@@ -106,6 +137,9 @@ def _tasks(
         revisions=None if states is None else len(revisions),
         ending=ending,
         calculation=_calculation(calculated),
+        web=None
+        if web is None
+        else WebUsage(len(web.sent.searches), web.sent.pages, web.sent.asked, web.sent.refused),
     )
 
 
@@ -130,8 +164,10 @@ class _Preparation(PreparationStream):
         bases: Sequence[tuple[UUID, str]],
         shown: Shown,
         account: RunAccount,
+        web: bool,
     ) -> None:
         super().__init__(run, account)
+        self._web = web
         self._asked, self._bases, self._shown = asked, bases, shown
 
     def _context(self) -> Preparing:
@@ -143,6 +179,7 @@ class _Preparation(PreparationStream):
             earlier=asked.earlier,
             previous=asked.previous,
             may_ask=not asked.asked,
+            web=self._web,
         )
 
     def _ending_of(self, exc: Exception) -> Ending:
@@ -176,7 +213,7 @@ class _Execution(ApprovedStream):
     agent_name = missions.AGENT_NAME
     stage = "mission"
     outputs = ("done",)
-    told = frozenset({"step", "revision"})
+    told = frozenset({"step", "revision", "sending", "sending_over"})
     codes, messages = CODES, MESSAGES
 
     def __init__(
@@ -202,6 +239,68 @@ class _Execution(ApprovedStream):
         self._limits: list[MissionLimit] = []
         self._readings: list[MissionReading] = []
         self._calculated: list[Calculated | NotCalculable] = []
+        self._asking = asyncio.Lock()  # one text at a time is shown to the person
+        self._web: WebSession | None = None
+        if state.web_engine is not None and any(t.capability in WEB for t in mission.plan.tasks):
+            self._web = WebSession(
+                engine=state.web_engine,
+                fetcher=state.web_fetcher(),
+                rules=self._web_rules,
+                pay=meter.pay,
+                now=state.clock.now,
+                written=written_by_a_person(mission.full_request),
+            )
+
+    def _open_access(self, knowledge_base_ids: Sequence[UUID] | None = None) -> DocumentAccess:
+        """With the pages of the run, if it uses the web."""
+        documents = super()._open_access(knowledge_base_ids)
+        return documents if self._web is None else WebAccess(self._web.pages, documents)
+
+    async def _web_rules(self) -> WebRules:
+        async with self._transaction() as db:
+            return await web_settings.rules_now(db, self.run.ctx.principal.user_id)
+
+    async def _agree(self, proposed: Proposed) -> tuple[str, ...] | None:
+        """What the person lets leave of these exact texts (spec 037, FR-7). The texts go to their
+        screen and nowhere else; only the answer goes through the database."""
+        async with self._asking:
+            await self.meter.check()
+            seconds = int(min(SENDING_SECONDS, self.meter.seconds_left / 2))
+            if seconds < 1:
+                return None
+            sending_id, tell = uuid4(), get_stream_writer()
+            until = self.run.state.clock.now() + timedelta(seconds=seconds)
+            async with self._transaction() as db:
+                if not await missions.ask_sending(db, self._mission.id, sending_id):
+                    raise AnalysisStopped
+            asked = MissionSending(
+                sending_id=sending_id,
+                kind=proposed.kind,
+                texts=list(proposed.texts),
+                seconds=seconds,
+            )
+            tell({"event": "sending", "data": asked.model_dump(mode="json")})
+            answer = await self._answer_to(sending_id, until)
+            tell({"event": "sending_over", "data": {"sending_id": str(sending_id)}})
+        if answer is None or not answer.agreed:
+            return None
+        if proposed.kind == "search" and answer.words is not None:
+            return (answer.words,)
+        return proposed.texts
+
+    async def _answer_to(self, sending_id: UUID, until: datetime) -> AnswerSending | None:
+        """None: no answer in time. `AnalysisStopped`: the person left, or stopped the Mission."""
+        turns = 0
+        while True:
+            await asyncio.sleep(SENDING_POLL)
+            turns += 1
+            if turns % _CHECK_EVERY == 0:
+                await self.meter.check()
+            over = self.run.state.clock.now() >= until
+            async with self._transaction() as db:
+                answer = await missions.take_sending(db, self._mission.id, sending_id, last=over)
+            if answer is not None or over:
+                return answer
 
     async def _keep_row(self, db: RequestDb, now: datetime) -> bool:
         return await missions.keep_running(db, self._mission.id, now=now)
@@ -228,11 +327,15 @@ class _Execution(ApprovedStream):
             verifying=settings.missions_verify,
             calculations=self.run.state.calculations,
             calculated=self._calculated.append,
+            web=self._web,
+            agree=self._agree,
         )
 
     def _ending_of(self, exc: Exception) -> Ending:
         if isinstance(exc, NotCalculable):
             return Ending(f"mission_{exc.cause}", "stopped")
+        if isinstance(exc, WebError | SendingNotAgreed):
+            return Ending("mission_no_web", "stopped")
         return super()._ending_of(exc)
 
     async def _levels(self) -> dict[UUID, str]:
@@ -257,7 +360,11 @@ class _Execution(ApprovedStream):
             await missions.record_states(db, self._mission.id, states, revisions)
 
     def _note(self, readings: Sequence[DocumentRead], limits: Sequence[MissionLimit]) -> None:
-        self._read += [one.document_id for one in readings if one.reading != "unread"]
+        self._read += [
+            one.document_id
+            for one in readings
+            if one.reading != "unread" and not is_web(one.knowledge_base_id)
+        ]
         self._limits += limits
 
     def _usage(self, **more: Any) -> AnalysisRunUsage:
@@ -270,6 +377,7 @@ class _Execution(ApprovedStream):
                 self._revisions,
                 self._ended_as,
                 self._calculated,
+                self._web,
             ),
             **more,
         )
@@ -284,38 +392,64 @@ class _Execution(ApprovedStream):
                 failure, LimitReached
             ):
                 self._report(ending, failure)
-        if done.readings:
+        readings = [one for one in done.readings if not is_web(one.knowledge_base_id)]
+        if readings:
             listing = await self._open_access().list_documents(
-                [one.document_id for one in done.readings]
+                [one.document_id for one in readings]
             )
             names = {document.document_id: document.name for document in listing.documents}
             self._readings = [
                 MissionReading(
                     document_id=one.document_id, name=names[one.document_id], reading=one.reading
                 )
-                for one in done.readings
+                for one in readings
                 if one.document_id in names
             ]
         await super()._before_recording(output)
 
+    def _web_use(self, done: Done) -> WebUse | None:
+        """What left and what the result cites of it, for its author."""
+        if self._web is None:
+            return None
+        sent, pages = self._web.sent, self._web.pages
+        cited = [(c, pages[c.document_id]) for c in done.answer.citations if c.document_id in pages]
+        return WebUse(
+            searches=sent.searches,
+            sites=sent.sites,
+            not_sent=sent.refused,
+            sources=[
+                WebSource(
+                    n=citation.n,
+                    site=page.site,
+                    title=page.title,
+                    address=page.address,
+                    read_at=page.read_at,
+                    extract=citation.text,
+                )
+                for citation, page in cited
+            ],
+        )
+
     async def _record(self, db: RequestDb, output: dict[str, Any]) -> dict[str, str]:
         done: Done = output["done"]
         answer = done.answer
-        kept = to_keep(done.calculations, done.drawable)
+        kept, web = to_keep(done.calculations, done.drawable), self._web_use(done)
+        citations = [c for c in answer.citations if not is_web(c.knowledge_base_id)]
         message_id = await missions.finish(
             db,
             self._mission,
             answer=answer.answer,
             outcome=answer.outcome,
-            citations=answer.citations,
+            citations=citations,
             states=done.states,
-            readings=done.readings,
+            readings=[one for one in done.readings if not is_web(one.knowledge_base_id)],
             limits=done.limits,
             ending=done.ending,
             findings=done.findings,
             revisions=done.revisions,
             label=done.label,
             calculations=kept,
+            web=web,
             now=self.run.state.clock.now(),
         )
         if message_id is None:  # stopped, or replaced, during the last step
@@ -324,16 +458,17 @@ class _Execution(ApprovedStream):
         await self._journal(db, None, citations=(answer.citations_kept, answer.citations_removed))
         charts = blocks_of(
             answer.answer,
-            answer.citations,
+            citations,
             answer.outcome,
             done.truncated,
             {one.n: one.right for one in kept},
+            None if web is None else {one.n: one.extract for one in web.sources},
         )
-        gallery = await galleries.of_answer(db, self.run.ctx, answer.citations, answer.outcome)
+        gallery = await galleries.of_answer(db, self.run.ctx, citations, answer.outcome)
         final = MissionFinal(
             text=answer.answer,
             outcome=answer.outcome,
-            citations=await shown_sources.shown(db, answer.citations),
+            citations=await shown_sources.shown(db, citations),
             message_id=message_id,
             states=list(done.states),
             ending=done.ending,
@@ -344,5 +479,6 @@ class _Execution(ApprovedStream):
             truncated=done.truncated,
             blocks=[*charts, *gallery],
             calculations=refs_of(kept),
+            web=web,
         )
         return sse("final", final.model_dump(mode="json"))

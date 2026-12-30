@@ -31,6 +31,7 @@ from app.schemas.conversations import (
 from app.schemas.missions import MissionView
 from app.schemas.models import ModelRef
 from app.schemas.search import CitedSource
+from app.schemas.web import WebUse
 from app.services import (
     analyses,
     configured_agents,
@@ -127,6 +128,7 @@ class StoredExchange:
     page_site: str | None = None  # spec 042
     mission: MissionView | None = None  # spec 033
     calculations: Sequence[KeptCalculation] = ()  # spec 035
+    web: WebUse | None = None  # spec 037
 
 
 def _source(reference: dict[str, Any], conversation_id: UUID) -> SourceKey:
@@ -364,6 +366,7 @@ async def _mission_page(
                 row.limits,
                 mission=missions.view(missions.from_row(row), names, now=now),
                 calculations=missions.read_calculations(row.calculations),
+                web=missions.read_web(row.web),
             )
         )
     return stored
@@ -457,11 +460,13 @@ async def _checked_page(
                         turn.answer.outcome,
                         False,
                         {one.n: one.right for one in turn.calculations},
+                        {one.n: one.extract for one in turn.web.sources} if turn.web else None,
                     ),
                     *gallery,
                 ],
                 page_sources=[ref["n"] for ref in turn.answer.citations if "page" in ref],
                 calculations=refs_of(turn.calculations),
+                web=turn.web,
             )
         result.append(
             Exchange(

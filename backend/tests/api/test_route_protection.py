@@ -189,7 +189,7 @@ def test_agent_routes_declare_agents_use() -> None:
     for name, route in analyses.items():
         assert declared_permissions(route.dependant) == {"agents:use"}, name
     of_missions = {r.name: r for r in agent_routes.values() if r.path.startswith("/api/missions")}
-    assert len(of_missions) == 8
+    assert len(of_missions) == 9
     for name, route in of_missions.items():
         # Spec 036: a workbook is a file made from a result.
         expected = "results:download" if name == "download_workbook" else "agents:use"
@@ -953,6 +953,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/missions/{mission_id}/approve"),
         ("POST", "/api/missions/{mission_id}/refuse"),
         ("POST", "/api/missions/{mission_id}/stop"),
+        ("POST", "/api/missions/{mission_id}/sending"),
         # spec 013: amounts only, never the catalog nor its prices
         ("PUT", "/api/organization/spending/limits"),
         ("PUT", "/api/organization/members/{user_id}/spending-limit"),

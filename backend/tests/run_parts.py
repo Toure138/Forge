@@ -48,6 +48,8 @@ SECURITY: Final = (
     "test_single_model_path.py",
     "web",
     "api/test_web_setting.py",
+    "api/test_mission_sending.py",
+    "api/test_web_logs.py",
     "agents/test_analyst_prompt.py",
     "agents/test_assistant_external_tools.py",
     "agents/test_external_injection.py",

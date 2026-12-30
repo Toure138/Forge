@@ -606,6 +606,16 @@ _ROWS: Final = ((100, "<100"), (1_000, "<1000"), (10_000, "<10000"))
 
 
 @dataclass(frozen=True)
+class WebUsage:
+    """What a Mission sent to the web (spec 037, FR-18): numbers, never a word nor a site."""
+
+    searches: int
+    pages: int
+    agreements: int  # asked for
+    refused: int  # and not sent
+
+
+@dataclass(frozen=True)
 class TasksUsage:
     """The tasks of a Mission: the capabilities used, the number of tasks and of their links, and,
     of a run, how many failed or were not done, how many were not needed, how many times the plan
@@ -619,6 +629,7 @@ class TasksUsage:
     revisions: int | None = None
     ending: str | None = None
     calculation: CalculationUsage | None = None
+    web: WebUsage | None = None
 
 
 def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]:
@@ -653,6 +664,9 @@ def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]
             if made.operations:
                 details["calculation_operations"] = AUDIT_ID_SEPARATOR.join(made.operations)
                 details["calculation_rows"] = made.rows_range
+        if (web := usage.tasks.web) is not None:
+            details["web_searches"], details["web_pages"] = web.searches, web.pages
+            details["web_agreements"], details["web_refused"] = web.agreements, web.refused
     return details
 
 

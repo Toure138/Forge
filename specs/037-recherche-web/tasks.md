@@ -33,10 +33,10 @@ created: 2026-12-30
 
 ## Phase 4 — API
 
-- [ ] **T015** `missions.sending`, route d'accord, événement `sending`, offre sans base. Test : `tests/api/test_mission_sending.py`, dans `SECURITY`. (FR-7 ; AC-5)
-- [ ] **T016** `missions.web`, `final`, historique. Test : `tests/api/test_mission_web.py`. (FR-9, FR-11, FR-17 ; AC-1, AC-7)
-- [ ] **T017** Sources web dans les fichiers de la 036. (FR-11)
-- [ ] **T018** Journal d'usage et fuites. Test : `test_web_logs.py`, dans `SECURITY`. (FR-17, FR-18 ; AC-11, AC-12)
+- [x] **T015** `missions.sending`, route d'accord, événement `sending`, offre sans base. Test : `tests/api/test_mission_sending.py`, dans `SECURITY`. (FR-7 ; AC-5)
+- [x] **T016** `missions.web`, `final`, historique. Test : `tests/api/test_mission_web.py`. (FR-9, FR-11, FR-17 ; AC-1, AC-7)
+- [x] **T017** Sources web dans les fichiers de la 036. (FR-11)
+- [x] **T018** Journal d'usage et fuites. Test : `test_web_logs.py`, dans `SECURITY`. (FR-17, FR-18 ; AC-11, AC-12)
 
 ## Phase 5 — Écran
 
