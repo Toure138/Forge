@@ -48,6 +48,8 @@ export interface FormSeen {
   /** Where it goes, when it is another site. */
   to: string | null
   fields: FormField[]
+  /** Filled fields beyond those. */
+  more: number
   hidden: number
 }
 
@@ -368,10 +370,11 @@ export function hands(order: Order): unknown {
       const box = document.createElement('div')
       box.style.cssText =
         'position:fixed;box-sizing:border-box;border:3px solid #b45309;border-radius:6px;outline:1px solid #fff'
+      // On the right: a label is most often above the start of its field.
       const number = document.createElement('span')
       number.textContent = tag
       number.style.cssText =
-        'position:absolute;left:-3px;top:-22px;min-width:20px;height:20px;padding:0 4px;box-sizing:border-box;' +
+        'position:absolute;right:-3px;top:-22px;min-width:20px;height:20px;padding:0 4px;box-sizing:border-box;' +
         'border-radius:6px;background:#b45309;color:#fff;font:700 13px/20px system-ui,sans-serif;text-align:center'
       box.append(number)
       inside.append(box)
@@ -507,7 +510,10 @@ export function hands(order: Order): unknown {
     const button = item.element as HTMLElement & { form?: HTMLFormElement | null }
     const holder = button.form ?? button.closest('form')
     // Without a form, the page may send whatever it holds.
-    const all = holder === null ? everything(document, []) : ([...holder.elements] as HTMLElement[])
+    // Never `holder.elements`: a field of that name would take its place.
+    const all = everything(document, []).filter(
+      (e) => holder === null || (e as HTMLInputElement).form === holder || e.closest('form') === holder,
+    )
     const fields = all.flatMap((element) => {
       const kind = kindOf(element)
       if (kind === null || kind === 'button' || !isDrawn(element)) return []
@@ -518,8 +524,14 @@ export function hands(order: Order): unknown {
     const target = button.getAttribute('formaction') ?? holder?.getAttribute('action') ?? ''
     const to = URL.canParse(target, location.href) ? new URL(target, location.href) : null
     return {
-      to: to !== null && to.host !== location.host ? to.host || to.protocol : null,
+      to:
+        to === null || to.origin === location.origin
+          ? null
+          : to.host === location.host
+            ? to.origin // the same site, without its protection
+            : to.host || to.protocol,
       fields: fields.slice(0, 60),
+      more: Math.max(0, fields.length - 60),
       hidden: all.filter(
         (e) =>
           (e instanceof HTMLInputElement && e.type === 'hidden') ||

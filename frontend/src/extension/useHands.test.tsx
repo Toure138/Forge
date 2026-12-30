@@ -176,13 +176,35 @@ describe('faire (AC-3, AC-4)', () => {
   it('ce qui part a changé pendant la confirmation : arrêt', async () => {
     let read = 0
     const answers = (order: Order) =>
-      order.do === 'form' ? { to: null, hidden: 0, fields: [{ label: String(++read) }] } : undefined
+      order.do === 'form' ? { to: null, more: 0, hidden: 0, fields: [{ label: String(++read) }] } : undefined
     const all = await proposed({ proposal: proposalOf([actionOf(3, 'click')]), tab: { answers } })
     await accept(all)
     await all.until('confirming')
     await confirm(all)
     await all.until('over')
     expect([done(all), all.state()]).toMatchObject([[], { ending: 'changed' }])
+  })
+
+  it('deux clics sur l’accord ne font la liste qu’une fois', async () => {
+    const all = await proposed({ proposal: proposalOf([actionOf(5, 'click')]) })
+    await act(async () => {
+      void all.result.current.hands.accept()
+      void all.result.current.hands.accept()
+    })
+    await all.until('over')
+    expect(done(all)).toHaveLength(1)
+    expect(callsTo(all.spy, DONE)).toHaveLength(1)
+  })
+
+  it('une autre page donnée pendant la question de Chrome : rien ne se fait', async () => {
+    const all = await proposed()
+    let give: (isGiven: boolean) => void = () => {}
+    all.browser.permissions.request.mockReturnValue(new Promise<boolean>((resolve) => (give = resolve)))
+    await accept(all)
+    await act(() => all.browser.session.set({ gesture: { tabId: 2, at: 2 } }))
+    await all.until('idle')
+    await act(async () => give(true))
+    expect([done(all), all.state().step]).toEqual([[], 'idle'])
   })
 
   it('Chrome refuse le site : rien n’est fait, la liste reste', async () => {

@@ -90,6 +90,7 @@ pour calculer un titre ou relire la mémoire.
 - **Lecture** : une seule fois, au geste, jamais en arrière-plan, même quand Chrome garde l'accès à l'onglet.
 - **Droits de l'extension** : `activeTab`, `scripting`, `sidePanel`, `storage` et le site de Forge. Toute permission de plus demande un ADR.
 - **Sites interdits** : `copilot_sites.py` et `siteLevels.ts` donnent le même résultat ; le serveur décide.
+- **Agir (043, ADR-0036)** : le serveur ne renvoie que des numéros, des gestes fermés et des valeurs. L'interdit et l'accord se décident dans `rules.ts`, jamais au serveur ni par un modèle ; une règle ne se retire pas sans ADR. Toute règle ou tout geste nouveau a son cas dans `rules.test.ts` ou `runHands.mjs`.
 
 ## Suppression d'une organisation (030, ADR-0025)
 

@@ -41,7 +41,7 @@ const WELL: { [K in keyof Answers]: Answers[K] } = {
   mark: true,
   start: true,
   act: 'done',
-  form: { to: null, fields: [], hidden: 0 },
+  form: { to: null, fields: [], more: 0, hidden: 0 },
   said: [],
   undo: { restored: 1, kept: 0 },
   forget: true,

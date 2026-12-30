@@ -114,7 +114,9 @@ src/
 ├── extension/                    spec 042, l'extension (construite à part, `vite.extension.config.ts`) : manifest, service +
 │                                 background (geste, défi et code du lien), pageAccess (ordre des contrôles), readPage (injecté
 │                                 dans la page), siteLevels, copilotApi (en-tête du lien), useCopilot, CopilotPanel,
-│                                 CopilotExchange, refusals ; runReadPage.mjs (contrôle dans un vrai Chrome)
+│                                 CopilotExchange, refusals ; runReadPage.mjs (contrôle dans un vrai Chrome). Spec 043 : hands
+│                                 (injecté : relever, entourer, faire, annuler), rules (interdit, engage), useHands (de la demande
+│                                 à la fin), HandsPanel ; runHands.mjs (pages témoins et piégées, dans Chrome), chrome.mjs
 ├── demo/                         page de démonstration (`/demo.html`, en développement seulement) et mesure de vitesse
 │                                 (`node src/demo/runMeasure.mjs`)
 └── test/                         setup.ts (jest-dom, cleanup, requête non simulée = échec), fetch.ts (mockFetch,

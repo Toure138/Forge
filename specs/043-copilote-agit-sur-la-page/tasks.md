@@ -29,6 +29,6 @@
 
 ## Phase 5 — Fin
 
-- [ ] **T016** Documentation.
-- [ ] **T017** Parcours dans Chrome, pages piégées, 360 px et sombre.
-- [ ] **T018** Relecture de sécurité à part, `review.md`, statut `review`.
+- [x] **T016** Documentation.
+- [x] **T017** Parcours dans Chrome, pages piégées, 360 px et sombre.
+- [x] **T018** Relecture de sécurité à part, `review.md`, statut `review`.

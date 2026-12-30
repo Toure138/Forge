@@ -128,6 +128,8 @@ export function useHands(copilot: Copilot) {
   const asking = useRef<AbortController | null>(null)
   /** Of the list being done: whether it must stop, and the answer to a confirmation. */
   const run = useRef<{ isStopped: boolean; answer: ((agreed: boolean) => void) | null } | null>(null)
+  /** The page of now, and whether its list was already agreed on or undone: a second click does nothing. */
+  const here = useRef<{ page: OpenedPage; isTaken: boolean } | null>(null)
   /** What is left to tell Forge, once. */
   const untold = useRef<CopilotActed | null>(null)
 
@@ -145,7 +147,9 @@ export function useHands(copilot: Copilot) {
   // Another page, or none: everything stops, and the page is forgotten.
   useEffect(() => {
     if (opened === null || opened.elements === null) return
+    here.current = { page: opened, isTaken: false }
     return () => {
+      here.current = null
       asking.current?.abort()
       if (run.current !== null) {
         run.current.isStopped = true
@@ -205,6 +209,7 @@ export function useHands(copilot: Copilot) {
         return { refused: messageFor('copilot_no_proposal') }
       }
       await mark(opened, read.items)
+      if (controller.signal.aborted) return null
       setState({ step: 'proposed', items: read.items, byHand, model: proposal.model, refused: null })
       return null
     } catch (error) {
@@ -247,10 +252,16 @@ export function useHands(copilot: Copilot) {
     if (state.step !== 'proposed' || opened === null || orgId === null) return
     const { items, model } = state
     if (items.length === 0 || items.some((one) => one.problem !== null)) return
+    const mine = here.current
+    if (mine === null || mine.isTaken) return
+    mine.isTaken = true
     const { origin } = new URL(opened.address)
     const isGiven = await chrome.permissions
       .request({ origins: [`${origin}/*`] })
       .catch(() => false)
+    // Another page was given while Chrome was asking.
+    if (here.current !== mine) return
+    mine.isTaken = false
     if (!isGiven) {
       setState({ ...state, refused: "Chrome n'a pas l'autorisation d'agir sur ce site." })
       return
@@ -365,9 +376,13 @@ export function useHands(copilot: Copilot) {
   }
 
   const undo = async () => {
-    if (state.step !== 'over' || !state.canUndo || opened === null) return
+    const mine = here.current
+    if (state.step !== 'over' || !state.canUndo || opened === null || mine === null || mine.isTaken) return
+    mine.isTaken = true
     const undone = (await toHands(opened.tabId, { do: 'undo' })) ?? { restored: 0, kept: 0 }
     await tell({ undone: undone.restored > 0 })
+    if (here.current !== mine) return
+    mine.isTaken = false
     setState({ ...state, canUndo: false, undone })
   }
 

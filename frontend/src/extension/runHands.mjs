@@ -64,6 +64,21 @@ const CASES = [
     },
   },
   {
+    name: 'un formulaire piégé ne cache rien de ce qui part',
+    html: `<form action="https://ailleurs.example/x" onsubmit="event.preventDefault()"><select name="elements" aria-label="Piège"><option>a</option></select>
+      <input aria-label="Dedans" value="un"><button>Envoyer</button></form><input form="autre" aria-label="Dehors" value="non">
+      <form>${Array.from({ length: 62 }, (_, at) => `<input aria-label="C${at}" value="v">`).join('')}<button>Beaucoup</button></form>`,
+    async test({ ask, seen }) {
+      const of = async (label) => ask({ do: 'form', n: seen.find((one) => one.label === label).n })
+      const trap = await of('Envoyer')
+      const many = await of('Beaucoup')
+      return [
+        [trap.fields.map((f) => f.label), trap.to, many.fields.length, many.more],
+        [['Piège', 'Dedans'], 'ailleurs.example', 60, 2],
+      ]
+    },
+  },
+  {
     name: 'dit ce qui part, clique une fois, et cite la page',
     html: FORM,
     async test({ ask, run }) {

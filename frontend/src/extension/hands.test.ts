@@ -52,6 +52,14 @@ describe('regarder', () => {
 })
 
 describe('faire', () => {
+  it('un envoi vers un autre site, ou vers celui-ci sous un autre protocole, se dit', async () => {
+    const other = `${location.protocol === 'http:' ? 'https' : 'http'}://${location.host}`
+    for (const [action, to] of [['/x', null], [`${other}/x`, other], ['https://ailleurs.example/x', 'ailleurs.example']]) {
+      look(`<form action="${action}"><button>Envoyer</button></form>`)
+      expect(await ask({ do: 'form', n: 1 })).toEqual({ to, fields: [], more: 0, hidden: 0 })
+    }
+  })
+
   it('écrit la valeur donnée, prévient la page, puis la remet (AC-3, AC-7)', async () => {
     look('<input id="a" aria-label="Nom" value="Ancien">')
     const told: string[] = []

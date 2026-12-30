@@ -295,6 +295,9 @@ function Confirming({ state, hands }: { state: Of<'confirming'>; hands: Hands })
           ))}
         </dl>
       )}
+      {form.more > 0 && (
+        <p className="text-sm text-warn">{plural(form.more, 'autre champ rempli', 'autres champs remplis')}</p>
+      )}
       {form.hidden > 0 && (
         <p className="text-sm text-muted">{plural(form.hidden, 'champ caché', 'champs cachés')}</p>
       )}

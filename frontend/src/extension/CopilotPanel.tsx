@@ -251,6 +251,8 @@ function Question({ copilot, hands }: { copilot: Copilot; hands: Hands }) {
 
   return (
     <form
+      // The gestures to read again take the whole panel; what is typed here stays.
+      hidden={!['idle', 'asking'].includes(hands.state.step)}
       onSubmit={(e: FormEvent) => {
         e.preventDefault()
         if (isReady) void submit(copilot.send)

@@ -61,6 +61,7 @@ pnpm dev | pnpm test | pnpm lint | pnpm build
 pnpm add <pkg>                    # jamais npm ou yarn
 pnpm build:extension              # extension du copilote (spec 042) dans dist-extension/
 node src/extension/runReadPage.mjs   # lecteur de page contrôlé dans un vrai Chrome, pages fictives, sans réseau
+node src/extension/runHands.mjs      # gestes du copilote (spec 043) contrôlés de même, pages piégées comprises
 ```
 
 ## Extension du copilote
@@ -71,6 +72,7 @@ Spec 042. Pour Chrome ou Edge, sur son propre poste :
 2. `chrome://extensions` (ou `edge://extensions`), « Mode développeur », « Charger l'extension non empaquetée », dossier `frontend/dist-extension`.
 3. Forge → « Organisation » : ouvrir le copilote, fermé par défaut. Puis « Mes navigateurs » → « Relier ce navigateur ».
 4. Sur une page, clic sur l'icône de Forge. Chaque question coûte un appel au modèle choisi.
+5. Pour agir (spec 043) : « Organisation » → « Agir sur les pages » et la liste des sites, puis relier de nouveau le navigateur en cochant « Il pourra aussi agir sur les pages ». « Agir sur la page » coûte un ou deux appels.
 
 Après une nouvelle construction, cliquer la flèche de rechargement de l'extension. Son identifiant vient de la clé publique du manifeste : il ne change pas. L'extension n'est publiée dans aucun magasin.
 

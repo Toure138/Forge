@@ -43,9 +43,10 @@ async function proposed(...given: Parameters<typeof opened>) {
 it('au clavier : lire, corriger, retirer, accepter, confirmer (AC-12)', async () => {
   const fields = [{ ...seenAs(1, 'text', 'Nom', { value: 'Ocelot' }) }]
   const answers = (order: Order) =>
-    order.do === 'form' ? { to: 'ailleurs.example', fields, hidden: 2 } : order.do === 'said' ? ['Bien reçu'] : undefined
+    order.do === 'form' ? { to: 'ailleurs.example', fields, more: 3, hidden: 2 } : order.do === 'said' ? ['Bien reçu'] : undefined
   const { user, browser, panel, spy } = await proposed(FILLED, { answers })
   expect(screen.getByRole('heading', { name: '3 gestes proposés' })).toHaveFocus()
+  expect(screen.queryByRole('textbox', { name: 'Votre question' })).toBeNull()
   expect(panel.getByText('Avant : TEMOIN-ANCIEN')).toBeVisible()
   expect(panel.getByText('Votre demande')).toBeVisible()
   await user.click(panel.getByText('Fiche.pdf'))
@@ -64,6 +65,7 @@ it('au clavier : lire, corriger, retirer, accepter, confirmer (AC-12)', async ()
   expect(title).toHaveFocus()
   expect(panel.getByText('Envoyé à un autre site : ailleurs.example')).toBeVisible()
   expect(panel.getByText('2 champs cachés')).toBeVisible()
+  expect(panel.getByText('3 autres champs remplis')).toBeVisible()
   expect(within(panel.getByLabelText('Ce qui est dans la page')).getByText('Ocelot')).toBeVisible()
   // A key too many confirms nothing.
   await user.keyboard('{Enter}')
