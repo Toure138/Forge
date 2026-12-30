@@ -17,6 +17,7 @@ COPILOT_ROUTES = {
     "get_copilot_setup",
     "list_copilot_models",
     "ask_copilot",
+    "choose_copilot",  # spec 040
     "open_copilot_citation",
 }
 

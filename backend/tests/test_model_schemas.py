@@ -367,6 +367,7 @@ def test_audit_literals_include_knowledge_base_actions() -> None:
             "organization.result_files_changed",
             "organization.web_changed",  # spec 037
             "agent.mode_chosen",  # spec 038
+            "agent.action_opened",  # spec 040
         }
         | {
             "support.requested",  # spec 031

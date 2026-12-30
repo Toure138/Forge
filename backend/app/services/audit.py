@@ -303,7 +303,11 @@ async def model_uses(db: "RequestDb", *, since: datetime, agents: Sequence[str])
     a person nor a conversation is read."""
     a = tables.audit_events
     chose = a.c.action == "agent.mode_chosen"
-    target = case((chose, "choice"), (a.c.target_id.in_(agents), a.c.target_id), else_="configured")
+    target = case(
+        (or_(chose, a.c.target_id == "choice"), "choice"),
+        (a.c.target_id.in_(agents), a.c.target_id),
+        else_="configured",
+    )
     detail: Callable[[str], Any] = lambda name: a.c.details[name].astext  # noqa: E731
     models = case(
         (chose, detail("facts_model_id")),

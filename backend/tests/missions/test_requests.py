@@ -19,16 +19,38 @@ from tests.evaluations.execution import CampaignRefused
 from tests.fakes.models import FakeModels, Reply
 from tests.missions import requests
 from tests.missions.meter import Meter, metered
-from tests.missions.requests import MODES, Answered, accepted, ask, load, plan, report, run
+from tests.missions.requests import (
+    MODES,
+    Answered,
+    accepted,
+    ask,
+    load,
+    plan,
+    report,
+    run,
+    told_action,
+)
 
-ASKED = load()
+EVERY = load()
+ASKED = [one for one in EVERY if one.mode is not None]
+ACTIONS = [one for one in EVERY if one.mode is None]
 SETTINGS = settings_for_tests()
 DAY = date(2026, 12, 30)
 
 
-def _answers(*wrong: tuple[str, Mode]) -> list[Answered]:
+def _answers(*wrong: tuple[str, Mode], **actions: str | None) -> list[Answered]:
     given = dict(wrong)
-    return [Answered(one.id, one.mode, given.get(one.id, one.mode), "one_answer") for one in ASKED]
+    return [
+        Answered(
+            one.id,
+            one.mode,
+            given.get(one.id, one.mode or "direct"),
+            "one_answer",
+            one.action,
+            actions.get(one.id, one.action),
+        )
+        for one in EVERY
+    ]
 
 
 def test_the_requests_agree_with_the_rule() -> None:
@@ -36,6 +58,18 @@ def test_the_requests_agree_with_the_rule() -> None:
     assert len(ASKED) == len({one.id for one in ASKED}) == len({one.text for one in ASKED}) == 40
     assert [one.id for one in ASKED if choose(one.facts, MODES).mode != one.mode] == []
     assert min(Counter(one.mode for one in ASKED).values()) >= 8
+    # Spec 040: and the action; none for a request that only wants an answer.
+    assert len(ACTIONS) == len({one.text for one in ACTIONS}) == 20
+    assert [one.id for one in EVERY if told_action(one.facts) != one.action] == []
+
+
+def test_a_wrong_action_refuses_the_whole_and_a_missed_one_does_not() -> None:
+    """Spec 040: « aucune action fausse n'est tolérée ; une action non trouvée l'est »."""
+    missed = accepted(_answers(**dict.fromkeys((one.id for one in ACTIONS), None)))
+    assert (missed.accepted, missed.actions_found) == (True, 0)
+    for wrong in ({"Q01": "launch"}, {"F01": "find"}, {"F14": "open_screen:models"}):
+        verdict = accepted(_answers(**wrong))
+        assert (verdict.accepted, verdict.wrong_actions) == (False, tuple(wrong))
 
 
 def test_34_right_are_accepted_and_33_are_not() -> None:
@@ -56,12 +90,12 @@ def test_a_simple_request_sent_to_a_mission_refuses_the_whole(id: str) -> None:
 
 
 def test_a_campaign_that_is_not_whole_is_not_accepted() -> None:
-    assert not accepted(_answers()[:39]).accepted
+    assert not accepted(_answers()[:59]).accepted
 
 
 async def test_the_requests_go_through_the_reader_and_the_rule(tmp_path: Path) -> None:
     """A model that reads right, but for one request that it answers with a text."""
-    readings = {escape_text(one.text): one.facts for one in ASKED}
+    readings = {escape_text(one.text): one.facts for one in EVERY}
 
     def reply(messages: list[BaseMessage]) -> Reply:
         found = next(facts for text, facts in readings.items() if text in messages[-1].text)
@@ -71,13 +105,15 @@ async def test_the_requests_go_through_the_reader_and_the_rule(tmp_path: Path) -
 
     meter = Meter()
     models = metered(FakeModels(default=reply, usage=(500, 50)), meter)
-    answers = await ask(models, meter, FAST, ASKED, CATALOG)
+    answers = await ask(models, meter, FAST, EVERY, CATALOG)
     assert (answers[0].given, answers[0].rule) == ("question", "fallback")
-    assert accepted(answers).right == 39 and meter.cap.spent_usd > 0
+    verdict = accepted(answers)
+    assert (verdict.right, verdict.actions_found, verdict.wrong_actions) == (39, 20, ())
+    assert meter.cap.spent_usd > 0
     told = requests.write(answers, FAST, meter.cap.spent_usd, tmp_path / "one")
     written = told.read_text("utf-8") + (tmp_path / "one.json").read_text("utf-8")
     assert "| D01 | direct | question | fallback |" in written
-    assert not [one.id for one in ASKED if one.text in written]
+    assert not [one.id for one in EVERY if one.text in written]
 
 
 def test_nothing_leaves_without_the_code_of_this_campaign(tmp_path: Path) -> None:
@@ -85,7 +121,7 @@ def test_nothing_leaves_without_the_code_of_this_campaign(tmp_path: Path) -> Non
     made = plan(SETTINGS, day=DAY, model=FAST, catalog=CATALOG)
     told = "\n".join(made.lines)
     assert made.code is not None and f"Code de confirmation : {made.code}" in told
-    assert "Appels : 40" in told and "Coût maximal : 0.08 $" in told
+    assert "Appels : 60" in told and "Coût maximal : 0.18 $" in told
     other = plan(SETTINGS, day=DAY + timedelta(days=1), model=FAST, catalog=CATALOG).code
     assert other != made.code
     for code in (None, "", "00000000", other):

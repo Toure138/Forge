@@ -31,7 +31,7 @@ def test_the_choice_is_journaled_without_the_request(
     chosen = {
         "mode": "analysis",
         "rule": "several_documents",
-        "rules_version": "choice-v1",
+        "rules_version": "choice-v2",
         "strength": "balanced",
         "mode_by": "automatic",
         "model_by": "automatic",

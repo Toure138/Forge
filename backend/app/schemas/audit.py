@@ -74,6 +74,9 @@ AuditAction = Literal[
     # spec 038 (FR-15): the mode and the model chosen, by whom and by which rule; closed words and
     # identifiers, never the request
     "agent.mode_chosen",
+    # spec 040 (FR-21): the person opened the screen of an action that Forge proposed; closed words
+    # and the id of what is opened, never the request
+    "agent.action_opened",
     # spec 013 (FR-22): old and new values, in millionths of a dollar
     "spending.limits_updated",
     "spending.member_limit_updated",

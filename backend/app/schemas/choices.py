@@ -11,6 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from app.schemas.forge import ForgeAction
 from app.schemas.models import ModelId, ModelRef
 
 MAX_CHOICE_MESSAGE: Final = 100_000  # of the assistant; the other agents have their own maximum
@@ -59,7 +60,8 @@ class ChoiceView(BaseModel):
     """`agent`: the one that carries this mode out. `max_cost_usd`: null for a model of the
     platform, which costs nothing. `cost_of`: what it is the maximum of, « call » when the number
     of calls is not known in advance. `suggested`: a mode that goes further, for an unclear request.
-    `needs_bases`: the person has to choose some first."""
+    `needs_bases`: the person has to choose some first. `action`: what they may open instead (spec
+    040); the mode is then the one that answers if they would rather have an answer."""
 
     mode: Mode
     agent: str
@@ -71,3 +73,4 @@ class ChoiceView(BaseModel):
     cost_of: Literal["answer", "call", "preparation"]
     suggested: Mode | None
     needs_bases: bool
+    action: ForgeAction | None = None

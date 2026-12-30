@@ -65,9 +65,10 @@ Droits de `forge_app` : `UPDATE (confidential)`, `UPDATE (active)` ; rien d'autr
 Préparer une Mission est un mode (038) ; créer un fichier, un bouton sous un résultat (035, 036).
 
 - `RecordFacts` gagne `action` et `screen`, deux listes fermées. La règle devient `choice-v2`. Le relevé reçoit aussi les deux demandes précédentes de la personne, jamais une réponse.
-- `services/forge_actions.py` compare les mots, sans accents ni mots vides, aux noms et descriptions, dans des requêtes limitées aux droits. Trois candidats au plus, le nombre du reste n'est pas dit. Un workflow dont tous les mots du nom sont dans la demande est proposé même si le relevé n'a pas vu d'action.
+- `services/forge_actions.py` compare les mots, sans accents ni mots vides, aux noms et descriptions, dans des requêtes limitées aux droits. Trois candidats au plus, le nombre du reste n'est pas dit. Sans aucun fait (modèle rapide interdit, trop cher ou en panne), un workflow dont le nom entier, d'au moins deux mots, est dans la demande est proposé ; avec des faits, eux seuls décident, sinon « Quel est le préavis des contrats ? » proposerait de lancer un workflow « Préavis contrats ». Un document de Drive n'est jamais proposé : son nom serait montré avant la vérification de ses droits.
 - `ChoiceView.action` porte `kind`, `candidates`, `screen`, `allowed`. Rien n'est lancé. Sans candidat, la carte le dit et propose de répondre autrement.
 - **Réponses préremplies** : `POST /forge/answers` `{workflow_id, message}` : un appel court, borné comme le relevé, rend des valeurs ; Forge ne garde que celles qui sont mot pour mot dans la demande. La personne les relit dans l'écran de lancement.
+- **Montant réservé pour le relevé** : 0,003 $ au lieu de 0,002 $. La réservation compte un jeton par octet, environ quatre fois trop ; avec l'ancienne valeur, Gemini Flash-Lite n'avait plus la place de répondre, et la règle de repli jouait toujours. Le coût réel reste sous les 0,002 $ de la 038 (FR-5).
 - `POST /forge/actions` : la personne a ouvert l'écran. L'échange garde l'action, jamais une issue ; le journal reçoit `agent.action_opened`. L'issue réelle est écrite par l'écran lui-même.
 - Un agent partagé déjà interrogé dans la discussion ne demande plus la carte.
 
@@ -77,7 +78,7 @@ Tant qu'une Mission attend une réponse ou un accord, un message la continue, sa
 
 ### P7. Copilote
 
-Ses questions restent celles de `rag`, avec la page. Avant de partir, la même règle regarde les faits : une action ou une Mission rend une carte « Ouvrir dans Forge », et rien ne part. Son lien ne permet aucune route de `/forge`.
+Ses questions restent celles de `rag`, avec la page. Avant de partir, `POST /copilot/choice` applique la même règle à la question seule : une action ou une Mission rend une carte « Ouvrir dans Forge », et rien ne part. Avec une page, une demande en plusieurs étapes reste traitée ici. Seule la sorte de l'action est dite, jamais ce que Forge trouverait. Son lien ne permet aucune route de `/forge`.
 
 ### P8. Écran
 

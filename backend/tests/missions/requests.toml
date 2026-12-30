@@ -234,3 +234,106 @@ id = "M09"
 mode = "mission"
 facts = ["needs_documents", "many_documents", "dependent_steps", "file"]
 text = "From all our lease contracts, list those over 1,000 euros a month in a Word document."
+
+# 20 more, that ask « Forge » to do something (spec 040): `action` was written before any measure,
+# with its screen for `open_screen`. One that is missed is tolerated, a wrong one is not.
+
+[[request]]
+id = "F01"
+action = "launch"
+text = "Fais les relances du mois."
+
+[[request]]
+id = "F02"
+action = "launch"
+text = "Lance le workflow de comparaison des contrats."
+
+[[request]]
+id = "F03"
+action = "launch"
+text = "Démarre la revue hebdomadaire des factures pour la semaine 12."
+
+[[request]]
+id = "F04"
+action = "launch"
+text = "Run the onboarding checklist for Nadia Exemple."
+
+[[request]]
+id = "F05"
+action = "ask_agent"
+text = "Demande à l'agent Juridique si un préavis de deux mois est valable."
+
+[[request]]
+id = "F06"
+action = "ask_agent"
+text = "Pose la question à l'agent RH : combien de jours de congé pour un mariage ?"
+
+[[request]]
+id = "F07"
+action = "make_workflow"
+text = "Crée-moi un workflow qui résume chaque lundi les nouveaux documents."
+
+[[request]]
+id = "F08"
+action = "make_workflow"
+text = "Je voudrais automatiser la comparaison des devis pour la refaire tous les mois."
+
+[[request]]
+id = "F09"
+action = "make_agent"
+text = "Prépare un agent qui répond aux questions sur nos procédures d'achat."
+
+[[request]]
+id = "F10"
+action = "make_agent"
+text = "Je veux créer un assistant réutilisable pour l'équipe commerciale."
+
+[[request]]
+id = "F11"
+action = "find"
+text = "Retrouve ma discussion sur le bail de Nantes."
+
+[[request]]
+id = "F12"
+action = "find"
+text = "Où est le document « Charte des données » ?"
+
+[[request]]
+id = "F13"
+action = "find"
+text = "Ouvre le fichier du règlement intérieur."
+
+[[request]]
+id = "F14"
+action = "open_screen:members"
+text = "Ajoute Paul Exemple à l'organisation."
+
+[[request]]
+id = "F15"
+action = "open_screen:spending"
+text = "Augmente le budget de l'équipe à 200 dollars par mois."
+
+[[request]]
+id = "F16"
+action = "open_screen:history"
+text = "Supprime mes vieilles discussions."
+
+[[request]]
+id = "F17"
+action = "open_screen:models"
+text = "Autorise un autre modèle pour toute l'organisation."
+
+[[request]]
+id = "F18"
+action = "open_screen:drive"
+text = "Connecte mon Google Drive."
+
+[[request]]
+id = "F19"
+action = "open_screen:audit"
+text = "Montre-moi le journal des actions de la semaine."
+
+[[request]]
+id = "F20"
+action = "open_screen:organization"
+text = "Renomme l'organisation en « Exemple et fils »."

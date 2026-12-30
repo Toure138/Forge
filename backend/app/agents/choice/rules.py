@@ -11,9 +11,10 @@ from typing import Final
 
 from app.agents.choice.facts import RecordFacts
 from app.schemas.choices import ChoiceRule, Mode
+from app.schemas.forge import ActionKind, Screen
 from app.schemas.models import Strength
 
-RULES_VERSION: Final = "choice-v1"
+RULES_VERSION: Final = "choice-v2"
 
 # What takes the place of a mode that does not exist here: always a cheaper one.
 _CHEAPER: Final[dict[Mode, Mode]] = {
@@ -56,6 +57,27 @@ def choose(facts: RecordFacts | None, offered: AbstractSet[Mode]) -> Chosen:
     if facts.synthesis:
         return _with_strength(_nearest("analysis", offered), "several_documents", facts)
     return Chosen(_nearest("question", offered), "one_answer")
+
+
+@dataclass(frozen=True)
+class Asked:
+    """An action that a request asks of « Forge » (spec 040)."""
+
+    kind: ActionKind
+    screen: Screen | None = None
+
+
+def action_of(facts: RecordFacts | None) -> Asked | None:
+    """The action to propose before any answer, or None: without a clear one, the request is
+    answered. A request with several results or steps is a Mission, with one plan and one agreement
+    (FR-16)."""
+    if facts is None or not facts.clear or facts.action == "none":
+        return None
+    if facts.deliverables > 1 or facts.dependent_steps:
+        return None
+    if facts.action != "open_screen":
+        return Asked(facts.action)
+    return None if facts.screen == "none" else Asked("open_screen", facts.screen)
 
 
 def strength_of(mode: Mode, *, several_criteria: bool) -> Strength:

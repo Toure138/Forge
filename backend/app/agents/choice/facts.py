@@ -1,8 +1,14 @@
 """What a model may say of a request (spec 038, plan P1; FR-2, FR-14). `RecordFacts` is a tool that
 is only described to it: closed facts, no text, and no field for a mode, a model nor a cost, so
-nothing written in a request can choose them. The descriptions are read by the model."""
+nothing written in a request can choose them. The descriptions are read by the model.
+
+Spec 040 (FR-8): the action that is asked of Forge itself, and its screen, in two closed lists."""
+
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.forge import ActionKind, Screen
 
 MAX_DELIVERABLES = 10
 
@@ -44,6 +50,16 @@ class RecordFacts(BaseModel):
         description="What is expected is clear. false when the subject is named without saying "
         "what to find."
     )
+    action: ActionKind | Literal["none"] = Field(
+        default="none",
+        description="What the person tells this application to do, not to answer. launch: run "
+        "something set up beforehand, by its name or usual purpose. ask_agent: ask an agent, named "
+        "as such. make_workflow, make_agent: set one up to use again. find: get back to a "
+        "discussion, a file, an agent or a workflow. open_screen: see or change a setting, a "
+        "member, a right, a budget, a model, a connection, or delete something. none: all the "
+        "rest, and when in doubt.",
+    )
+    screen: Screen | Literal["none"] = Field(default="none", description="For open_screen only.")
 
     @property
     def several_steps(self) -> bool:

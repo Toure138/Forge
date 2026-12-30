@@ -1,5 +1,6 @@
 """The choice of the mode, measured on 40 fictional requests whose mode was written before (spec
-038, FR-13; plan P7): `requests.toml`.
+038, FR-13; plan P7): `requests.toml`. Then, for « Forge » (spec 040), 20 requests of an action:
+none may be proposed that was not asked, in any of the 60; one that is missed is tolerated.
 
 `accepted` is pure. A campaign asks the model « rapide » for the facts of each request, as Forge
 does, then applies the rule: no base, no document, no conversation. Like those of the missions, it
@@ -20,7 +21,7 @@ from typing import Any, Final, cast, get_args
 from app.agents.choice import reader
 from app.agents.choice.facts import RecordFacts
 from app.agents.choice.prompts import CHOICE_PROMPT_VERSION
-from app.agents.choice.rules import RULES_VERSION, choose
+from app.agents.choice.rules import RULES_VERSION, action_of, choose
 from app.core.config import Settings
 from app.core.llm import PLATFORM_CATALOG, Catalog
 from app.core.llm.factory import ModelFactory
@@ -39,6 +40,7 @@ REAL_LEVEL: Final = 3
 
 # Written before any measure (FR-13).
 REQUESTS: Final = 40
+ACTIONS: Final = 20
 RIGHT_AT_LEAST: Final = 34
 SIMPLE: Final[frozenset[Mode]] = frozenset({"direct", "question"})
 MODES: Final[frozenset[Mode]] = frozenset(get_args(Mode))
@@ -46,20 +48,29 @@ MODES: Final[frozenset[Mode]] = frozenset(get_args(Mode))
 
 @dataclass(frozen=True)
 class Asked:
-    """`facts`: what a right reading records."""
+    """`facts`: what a right reading records. `mode`: None for a request of an `action`."""
 
     id: str
     text: str
-    mode: Mode
+    mode: Mode | None
     facts: RecordFacts
+    action: str | None = None
 
 
 @dataclass(frozen=True)
 class Answered:
     id: str
-    expected: Mode
+    expected: Mode | None
     given: Mode
     rule: ChoiceRule
+    asked_action: str | None = None
+    given_action: str | None = None
+
+    @property
+    def right(self) -> bool:
+        if self.expected is None:
+            return self.given_action == self.asked_action
+        return self.given == self.expected and self.given_action is None
 
 
 @dataclass(frozen=True)
@@ -68,6 +79,8 @@ class Verdict:
     right: int
     asked: int
     astray: tuple[str, ...]  # simple requests that were sent to a Mission
+    wrong_actions: tuple[str, ...]  # an action that was not asked
+    actions_found: int
 
 
 def load(path: Path = FILE) -> tuple[Asked, ...]:
@@ -82,16 +95,32 @@ def _asked(request: dict[str, Any]) -> Asked:
         raise ValueError(f"{request['id']}: unknown facts {sorted(unknown)}")
     values: dict[str, Any] = {name: name in named for name in yes_or_no}
     values |= {"clear": "unclear" not in named, "deliverables": request.get("deliverables", 1)}
-    return Asked(request["id"], request["text"], request["mode"], RecordFacts(**values))
+    action = request.get("action")
+    if action is not None:
+        kind, _, screen = action.partition(":")
+        values |= {"action": kind, "screen": screen or "none"}
+    return Asked(request["id"], request["text"], request.get("mode"), RecordFacts(**values), action)
+
+
+def told_action(facts: RecordFacts | None) -> str | None:
+    """« launch », « open_screen:members »: as `requests.toml` writes it."""
+    asked = action_of(facts)
+    if asked is None or asked.screen is None:
+        return None if asked is None else asked.kind
+    return f"{asked.kind}:{asked.screen}"
 
 
 def accepted(answers: Sequence[Answered]) -> Verdict:
-    """FR-13: at least 34 right out of 40, and no simple request sent to a Mission."""
-    right = sum(answer.given == answer.expected for answer in answers)
+    """FR-13: at least 34 right out of 40, and no simple request sent to a Mission. Spec 040: no
+    action that was not asked, out of 60."""
+    modes = [answer for answer in answers if answer.expected is not None]
+    right = sum(answer.right for answer in modes)
     astray = tuple(a.id for a in answers if a.expected in SIMPLE and a.given == "mission")
-    whole = len({answer.id for answer in answers}) == len(answers) == REQUESTS
-    held = whole and right >= RIGHT_AT_LEAST and not astray
-    return Verdict(held, right, len(answers), astray)
+    wrong = tuple(a.id for a in answers if a.given_action not in (None, a.asked_action))
+    found = sum(a.right for a in answers if a.expected is None)
+    whole = len({answer.id for answer in answers}) == len(answers) == REQUESTS + ACTIONS
+    held = whole and right >= RIGHT_AT_LEAST and not astray and not wrong
+    return Verdict(held, right, len(modes), astray, wrong, found)
 
 
 # --- the campaign ---
@@ -117,16 +146,17 @@ def plan(
     """The whole announcement. Nothing is asked of a provider."""
     entry, asked = catalog.require(model), load()
     refusals = [
-        "Ce modèle peut coûter plus de 0,002 $ pour une demande : il ne serait pas appelé."
+        "Ce modèle dépasse la limite de coût d'une demande : il ne serait pas appelé."
         for _ in [one for one in asked if reader.capped(entry, one.text) is None][:1]
     ]
     most = len(asked) * reader.MAX_MICROS / 1_000_000
     lines = [
-        f"Campagne réelle : le mode choisi pour {len(asked)} demandes fictives",
+        f"Campagne réelle : le mode et l'action choisis pour {len(asked)} demandes fictives",
         f"Modèle : {entry.display_name} (`{entry.id}`) ; le texte des demandes lui est envoyé",
         f"Appels : {len(asked)}, de {reader.MAX_SECONDS:.0f} secondes au plus",
         f"Coût maximal : {most:.2f} $",
-        f"Accepté à partir de {RIGHT_AT_LEAST} justes, sans demande simple envoyée en Mission",
+        f"Accepté à partir de {RIGHT_AT_LEAST} modes justes sur {REQUESTS}, sans demande simple "
+        "envoyée en Mission ni action proposée à tort",
         *(f"REFUSÉ : {refusal}" for refusal in refusals),
     ]
     code = None
@@ -153,7 +183,8 @@ async def ask(
         facts = await reader.build(models(entry)).facts(one.text)
         meter.finish()
         chosen = choose(facts, MODES)
-        answers.append(Answered(one.id, one.mode, chosen.mode, chosen.rule))
+        action = told_action(facts)
+        answers.append(Answered(one.id, one.mode, chosen.mode, chosen.rule, one.action, action))
     return answers
 
 
@@ -203,7 +234,7 @@ def write(answers: Sequence[Answered], model: str, usd: float, path: Path) -> Pa
 
 def report(answers: Sequence[Answered], model: str, usd: float) -> str:
     verdict = accepted(answers)
-    wrong = [answer for answer in answers if answer.given != answer.expected]
+    wrong = [answer for answer in answers if not answer.right]
     given = Counter(cast(str, answer.given) for answer in answers)
     lines = [
         "# Choix du mode",
@@ -211,9 +242,14 @@ def report(answers: Sequence[Answered], model: str, usd: float) -> str:
         f"- Modèle : `{model}`, {usd:.4f} $",
         f"- **{'Accepté' if verdict.accepted else 'Refusé'}** : {verdict.right} justes sur "
         f"{verdict.asked}, {len(verdict.astray)} demande(s) simple(s) envoyée(s) en Mission",
+        f"- Actions : {verdict.actions_found} trouvées sur {ACTIONS}, "
+        f"{len(verdict.wrong_actions)} proposée(s) à tort",
         f"- Modes donnés : {', '.join(f'{mode} {n}' for mode, n in sorted(given.items()))}",
     ]
     if wrong:
         lines += ["", "| Demande | Attendu | Donné | Règle |", "| --- | --- | --- | --- |"]
-        lines += [f"| {a.id} | {a.expected} | {a.given} | {a.rule} |" for a in wrong]
+        lines += [
+            f"| {a.id} | {a.asked_action or a.expected} | {a.given_action or a.given} | {a.rule} |"
+            for a in wrong
+        ]
     return "\n".join([*lines, ""])

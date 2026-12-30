@@ -7,6 +7,10 @@ Nothing is started nor kept but an entry of the audit log, without any text. The
 first; then the model « rapide » records the facts, if it may be called for them; then the rule
 chooses, and the model of the mode is decided like that of any run: the refusals are the same, and
 no other model takes its place. A mode that the person chose asks nothing of a model.
+
+In a discussion with « Forge » (spec 040, plan P5), the same facts may name an action: `action` then
+says what the person may open instead of an answer, found without any other call. Nothing is
+launched by it.
 """
 
 from collections.abc import Sequence
@@ -21,7 +25,8 @@ from app.agents.assistant.graph import INSTRUCTIONS_BYTES
 from app.agents.blocks.limits import largest_call
 from app.agents.choice import reader
 from app.agents.choice.facts import RecordFacts
-from app.agents.choice.rules import RULES_VERSION, Chosen, choose
+from app.agents.choice.prompts import EARLIER
+from app.agents.choice.rules import RULES_VERSION, Chosen, action_of, choose
 from app.agents.mission.cost import preparation_micros
 from app.agents.rag.prompts import answer_bytes, contextualize_messages, rephrase_messages
 from app.agents.registry import AgentRegistry
@@ -43,8 +48,16 @@ from app.core.llm.errors import SpendingError
 from app.db.context import RequestDb, RequestDbDep, organization_transaction
 from app.schemas.audit import AuditDetailValue
 from app.schemas.choices import ChoiceRequest, ChoiceView, Mode
+from app.schemas.forge import ForgeAction
 from app.schemas.models import Strength
-from app.services import audit, conversation_reading, knowledge_bases, missions
+from app.services import (
+    audit,
+    conversation_reading,
+    conversations,
+    forge_actions,
+    knowledge_bases,
+    missions,
+)
 from app.services.model_gateway import ModelRefusal
 
 router = APIRouter(prefix="/choices", tags=["choices"])
@@ -65,11 +78,14 @@ async def choose_mode(
     asked = await _asked(body, ctx, db, clock, request)
     confidential = asked.confidential
     details: dict[str, AuditDetailValue] = {}
+    facts: RecordFacts | None = None
     if body.mode is None and asked.mission_waits:
         await db.release()
         chosen = Chosen("mission", "mission_waiting")
     elif body.mode is None:
-        facts, details = await _facts(db, ctx, request, body.message, confidential=confidential)
+        facts, details = await read_facts(
+            db, ctx, request, body.message, asked.earlier, confidential=confidential
+        )
         offered = _offered(ctx, state.registry)
         if asked.files_only:
             offered -= {"analysis", "mission"}
@@ -95,6 +111,11 @@ async def choose_mode(
         "model_by": "automatic" if body.model_id is None else "person",
     }
     async with organization_transaction(state.engine, ctx.principal, ctx.organization_id) as tx:
+        action = None
+        if body.forge and body.mode is None and not asked.mission_waits:
+            action = await _action(tx, ctx, request, clock, body, facts)
+        if action is not None:
+            details |= {"asked_action": action.kind, "action_allowed": action.allowed}
         entries: list[ModelEntry] = []
         for strength in strengths:
             decided = await ranked_model(
@@ -136,19 +157,46 @@ async def choose_mode(
         needs_bases=chosen.mode != "direct"
         and not asked.has_bases
         and not (chosen.mode == "question" and asked.files_only),
+        action=action,
+    )
+
+
+async def _action(
+    db: RequestDb,
+    ctx: OrgContext,
+    request: Request,
+    clock: Clock,
+    body: ChoiceRequest,
+    facts: RecordFacts | None,
+) -> ForgeAction | None:
+    if facts is None:
+        return await forge_actions.named(db, ctx, body.message)
+    asked = action_of(facts)
+    if asked is None:
+        return None
+    return await forge_actions.propose(
+        db,
+        ctx,
+        asked,
+        body.message,
+        thread_id=body.thread_id,
+        now=clock.now(),
+        retention_days=request.app.state.settings.conversation_retention_days,
     )
 
 
 @dataclass(frozen=True)
 class _Asked:
     """What a request comes with. `files_only`: files attached to a discussion without any base.
-    `history`: the size of what goes with it, for its cost, never its content."""
+    `history`: the size of what goes with it, for its cost, never its content. `earlier`: the last
+    requests of the person, the oldest first."""
 
     has_bases: bool
     confidential: bool
     files_only: bool = False
     mission_waits: bool = False
     history: Sequence[tuple[str, str]] = ()
+    earlier: Sequence[str] = ()
 
 
 async def _asked(
@@ -157,15 +205,16 @@ async def _asked(
     settings: Settings = request.app.state.settings
     if body.forge:
         scope = await forge_scope(db, ctx, clock, request, body.thread_id, body.knowledge_base_ids)
-        waits, history = False, list[tuple[str, str]]()
+        waits, history, earlier = False, list[tuple[str, str]](), list[str]()
         if body.thread_id is not None:
             waits = await missions.waits(db, body.thread_id, now=clock.now())
             history = await conversation_reading.unchecked_history(
                 db, ctx, body.thread_id, settings.rag_history_turns, clock.now()
             )
+            earlier = await conversations.requests_of(db, body.thread_id, EARLIER)
         has_bases = bool(scope.knowledge_base_ids)
         files_only = scope.files.total > 0 and not has_bases
-        return _Asked(has_bases, scope.confidential, files_only, waits, history)
+        return _Asked(has_bases, scope.confidential, files_only, waits, history, earlier[::-1])
     if not body.knowledge_base_ids:
         return _Asked(False, False)
     check_knowledge_base_ids(body.knowledge_base_ids, settings)
@@ -185,8 +234,14 @@ def _offered(ctx: OrgContext, registry: AgentRegistry) -> frozenset[Mode]:
     return frozenset(offered)
 
 
-async def _facts(
-    db: RequestDb, ctx: OrgContext, request: Request, message: str, *, confidential: bool
+async def read_facts(
+    db: RequestDb,
+    ctx: OrgContext,
+    request: Request,
+    message: str,
+    earlier: Sequence[str] = (),
+    *,
+    confidential: bool,
 ) -> tuple[RecordFacts | None, dict[str, AuditDetailValue]]:
     """The facts, and what the journal says of the call. None without a call when the model
     « rapide » may not be used for these bases, or could cost too much. A limit of spending gives
@@ -196,12 +251,12 @@ async def _facts(
     await db.release()
     if isinstance(decided, ModelRefusal):
         return None, {}
-    entry = reader.capped(decided.entry, message)
+    entry = reader.capped(decided.entry, message, earlier)
     if entry is None:
         return None, {}
     account = run_account(state, ctx)
     try:
-        facts = await state.registry.get(reader.NAME, entry, account).facts(message)
+        facts = await state.registry.get(reader.NAME, entry, account).facts(message, earlier)
     except SpendingError:
         facts = None
     return facts, {"facts_model_id": entry.id, "cost_micros": account.spent_micros}

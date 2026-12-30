@@ -20,6 +20,7 @@ from pydantic import (
 )
 
 from app.schemas.agents import RagFinal
+from app.schemas.forge import ActionKind
 from app.schemas.models import ModelId
 
 CopilotAccess = Literal["off", "standard", "confidential"]
@@ -136,6 +137,23 @@ class CopilotScope(ClosedModel):
 
 
 # --- a question ---
+
+
+class CopilotChoice(CopilotScope):
+    """A question about to be sent (spec 040, FR-20). `with_page`: nothing else is said of it."""
+
+    question: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2_000)
+    ]
+    with_page: StrictBool = False
+    thread_id: UUID | None = None
+
+
+class CopilotDirection(ClosedModel):
+    """`forge`: what the question asks for is done in Forge, not here; null: it is answered. Nothing
+    is said of what would be found there."""
+
+    forge: ActionKind | Literal["mission"] | None
 
 
 class PageInput(ClosedModel):

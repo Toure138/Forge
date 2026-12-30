@@ -12,6 +12,7 @@ DELETE /copilot/link           -> cut itself
 GET    /copilot/organizations  -> where the person may use it
 GET    /copilot/setup          -> the setting, the forbidden sites, the bases they can read
 POST   /copilot/models         -> the models usable for a page and bases (the strictest level)
+POST   /copilot/choice         -> whether what is asked is done in Forge rather than here
 POST   /copilot/ask            -> an answer, as Server-Sent Events (those of the RAG agent; `final`
                                   has the extracts of the page it cites)
 POST   /copilot/citation       -> a passage of a base cited by an answer of the copilot
@@ -26,8 +27,10 @@ from uuid import UUID
 from fastapi import APIRouter, Request, Response
 from sse_starlette.sse import EventSourceResponse
 
+from app.agents.choice.rules import RULES_VERSION, action_of, choose
 from app.api.dependencies import ClockDep, FileAccessDep, SettingsDep
 from app.api.routes import agents
+from app.api.routes.choices import read_facts
 from app.auth import copilot_links
 from app.auth.dependencies import LinkedBrowser, SessionPrincipal
 from app.core.authz import (
@@ -38,14 +41,19 @@ from app.core.authz import (
     require_linked,
     require_somewhere,
 )
+from app.core.clock import Clock
 from app.core.errors import ApiError
 from app.core.security_log import security_event
-from app.db.context import RequestDbDep
+from app.db.context import RequestDbDep, organization_transaction
+from app.schemas.audit import AuditDetailValue
+from app.schemas.choices import Mode
 from app.schemas.copilot import (
     CopilotAsk,
     CopilotBase,
+    CopilotChoice,
     CopilotCitation,
     CopilotClaim,
+    CopilotDirection,
     CopilotLink,
     CopilotLinkCode,
     CopilotLinkCreate,
@@ -56,7 +64,13 @@ from app.schemas.copilot import (
 )
 from app.schemas.models import UsableModels
 from app.schemas.search import CitationView
-from app.services import conversations, copilot_sites, knowledge_bases, organizations
+from app.services import (
+    audit,
+    conversations,
+    copilot_sites,
+    knowledge_bases,
+    organizations,
+)
 
 router = APIRouter(prefix="/copilot", tags=["copilot"])
 
@@ -173,6 +187,68 @@ async def list_copilot_models(
 ) -> UsableModels:
     _require_open(ctx)
     return await agents.copilot_models(db, ctx, clock, request, body)
+
+
+@router.post("/choice", name="choose_copilot", response_model=CopilotDirection)
+async def choose_copilot(
+    body: CopilotChoice, ctx: CopilotUse, db: RequestDbDep, clock: ClockDep, request: Request
+) -> CopilotDirection:
+    """By the rule of « Forge » (spec 040, FR-20), before anything of the page leaves the browser.
+    An action or a Mission is not done from a page, and is neither looked for nor prepared; with a
+    page, a question of several steps is still answered here. Without facts, it is answered."""
+    _require_open(ctx)
+    now = clock.now()
+    ids = body.knowledge_base_ids
+    if body.thread_id is not None:
+        await conversations.find(
+            db,
+            body.thread_id,
+            agents.RAG_NAME,
+            from_copilot=True,
+            ctx=ctx,
+            now=now,
+            retention_days=request.app.state.settings.conversation_retention_days,
+        )
+        kept = await conversations.knowledge_bases_of(db, body.thread_id)
+        bases = await knowledge_bases.readable_now(db, ctx, kept)
+    else:
+        bases = await knowledge_bases.require_readable(db, ctx, ids, now=now)
+    confidential = body.confidential_page or knowledge_bases.confidential_scope(bases)
+    facts, details = await read_facts(db, ctx, request, body.question, confidential=confidential)
+    offered: set[Mode] = {"direct", "question", "analysis"}
+    if request.app.state.registry.spec("mission") is not None and not body.with_page:
+        offered.add("mission")
+    chosen, action = choose(facts, offered), action_of(facts)
+    forge = "mission" if chosen.mode == "mission" else None if action is None else action.kind
+    if facts is not None:
+        details |= {
+            "mode": chosen.mode if forge == "mission" else "question",
+            "rule": chosen.rule,
+            "rules_version": RULES_VERSION,
+            "mode_by": "automatic",
+            "copilot": True,
+        }
+        if action is not None and forge != "mission":
+            details["asked_action"] = action.kind
+        await _record_choice(ctx, clock, request, details)
+    return CopilotDirection(forge=forge)
+
+
+async def _record_choice(
+    ctx: OrgContext, clock: Clock, request: Request, details: dict[str, AuditDetailValue]
+) -> None:
+    async with organization_transaction(
+        request.app.state.engine, ctx.principal, ctx.organization_id
+    ) as tx:
+        await audit.record(
+            tx,
+            action="agent.mode_chosen",
+            outcome="success",
+            now=clock.now(),
+            target_type="agent",
+            target_id=agents.RAG_NAME,
+            details=details,
+        )
 
 
 @router.post("/ask", name="ask_copilot")

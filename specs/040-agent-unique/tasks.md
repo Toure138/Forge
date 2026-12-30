@@ -18,14 +18,14 @@ created: 2026-12-30
 
 ## Phase 2 — Les actions
 
-- [ ] **T009** Registre fermé des actions, gestes réservés. Test : `tests/agents/test_actions.py` dans `SECURITY`. (FR-9, FR-12 ; AC-5)
-- [ ] **T010** Faits et règle `choice-v2`. (FR-8, FR-18)
-- [ ] **T011** Trouver par les mots, avec les droits. Test : `test_forge_actions.py`. (FR-11, FR-14, FR-19 ; AC-4, AC-6, AC-9)
-- [ ] **T012** `ChoiceView.action`, suite d'une Mission. (FR-10, FR-15 ; AC-4, AC-7)
-- [ ] **T013** Réponses préremplies, action ouverte. (FR-8, FR-21 ; AC-7, AC-11)
-- [ ] **T014** Copilote. Test : `test_copilot_forge.py` dans `SECURITY`. (FR-20 ; AC-10)
-- [ ] **T015** Injection et journaux : `test_forge_injection.py`, `test_forge_logs.py` dans `SECURITY`, inventaires. (FR-17, FR-18, FR-21 ; AC-8, AC-11)
-- [ ] **T016** Banc : 20 demandes d'action. (mesure)
+- [x] **T009** Registre fermé des actions, gestes réservés. Test : `tests/agents/test_actions.py` dans `SECURITY`. (FR-9, FR-12 ; AC-5)
+- [x] **T010** Faits et règle `choice-v2`. (FR-8, FR-18)
+- [x] **T011** Trouver par les mots, avec les droits. Test : `test_forge_actions.py`. (FR-11, FR-14, FR-19 ; AC-4, AC-6, AC-9)
+- [x] **T012** `ChoiceView.action`, suite d'une Mission. (FR-10, FR-15 ; AC-4, AC-7)
+- [x] **T013** Réponses préremplies, action ouverte. (FR-8, FR-21 ; AC-7, AC-11)
+- [x] **T014** Copilote. Test : `test_copilot_forge.py` dans `SECURITY`. (FR-20 ; AC-10)
+- [x] **T015** Injection et journaux : `test_forge_injection.py`, `test_forge_logs.py` dans `SECURITY`, inventaires. (FR-17, FR-18, FR-21 ; AC-8, AC-11)
+- [x] **T016** Banc : 20 demandes d'action. (mesure)
 
 ## Phase 3 — Écran
 

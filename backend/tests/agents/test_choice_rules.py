@@ -6,8 +6,9 @@ from typing import Any, get_args
 import pytest
 
 from app.agents.choice.facts import RecordFacts
-from app.agents.choice.rules import Chosen, choose
+from app.agents.choice.rules import Asked, Chosen, action_of, choose
 from app.schemas.choices import ChoiceRule, Mode
+from app.schemas.forge import ActionKind, Screen
 
 ALL: frozenset[Mode] = frozenset(get_args(Mode))
 WITHOUT_MISSIONS = ALL - {"mission"}
@@ -120,8 +121,37 @@ def test_whatever_the_facts_the_choice_is_one_of_those_offered() -> None:
 
 def test_facts_name_no_mode_no_model_and_no_text() -> None:
     """AC-9: nothing written in a request can reach the rule but as closed facts."""
-    kinds = {field.annotation for field in RecordFacts.model_fields.values()}
+    kinds = {
+        field.annotation
+        for name, field in RecordFacts.model_fields.items()
+        if name not in ("action", "screen")
+    }
     assert kinds == {bool, int}
     assert "model" not in " ".join(RecordFacts.model_fields)
     with pytest.raises(ValueError):
         RecordFacts.model_validate(facts().model_dump() | {"model": "le plus cher"})
+
+
+# --- spec 040 ---
+
+
+def test_an_action_is_proposed_only_when_it_is_clear() -> None:
+    """FR-8, FR-16, FR-18: closed words, one thing asked, else the request is answered."""
+    for kind in get_args(ActionKind):
+        if kind != "open_screen":
+            assert action_of(facts(action=kind, screen="members")) == Asked(kind)
+    for screen in get_args(Screen):
+        assert action_of(facts(action="open_screen", screen=screen)) == Asked("open_screen", screen)
+    for not_one in (
+        None,
+        facts(),
+        facts(screen="members"),
+        facts(action="open_screen"),
+        facts(action="launch", clear=False),
+        facts(action="launch", deliverables=2),
+        facts(action="launch", dependent_steps=True),
+    ):
+        assert action_of(not_one) is None
+    for text in ({"action": "delete"}, {"action": "launch", "screen": "Purge"}):
+        with pytest.raises(ValueError):
+            RecordFacts.model_validate(facts().model_dump() | text)

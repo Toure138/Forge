@@ -910,6 +910,9 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/agents/{name}/invoke"),
         ("POST", "/api/agents/{name}/stream"),
         ("POST", "/api/choices"),  # spec 038: it names a model of the catalog, never changes it
+        # Spec 040: a request and what the person opened, never the catalog.
+        ("POST", "/api/forge/answers"),
+        ("POST", "/api/forge/actions"),
         # Spec 039: a method of a person, never the catalog.
         ("POST", "/api/methods/variables"),
         ("POST", "/api/methods"),
@@ -999,6 +1002,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/copilot/link"),
         ("POST", "/api/copilot/models"),
         ("POST", "/api/copilot/ask"),
+        ("POST", "/api/copilot/choice"),  # spec 040
         ("POST", "/api/copilot/citation"),
         ("PUT", "/api/organization/copilot"),
         ("PUT", "/api/organization/web"),  # spec 037

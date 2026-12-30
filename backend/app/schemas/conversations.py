@@ -10,6 +10,7 @@ from app.schemas.agents import RagOutcome
 from app.schemas.analyses import AnalysisLimit
 from app.schemas.answer_blocks import AnswerBlocks
 from app.schemas.calculations import CalculationRef
+from app.schemas.forge import ActionKind, Screen
 from app.schemas.missions import MissionView
 from app.schemas.models import ModelRef
 from app.schemas.search import CitedSource
@@ -107,7 +108,7 @@ PastAnswer = Annotated[ShownPastAnswer | UnavailablePastAnswer, Field(discrimina
 
 
 # Spec 040: how a message of a discussion with « Forge » was answered.
-MessageMode = Literal["direct", "question", "analysis", "mission", "agent"]
+MessageMode = Literal["direct", "question", "analysis", "mission", "agent", "action"]
 
 
 class AskedAgent(ClosedModel):
@@ -115,6 +116,13 @@ class AskedAgent(ClosedModel):
 
     id: UUID | None
     name: str | None
+
+
+class PastAction(ClosedModel):
+    """The screen that the person opened (spec 040). What then happened there is not known here."""
+
+    kind: ActionKind
+    screen: Screen | None
 
 
 class Exchange(ClosedModel):
@@ -127,6 +135,7 @@ class Exchange(ClosedModel):
     mode: MessageMode | None = None
     model: ModelRef | None = None
     agent: AskedAgent | None = None
+    action: PastAction | None = None  # its answer is then `none`
 
 
 class ExchangePage(ClosedModel):

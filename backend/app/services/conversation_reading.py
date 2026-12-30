@@ -27,6 +27,7 @@ from app.schemas.conversations import (
     Exchange,
     ExchangePage,
     MessageMode,
+    PastAction,
     ShownPastAnswer,
     UnavailablePastAnswer,
 )
@@ -141,6 +142,7 @@ class Given:
     mode: MessageMode
     model_id: str | None
     agent_id: UUID | None = None
+    action: dict[str, str] | None = None
 
 
 def _source(reference: dict[str, Any], conversation_id: UUID) -> SourceKey:
@@ -191,6 +193,7 @@ async def _rag_page(
             answer.c.mode,
             answer.c.model_id,
             answer.c.configured_agent_id,
+            answer.c.action,
         )
         .select_from(
             question.join(
@@ -223,7 +226,7 @@ async def _rag_page(
             row.page_site,
             given=None
             if row.mode is None
-            else Given(row.mode, row.model_id, row.configured_agent_id),
+            else Given(row.mode, row.model_id, row.configured_agent_id, row.action),
         )
         for row in rows
     ]
@@ -249,7 +252,9 @@ async def _shown_rag_page(
         return stored
     return [
         replace(turn, references=None)
-        if turn.answer is not None and turn.answer.outcome == "unsourced"
+        if turn.answer is not None
+        and turn.answer.outcome == "unsourced"
+        and turn.answer.mode != "action"
         else turn
         for turn in stored
     ]
@@ -424,17 +429,23 @@ async def _forge_page(
     now: datetime,
     limit: int = PAGE_SIZE + 1,
     stopped: Sequence[UUID] = (),
+    actions: bool = True,
 ) -> list[StoredExchange]:
     """The exchanges of a discussion with « Forge » (spec 040, FR-1), whatever their mode, the most
     recent first: their order comes from one query, and each kind is then read, and checked, as in
-    a conversation of its own. An answer that was discarded keeps its place."""
+    a conversation of its own. An answer that was discarded keeps its place.
+    `actions`: with the screens that were opened, which answered nothing."""
     m, a, t = tables.conversation_messages, tables.analyses, tables.missions
     every = union_all(
         select(
             literal("message").label("kind"),
             m.c.id,
             m.c.created_at,
-            and_(m.c.discarded.is_(False), m.c.id.not_in(stopped)).label("kept"),
+            and_(
+                m.c.discarded.is_(False),
+                m.c.id.not_in(stopped),
+                true() if actions else m.c.mode != "action",
+            ).label("kept"),
         ).where(m.c.conversation_id == conversation_id, m.c.mode.is_not(None)),
         *(
             select(literal(kind), plan.c.id, plan.c.created_at, true()).where(
@@ -478,7 +489,7 @@ async def unchecked_history(
 ) -> list[tuple[str, str]]:
     """What `checked_history` would give of a discussion with « Forge », at the most: without the
     live checks of Drive, hence for a size only. Never shown, nor given to a model."""
-    stored = await _forge_page(db, ctx, conversation_id, None, now, turns)
+    stored = await _forge_page(db, ctx, conversation_id, None, now, turns, actions=False)
     return [
         (turn.question, "" if turn.answer is None else turn.answer.content)
         for turn in reversed(stored)
@@ -501,7 +512,9 @@ async def checked_history(
     """The last `turns` exchanges, oldest first, each answer checked again as if the person opened
     it. `forge`: now, for a discussion with « Forge », whose modes are mixed (spec 040)."""
     if forge is not None:
-        stored = await _forge_page(db, ctx, conversation_id, None, forge, turns, stopped)
+        stored = await _forge_page(
+            db, ctx, conversation_id, None, forge, turns, stopped, actions=False
+        )
     elif analyst:
         stored = await _analyst_page(db, conversation_id, None, turns)
     else:
@@ -563,7 +576,8 @@ async def _checked_page(
     )
     result: list[Exchange] = []
     for turn, citations, gallery in zip(subset, sources, images, strict=True):
-        if turn.answer is None:
+        opened = turn.given is not None and turn.given.mode == "action"
+        if turn.answer is None or opened:
             answer: ShownPastAnswer | UnavailablePastAnswer = UnavailablePastAnswer(status="none")
         elif turn.references is None or citations is None:
             answer = UnavailablePastAnswer(status="hidden")
@@ -615,6 +629,9 @@ def _given(given: Given | None, catalog: Catalog | None, agents: dict[UUID, str]
         "agent": AskedAgent(id=agent, name=None if agent is None else agents[agent])
         if given.mode == "agent"
         else None,
+        "action": None
+        if given.action is None
+        else PastAction(kind=given.action["kind"], screen=given.action.get("screen")),  # type: ignore[arg-type]
     }
 
 
