@@ -26,7 +26,7 @@ const REASONS = [
   'timeout',
   'internal_error',
 ]
-const OUTCOMES = ['answered', 'not_found', 'no_source', 'no_documents', 'unsourced']
+const OUTCOMES = ['acted', 'answered', 'not_found', 'no_source', 'no_documents', 'unsourced']
 const MEDIA_TYPES = ['pdf', 'docx', 'pptx', 'xlsx', 'png', 'jpeg', 'tiff', 'txt', 'md', 'csv', 'html']
 
 const address = (overrides: Partial<PassageAddress>): PassageAddress => ({
