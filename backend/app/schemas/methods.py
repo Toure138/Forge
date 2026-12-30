@@ -12,19 +12,24 @@ documents: those are of the Mission, and an unknown field is refused (FR-6). A v
 `{{its name}}` in the texts. Every text is untrusted, shown as text.
 """
 
-from collections.abc import Iterable
-from typing import Annotated, Final, Literal
+import json
+from collections.abc import Callable, Iterable
+from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.schemas.calendar import CalendarPeriod
 from app.schemas.configured_agents import ConfiguredAgentShare
 from app.schemas.missions import (
+    MAX_CALLS_LENGTH,
     MAX_INSTRUCTIONS,
     MAX_ITEMS,
+    MAX_SENTENCE,
     MAX_SENTENCES,
     MAX_TASK_NAME,
     MAX_TASKS,
+    MAX_TOOL_CALLS,
     MIN_TASKS,
     ExpectedItem,
     MissionBase,
@@ -35,6 +40,7 @@ from app.schemas.missions import (
     Sentence,
 )
 from app.schemas.models import ModelId, ModelRef, UsableModels
+from app.schemas.tool_servers import ToolKind
 from app.schemas.workflows import (
     MAX_DESCRIPTION_LENGTH,
     MAX_KNOWLEDGE_BASES,
@@ -55,7 +61,9 @@ MethodRule = Literal[
     "unknown_variable",  # used in a text, without a question
     "unused_variable",
     "address_in_text",
-    "tasks_changed",  # not as many as in its plan, or bases for a task that searches nothing
+    # Not as many as in its plan, bases for a task that searches nothing, words for one that looks
+    # for none, or a call that has not the arguments of its plan.
+    "tasks_changed",
     "too_many_bases",
     "wrong_plan",  # see `problems`
 ]
@@ -99,10 +107,18 @@ class Method(_Strict):
 
 
 class TaskTexts(_Strict):
+    """`words`: of a task on the mail or on the calendar, empty for everything; `calls`: those that
+    its plan makes to an external tool, JSON objects whose texts alone may change (spec 044)."""
+
     name: Annotated[Text, Field(max_length=MAX_TASK_NAME)]
     instructions: Annotated[Text, Field(max_length=MAX_INSTRUCTIONS)]
     expected: Sentence
     knowledge_base_ids: Annotated[tuple[UUID, ...], Field(max_length=MAX_KNOWLEDGE_BASES)] = ()
+    words: Annotated[str | None, StringConstraints(max_length=MAX_SENTENCE)] = None
+    calls: Annotated[
+        tuple[Annotated[str, StringConstraints(max_length=MAX_CALLS_LENGTH)], ...],
+        Field(max_length=MAX_TOOL_CALLS),
+    ] = ()
 
 
 class VariableTexts(_Strict):
@@ -149,6 +165,17 @@ class MethodBase(BaseModel):
     name: str | None
 
 
+class MethodTool(BaseModel):
+    """The external tool that a task calls; `calls`: the arguments of each call, a JSON object.
+    Empty: they are written while the Mission runs."""
+
+    server: str  # untrusted, like all that follows
+    host: str
+    name: str
+    kind: ToolKind
+    calls: list[str]
+
+
 class MethodTaskView(BaseModel):
     name: str
     capability: MissionCapability
@@ -158,6 +185,9 @@ class MethodTaskView(BaseModel):
     knowledge_bases: list[MethodBase]
     max_documents: int | None
     recent_days: RecentDays | None
+    words: str | None = None
+    period: CalendarPeriod | None = None
+    tool: MethodTool | None = None
 
 
 class _WholeMethod(BaseModel):
@@ -261,8 +291,33 @@ class MethodLaunched(BaseModel):
     mission_id: UUID
 
 
+def on_texts(value: Any, change: Callable[[str], str]) -> Any:
+    """A value of JSON, `change` applied to each of its texts; the names stay as they are."""
+    if isinstance(value, str):
+        return change(value)
+    if isinstance(value, list):
+        return [on_texts(one, change) for one in value]
+    if isinstance(value, dict):
+        return {name: on_texts(one, change) for name, one in value.items()}
+    return value
+
+
+def texts_of_calls(plan: MissionPlan) -> list[str]:
+    """Every text of the arguments that the plan gives to external tools."""
+    found: list[str] = []
+
+    def seen(text: str) -> str:
+        found.append(text)
+        return text
+
+    for task in plan.tasks:
+        for call in () if task.tool is None else task.tool.calls:
+            on_texts(json.loads(call), seen)
+    return found
+
+
 def texts_of(plan: MissionPlan) -> Iterable[str]:
-    """Everything that a person or a model wrote in it."""
+    """Everything that a person or a model wrote in it, but the calls (`texts_of_calls`)."""
     yield plan.understanding.goal
     yield plan.understanding.deliverable
     yield from plan.understanding.constraints
@@ -270,4 +325,6 @@ def texts_of(plan: MissionPlan) -> Iterable[str]:
         yield task.name
         yield task.instructions
         yield task.expected
+        if task.words:
+            yield task.words
     yield from (item.text for item in plan.expected_items)

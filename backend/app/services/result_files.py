@@ -33,6 +33,7 @@ from app.result_files.content import Block, Content, Heading, Source, TableBlock
 from app.result_files.names import file_name
 from app.schemas.answer_blocks import AnswerBlock
 from app.schemas.audit import AuditDetailValue, AuditOutcome, AuditTargetType
+from app.schemas.conversations import ShownPastAnswer
 from app.schemas.result_exports import MAX_TITLE_LENGTH
 from app.schemas.result_files import (
     ResultFileCheck,
@@ -50,6 +51,7 @@ from app.services.export_content import without_sources
 logger = logging.getLogger("forge.result_files")
 
 FileKind = Literal["word", "slides", "excel"]
+_PERSONAL: Final = {"mail": "Un courriel", "calendar": "Un événement de l'agenda"}
 MAX_TEXT_LENGTH: Final = 200_000
 _TYPES: Final[dict[ResultFileFormat, tuple[str, str]]] = {
     "word": ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
@@ -235,6 +237,25 @@ async def _answer(
 # --- a result of the Analyst or of a Mission ---
 
 
+def titles_of(answer: ShownPastAnswer) -> dict[int, str]:
+    """Of each source of the text. Of an email or of an event, what it is and nothing more: Forge
+    does not keep its subject (spec 044, FR-14)."""
+    titles = {one.n: one.document_name for one in answer.citations}
+    titles |= {one.n: f"Calcul : {one.title}" for one in answer.calculations}
+    if answer.web is not None:
+        titles |= {
+            one.n: f"Web : {one.title}, {one.address}, page lue le {one.read_at:%d/%m/%Y}"
+            for one in answer.web.sources
+        }
+    if answer.outside is not None:
+        titles |= {one.n: _PERSONAL[one.source] for one in answer.outside.items} | {
+            one.n: f"Outil externe : {one.server}, {one.tool}, "
+            f"appelé le {one.called_at:%d/%m/%Y à %H:%M} UTC"
+            for one in answer.outside.tools
+        }
+    return titles
+
+
 def _of_answer(past: PastResult, confidential: bool) -> Result | None:
     answer = past.answer
     if answer is None:
@@ -242,22 +263,16 @@ def _of_answer(past: PastResult, confidential: bool) -> Result | None:
     return Result(
         text=answer.text,
         blocks=[block for block in answer.blocks if isinstance(block, AnswerBlock)],
-        sources={one.n: one.document_name for one in answer.citations}
-        | {one.n: f"Calcul : {one.title}" for one in answer.calculations}
-        | (
-            {}
-            if answer.web is None
-            else {
-                one.n: f"Web : {one.title}, {one.address}, page lue le {one.read_at:%d/%m/%Y}"
-                for one in answer.web.sources
-            }
-        ),
+        sources=titles_of(answer),
         incomplete=past.incomplete,
         confidential=confidential,
     )
 
 
 async def _any_confidential(engine: AsyncEngine, ctx: OrgContext, past: PastResult) -> bool:
+    """`past.confidential`: a Mission may owe it to the mail, the calendar or a server."""
+    if past.confidential:
+        return True
     async with organization_transaction(engine, ctx.principal, ctx.organization_id) as db:
         return await result_exports.any_confidential(db, past.knowledge_base_ids)
 

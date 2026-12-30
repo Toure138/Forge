@@ -260,13 +260,16 @@ async def calculations_of(
 @dataclass(frozen=True)
 class FinishedMission:
     """What a method may be made from (spec 039): the Mission, the bases of its conversation, the
-    documents that it read, the passages that its result cites, and its web pages."""
+    documents that it read, the passages that its result cites, its web pages, and what it took
+    outside Forge. `label`: the mark of its result (spec 044)."""
 
     mission: Mission
     knowledge_base_ids: list[UUID]
     document_ids: list[UUID]
     chunk_ids: list[UUID]
     web: WebUse | None
+    label: str
+    outside: KeptOutside | None
 
 
 def mission_not_reusable() -> ApiError:
@@ -306,6 +309,8 @@ async def finished(
         list(dict.fromkeys(UUID(one["document_id"]) for one in row.readings)),
         list(dict.fromkeys(UUID(one["chunk_id"]) for one in row.cited if "chunk_id" in one)),
         read_web(row.web),
+        row.label,
+        read_outside(row.outside),
     )
 
 
@@ -324,6 +329,65 @@ def read_web(kept: Any) -> WebUse | None:
     with suppress(ValidationError):
         return None if kept is None else WebUse.model_validate(kept)
     return None
+
+
+def read_outside(kept: Any) -> KeptOutside | None:
+    """What a result took from the mail, the calendar and an external tool, from its row."""
+    with suppress(ValidationError):
+        return None if kept is None else KeptOutside.model_validate(kept)
+    return None
+
+
+@dataclass(frozen=True)
+class KeptResult:
+    """What is kept with a result (spec 044). `label`: the mark of what it was written from."""
+
+    mission: Mission
+    label: str
+    outside: KeptOutside | None
+
+
+async def of_message(db: RequestDb, conversation_id: UUID, message_id: UUID) -> KeptResult | None:
+    """The current person's Mission that gave this answer. Whether the person may still read it is
+    for the caller."""
+    m, c = _missions, tables.conversations
+    statement = (
+        select(m, *model_of(m))
+        .select_from(m.join(c, c.c.id == m.c.conversation_id))
+        .where(
+            _of_person(db),
+            m.c.conversation_id == conversation_id,
+            m.c.message_id == message_id,
+            m.c.status == "completed",
+        )
+    )
+    row = (await db.connection.execute(statement)).one_or_none()
+    return None if row is None else KeptResult(from_row(row), row.label, read_outside(row.outside))
+
+
+async def outside_of(
+    db: RequestDb, ctx: OrgContext, mission_id: UUID, *, now: datetime, retention_days: int
+) -> KeptOutside:
+    """What the result of the current person's Mission cites of outside Forge, as long as they can
+    read it in their history; 404 `conversation_not_found` for any other."""
+    m, c, answer = _missions, tables.conversations, tables.conversation_messages
+    statement = (
+        select(m.c.outside)
+        .select_from(
+            m.join(c, c.c.id == m.c.conversation_id).join(answer, answer.c.id == m.c.message_id)
+        )
+        .where(
+            _of_person(db),
+            m.c.id == mission_id,
+            m.c.status == "completed",
+            answer.c.discarded.is_(False),
+            visible(ctx, now, retention_days),
+        )
+    )
+    kept = read_outside((await db.connection.execute(statement)).scalar_one_or_none())
+    if kept is None:
+        raise conversation_not_found()
+    return kept
 
 
 async def waits(db: RequestDb, conversation_id: UUID, *, now: datetime) -> bool:

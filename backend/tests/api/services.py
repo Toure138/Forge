@@ -18,7 +18,8 @@ from tests.api.test_calendar_connection import authorize_calendar
 from tests.api.test_calendar_setting import SETTING as CALENDAR_SETTING
 from tests.api.test_mail_connection import authorize_mail
 from tests.api.test_mail_setting import SETTING as MAIL_SETTING
-from tests.api.test_tool_server_admin import INPUT, KEY, SERVERS
+from tests.api.test_tool_server_admin import INPUT, SERVERS
+from tests.conftest import DRIVE_TEST_KEY
 from tests.factories import Person, World
 from tests.fakes.calendar import FakeEvent
 from tests.fakes.gmail import GmailMessage
@@ -79,6 +80,7 @@ class ServiceDesk:
         allow(world, *MODELS[confidential_model], confidential=[CLAUDE] * confidential_model)
         self.server = FakeMcpServer(pages=[[READS, ACTS]])
         self.tasks: list[dict[str, Any]] = MAIL
+        self._played: tuple[str, Person | None] = ("", None)
         self.more: dict[str, Any] = {}  # of the answer that proposes the plan
         self.worker = MissionWorker(**{"prepare": self._plan, "calls": _calls} | steps)
         self.models = FakeModels(default=self.worker, usage=(1_000, 100))
@@ -89,7 +91,7 @@ class ServiceDesk:
         return prepared(answer(tasks=tools_by_name(self.tasks, messages)) | self.more)
 
     def browser(self, person: Person, **settings: Any) -> TestClient:
-        given = {"mcp_allowed_hosts": [HOST], "drive_token_encryption_key": KEY}
+        given = {"mcp_allowed_hosts": [HOST], "drive_token_encryption_key": DRIVE_TEST_KEY}
         client = self.world.client_as(
             person, self.world.acme, models=self.models, settings=SETTINGS | given | settings
         )
@@ -156,29 +158,62 @@ class ServiceDesk:
     def plan(self, *, message: str = "Compare mes factures", **body: Any) -> dict[str, Any]:
         return plan_of(self.carole, self.world.contrats, message=message, **body)
 
-    def play(self, *answers: Given, mission: dict[str, Any] | None = None) -> list[Any]:
-        """The Mission, its person giving `answers` in order. Its events."""
+    def play(
+        self,
+        *answers: Given,
+        mission: dict[str, Any] | None = None,
+        person: Person | None = None,
+    ) -> list[Any]:
+        """The Mission, its person giving `answers` in order. Its events. `person`: somebody else
+        than Carole."""
+        browser = self.carole if person is None else self.browser(person)
         shown = mission or self.plan()
+        self._played = str(shown["mission_id"]), person
         with ThreadPoolExecutor(1) as pool:
-            running = pool.submit(approve, self.carole, shown)
-            asked = ""
-            for given in answers:
-                asked = self._asked(shown, running, asked)
-                if given == "silence":
+            running = pool.submit(approve, browser, shown)
+            try:
+                self._answer(browser, shown, running, answers, person)
+            except BaseException:
+                # The Mission would wait for ever: the clock is not that of the wall.
+                while not running.done():
                     self.world.clock.advance(minutes=11)
-                    continue
-                said = given() if callable(given) else given
-                assert isinstance(said, dict)
-                path = f"/api/missions/{shown['mission_id']}/sending"
-                response = self.carole.post(path, json={"sending_id": asked} | said)
-                assert response.status_code == 204, response.text
+                    time.sleep(0.05)
+                raise
             return events_of(running.result(timeout=60))
 
-    def _asked(self, shown: dict[str, Any], running: Future[httpx.Response], last: str) -> str:
+    def _answer(
+        self,
+        browser: TestClient,
+        shown: dict[str, Any],
+        running: Future[httpx.Response],
+        answers: Sequence[Given],
+        person: Person | None,
+    ) -> None:
+        asked = ""
+        for given in answers:
+            asked = self._asked(shown, running, asked, person)
+            if given == "silence":
+                self.world.clock.advance(minutes=11)
+                continue
+            said = given() if callable(given) else given
+            assert isinstance(said, dict)
+            path = f"/api/missions/{shown['mission_id']}/sending"
+            response = browser.post(path, json={"sending_id": asked} | said)
+            assert response.status_code == 204, response.text
+
+    def _asked(
+        self,
+        shown: dict[str, Any],
+        running: Future[httpx.Response],
+        last: str,
+        person: Person | None,
+    ) -> str:
         until = time.monotonic() + 20
         while time.monotonic() < until:
             row = next(
-                r for r in rows(self.world, "missions") if str(r["id"]) == shown["mission_id"]
+                r
+                for r in rows(self.world, "missions", person)
+                if str(r["id"]) == shown["mission_id"]
             )
             if row["sending"] and row["sending"]["id"] != last:
                 assert set(row["sending"]) == {"id"}  # never what is asked
@@ -187,6 +222,12 @@ class ServiceDesk:
                 raise AssertionError(running.result().text)
             time.sleep(0.02)
         raise AssertionError("nothing was asked")
+
+    @property
+    def row(self) -> dict[str, Any]:
+        """The row of the last Mission played."""
+        mission, person = self._played
+        return next(r for r in rows(self.world, "missions", person) if str(r["id"]) == mission)
 
     @property
     def calls(self) -> list[dict[str, Any]]:

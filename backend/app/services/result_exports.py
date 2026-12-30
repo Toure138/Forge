@@ -35,10 +35,10 @@ logged or put in an error (FR-26). The authorization to send itself never reache
 
 import hashlib
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Final, NoReturn
+from typing import Any, Final, Literal, NoReturn
 from uuid import UUID, uuid4
 
 from sqlalchemy import select, text, update
@@ -58,8 +58,9 @@ from app.drive.export import Exported, ExportOutcome, GoogleExport
 from app.drive.log import log_event
 from app.drive.tokens import ConnectionGone, ReconnectRequired
 from app.ingestion.embedder import Embedder
-from app.schemas.audit import AuditDetailValue, AuditOutcome
+from app.schemas.audit import AuditDetailValue, AuditOutcome, AuditTargetType
 from app.schemas.result_exports import (
+    MissionExportRequest,
     ResultExportBlock,
     ResultExportCheck,
     ResultExportDone,
@@ -84,6 +85,7 @@ from app.services.drive_export_connections import DriveExportConnections, Export
 from app.services.export_content import (
     Counts,
     ResultTooLarge,
+    Sent,
     Source,
     counts_of,
     document_of,
@@ -101,6 +103,7 @@ _WITH_A_RESULT: Final = frozenset({"completed", "failed"})
 
 _STATUS: Final[dict[ResultExportErrorCode, int]] = {
     "workflow_run_not_found": 404,
+    "conversation_not_found": 404,
     "result_not_recognized": 422,
     "result_export_disabled": 403,
     "result_has_no_table": 422,
@@ -116,6 +119,7 @@ _STATUS: Final[dict[ResultExportErrorCode, int]] = {
 }
 _MESSAGES: Final[dict[ResultExportErrorCode, str]] = {
     "workflow_run_not_found": "This result is no longer available.",
+    "conversation_not_found": "Conversation not found.",
     "result_not_recognized": "This result was not recognized.",
     "result_export_disabled": "Sending to Google is turned off in this organization.",
     "result_has_no_table": "This result has no table to send to Google Sheets.",
@@ -176,10 +180,21 @@ class Services:
 
 
 @dataclass(frozen=True)
-class _Journal:
+class Origin:
+    """What gave the result: a run of a workflow, or a Mission (spec 044). `block`: why it may not
+    be sent now, asked again just before Google is called."""
+
+    column: Literal["run_id", "mission_id"]
+    id: UUID
+    block: Callable[[RequestDb], Awaitable[ResultExportBlock | None]]
+
+
+@dataclass(frozen=True)
+class Journal:
     """The closed details of the audit entry of one sending."""
 
-    workflow_id: UUID
+    target_type: AuditTargetType
+    target_id: str
     kind: ResultExportKind
     with_sources: bool
     counts: Counts
@@ -206,8 +221,8 @@ class _Journal:
             action=ACTION,
             outcome=outcome,
             now=now,
-            target_type="workflow",
-            target_id=str(self.workflow_id),
+            target_type=self.target_type,
+            target_id=self.target_id,
             details=self.details(reason),
         )
 
@@ -223,7 +238,7 @@ async def finished_run(db: RequestDb, run_id: UUID) -> Run:
     return run
 
 
-async def _enabled(db: RequestDb, organization_id: UUID) -> bool:
+async def is_enabled(db: RequestDb, organization_id: UUID) -> bool:
     o = tables.organizations
     statement = select(o.c.result_export_enabled).where(o.c.id == organization_id)
     return bool((await db.connection.execute(statement)).scalar_one())
@@ -264,7 +279,7 @@ async def still_readable(db: RequestDb, ctx: OrgContext, run: Run) -> bool:
 
 
 async def _block(db: RequestDb, run: Run) -> ResultExportBlock | None:
-    if db.organization_id is None or not await _enabled(db, db.organization_id):
+    if db.organization_id is None or not await is_enabled(db, db.organization_id):
         return "result_export_disabled"
     if run.source != "bases":
         if not await _source_open(db, run):
@@ -344,10 +359,11 @@ async def send(
 ) -> ResultExportDone:
     """Create the file of this confirmed sending, or refuse (module docstring)."""
     final, now = body.result, services.clock.now()
-    run = await finished_run(db, run_id)  # 2
-    counts = counts_of(final)
-    journal = _Journal(
-        run.workflow_id,
+    run, sent = await finished_run(db, run_id), Sent.of(final)  # 2
+    counts = counts_of(sent)
+    journal = Journal(
+        "workflow",
+        str(run.workflow_id),
         body.kind,
         body.with_sources,
         Counts(counts.sections, counts.tables, _sources_count(body)),
@@ -365,12 +381,12 @@ async def send(
 
     if not is_sealed(final, services.settings, ctx, run):  # 3
         await deny("result_not_recognized")
-    if not await _enabled(db, ctx.organization_id):  # 4
+    if not await is_enabled(db, ctx.organization_id):  # 4
         await deny("result_export_disabled")
     sheets: list[dict[str, Any]] = []
     if body.kind == "spreadsheet":  # 5
         try:
-            sheets = spreadsheet_of(final).sheets
+            sheets = spreadsheet_of(sent).sheets
         except ResultTooLarge:
             await deny("result_too_large")
         if not sheets:
@@ -388,16 +404,37 @@ async def send(
 
     titles = await source_titles(ctx, run, final, services)
     if titles is None:
-        await _deny_apart(services, ctx, journal, "result_access_lost", now)
+        await deny_apart(services, ctx, journal, "result_access_lost", now)
+
+    async def block_now(tx: RequestDb) -> ResultExportBlock | None:
+        return await _block(tx, run)
+
+    origin = Origin("run_id", run.id, block_now)
+    return await deliver(ctx, origin, body, sent, titles, sheets, journal, services, now)
+
+
+async def deliver(
+    ctx: OrgContext,
+    origin: Origin,
+    body: MissionExportRequest,
+    sent: Sent,
+    titles: Mapping[int, str],
+    sheets: list[dict[str, Any]],
+    journal: Journal,
+    services: Services,
+    now: datetime,
+) -> ResultExportDone:
+    """Steps 8 to 10, for a result whose rights were just checked. `titles`: of its sources;
+    `sheets`: what it gives for a spreadsheet."""
     html = ""
     if body.kind == "document":
         sources = [Source(n, title) for n, title in titles.items()] if body.with_sources else []
         try:
-            html = document_of(final, with_sources=body.with_sources, sources=sources).html
+            html = document_of(sent, with_sources=body.with_sources, sources=sources).html
         except ResultTooLarge:
-            await _deny_apart(services, ctx, journal, "result_too_large", now)
+            await deny_apart(services, ctx, journal, "result_too_large", now)
 
-    connection, export_id = await _start(ctx, run, body, journal, services, now)  # 8, 9
+    connection, export_id = await _start(ctx, origin, body, journal, services, now)  # 8, 9
     try:
         exported: Exported | ResultExportErrorCode = await _create(
             ctx, connection, body, html, sheets, services
@@ -452,10 +489,10 @@ async def source_titles(
     return titles
 
 
-async def _deny_apart(
+async def deny_apart(
     services: Services,
     ctx: OrgContext,
-    journal: _Journal,
+    journal: Journal,
     code: ResultExportErrorCode,
     now: datetime,
 ) -> NoReturn:
@@ -474,9 +511,9 @@ def _lock_key(organization_id: UUID, user_id: UUID) -> int:
 
 async def _start(
     ctx: OrgContext,
-    run: Run,
-    body: ResultExportRequest,
-    journal: _Journal,
+    origin: Origin,
+    body: MissionExportRequest,
+    journal: Journal,
     services: Services,
     now: datetime,
 ) -> tuple[ExportConnection, UUID]:
@@ -491,7 +528,7 @@ async def _start(
         await organizations.require_open(db)  # spec 030: nothing leaves any more
         code: ResultExportErrorCode | None = None
         export_id: UUID | None = None
-        block = await _block(db, run)
+        block = await origin.block(db)
         connection = await drive_export_connections.read_mine(db)
         if block is not None:
             code = block
@@ -499,10 +536,10 @@ async def _start(
             code = "export_not_authorized"
         elif connection.status != "connected":
             code = "export_reconnect_required"
-        elif await _in_progress(db, run.id, user_id, now):
+        elif await _in_progress(db, origin, user_id, now):
             code = "result_export_in_progress"
         else:
-            export_id = await _insert(db, run.id, body, now)
+            export_id = await _insert(db, origin, body, now)
             if export_id is None:  # this confirmation was already received
                 code = "result_export_in_progress"
         if code is not None:
@@ -513,13 +550,13 @@ async def _start(
     return connection, export_id
 
 
-async def _in_progress(db: RequestDb, run_id: UUID, user_id: UUID, now: datetime) -> bool:
+async def _in_progress(db: RequestDb, origin: Origin, user_id: UUID, now: datetime) -> bool:
     r = tables.result_exports
     statement = (
         select(r.c.id)
         .where(r.c.organization_id == db.organization_id)
         .where(r.c.user_id == user_id)
-        .where(r.c.run_id == run_id)
+        .where(r.c[origin.column] == origin.id)
         .where(r.c.outcome.is_(None))
         .where(r.c.started_at > now - IN_PROGRESS_WINDOW)
         .limit(1)
@@ -528,7 +565,7 @@ async def _in_progress(db: RequestDb, run_id: UUID, user_id: UUID, now: datetime
 
 
 async def _insert(
-    db: RequestDb, run_id: UUID, body: ResultExportRequest, now: datetime
+    db: RequestDb, origin: Origin, body: MissionExportRequest, now: datetime
 ) -> UUID | None:
     """The row of this confirmation, or None if it exists (here or in any organization)."""
     r = tables.result_exports
@@ -538,7 +575,7 @@ async def _insert(
             id=uuid4(),
             organization_id=db.organization_id,
             user_id=db.user_id,
-            run_id=run_id,
+            **{origin.column: origin.id},
             confirmation_id=body.confirmation_id,
             kind=body.kind,
             started_at=now,
@@ -553,7 +590,7 @@ async def _insert(
 async def _create(
     ctx: OrgContext,
     connection: ExportConnection,
-    body: ResultExportRequest,
+    body: MissionExportRequest,
     html: str,
     sheets: list[dict[str, Any]],
     services: Services,
@@ -585,7 +622,7 @@ async def _finish(
     ctx: OrgContext,
     export_id: UUID,
     kind: ResultExportKind,
-    journal: _Journal,
+    journal: Journal,
     exported: Exported | ResultExportErrorCode,
     services: Services,
 ) -> ResultExportDone:

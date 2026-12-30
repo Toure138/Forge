@@ -4,6 +4,8 @@
 GET  /api/workflow-runs/{run_id}/exports/check -> `ResultExportCheck` (`results:export`)
 POST /api/workflow-runs/{run_id}/exports       -> body `ResultExportRequest`, 201
                                                   `ResultExportDone` (`results:export`)
+GET  /api/conversations/{id}/messages/{id}/exports/check, POST …/exports -> the same for the result
+                                                  of a Mission (spec 044): `MissionExportRequest`
 PUT  /api/organization/result-export           -> body `ResultExportSetting`, 200
                                                   `ActiveOrganization` (`results:manage_export`)
 
@@ -30,6 +32,7 @@ ResultExportOutcome = Literal["created", "refused", "unreachable", "uncertain"]
 # to Google that are not a creation (plan P5). `permission_denied` is the common one.
 ResultExportErrorCode = Literal[
     "workflow_run_not_found",  # not mine, elsewhere, not over: as if it did not exist
+    "conversation_not_found",  # the same, of the result of a Mission (spec 044)
     "result_not_recognized",  # the seal does not match
     "result_export_disabled",  # the organization stopped it (FR-14)
     "result_has_no_table",  # Sheets without any table
@@ -62,9 +65,10 @@ Title = Annotated[
 GoogleFileUrl = Annotated[str, StringConstraints(pattern=r"^https://docs\.google\.com/[^\s]*$")]
 
 
-class ResultExportRequest(BaseModel):
+class MissionExportRequest(BaseModel):
     """A confirmed sending (FR-2): the kind, the title the person kept or wrote, the sources or
-    not, the identifier of this confirmation (FR-6), and the sealed result."""
+    not, the identifier of this confirmation (FR-6). The result of a Mission is kept: it is read
+    again, never taken from the browser (spec 044)."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -72,6 +76,11 @@ class ResultExportRequest(BaseModel):
     title: Title
     with_sources: bool
     confirmation_id: UUID
+
+
+class ResultExportRequest(MissionExportRequest):
+    """Of a workflow, with its sealed result."""
+
     result: WorkflowFinal
 
 

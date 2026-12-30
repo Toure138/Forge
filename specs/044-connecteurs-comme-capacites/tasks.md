@@ -30,11 +30,11 @@ created: 2026-12-30
 
 ## Phase 4 — Résultat, dépôt, méthode
 
-- [ ] **T015** Sources dans le résultat et l'historique, réouverture chez Google. Test : `test_mission_sources.py`. (P11 ; FR-12, FR-14)
-- [ ] **T016** Dépôt. Test : `test_mission_exports.py`. (P12 ; FR-8 ; AC-5)
-- [ ] **T017** Méthodes. Test : `test_method_services.py`. (P14 ; FR-15 ; AC-8)
-- [ ] **T018** Injection. Test : `test_mission_services_injection.py`. (FR-11 ; AC-6)
-- [ ] **T019** Journaux, `SECURITY`, inventaires de routes. Test : `test_mission_services_logs.py`. (FR-16 ; AC-9)
+- [x] **T015** Sources dans le résultat et l'historique, réouverture chez Google. Test : `test_mission_sources.py`. (P11 ; FR-12, FR-14)
+- [x] **T016** Dépôt. Test : `test_mission_exports.py`. (P12 ; FR-8 ; AC-5)
+- [x] **T017** Méthodes. Test : `test_method_services.py`. (P14 ; FR-15 ; AC-8)
+- [x] **T018** Injection. Test : `test_mission_services_injection.py`. (FR-11 ; AC-6)
+- [x] **T019** Journaux, `SECURITY`, inventaires de routes. Test : `test_mission_services_logs.py`. (FR-16 ; AC-9)
 
 ## Phase 5 — Écran
 

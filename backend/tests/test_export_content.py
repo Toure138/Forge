@@ -22,6 +22,7 @@ from app.services.export_content import (
     MAX_ROWS,
     MAX_TABS,
     ResultTooLarge,
+    Sent,
     Source,
     counts_of,
     document_of,
@@ -142,7 +143,7 @@ def test_document_shape() -> None:
     written, a diagram as its source, a chart as the table of its data, « incomplete » first."""
     line_of_chart = SHAPE.splitlines().index("| Mois | Ventes |") + 1
     final = result(SHAPE, blocks=[chart_of(line_of_chart, ["10", "12"])])
-    done = document_of(final, with_sources=True, sources=[])
+    done = document_of(Sent.of(final), with_sources=True, sources=[])
     tags = read(done.html)
     written = [tag for tag, _ in tags.found]
     assert written.count("h1") == 1 and written.count("h2") == 1
@@ -167,7 +168,7 @@ def test_document_shape() -> None:
     assert (done.counts.sections, done.counts.tables, done.counts.sources) == (3, 2, 0)
 
     incomplete = document_of(
-        result(SHAPE, incomplete=True, limits=["cost"]), with_sources=True, sources=[]
+        Sent.of(result(SHAPE, incomplete=True, limits=["cost"])), with_sources=True, sources=[]
     )
     body = incomplete.html.split("<body>", 1)[1]
     assert body.startswith(f"<p><strong>{INCOMPLETE}</strong></p>")
@@ -191,7 +192,7 @@ Voir [le site](https://evil.example/p?q=1&r=2) et <https://auto.example/a>,
 def test_nothing_from_the_result_is_html() -> None:
     """AC-5 (FR-8, FR-10): tags, a script, an image and a link of the result are escaped text; a
     link is « label (address) », never active; an image is its alternative text."""
-    done = document_of(result(HOSTILE), with_sources=True, sources=[])
+    done = document_of(Sent.of(result(HOSTILE)), with_sources=True, sources=[])
     tags = read(done.html)  # only Forge's tags, without any attribute from the result
     for written in ("<script>alert(1)</script>", "<img src=x onerror=alert(1)>", "<iframe"):
         assert written in tags.text
@@ -215,7 +216,7 @@ def test_sources_section() -> None:
     final = result(text, citations=[cited(1), cited(2), cited(3)])
     titles = [Source(1, "Bail <Dupont>.pdf"), Source(2, "Avenant.docx"), Source(3, "Etat.pdf")]
 
-    kept = document_of(final, with_sources=True, sources=titles)
+    kept = document_of(Sent.of(final), with_sources=True, sources=titles)
     tags = read(kept.html)
     assert "trois mois [1], loyer [2] et dépôt [3]." in tags.text
     assert "<h2>Sources</h2>" in kept.html
@@ -225,14 +226,14 @@ def test_sources_section() -> None:
     assert kept.counts.sources == 3
     assert "nom-canari" not in kept.html  # the names the page sent are not used
 
-    left = document_of(final, with_sources=False, sources=titles)
+    left = document_of(Sent.of(final), with_sources=False, sources=titles)
     tags = read(left.html)
     assert "Préavis de trois mois, loyer et dépôt. Voir [9] et prix[1]." in tags.text
     assert "Sources" not in tags.text
     assert all(source.title not in tags.text for source in titles)
     assert left.counts.sources == 3  # what the confirmation counted
 
-    no_source = document_of(result("Rien."), with_sources=True, sources=[])
+    no_source = document_of(Sent.of(result("Rien.")), with_sources=True, sources=[])
     assert "Sources" not in no_source.html
 
 
@@ -274,7 +275,7 @@ def test_one_tab_per_table() -> None:
     chart included; « incomplete » stays at the head of the file; without a table, none."""
     line = TWO_TABLES.splitlines().index("| Mois | Ventes |") + 1
     final = result(TWO_TABLES, blocks=[chart_of(line, ["10", "12"])])
-    done = spreadsheet_of(final)
+    done = spreadsheet_of(Sent.of(final))
     assert [sheet["properties"]["title"] for sheet in done.sheets] == ["Tableau 1", "Tableau 2"]
     assert [sheet["properties"]["index"] for sheet in done.sheets] == [0, 1]
     first, second = (values(sheet) for sheet in done.sheets)
@@ -291,7 +292,7 @@ def test_one_tab_per_table() -> None:
     assert done.counts.tables == 2
     assert "note" not in json.dumps(done.sheets)
 
-    incomplete = spreadsheet_of(result(TWO_TABLES, incomplete=True, limits=["volume"]))
+    incomplete = spreadsheet_of(Sent.of(result(TWO_TABLES, incomplete=True, limits=["volume"])))
     assert incomplete.sheets[0]["data"][0]["rowData"][0]["values"][0]["note"] == INCOMPLETE
     # Review m2 (FR-11): seen without hovering, in the first tab's title; the header stays in A1.
     assert [sheet["properties"]["title"] for sheet in incomplete.sheets] == [
@@ -300,7 +301,7 @@ def test_one_tab_per_table() -> None:
     ]
     assert values(incomplete.sheets[0]) == first
 
-    nothing = result("Pas de tableau ici.\n\n- une liste")
+    nothing = Sent.of(result("Pas de tableau ici.\n\n- une liste"))
     assert counts_of(nothing).tables == 0
     assert spreadsheet_of(nothing).sheets == []
 
@@ -314,7 +315,7 @@ def test_numbers_stay_numbers() -> None:
 | 1.300,25 | 15 € | 2 | 8 | n/a | — |
 | \u22124 | 3 € | 3 | 9 | 13 | 1 000 000 |
 """
-    (sheet,) = spreadsheet_of(result(text)).sheets
+    (sheet,) = spreadsheet_of(Sent.of(result(text))).sheets
     columns = list(zip(*values(sheet)[1:], strict=True))
     assert columns[0] == (("n", 1200), ("n", 1300.25), ("n", -4))
     assert columns[1] == (("s", "12 €"), ("s", "15 €"), ("s", "3 €"))
@@ -332,7 +333,7 @@ def test_no_formula_ever(cell: str) -> None:
     """AC-5 (FR-10, Q4): a cell that starts with `=`, `+`, `-` or `@` is a text, never a formula,
     and no `formulaValue` is ever written."""
     text = f"| Nom | Valeur |\n|---|---|\n| piège | {cell} |\n| autre | {cell} |\n"
-    (sheet,) = spreadsheet_of(result(text)).sheets
+    (sheet,) = spreadsheet_of(Sent.of(result(text))).sheets
     assert values(sheet)[1:] == [[("s", "piège"), ("s", cell)], [("s", "autre"), ("s", cell)]]
     assert "formulaValue" not in json.dumps(sheet)
 
@@ -340,15 +341,15 @@ def test_no_formula_ever(cell: str) -> None:
 def test_too_large() -> None:
     """Plan P4: beyond 50 tabs, 5,000 rows a tab or 2 MB of HTML, nothing is written."""
     table = "| A | B |\n|---|---|\n| x | 1 |\n\n"
-    spreadsheet_of(result(table * MAX_TABS))
+    spreadsheet_of(Sent.of(result(table * MAX_TABS)))
     with pytest.raises(ResultTooLarge):
-        spreadsheet_of(result(table * (MAX_TABS + 1)))
+        spreadsheet_of(Sent.of(result(table * (MAX_TABS + 1))))
 
     rows = "| A | B |\n|---|---|\n" + "| x | 1 |\n" * (MAX_ROWS - 1)
-    spreadsheet_of(result(rows))  # the header is a row
+    spreadsheet_of(Sent.of(result(rows)))  # the header is a row
     with pytest.raises(ResultTooLarge):
-        spreadsheet_of(result(rows + "| y | 2 |\n"))
+        spreadsheet_of(Sent.of(result(rows + "| y | 2 |\n")))
 
     with pytest.raises(ResultTooLarge):  # escaped, it is larger than written
-        document_of(result("<" * 600_000), with_sources=True, sources=[])
-    document_of(result("a" * 600_000), with_sources=True, sources=[])
+        document_of(Sent.of(result("<" * 600_000)), with_sources=True, sources=[])
+    document_of(Sent.of(result("a" * 600_000)), with_sources=True, sources=[])

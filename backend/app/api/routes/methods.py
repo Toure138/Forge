@@ -73,9 +73,17 @@ from app.schemas.methods import (
     VariablesCost,
     VariablesRequest,
     texts_of,
+    texts_of_calls,
 )
 from app.schemas.missions import MissionBase
-from app.services import knowledge_bases, methods, missions, model_gateway, web_settings
+from app.services import (
+    knowledge_bases,
+    methods,
+    mission_services,
+    missions,
+    model_gateway,
+    web_settings,
+)
 from app.services.document_access import DocumentAccess
 from app.services.method_plans import steps_of
 from app.services.methods import Draft
@@ -132,7 +140,7 @@ async def _source(
         db,
         helper.NAME,
         source.mission.model_id,
-        confidential=await methods.any_confidential(db, source.knowledge_base_ids),
+        confidential=await methods.from_confidential(db, source),
     )
     if isinstance(decided, ModelEntry):
         decided = agent_spec(request, helper.NAME).capped(decided)
@@ -158,6 +166,10 @@ async def _draft(ctx: OrgContext, request: Request, source: FinishedMission) -> 
     )
 
 
+def _shown_to_the_help(draft: Draft) -> list[str]:
+    return [*texts_of(draft.plan), *texts_of_calls(draft.plan)]
+
+
 # Declared BEFORE `/{workflow_id}`, which would otherwise capture it.
 @router.get("/draft", name="draft_method", response_model=MethodDraft)
 async def draft_method(
@@ -178,8 +190,7 @@ async def draft_method(
         if isinstance(helping, ModelRefusal)
         else VariablesCost(
             model=model_ref(helping),
-            max_cost_usd=helper.most_micros(helping, list(texts_of(draft.plan)))
-            / MICROS_PER_DOLLAR,
+            max_cost_usd=helper.most_micros(helping, _shown_to_the_help(draft)) / MICROS_PER_DOLLAR,
         ),
     )
 
@@ -208,7 +219,7 @@ async def propose_variables(
     more: dict[str, AuditDetailValue] = {}
     try:
         found = await state.registry.get(helper.NAME, entry, account).propose(
-            list(texts_of(draft.plan))
+            _shown_to_the_help(draft)
         )
         result = "completed"
         return ProposedVariables(variables=found)
@@ -287,6 +298,7 @@ async def preview_method_launch(
     """For whoever may launch it: neither an instruction, nor the name of a base out of reach."""
     launched = await methods.to_launch(db, ctx.org, ctx.workflow_id, now=clock.now())
     web = await _web_is_open(db, ctx.org, request)
+    services = await mission_services.now(db, ctx.org, request.app.state, launched.method.plan)
     rules = await model_gateway.read_rules(db)
     return MethodLaunch(
         id=launched.id,
@@ -300,13 +312,16 @@ async def preview_method_launch(
             MissionBase(id=base.knowledge_base_id, name=base.name) for base in launched.readable
         ],
         total_knowledge_bases=launched.total,
-        missing_capabilities=methods.missing_capabilities(ctx.org, launched.method, web=web),
+        missing_capabilities=methods.missing_capabilities(
+            ctx.org, launched.method, web=web, services=services
+        ),
         models=usable_models(
             rules,
             catalog,
             settings,
             agent_spec(request, missions.AGENT_NAME),
-            confidential=knowledge_bases.confidential_scope(launched.readable),
+            confidential=knowledge_bases.confidential_scope(launched.readable)
+            or services.confidential,
             default_model_id=rules.default_model_id,
         ),
     )
@@ -326,7 +341,8 @@ async def launch_method(
     now = clock.now()
     launched = await methods.to_launch(db, ctx.org, ctx.workflow_id, now=now, lock=True)
     web = await _web_is_open(db, ctx.org, request)
-    if methods.missing_capabilities(ctx.org, launched.method, web=web):
+    services = await mission_services.now(db, ctx.org, request.app.state, launched.method.plan)
+    if methods.missing_capabilities(ctx.org, launched.method, web=web, services=services):
         raise methods.method_capability_unavailable()
     if not launched.has_its_bases:
         raise methods.method_bases_missing()
@@ -335,6 +351,6 @@ async def launch_method(
         clock,
         request,
         requested_model_id=body.model_id,
-        confidential=knowledge_bases.confidential_scope(launched.readable),
+        confidential=knowledge_bases.confidential_scope(launched.readable) or services.confidential,
     )
     return await methods.launch(db, launched, body.answers, entry.id, catalog=catalog, now=now)

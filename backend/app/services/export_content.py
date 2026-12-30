@@ -22,7 +22,7 @@ Nothing here logs, and a too large result raises `ResultTooLarge` without saying
 import html
 import re
 from collections.abc import Collection, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Final
 
@@ -96,7 +96,26 @@ class ExportSpreadsheet:
     counts: Counts
 
 
-def counts_of(final: WorkflowFinal, sources: Sequence[Source] = ()) -> Counts:
+@dataclass(frozen=True)
+class Sent:
+    """A verified text on its way to Google. `numbers`: those of its sources."""
+
+    text: str = field(repr=False)
+    numbers: frozenset[int]
+    incomplete: bool
+
+    @classmethod
+    def of(cls, final: WorkflowFinal) -> "Sent":
+        """The result of a workflow."""
+        numbers = (
+            {one.n for one in final.citations}
+            | {one.n for one in final.email_sources}
+            | {one.n for one in final.event_sources}
+        )
+        return cls(final.text, frozenset(numbers), final.incomplete)
+
+
+def counts_of(final: Sent, sources: Sequence[Source] = ()) -> Counts:
     tokens = ReadText(final.text).tokens
     return Counts(
         sections=sum(token.type == "heading_open" for token in tokens),
@@ -105,15 +124,9 @@ def counts_of(final: WorkflowFinal, sources: Sequence[Source] = ()) -> Counts:
     )
 
 
-def document_of(
-    final: WorkflowFinal, *, with_sources: bool, sources: Sequence[Source]
-) -> ExportDocument:
+def document_of(final: Sent, *, with_sources: bool, sources: Sequence[Source]) -> ExportDocument:
     """The HTML of the Doc. Without the sources, neither their numbers nor their section."""
-    numbers = (
-        {cited.n for cited in final.citations}
-        | {source.n for source in sources}
-        | {email.n for email in final.email_sources}
-    )
+    numbers = final.numbers | {source.n for source in sources}
     read = ReadText(final.text if with_sources else without_sources(final.text, numbers))
     body = [f"<p><strong>{INCOMPLETE}</strong></p>"] if final.incomplete else []
     body.append(read.html())
@@ -129,13 +142,9 @@ def document_of(
     return ExportDocument(document, counts_of(final, sources))
 
 
-def spreadsheet_of(final: WorkflowFinal) -> ExportSpreadsheet:
+def spreadsheet_of(final: Sent) -> ExportSpreadsheet:
     """The tabs of the Sheet: none if the result has no table. A Sheet has no sources."""
-    text = without_sources(
-        final.text,
-        {cited.n for cited in final.citations} | {email.n for email in final.email_sources},
-    )
-    tables = ReadText(text).tables()
+    tables = ReadText(without_sources(final.text, final.numbers)).tables()
     if len(tables) > MAX_TABS or any(len(rows) > MAX_ROWS for rows in tables):
         raise ResultTooLarge
     sheets = [_sheet(index, rows) for index, rows in enumerate(tables)]

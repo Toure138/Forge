@@ -6,13 +6,14 @@ nor a model.
 reads it as a sentence, and the tasks are those of the plan whatever it says.
 """
 
-from collections.abc import Sequence
+import json
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Final
 
 from pydantic import ValidationError
 
-from app.agents.capabilities.registry import WEB_SEARCH
+from app.agents.capabilities.registry import PERSONAL, WEB_SEARCH
 from app.agents.mission.frozen import checked_again
 from app.agents.mission.plan import cleaned, one_line
 from app.schemas.methods import (
@@ -23,7 +24,9 @@ from app.schemas.methods import (
     MethodRule,
     MethodTexts,
     Variable,
+    on_texts,
     texts_of,
+    texts_of_calls,
 )
 from app.schemas.missions import (
     MAX_FULL_REQUEST,
@@ -33,10 +36,12 @@ from app.schemas.missions import (
     ExpectedItem,
     MissionPlan,
     MissionTask,
+    MissionTool,
     Understanding,
 )
 from app.schemas.workflows import MethodStep
 from app.services.method_texts import fill, variables_in
+from app.tool_servers.catalog import canonical_json
 from app.web.addresses import written_by_a_person
 
 ADDRESSES: Final = "pages"  # the name of the first variable of kind « addresses »
@@ -70,6 +75,28 @@ def _refused(rule: MethodRule) -> MethodRefusal:
     return MethodRefusal(rule=rule)
 
 
+def on_call(call: str, change: Callable[[str], str]) -> str:
+    """The arguments of a call, `change` applied to their texts."""
+    return canonical_json(on_texts(json.loads(call), change))
+
+
+def _same_calls(task: MissionTask, given: Sequence[str]) -> bool:
+    """Whether `given` are the calls of `task`, but for their texts."""
+    try:
+        shapes = [on_call(call, lambda _: "") for call in given]
+    except (ValueError, TypeError, RecursionError):
+        return False
+    return shapes == [on_call(call, lambda _: "") for call in calls_of(task)]
+
+
+def with_calls(task: MissionTask, calls: Iterable[str]) -> MissionTool | None:
+    return None if task.tool is None else task.tool.model_copy(update={"calls": tuple(calls)})
+
+
+def calls_of(task: MissionTask) -> tuple[str, ...]:
+    return () if task.tool is None else task.tool.calls
+
+
 def _of_addresses(plan: MissionPlan) -> set[str]:
     return {name for task in plan.tasks for one in task.addresses for name in variables_in(one)}
 
@@ -81,6 +108,8 @@ def rewritten(
     (FR-5)."""
     if len(texts.tasks) != len(plan.tasks) or any(
         bool(new.knowledge_base_ids) != (task.capability == "search")
+        or (bool(new.words) and task.capability not in PERSONAL)
+        or not _same_calls(task, new.calls)
         for task, new in zip(plan.tasks, texts.tasks, strict=True)
     ):
         return _refused("tasks_changed")
@@ -92,6 +121,8 @@ def rewritten(
                     "instructions": new.instructions,
                     "expected": new.expected,
                     "knowledge_base_ids": tuple(dict.fromkeys(new.knowledge_base_ids)),
+                    "words": new.words or "" if task.capability in PERSONAL else task.words,
+                    "tool": with_calls(task, (on_call(one, str) for one in new.calls)),
                 }
             )
             for task, new in zip(plan.tasks, texts.tasks, strict=True)
@@ -121,7 +152,8 @@ def rewritten(
     )
     named = [one.name for one in texts.variables]
     addresses = _of_addresses(new_plan)
-    used = addresses | {name for text in texts_of(new_plan) for name in variables_in(text)}
+    written = [*texts_of(new_plan), *texts_of_calls(new_plan)]
+    used = addresses | {name for text in written for name in variables_in(text)}
     if len({name.casefold() for name in named}) != len(named):
         return _refused("duplicate_variable")
     if used - set(named):
@@ -209,6 +241,11 @@ def filled(name: str, method: Method, answers: Sequence[str]) -> Filled:
                         task.instructions, values if task.capability in _WORDS else quoted
                     ),
                     "expected": sentence(task.expected),
+                    "words": None if task.words is None else fill(task.words, values),
+                    "tool": with_calls(
+                        task,
+                        (on_call(one, lambda t: fill(t, values)) for one in calls_of(task)),
+                    ),
                     "addresses": tuple(
                         page
                         for one in task.addresses
@@ -227,7 +264,7 @@ def filled(name: str, method: Method, answers: Sequence[str]) -> Filled:
     checked = checked_again(tasks)
     if not isinstance(checked, list) or [_texts(one) for one in checked] != [
         _texts(one) for one in tasks
-    ]:  # the words of a search, too long once filled
+    ]:  # the words of a search, or the calls, too long once filled
         raise TooLong
     asked = [
         f"{variable.question} {quoted[variable.name]}"
@@ -259,8 +296,8 @@ def filled(name: str, method: Method, answers: Sequence[str]) -> Filled:
     )
 
 
-def _texts(task: MissionTask) -> tuple[str, str, str]:
-    return task.name, task.instructions, task.expected
+def _texts(task: MissionTask) -> tuple[str, str, str, str | None]:
+    return task.name, task.instructions, task.expected, task.words
 
 
 def steps_of(plan: MissionPlan) -> list[MethodStep]:

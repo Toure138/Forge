@@ -33,6 +33,7 @@ from app.schemas.conversations import (
 )
 from app.schemas.missions import MissionView
 from app.schemas.models import ModelRef
+from app.schemas.outside import KeptOutside, OutsideItem, OutsideUse
 from app.schemas.search import CitedSource
 from app.schemas.web import WebUse
 from app.services import (
@@ -132,6 +133,8 @@ class StoredExchange:
     mission: MissionView | None = None  # spec 033
     calculations: Sequence[KeptCalculation] = ()  # spec 035
     web: WebUse | None = None  # spec 037
+    outside: KeptOutside | None = None  # spec 044
+    confidential: bool = False  # spec 044: the mark that the result was kept with
     given: "Given | None" = None  # spec 040
 
 
@@ -407,6 +410,8 @@ async def _mission_page(
                 mission=missions.view(missions.from_row(row), names, now=now),
                 calculations=missions.read_calculations(row.calculations),
                 web=missions.read_web(row.web),
+                outside=missions.read_outside(row.outside),
+                confidential=row.label == "private_confidential",
                 given=Given("mission", row.used_model_id),
             )
         )
@@ -598,13 +603,14 @@ async def _checked_page(
                         turn.answer.outcome,
                         False,
                         {one.n: one.right for one in turn.calculations},
-                        {one.n: one.extract for one in turn.web.sources} if turn.web else None,
+                        _extracts(turn),
                     ),
                     *gallery,
                 ],
                 page_sources=[ref["n"] for ref in turn.answer.citations if "page" in ref],
                 calculations=refs_of(turn.calculations),
                 web=turn.web,
+                outside=_outside(turn.outside),
             )
         result.append(
             Exchange(
@@ -617,6 +623,24 @@ async def _checked_page(
             )
         )
     return ExchangePage(exchanges=list(reversed(result)), has_older=len(stored) > PAGE_SIZE)
+
+
+def _extracts(turn: StoredExchange) -> dict[int, str]:
+    """What the pages of the web and the external tools said, by their number."""
+    pages = [] if turn.web is None else turn.web.sources
+    tools = [] if turn.outside is None else turn.outside.tools
+    return {one.n: one.extract for one in pages} | {one.n: one.extract for one in tools}
+
+
+def _outside(kept: KeptOutside | None) -> OutsideUse | None:
+    """Neither a subject nor a title: they are read at Google, when the person opens the source."""
+    if kept is None:
+        return None
+    return OutsideUse(
+        items=[OutsideItem(n=one.n, source=one.source) for one in kept.items],
+        tools=kept.tools,
+        not_sent=kept.not_sent,
+    )
 
 
 def _given(given: Given | None, catalog: Catalog | None, agents: dict[UUID, str]) -> dict[str, Any]:
@@ -666,6 +690,7 @@ class PastResult:
     incomplete: bool
     slides: bool
     knowledge_base_ids: Sequence[UUID]
+    confidential: bool = False  # spec 044: its mark, once a Mission is over
 
 
 async def read_result(
@@ -703,6 +728,7 @@ async def read_result(
         incomplete=incomplete,
         slides=turn.mission is not None and turn.mission.slides,
         knowledge_base_ids=recorded,
+        confidential=turn.confidential,
     )
 
 

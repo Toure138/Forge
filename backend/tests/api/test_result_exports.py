@@ -80,6 +80,7 @@ def test_document_created_once_after_confirmation(drive_world: World) -> None:
         "organization_id",
         "user_id",
         "run_id",
+        "mission_id",
         "confirmation_id",
         "kind",
         "outcome",

@@ -7,7 +7,7 @@ that was lost closes the offer, and the tools of a plan are those that it was ma
 `outside` opens them for a run: each use asks for the rights again (`services/outside.py`).
 """
 
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from typing import Final, get_args
@@ -23,8 +23,10 @@ from app.core.authz import OrganizationPermission, OrgContext, permissions_now
 from app.core.errors import ApiError
 from app.core.mail_refs import CalendarRefs, MailRefs
 from app.db.context import RequestDb
+from app.schemas.calendar import EventPassage
+from app.schemas.mail import EmailPassage
 from app.schemas.missions import MissionPlan, MissionTool
-from app.schemas.outside import Service, ServiceReason
+from app.schemas.outside import KeptItem, OutsideSourceView, Service, ServiceReason
 from app.schemas.tool_servers import ToolServerAdmin, ToolView
 from app.services import organizations
 from app.services.calendar_access import CalendarAccess
@@ -32,6 +34,7 @@ from app.services.google_grants import GoogleGrants
 from app.services.mail_access import MailAccess
 from app.services.outside import BASES, Level, Outside, Send, ServiceNotUsed
 from app.services.personal_access import (
+    FoundItem,
     PersonalAccess,
     PersonalSource,
     SourceUnavailable,
@@ -307,3 +310,67 @@ def outside(state: State, ctx: OrgContext, mission_id: UUID, transaction: Transa
         tools=_Servers(state.tool_servers, ctx, transaction),
         now=state.clock.now,
     )
+
+
+# --- once the Mission is over: what its result cites, read at Google again ---
+
+
+def _reopened(
+    state: State, ctx: OrgContext, mission_id: UUID, items: Sequence[KeptItem]
+) -> PersonalAccess:
+    """The access to these items, all of the same source, and to nothing else."""
+    access = personal_access(state, ctx, mission_id, items[0].source)
+    access.add([FoundItem(one.item_id, one.ref) for one in items])
+    return access
+
+
+async def open_source(
+    db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID, item: KeptItem
+) -> OutsideSourceView:
+    """The email or the event that a result cites, with the rights of the moment. Out of reach,
+    deleted, or changed where it was cited: « unavailable », and nothing else (specs 023, 029)."""
+    try:
+        await source_level_now(db, ctx, item.source, permission=_permission(item.source))
+        await db.release()
+        access = _reopened(state, ctx, mission_id, [item])
+        for passage in await access.passages([item.chunk_id]):
+            if isinstance(access, MailAccess):
+                for email in await access.approval_emails([item.item_id]):
+                    told = email.model_dump(exclude={"email_id"})
+                    shown = EmailPassage(**told, text=passage.text)
+                    return OutsideSourceView(status="available", email=shown)
+            elif isinstance(access, CalendarAccess):
+                for event in await access.approval_events([item.item_id]):
+                    told = event.model_dump(exclude={"event_id", "private"})
+                    return OutsideSourceView(
+                        status="available", event=EventPassage(**told, text=passage.text)
+                    )
+    except (SourceUnavailable, AccessLost):
+        pass
+    return OutsideSourceView(status="unavailable")
+
+
+async def titles_of(
+    state: State, ctx: OrgContext, mission_id: UUID, items: Sequence[KeptItem]
+) -> dict[int, str]:
+    """What says which ones they are, read now, for a file that the person makes; without those
+    that Google does not give any more."""
+    found: dict[int, str] = {}
+    for source in get_args(PersonalSource):
+        mine = [one for one in items if one.source == source]
+        if not mine:
+            continue
+        access, wanted = _reopened(state, ctx, mission_id, mine), [one.item_id for one in mine]
+        told: dict[UUID, str] = {}
+        if isinstance(access, MailAccess):
+            told = {
+                email.email_id: f"{email.subject} — {email.sender}, {email.date.isoformat()}"
+                for email in await access.approval_emails(wanted)
+            }
+        elif isinstance(access, CalendarAccess):
+            told = {
+                event.event_id: f"{event.title}, {event.start_date.isoformat()}"
+                for event in await access.approval_events(wanted)
+            }
+        found |= {one.n: told[one.item_id] for one in mine if one.item_id in told}
+    return found

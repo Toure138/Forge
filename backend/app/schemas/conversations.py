@@ -13,6 +13,7 @@ from app.schemas.calculations import CalculationRef
 from app.schemas.forge import ActionKind, Screen
 from app.schemas.missions import MissionView
 from app.schemas.models import ModelRef
+from app.schemas.outside import OutsideUse
 from app.schemas.search import CitedSource
 from app.schemas.web import WebUse
 from app.services.conversation_titles import rename_title
@@ -98,6 +99,9 @@ class ShownPastAnswer(ClosedModel):
     page_sources: list[int] = []
     calculations: list[CalculationRef] = []  # of a Mission (spec 035)
     web: WebUse | None = None  # of a Mission: what left and the pages cited (spec 037)
+    # Spec 044: what it cites of the mail and the calendar, without saying which ones, and of an
+    # external tool.
+    outside: OutsideUse | None = None
 
 
 class UnavailablePastAnswer(ClosedModel):

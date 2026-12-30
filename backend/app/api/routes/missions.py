@@ -10,6 +10,8 @@ POST /missions/{mission_id}/sending  -> 204: the answer to a text about to leave
 GET  /missions/{mission_id}/calculations/{n}            -> a calculation of the result (spec 035)
 GET  /missions/{mission_id}/calculations/{n}/rows/{row} -> the rows of the files behind one of its
                                                            rows
+GET  /missions/{mission_id}/sources/{n}                 -> the email or the event [n] of the
+                                                           result, read at Google now (spec 044)
 GET  /missions/{mission_id}/workbook                    -> all of them, in an Excel file
 
 The preparation is a message to the agent: `POST /agents/mission/stream`.
@@ -56,8 +58,10 @@ from app.schemas.missions import (
     PreparationCost,
     TaskModels,
 )
-from app.services import missions, model_gateway, result_files
+from app.schemas.outside import OutsideSourceView
+from app.services import mission_services, missions, model_gateway, result_files
 from app.services.calculations import Calculations, OutOfReach, view_of
+from app.services.conversations import conversation_not_found
 from app.services.document_access import DocumentAccess
 from app.services.missions import Mission
 from app.services.search import Passage
@@ -199,6 +203,27 @@ async def get_calculation_rows(
     return CalculationRows(
         tables=[RowsOfTable(table=table, rows=rows) for table, rows in answer.origin]
     )
+
+
+@router.get(
+    "/{mission_id}/sources/{n}", name="open_mission_source", response_model=OutsideSourceView
+)
+async def open_mission_source(
+    mission_id: UUID,
+    n: Annotated[int, Path(ge=1)],
+    ctx: MissionsUse,
+    db: RequestDbDep,
+    clock: ClockDep,
+    request: Request,
+) -> OutsideSourceView:
+    """404 `conversation_not_found` too when [n] is neither an email nor an event."""
+    state = request.app.state
+    retention = state.settings.conversation_retention_days
+    kept = await missions.outside_of(db, ctx, mission_id, now=clock.now(), retention_days=retention)
+    item = next((one for one in kept.items if one.n == n), None)
+    if item is None:
+        raise conversation_not_found()
+    return await mission_services.open_source(db, ctx, state, mission_id, item)
 
 
 @router.get(

@@ -19,6 +19,10 @@ taken from the request.
 GET  /conversations/{conversation_id}/messages/{message_id}/file -> `ResultFileCheck` (spec 036)
 POST /conversations/{conversation_id}/messages/{message_id}/file -> the result of the Analyst or of
 a Mission as a Word or PowerPoint file, with the rights of the moment (`results:download`)
+
+GET  /conversations/{conversation_id}/messages/{message_id}/exports/check -> `ResultExportCheck`
+POST /conversations/{conversation_id}/messages/{message_id}/exports -> 201 `ResultExportDone`: the
+result of a Mission, in a file created in the person's Google Drive (spec 044, `results:export`)
 """
 
 from collections.abc import Sequence
@@ -40,9 +44,14 @@ from app.schemas.conversations import (
     ExchangePage,
     RenameInput,
 )
+from app.schemas.result_exports import (
+    MissionExportRequest,
+    ResultExportCheck,
+    ResultExportDone,
+)
 from app.schemas.result_files import ResultFileCheck, ResultFileRequest
 from app.schemas.search import CitationView
-from app.services import conversation_reading, conversations, result_files
+from app.services import conversation_reading, conversations, mission_exports, result_files
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -120,6 +129,47 @@ async def download_result_file(
 ) -> Response:
     return await result_files.answer_file(
         db, ctx, conversation_id, message_id, body, clock.now(), files
+    )
+
+
+Sender = Annotated[OrgContext, require("results:export")]
+
+
+@router.get(
+    "/{conversation_id}/messages/{message_id}/exports/check",
+    name="check_mission_export",
+    response_model=ResultExportCheck,
+)
+async def check_mission_export(
+    conversation_id: UUID,
+    message_id: UUID,
+    ctx: Sender,
+    db: RequestDbDep,
+    files: FileAccessDep,
+    request: Request,
+) -> ResultExportCheck:
+    return await mission_exports.check(
+        db, ctx, conversation_id, message_id, request.app.state, files
+    )
+
+
+@router.post(
+    "/{conversation_id}/messages/{message_id}/exports",
+    name="export_mission_result",
+    response_model=ResultExportDone,
+    status_code=201,
+)
+async def export_mission_result(
+    conversation_id: UUID,
+    message_id: UUID,
+    body: MissionExportRequest,
+    ctx: Sender,
+    db: RequestDbDep,
+    files: FileAccessDep,
+    request: Request,
+) -> ResultExportDone:
+    return await mission_exports.send(
+        db, ctx, conversation_id, message_id, body, request.app.state, files
     )
 
 

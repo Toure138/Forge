@@ -32,7 +32,7 @@ Une Mission sait déjà lire autre chose qu'un document : une page web, servie c
 - **P11 — Résultat.** `MissionFinal.outside` : courriels et événements (référence chiffrée, sans titre gardé), outils (serveur, outil, heure, extrait cité). Colonne `missions.outside`. Un courriel cité se rouvre chez Google par `GET /missions/{id}/sources/{n}`.
 - **P12 — Dépôt.** `GET` et `POST /conversations/{id}/messages/{id}/exports`, à côté de ceux du fichier (036). Le résultat est relu en base : pas de sceau. Refus si l'étiquette gardée est confidentielle, si une base, une source ou le serveur l'est maintenant, ou si un droit manque. `result_exports.mission_id`.
 - **P13 — Fin.** Cause `no_service`, erreur `mission_no_service`. Journal d'usage : nombre d'éléments, d'appels, d'accords, de refus.
-- **P14 — Méthode.** Les réglages voyagent avec le plan. Serveur retiré, outil changé, réglage coupé : capacité manquante, comme aujourd'hui. Boîte et agenda : toujours ceux de la personne qui lance.
+- **P14 — Méthode.** Les réglages voyagent avec le plan. Serveur retiré, outil changé, réglage coupé : capacité manquante, comme aujourd'hui. Boîte et agenda : toujours ceux de la personne qui lance. Les mots cherchés et les textes d'un appel se modifient et peuvent contenir une variable ; ni l'outil, ni les noms de ses paramètres. Le brouillon part du plan approuvé, jamais d'un plan révisé, dont les consignes peuvent devoir quelque chose à un courriel. Une Mission à l'étiquette confidentielle donne une méthode confidentielle.
 
 ## Droits de chaque rôle Postgres (migration 0037)
 

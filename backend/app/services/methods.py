@@ -7,7 +7,8 @@ adds: making one from a Mission, reading it and changing its texts.
 
 What is private in a Mission is taken out of the draft (`method_texts.Cleaner`); what is kept is
 exactly what the person read and sent back. The plan that a revision changed is only shown while
-everything that it read can still be read: its instructions may owe something to a document.
+everything that it read can still be read: its instructions may owe something to a document. It is
+never shown when the Mission read the mail, the calendar or the answers of a tool (spec 044).
 
 No text goes to a log: the audit entries hold the names of the fields and numbers.
 """
@@ -20,7 +21,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import exists, insert, select, update
 
-from app.agents.capabilities.registry import CAPABILITIES, WEB
+from app.agents.capabilities.registry import CAPABILITIES, SERVICES, WEB
 from app.core.authz import KbContext, OrgContext, permissions_now
 from app.core.errors import ApiError
 from app.core.llm import Catalog
@@ -35,6 +36,7 @@ from app.schemas.methods import (
     MethodRefusal,
     MethodTaskView,
     MethodTexts,
+    MethodTool,
 )
 from app.schemas.missions import MissionCapability, MissionPlan
 from app.schemas.workflows import MAX_KNOWLEDGE_BASES
@@ -49,8 +51,18 @@ from app.services import (
 )
 from app.services.document_access import DocumentAccess
 from app.services.knowledge_bases import CONFIDENTIAL_LEVEL
-from app.services.method_plans import TooLong, WrongAnswers, filled, frozen, rewritten
+from app.services.method_plans import (
+    TooLong,
+    WrongAnswers,
+    calls_of,
+    filled,
+    frozen,
+    on_call,
+    rewritten,
+    with_calls,
+)
 from app.services.method_texts import Cleaner
+from app.services.mission_services import Now
 from app.services.missions import FinishedMission, Mission, Preparation
 
 _workflows = tables.workflows
@@ -103,9 +115,13 @@ async def draft_of(source: FinishedMission, access: DocumentAccess) -> Draft:
     cleaner = Cleaner(
         mission.full_request,
         [one.name for one in documents] + [page.title for page in pages if page.title],
-        [one.text for one in passages] + [page.extract for page in pages],
+        [one.text for one in passages]
+        + [page.extract for page in pages]
+        + ([] if source.outside is None else [tool.extract for tool in source.outside.tools]),
     )
-    plan, addresses = frozen((everything and mission.executed) or mission.plan)
+    outside = any(task.capability in SERVICES for task in mission.plan.tasks)
+    revised = mission.executed if everything and not outside else None
+    plan, addresses = frozen(revised or mission.plan)
     return Draft(_cleaned(plan, cleaner), addresses, cleaner.removed)
 
 
@@ -126,6 +142,8 @@ def _cleaned(plan: MissionPlan, cleaner: Cleaner) -> MissionPlan:
                         "name": clean(task.name),
                         "instructions": clean(task.instructions),
                         "expected": clean(task.expected),
+                        "words": None if task.words is None else clean(task.words),
+                        "tool": with_calls(task, (on_call(one, clean) for one in calls_of(task))),
                     }
                 )
                 for task in plan.tasks
@@ -134,6 +152,14 @@ def _cleaned(plan: MissionPlan, cleaner: Cleaner) -> MissionPlan:
                 item.model_copy(update={"text": clean(item.text)}) for item in plan.expected_items
             ),
         }
+    )
+
+
+async def from_confidential(db: RequestDb, source: FinishedMission) -> bool:
+    """Whether the Mission used something confidential, or could read a base that is so now
+    (FR-13): the texts of its method go to no other model."""
+    return source.label == "private_confidential" or await any_confidential(
+        db, source.knowledge_base_ids
     )
 
 
@@ -172,6 +198,17 @@ def whole(plan: MissionPlan, names: Mapping[UUID, str]) -> dict[str, Any]:
                 ],
                 max_documents=task.max_documents,
                 recent_days=task.recent_days,
+                words=task.words,
+                period=task.period,
+                tool=None
+                if task.tool is None
+                else MethodTool(
+                    server=task.tool.server,
+                    host=task.tool.host,
+                    name=task.tool.name,
+                    kind=task.tool.kind,
+                    calls=list(task.tool.calls),
+                ),
             )
             for task in plan.tasks
         ],
@@ -229,7 +266,7 @@ async def create(
     method = _checked(
         draft.plan,
         texts,
-        confidential=await any_confidential(db, source.knowledge_base_ids),
+        confidential=await from_confidential(db, source),
     )
     bases = missions.bases_of(method.plan)
     if bases:
@@ -364,14 +401,19 @@ async def to_launch(
     )
 
 
-def missing_capabilities(ctx: OrgContext, method: Method, *, web: bool) -> list[MissionCapability]:
+def missing_capabilities(
+    ctx: OrgContext, method: Method, *, web: bool, services: Now
+) -> list[MissionCapability]:
     """Those of its plan that the person may not use now (FR-10), each once. `web`: whether the
-    organization and the platform open it to them."""
+    organization and the platform open it to them. `services`: their own mail and calendar, and the
+    external tool that the plan was made with (spec 044, FR-15)."""
     needed = dict.fromkeys(task.capability for task in method.plan.tasks)
     return [
         name
         for name in needed
-        if CAPABILITIES[name].permission not in ctx.permissions or (name in WEB and not web)
+        if CAPABILITIES[name].permission not in ctx.permissions
+        or (name in WEB and not web)
+        or (name in SERVICES and name not in services.levels)
     ]
 
 

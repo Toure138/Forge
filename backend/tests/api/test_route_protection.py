@@ -189,7 +189,7 @@ def test_agent_routes_declare_agents_use() -> None:
     for name, route in analyses.items():
         assert declared_permissions(route.dependant) == {"agents:use"}, name
     of_missions = {r.name: r for r in agent_routes.values() if r.path.startswith("/api/missions")}
-    assert len(of_missions) == 9
+    assert len(of_missions) == 10
     for name, route in of_missions.items():
         # Spec 036: a workbook is a file made from a result.
         expected = "results:download" if name == "download_workbook" else "agents:use"
@@ -674,6 +674,17 @@ RESULT_EXPORT_ROUTES: dict[str, tuple[str, str, set[str]]] = {
         {"results:export"},
     ),
     "export_result": ("POST", "/api/workflow-runs/{run_id}/exports", {"results:export"}),
+    # Spec 044: that of a Mission.
+    "check_mission_export": (
+        "GET",
+        "/api/conversations/{conversation_id}/messages/{message_id}/exports/check",
+        {"results:export"},
+    ),
+    "export_mission_result": (
+        "POST",
+        "/api/conversations/{conversation_id}/messages/{message_id}/exports",
+        {"results:export"},
+    ),
     "set_result_export": ("PUT", "/api/organization/result-export", {"results:manage_export"}),
 }
 
@@ -824,6 +835,10 @@ def test_knowledge_base_routes_declare_expected_permissions() -> None:
         | {
             name: (*RESULT_FILE_ROUTES[name], False)
             for name in ("check_result_file", "download_result_file")
+        }
+        | {
+            name: (*RESULT_EXPORT_ROUTES[name], False)
+            for name in ("check_mission_export", "export_mission_result")
         }
         | {
             "upload_attachment": (
@@ -1007,6 +1022,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/drive/calendar-connection"),
         # the sending of a result (its body: a sealed result, never a model), and the setting
         ("POST", "/api/workflow-runs/{run_id}/exports"),
+        ("POST", "/api/conversations/{conversation_id}/messages/{message_id}/exports"),  # spec 044
         ("PUT", "/api/organization/result-export"),
         # Spec 036: a result as a file (never a model), and the setting.
         ("POST", "/api/conversations/{conversation_id}/messages/{message_id}/file"),
