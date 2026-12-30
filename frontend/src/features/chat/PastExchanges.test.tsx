@@ -8,7 +8,7 @@ import { PastExchanges } from './PastExchanges'
 
 const shown: HistoryExchange = { position: 2, question: 'Visible', answer: {
   status: 'shown', text: 'R\u00e9ponse visible [1].', outcome: 'answered',
-  citations: [CITATION], message_id: MESSAGE, blocks: [], limits: [], page_sources: [],
+  citations: [CITATION], message_id: MESSAGE, blocks: [], limits: [], page_sources: [], calculations: [],
 }, page_site: null }
 const hidden: HistoryExchange = { position: 1, question: 'Masqu\u00e9e', answer: { status: 'hidden' }, page_site: null }
 const stopped: HistoryExchange = { position: 3, question: 'Arr\u00eat\u00e9e', answer: { status: 'stopped' }, page_site: null }
@@ -44,7 +44,7 @@ it('keeps focus when older exchanges are inserted', async () => {
 it('renders a verified chart from past answer blocks', async () => {
   const charted: HistoryExchange = { position: 6, question: 'Loyers', answer: {
     status: 'shown', text: CHARTED, outcome: 'answered', citations: [CITATION],
-    message_id: MESSAGE, blocks: CHARTED_BLOCKS, limits: [], page_sources: [],
+    message_id: MESSAGE, blocks: CHARTED_BLOCKS, limits: [], page_sources: [], calculations: [],
   }, page_site: null }
   render(<PastExchanges orgId="org" conversationId="conv" exchanges={[charted]}
     hasOlder={false} olderLoading={false} olderError={false} onOlder={vi.fn()} canDownload={false} />)
@@ -76,10 +76,10 @@ it('opens on the last exchanges, then keeps the reading place when older ones co
 
 it('names the site of a page, and says that it was not kept', () => {
   const cited: HistoryExchange = { ...shown, page_site: 'guide.example.com', answer: {
-    ...shown.answer, text: 'Le plafond est de 800 euros [1]. Le devis attend [2].', page_sources: [2],
+    ...shown.answer, text: 'Le plafond est de 800 euros [1]. Le devis attend [2].', page_sources: [2], calculations: [],
   } as HistoryExchange['answer'] }
   const drafted: HistoryExchange = { ...cited, position: 5, page_site: '<b>x</b>', question: 'Relance', answer: {
-    ...cited.answer, text: 'Bonjour, je reviens vers vous.', outcome: 'unsourced', citations: [], page_sources: [],
+    ...cited.answer, text: 'Bonjour, je reviens vers vous.', outcome: 'unsourced', citations: [], page_sources: [], calculations: [],
   } as HistoryExchange['answer'] }
   const { container } = render(<PastExchanges orgId="org" conversationId="conv" exchanges={[cited, drafted]}
     hasOlder={false} olderLoading={false} olderError={false} onOlder={vi.fn()} canDownload={false} />)

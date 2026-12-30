@@ -183,6 +183,14 @@ const MESSAGES: Readonly<Record<string, string>> = {
   mission_model_not_allowed:
     "La mission s'est arrêtée : le modèle choisi n'est plus permis pour ces documents. Aucun autre modèle n'a été utilisé.",
   mission_stopped: "La mission a été arrêtée. Aucun résultat n'a été rédigé.",
+  // Spec 035: Forge never calculates on a part of a table in silence.
+  mission_table_too_large:
+    'Ces tableaux sont trop grands ou trop nombreux : 5 tableaux au plus, de 50 000 lignes et 100 colonnes.',
+  mission_no_table: "Aucun tableau Excel ou CSV lisible n'a été trouvé pour ce calcul.",
+  mission_not_calculable:
+    "Le calcul n'a pas pu être fait. Précisez les colonnes et l'opération voulues.",
+  calculation_unavailable:
+    "Ce calcul ne peut pas être refait : un document a changé ou n'est plus accessible.",
   // Spending limits (spec 013), without their details: see `spendingMessage`.
   spending_limit_reached:
     'Une limite de dépense du mois est atteinte. Contactez un administrateur.',

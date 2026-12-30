@@ -1,13 +1,18 @@
-import { type ReactNode, useId } from 'react'
-import type { AnalysisFinal, MissionFinal, PlannedDocument } from '../../lib/api'
+import { type ReactNode, useId, useMemo } from 'react'
+import type { AnalysisFinal, CalculationRef, MissionFinal, PlannedDocument } from '../../lib/api'
 import { OUTCOME_MESSAGES, limitsSentence } from '../../lib/errors'
 import { Answer } from '../answer/Answer'
 import { Gallery } from '../answer/Gallery'
+import { CalculatedNumbers } from '../answer/calculated'
+import { Calculations } from './Calculations'
 import { CopyButton } from './CopyButton'
 import { Readings } from './Readings'
 import { Sources } from './Sources'
 import { useArrival } from './useArrival'
+import { useCalculations } from './useCalculations'
 import { useCitationViewer } from './useCitationViewer'
+
+const NONE: readonly CalculationRef[] = []
 
 interface Props {
   orgId: string
@@ -19,6 +24,8 @@ interface Props {
   final: AnalysisFinal | MissionFinal
   /** The title, when it says more than whether the result is whole. */
   heading?: string
+  /** Of a Mission: its calculations can be opened (spec 035). */
+  missionId?: string
   /** What else says how the result was made. */
   children?: ReactNode
 }
@@ -36,13 +43,19 @@ export function AnalysisResult({
   documentsLabel = "Documents de l'analyse",
   final,
   heading = final.incomplete ? 'Résultat incomplet' : 'Résultat',
+  missionId,
   children,
 }: Props) {
   const titleId = useId()
   const title = useArrival<HTMLHeadingElement>()
   const viewer = useCitationViewer(orgId, conversationId, final.message_id, final.citations)
+  const refs = missionId !== undefined && 'calculations' in final ? final.calculations : NONE
+  const calculations = useCalculations(refs)
+  const calculated = useMemo(() => new Set(refs.map(({ n }) => n)), [refs])
   const onCite = (n: number, returnTo: HTMLElement) =>
-    viewer.open(n, { returnTo, moveFocus: true })
+    calculations.has(n)
+      ? calculations.open(n, returnTo)
+      : viewer.open(n, { returnTo, moveFocus: true })
   const text = final.text.trim() === '' ? null : final.text
   const readingOf = new Map(final.readings.map((r) => [r.document_id, r.reading]))
   // A document of which nothing was said is never shown as read.
@@ -74,13 +87,13 @@ export function AnalysisResult({
       {text === null ? (
         <p>{OUTCOME_MESSAGES[final.outcome === 'no_source' ? 'no_source' : 'not_found']}</p>
       ) : (
-        <>
+        <CalculatedNumbers value={calculated}>
           <div className="text-[1.0625rem] leading-[1.75]">
             <Answer
               text={text}
               blocks={final.blocks}
-              citationNumbers={final.citations.map((c) => c.n)}
-              openNumber={viewer.opened?.n}
+              citationNumbers={[...final.citations.map((c) => c.n), ...calculated]}
+              openNumber={viewer.opened?.n ?? calculations.opened?.n}
               onCite={onCite}
             />
           </div>
@@ -92,7 +105,10 @@ export function AnalysisResult({
             onCite={onCite}
           />
           <CopyButton text={text} />
-        </>
+        </CalculatedNumbers>
+      )}
+      {missionId !== undefined && (
+        <Calculations orgId={orgId} missionId={missionId} calculations={calculations} />
       )}
       {/* `Sources` lies over the frame of the chat: nothing around it may be positioned. */}
       <Sources

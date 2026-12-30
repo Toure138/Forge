@@ -1,12 +1,17 @@
-import { useCallback, useLayoutEffect, useRef } from 'react'
-import type { HistoryExchange, PastAnswer } from '../../lib/api'
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
+import type { CalculationRef, HistoryExchange, PastAnswer } from '../../lib/api'
 import { Answer } from '../answer/Answer'
 import { Gallery } from '../answer/Gallery'
 import { AnswerCopy } from '../answer/AnswerCopy'
+import { CalculatedNumbers } from '../answer/calculated'
 import { ANSWER_STOPPED, OUTCOME_MESSAGES, UNSOURCED } from '../../lib/errors'
+import { Calculations } from './Calculations'
 import { PastMission } from './PastMission'
 import { Sources } from './Sources'
+import { useCalculations } from './useCalculations'
 import { useCitationViewer } from './useCitationViewer'
+
+const NONE: readonly CalculationRef[] = []
 
 /** Spec 042 (FR-23): Forge keeps the site of a page, never the page. */
 const PAGE_NOT_KEPT = "Cette page n'a pas été gardée."
@@ -63,17 +68,20 @@ export function PastExchanges({
         {exchange.page_site !== null && <p className="break-all text-sm text-muted">Page : {exchange.page_site}</p>}
         {exchange.mission && <PastMission mission={exchange.mission} />}
         {(!exchange.mission || exchange.mission.status === 'completed') &&
-          <PastAnswerView orgId={orgId} conversationId={conversationId} answer={exchange.answer} canDownload={canDownload} />}
+          <PastAnswerView orgId={orgId} conversationId={conversationId} answer={exchange.answer} missionId={exchange.mission?.mission_id} canDownload={canDownload} />}
       </section>)}
     </div>
   </div>
 }
 
-function PastAnswerView({ orgId, conversationId, answer, canDownload }: {
-  orgId: string; conversationId: string; answer: PastAnswer; canDownload: boolean
+function PastAnswerView({ orgId, conversationId, answer, missionId, canDownload }: {
+  orgId: string; conversationId: string; answer: PastAnswer; missionId?: string; canDownload: boolean
 }) {
   const shown = answer.status === 'shown' ? answer : null
   const viewer = useCitationViewer(orgId, conversationId, shown?.message_id ?? '', shown?.citations)
+  const refs = shown !== null && missionId !== undefined ? shown.calculations : NONE
+  const calculations = useCalculations(refs)
+  const calculated = useMemo(() => new Set(refs.map(({ n }) => n)), [refs])
   if (shown === null) {
     if (answer.status === 'hidden') return <p role="status">{HIDDEN}</p>
     if (answer.status === 'stopped') return <p>{ANSWER_STOPPED}</p>
@@ -84,18 +92,21 @@ function PastAnswerView({ orgId, conversationId, answer, canDownload }: {
   }
   const numbers = shown.citations.map((source) => source.n)
   const onCite = (n: number, returnTo: HTMLElement) =>
-    viewer.open(n, { returnTo, moveFocus: true })
-  return <div className="space-y-3">
+    calculations.has(n)
+      ? calculations.open(n, returnTo)
+      : viewer.open(n, { returnTo, moveFocus: true })
+  return <CalculatedNumbers value={calculated}><div className="space-y-3">
     {shown.outcome === 'unsourced' && <p className="text-sm text-warn">{UNSOURCED}</p>}
-    <Answer text={shown.text} blocks={shown.blocks} citationNumbers={numbers}
-      openNumber={viewer.opened?.n}
+    <Answer text={shown.text} blocks={shown.blocks} citationNumbers={[...numbers, ...calculated]}
+      openNumber={viewer.opened?.n ?? calculations.opened?.n}
       onCite={onCite} />
     <Gallery orgId={orgId} blocks={shown.blocks} sources={shown.citations}
       openNumber={viewer.opened?.n} onCite={onCite} />
-    <AnswerCopy text={shown.text} citationNumbers={[...numbers, ...shown.page_sources]} />
+    <AnswerCopy text={shown.text} citationNumbers={[...numbers, ...calculated, ...shown.page_sources]} />
+    {missionId !== undefined && <Calculations orgId={orgId} missionId={missionId} calculations={calculations} />}
     <Sources orgId={orgId} sources={shown.citations} viewer={viewer} canDownload={canDownload} />
     {shown.page_sources.length > 0 && <p className="text-sm text-muted">
       {shown.page_sources.map((n) => `[${n}]`).join(' ')} {PAGE_NOT_KEPT}
     </p>}
-  </div>
+  </div></CalculatedNumbers>
 }

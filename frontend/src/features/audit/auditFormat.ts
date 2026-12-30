@@ -53,7 +53,8 @@
  * `agent.plan_decided {decision, model_id, provider, documents_kept, documents_removed}`.
  * Spec 033 (FR-26), target: `mission`. The same, with `{capabilities, tasks, dependencies,
  * tasks_failed}` for a run and `{tasks}` for a decision. Spec 034 (FR-19) adds to a run
- * `{tasks_avoided, revisions, ending}`.
+ * `{tasks_avoided, revisions, ending}`, and spec 035 (FR-19) `{calculation_outcome,
+ * calculation_operations, calculation_rows}`.
  *
  * Spec 013 (FR-22, AC-19), amounts in millionths of a dollar: `spending.limits_updated
  * {from_organization_limit_micros, to_organization_limit_micros}` and the same for `member` and
@@ -114,6 +115,7 @@ import {
 } from '../../lib/knowledgeBases'
 import { PROVIDER_LABELS } from '../../lib/models'
 import { ROLE_LABELS, isRole } from '../../lib/roles'
+import { CAPABILITY_LABELS } from '../../lib/missions'
 import { BLOCK_LABELS } from '../../lib/workflows'
 import { SHEET_PART_LABELS, SUPPORT_END_LABELS } from '../support/supportWords'
 
@@ -358,6 +360,9 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   mission_not_planned: 'aucun plan possible',
   mission_access_lost: 'bases du plan devenues inaccessibles à la personne',
   mission_model_not_allowed: 'modèle devenu interdit pour la mission',
+  mission_table_too_large: 'tableaux trop grands ou trop nombreux',
+  mission_no_table: 'aucun tableau lisible',
+  mission_not_calculable: 'calcul impossible',
   mission_changed: "plan, base, modèle ou prix changés depuis l'affichage",
   // Spec 013: a run refused, or stopped between two calls.
   spending_limit_reached: 'limite de dépense atteinte',
@@ -620,6 +625,28 @@ const ENDING_LABELS: Readonly<Record<MissionEnding, string>> = {
   incomplete: 'incomplet',
   failed: 'sans réponse',
 }
+const CALCULATION_LABELS: Readonly<Record<string, string>> = {
+  done: 'fait',
+  table_too_large: 'tableaux trop grands ou trop nombreux',
+  no_table: 'aucun tableau lisible',
+  not_calculable: 'impossible',
+}
+const OPERATION_LABELS: Readonly<Record<string, string>> = {
+  filter: 'garder des lignes',
+  select: 'choisir des colonnes',
+  sort: 'trier',
+  join: 'rapprocher',
+  group: 'regrouper',
+  add_column: 'ajouter une colonne',
+  compare: 'comparer',
+  dedupe: 'enlever les doublons',
+}
+const ROW_LABELS: Readonly<Record<string, string>> = {
+  '<100': 'moins de 100',
+  '<1000': 'moins de 1 000',
+  '<10000': 'moins de 10 000',
+  '<=50000': '10 000 ou plus',
+}
 const AGENT_KEYS: ReadonlySet<string> = new Set([
   'agent_kind',
   // Spec 015: a publication, a copy, and the version that answered.
@@ -658,6 +685,9 @@ const AGENT_KEYS: ReadonlySet<string> = new Set([
   'capabilities',
   ...Object.keys(TASK_COUNTERS),
   'ending',
+  'calculation_outcome',
+  'calculation_operations',
+  'calculation_rows',
   'limits',
   'cost_micros',
   'spending_limit',
@@ -1067,7 +1097,7 @@ export function detailLines(event: AuditEntry): string[] {
   if (planRemoved !== undefined) lines.push(`Documents retirés : ${text(planRemoved)}`)
   const capabilities = take('capabilities')
   if (capabilities !== undefined) {
-    lines.push(`Actions : ${knownNames(capabilities, BLOCK_LABELS)}`)
+    lines.push(`Actions : ${knownNames(capabilities, { ...BLOCK_LABELS, ...CAPABILITY_LABELS })}`)
   }
   for (const [key, label] of Object.entries(TASK_COUNTERS)) {
     const count = take(key)
@@ -1075,6 +1105,14 @@ export function detailLines(event: AuditEntry): string[] {
   }
   const ending = take('ending')
   if (ending !== undefined) lines.push(`État final : ${lookup(ENDING_LABELS, ending)}`)
+  const calculated = take('calculation_outcome')
+  if (calculated !== undefined) lines.push(`Calcul : ${lookup(CALCULATION_LABELS, calculated)}`)
+  const operations = take('calculation_operations')
+  if (operations !== undefined) {
+    lines.push(`Opérations : ${knownNames(operations, OPERATION_LABELS)}`)
+  }
+  const rowsRead = take('calculation_rows')
+  if (rowsRead !== undefined) lines.push(`Lignes lues : ${lookup(ROW_LABELS, rowsRead)}`)
   const limits = take('limits')
   if (limits !== undefined) {
     lines.push(`Limites atteintes : ${knownNames(limits, ANALYSIS_LIMIT_LABELS) || 'aucune'}`)

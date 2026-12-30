@@ -39,10 +39,10 @@ created: 2026-12-30
 
 ## Phase 4 — Écran
 
-- [ ] **T021** `lib/api.ts`, `lib/missions.ts`, `lib/errors.ts` : contrat et libellés. (FR-10)
-- [ ] **T022** « Calcul » : numéro qui l'ouvre, recette, écartées, lignes d'un total. (FR-10, FR-11, FR-20 ; AC-7, AC-12)
-- [ ] **T023** Télécharger en Excel ; historique. (FR-13, FR-16, FR-20 ; AC-12)
-- [ ] **T024** Journal d'audit : libellés. (FR-19)
+- [x] **T021** `lib/api.ts`, `lib/missions.ts`, `lib/errors.ts` : contrat et libellés. (FR-10)
+- [x] **T022** « Calcul » : numéro qui l'ouvre, recette, écartées, lignes d'un total. (FR-10, FR-11, FR-20 ; AC-7, AC-12)
+- [x] **T023** Télécharger en Excel ; historique. (FR-13, FR-16, FR-20 ; AC-12)
+- [x] **T024** Journal d'audit : libellés. (FR-19)
 
 ## Phase 5 — Fin
 

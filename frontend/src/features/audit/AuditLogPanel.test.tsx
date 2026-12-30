@@ -829,7 +829,10 @@ describe('AuditLogPanel (spec 004)', () => {
             target_id: 'mission',
             details: {
               stage: 'mission',
-              capabilities: 'read,search,write',
+              capabilities: 'calculate,read,search,table,write',
+              calculation_outcome: 'done',
+              calculation_operations: 'filter,group',
+              calculation_rows: '<1000',
               tasks: 5,
               dependencies: 6,
               tasks_failed: 2,
@@ -856,7 +859,10 @@ describe('AuditLogPanel (spec 004)', () => {
     const [run, decided] = within(table()).getAllByRole('row').slice(1)
     for (const line of [
       'Étape : mission',
-      'Actions : Lire, Chercher, Rédiger',
+      'Actions : Calculer, Lire, Chercher, Lire un tableau, Rédiger',
+      'Calcul : fait',
+      'Opérations : garder des lignes, regrouper',
+      'Lignes lues : moins de 1 000',
       'Tâches : 5',
       'Dépendances : 6',
       'Tâches non faites ou échouées : 2',

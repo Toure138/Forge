@@ -13,6 +13,8 @@ import type {
 export const CAPABILITY_LABELS: Readonly<Record<MissionCapability, string>> = {
   search: 'Chercher',
   read: 'Lire',
+  table: 'Lire un tableau',
+  calculate: 'Calculer',
   write: 'Rédiger',
 }
 
@@ -84,6 +86,9 @@ export const CAUSE_LABELS: Readonly<Record<MissionCause, string>> = {
   limit: 'une limite a été atteinte',
   language: 'pas dans la langue demandée',
   doubt: 'à vérifier',
+  table_too_large: 'un tableau est trop grand',
+  no_table: 'aucun tableau lisible',
+  not_calculable: "le calcul n'a pas pu être fait",
 }
 
 const FORMS: Readonly<Record<ExpectedItem['form'], string>> = {

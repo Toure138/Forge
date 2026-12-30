@@ -99,6 +99,7 @@ export const FINAL: MissionFinal = {
   incomplete: false,
   truncated: false,
   blocks: [],
+  calculations: [],
 }
 
 export const METADATA = ev('metadata', { thread_id: THREAD, model: PLAN.model })

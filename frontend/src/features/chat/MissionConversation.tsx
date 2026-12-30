@@ -160,6 +160,7 @@ function Turn({ orgId, turn: { request, state }, model, actions }: {
           documentsLabel="Documents de la mission"
           final={final}
           heading={ENDING_TITLES[final.ending]}
+          missionId={mission.mission_id}
         >
           <Missing findings={final.findings} expected={mission.expected_items} />
           <Revisions revisions={revisions} expected={mission.expected_items} />

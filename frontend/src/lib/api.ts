@@ -1283,7 +1283,7 @@ export type MissionStatus =
   | 'completed'
   | 'interrupted'
   | 'failed'
-export type MissionCapability = 'search' | 'read' | 'write'
+export type MissionCapability = 'search' | 'read' | 'table' | 'calculate' | 'write'
 /** `avoided`: the result was already there without it (spec 034). */
 export type MissionTaskState = 'waiting' | 'running' | 'done' | 'failed' | 'skipped' | 'avoided'
 export type MissionLimit = 'documents' | 'volume' | 'duration' | 'cost'
@@ -1298,6 +1298,10 @@ export type MissionCause =
   | 'limit'
   | 'language'
   | 'doubt'
+  // Spec 035: why nothing was calculated.
+  | 'table_too_large'
+  | 'no_table'
+  | 'not_calculable'
 export type MissionEnding = 'complete' | 'incomplete' | 'failed'
 /** Something that the result must hold; written by a model: untrusted, plain text only. */
 export interface ExpectedItem {
@@ -1340,6 +1344,9 @@ export type MissionErrorCode =
   | 'mission_access_lost'
   | 'mission_model_not_allowed'
   | 'mission_stopped'
+  | 'mission_table_too_large'
+  | 'mission_no_table'
+  | 'mission_not_calculable'
 /** What Forge understood; written by a model: untrusted, plain text only. */
 export interface MissionUnderstanding {
   goal: string
@@ -1417,6 +1424,45 @@ export interface MissionFinal {
   incomplete: boolean
   truncated: boolean
   blocks: GivenBlock[]
+  calculations: CalculationRef[]
+}
+
+/**
+ * `app/schemas/calculations.py` (spec 035). `n`: a number between brackets in the text, after those
+ * of the citations. Every name and every cell comes from a document or a model: untrusted.
+ */
+export interface CalculationRef {
+  n: number
+  title: string
+}
+export interface CalculatedRows {
+  columns: { name: string; kind: string; unit: string | null }[]
+  /** The first ones of `total`, as a person reads them. */
+  rows: string[][]
+  total: number
+  /** Their place in the file, for the rows of a file. */
+  lines: number[]
+}
+export interface CalculationView extends CalculationRef {
+  documents: { document_id: string; name: string }[]
+  rows_read: number
+  steps: { sentence: string; rows: number; notes: string[] }[]
+  /** The first ones of `aside_total`. `step`: null when the table was read. */
+  aside: {
+    step: number | null
+    table: string
+    line: number
+    column: string | null
+    written: string
+    reason: string
+  }[]
+  aside_total: number
+  result: CalculatedRows
+  rounding: string | null
+}
+/** The rows of the files behind one row of a result, table by table. */
+export interface CalculationOrigin {
+  tables: { table: string; rows: CalculatedRows }[]
 }
 /** SSE events of a Mission, while it is prepared and while it runs. */
 export type MissionEvent =
@@ -1820,7 +1866,13 @@ const MISSION_STATUSES: readonly MissionStatus[] = [
   'interrupted',
   'failed',
 ]
-const MISSION_CAPABILITIES: readonly MissionCapability[] = ['search', 'read', 'write']
+const MISSION_CAPABILITIES: readonly MissionCapability[] = [
+  'search',
+  'read',
+  'table',
+  'calculate',
+  'write',
+]
 const MISSION_TASK_STATES: readonly MissionTaskState[] = [
   'waiting',
   'running',
@@ -1839,6 +1891,9 @@ const MISSION_CAUSES: readonly MissionCause[] = [
   'limit',
   'language',
   'doubt',
+  'table_too_large',
+  'no_table',
+  'not_calculable',
 ]
 const MISSION_ENDINGS: readonly MissionEnding[] = ['complete', 'incomplete', 'failed']
 const ITEM_FORMS: readonly ExpectedItem['form'][] = ['text', 'table', 'list']
@@ -1868,6 +1923,9 @@ const MISSION_ERRORS: readonly MissionErrorCode[] = [
   'mission_access_lost',
   'mission_model_not_allowed',
   'mission_stopped',
+  'mission_table_too_large',
+  'mission_no_table',
+  'mission_not_calculable',
 ]
 const WORKFLOW_BLOCKS: readonly WorkflowBlock[] = ['ask', 'search', 'read', 'write', 'approve']
 const WORKFLOW_LIMITS: readonly WorkflowLimit[] = ['documents', 'volume', 'duration', 'cost']
@@ -2936,6 +2994,11 @@ function toMissionProgress(payload: Record<string, unknown>): MissionProgress | 
   }
 }
 
+function toCalculationRef(item: unknown): CalculationRef | null {
+  if (!isObject(item) || !isCount(item.n, 1) || typeof item.title !== 'string') return null
+  return { n: item.n, title: item.title }
+}
+
 /** Mirror of `MissionFinal`: what does not say what was done is never shown as if all had been. */
 function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
   const { text, message_id, incomplete, truncated } = payload
@@ -2957,7 +3020,8 @@ function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
   if (typeof text !== 'string' || typeof message_id !== 'string') return null
   if (outcome === undefined || citations === null || states === null) return null
   if (readings === null || limits === null) return null
-  if (ending === undefined || findings === null) return null
+  const calculations = toList(payload.calculations, toCalculationRef)
+  if (ending === undefined || findings === null || calculations === null) return null
   if (typeof incomplete !== 'boolean' || typeof truncated !== 'boolean') return null
   const blocks = toAnswerBlocks(payload.blocks)
   return {
@@ -2973,6 +3037,7 @@ function toMissionFinal(payload: Record<string, unknown>): MissionFinal | null {
     incomplete,
     truncated,
     blocks,
+    calculations,
   }
 }
 
@@ -3501,6 +3566,34 @@ export function refuseMission(orgId: string, missionId: string): Promise<void> {
 /** As `stopAnalysis`: the caller then closes the stream, which cuts the call in progress. */
 export function stopMission(orgId: string, missionId: string): Promise<void> {
   return requestVoid(`/missions/${id(missionId)}/stop`, { method: 'POST', orgId })
+}
+
+/**
+ * A calculation of the result, made again with my rights of the moment (spec 035). 409
+ * `calculation_unavailable`: a document changed or is out of reach, which one is never said.
+ */
+export function getCalculation(
+  orgId: string,
+  missionId: string,
+  n: number,
+): Promise<CalculationView> {
+  return requestJson(`/missions/${id(missionId)}/calculations/${n}`, { orgId })
+}
+
+/** `row`: its place in the result, from 0. */
+export function getCalculationRows(
+  orgId: string,
+  missionId: string,
+  n: number,
+  row: number,
+): Promise<CalculationOrigin> {
+  return requestJson(`/missions/${id(missionId)}/calculations/${n}/rows/${row}`, { orgId })
+}
+
+/** Every calculation of the result in one Excel file, made for this request and not kept. */
+export async function downloadWorkbook(orgId: string, missionId: string): Promise<Blob> {
+  const res = await request(`/missions/${id(missionId)}/workbook`, { orgId, cache: 'no-store' })
+  return res.blob()
 }
 
 // --- Configured agents (spec 009, in the active organization) --------------------------------
@@ -4575,7 +4668,9 @@ export type PastAnswer =
   | { status: 'shown'; text: string; outcome: RagOutcome | null; citations: CitedSource[];
       message_id: string | null; blocks: GivenBlock[]; limits: AnalysisLimit[];
       /** Spec 042: the numbers that cite the page of a browser, which was not kept. */
-      page_sources: number[] }
+      page_sources: number[]
+      /** Spec 035: those of a Mission. */
+      calculations: CalculationRef[] }
   | { status: 'hidden' | 'stopped' | 'none' }
 export interface HistoryExchange {
   position: number
