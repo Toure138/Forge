@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 from app.agents.method.variables import VARIABLES_PROMPT
 from app.agents.mission.prompts import (
     CALLS_PROMPT,
+    EMAILS_PROMPT,
     OPINION_PROMPT,
     PREPARE_PROMPT,
     PREPARE_SERVICES_PROMPT,
@@ -42,6 +43,7 @@ STAGES = {
     REVISE_PROMPT[:200]: "revise",  # it tells how many documents are left
     OPINION_PROMPT: "opinion",
     VARIABLES_PROMPT: "variables",
+    EMAILS_PROMPT: "emails",
 }
 Step = Callable[[list[BaseMessage]], AIMessage | str]
 

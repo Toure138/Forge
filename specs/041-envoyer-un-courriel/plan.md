@@ -45,6 +45,15 @@ Le plan d'une Mission dit qu'un lot est voulu (`emails`). Une fois le résultat 
 | POST | `/missions/{id}/emails/send`, `/next` | `mail:send` + être la personne |
 | POST | `/missions/{id}/emails/stop` | `agents:use` + être la personne |
 
+Précisé à l'implémentation :
+
+- `final.no_emails` dit pourquoi une Mission qui devait préparer des courriels n'en a aucun. Sinon, l'écran lit `GET /missions/{id}/emails`, en direct comme dans l'historique (404 : rien à montrer).
+- `/next` pendant un envoi en cours : 409 `emails_busy`. Un envoi réservé depuis 60 secondes sans nouvelle : « incertain », et le lot s'arrête.
+- Un message refusé ou qui n'est pas parti ne compte pas dans la journée. Un message incertain compte.
+- Supprimer la discussion d'un lot en cours l'arrête et garde ses nombres au journal.
+- Qui devient Invité au milieu d'un lot n'envoie plus rien (403) ; le worker clôt le lot dix minutes plus tard.
+- **Limite connue** : si la personne quitte l'organisation au milieu d'un lot, plus rien ne part, mais son lot disparaît avec sa discussion, sans ligne au journal.
+
 ## Droits de chaque rôle Postgres (migration 0038)
 
 | Rôle | `gmail_send_connections` | `email_batches` | `email_sendings` | `organizations` |

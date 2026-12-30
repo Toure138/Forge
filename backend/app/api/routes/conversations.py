@@ -51,7 +51,13 @@ from app.schemas.result_exports import (
 )
 from app.schemas.result_files import ResultFileCheck, ResultFileRequest
 from app.schemas.search import CitationView
-from app.services import conversation_reading, conversations, mission_exports, result_files
+from app.services import (
+    conversation_reading,
+    conversations,
+    email_batches,
+    mission_exports,
+    result_files,
+)
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -221,7 +227,9 @@ async def delete_conversation(
     clock: ClockDep,
     settings: SettingsDep,
     store: StoreDep,
+    request: Request,
 ) -> Response:
+    await email_batches.end_with_conversations(db, ctx, request.app.state, conversation_id)
     await conversations.delete_one(
         db, ctx, conversation_id, store, clock.now(), settings.conversation_retention_days
     )
@@ -230,8 +238,9 @@ async def delete_conversation(
 
 @router.delete("", response_model=DeletedConversations)
 async def delete_conversations(
-    ctx: HistoryContext, db: RequestDbDep, store: StoreDep
+    ctx: HistoryContext, db: RequestDbDep, store: StoreDep, request: Request
 ) -> DeletedConversations:
+    await email_batches.end_with_conversations(db, ctx, request.app.state, None)
     return DeletedConversations(deleted=await conversations.delete_all(db, ctx, store))
 
 

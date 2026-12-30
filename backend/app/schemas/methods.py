@@ -261,7 +261,8 @@ class MethodQuestion(BaseModel):
 class MethodLaunch(BaseModel):
     """What stands before a launch. It is possible only with all the bases of the plan
     (`knowledge_bases`: those that the person can read, out of `total_knowledge_bases`; the others
-    are counted, never named) and without `missing_capabilities` (FR-10)."""
+    are counted, never named) and without `missing_capabilities` (FR-10; `emails`: the
+    plan prepares some, and this person may not send any, spec 041)."""
 
     id: UUID
     name: str
@@ -270,7 +271,7 @@ class MethodLaunch(BaseModel):
     questions: list[MethodQuestion]
     knowledge_bases: list[MissionBase]
     total_knowledge_bases: int = Field(ge=0)
-    missing_capabilities: list[MissionCapability]
+    missing_capabilities: list[MissionCapability | Literal["emails"]]
     models: UsableModels
 
 

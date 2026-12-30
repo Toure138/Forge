@@ -188,7 +188,11 @@ def test_agent_routes_declare_agents_use() -> None:
     assert set(analyses) == {"approve_analysis", "refuse_analysis", "stop_analysis"}
     for name, route in analyses.items():
         assert declared_permissions(route.dependant) == {"agents:use"}, name
-    of_missions = {r.name: r for r in agent_routes.values() if r.path.startswith("/api/missions")}
+    of_missions = {
+        r.name: r
+        for r in agent_routes.values()
+        if r.path.startswith("/api/missions") and r.name not in MISSION_EMAIL_ROUTES
+    }
     assert len(of_missions) == 10
     for name, route in of_missions.items():
         # Spec 036: a workbook is a file made from a result.
@@ -765,6 +769,28 @@ def test_mail_setting_declares_expected_permission() -> None:
         assert declared_permissions(route.dependant) == {"mail:manage_sending"}
 
 
+# Spec 041 (plan « Contrat »): what changes the emails or lets one leave needs the right to send.
+MISSION_EMAIL_ROUTES: dict[str, tuple[str, str, set[str]]] = {
+    "get_mission_emails": ("GET", "", {"agents:use"}),
+    "correct_mission_email": ("PUT", "/messages/{n}", {"mail:send"}),
+    "remove_mission_email": ("DELETE", "/messages/{n}", {"mail:send"}),
+    "confirm_mission_emails": ("POST", "/send", {"mail:send"}),
+    "send_next_mission_email": ("POST", "/next", {"mail:send"}),
+    "stop_mission_emails": ("POST", "/stop", {"agents:use"}),
+}
+
+
+def test_mission_email_routes_declare_expected_permissions() -> None:
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    prefix = "/api/missions/{mission_id}/emails"
+    found = {name for name, r in routes.items() if name and r.path.startswith(prefix)}
+    assert found == set(MISSION_EMAIL_ROUTES)
+    for name, (method, path, permissions) in MISSION_EMAIL_ROUTES.items():
+        route = routes[name]
+        assert (set(route.methods), route.path) == ({method}, f"{prefix}{path}"), name
+        assert declared_permissions(route.dependant) == permissions, name
+
+
 # Spec 042 (ADR-0027): the setting and the sites are those of the organization, with the session.
 COPILOT_SETTING_ROUTES: dict[str, tuple[str, str]] = {
     "set_copilot_access": ("PUT", "/api/organization/copilot"),
@@ -1015,6 +1041,12 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/missions/{mission_id}/refuse"),
         ("POST", "/api/missions/{mission_id}/stop"),
         ("POST", "/api/missions/{mission_id}/sending"),
+        # spec 041: the emails that it prepared, never a model
+        ("PUT", "/api/missions/{mission_id}/emails/messages/{n}"),
+        ("DELETE", "/api/missions/{mission_id}/emails/messages/{n}"),
+        ("POST", "/api/missions/{mission_id}/emails/send"),
+        ("POST", "/api/missions/{mission_id}/emails/next"),
+        ("POST", "/api/missions/{mission_id}/emails/stop"),
         # spec 013: amounts only, never the catalog nor its prices
         ("PUT", "/api/organization/spending/limits"),
         ("PUT", "/api/organization/members/{user_id}/spending-limit"),

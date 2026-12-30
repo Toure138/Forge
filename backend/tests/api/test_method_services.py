@@ -10,9 +10,10 @@ from fastapi.testclient import TestClient
 from app.api import mission_runs
 from app.schemas.methods import MethodLaunch
 from tests.agents.missions import called, task
-from tests.api.analyst import CLAUDE, data_of, rows
+from tests.api.analyst import CLAUDE, data_of, events_of, rows
+from tests.api.emails import EmailDesk
 from tests.api.methods import METHODS
-from tests.api.missions import code
+from tests.api.missions import approve, code
 from tests.api.services import CALENDAR, MAIL, TOOL, YES, ServiceDesk
 from tests.api.test_mail_connection import CONNECTION as MAIL_CONNECTION
 from tests.api.test_tool_server_admin import SERVERS
@@ -213,3 +214,32 @@ def test_the_method_of_a_confidential_mission(desk: ServiceDesk) -> None:
     models = desk.carole.get(f"{METHODS}/{method}/launch").json()["models"]
     assert models["confidential_scope"] is True
     assert [one["id"] for one in models["models"]] == [CLAUDE]
+
+
+def test_the_emails_of_a_method_are_those_of_who_launches_it(
+    drive_world: World, fake_google: FakeGoogle
+) -> None:
+    """Spec 041, plan P14: the wish travels with the plan; neither the texts, the addresses nor the
+    authorization do, and nothing is created where it is not allowed."""
+    desk = EmailDesk(drive_world, fake_google)
+    desk.prepared()
+    shown = desk.carole.get(f"{METHODS}/draft", params={"mission_id": desk.mission}).json()
+    body = texts(shown) | {"mission_id": desk.mission, "confirmed": True}
+    made = desk.carole.post(METHODS, json=body)
+    assert made.status_code == 201, made.text
+    method = str(made.json()["id"])
+    path, count = f"{METHODS}/{method}/launch", len(rows(drive_world, "missions"))
+
+    desk.allow(mode="off")
+    assert desk.carole.get(path).json()["missing_capabilities"] == ["emails"]
+    refused = desk.carole.post(path, json={"answers": []})
+    assert code(refused) == (409, "method_capability_unavailable")
+    assert len(rows(drive_world, "missions")) == count
+
+    desk.allow()
+    again = launched(desk.carole, method)
+    assert again["emails"] is True
+    final = data_of(events_of(approve(desk.carole, again)), "final")
+    desk.mission = str(again["mission_id"])
+    assert final["no_emails"] is None and desk.batch()["status"] == "draft"
+    assert desk.delivered == []

@@ -16,7 +16,7 @@ No text goes to a log: the audit entries hold the names of the fields and number
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Final
+from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import exists, insert, select, update
@@ -403,18 +403,22 @@ async def to_launch(
 
 def missing_capabilities(
     ctx: OrgContext, method: Method, *, web: bool, services: Now
-) -> list[MissionCapability]:
+) -> list[MissionCapability | Literal["emails"]]:
     """Those of its plan that the person may not use now (FR-10), each once. `web`: whether the
     organization and the platform open it to them. `services`: their own mail and calendar, and the
-    external tool that the plan was made with (spec 044, FR-15)."""
+    external tool that the plan was made with (spec 044, FR-15), and whether they may send
+    emails, if it prepares some (spec 041)."""
     needed = dict.fromkeys(task.capability for task in method.plan.tasks)
-    return [
+    missing: list[MissionCapability | Literal["emails"]] = [
         name
         for name in needed
         if CAPABILITIES[name].permission not in ctx.permissions
         or (name in WEB and not web)
         or (name in SERVICES and name not in services.levels)
     ]
+    if "mail_sending_disabled" in services.closed:
+        missing.append("emails")
+    return missing
 
 
 async def launch(

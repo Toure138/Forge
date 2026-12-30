@@ -23,14 +23,14 @@ Pendant une tâche : ses tests, ruff et mypy, ou lint et typecheck. Fin de phase
 
 ## Phase 3 — Confirmer et envoyer
 
-- [ ] **T009** Ranger le lot chiffré ; le lire ; résultat et historique. Test : `test_email_batches.py`. (P7 ; FR-8, FR-12)
-- [ ] **T010** Corriger et retirer. Test : le même. (P8 ; FR-10 ; AC-4)
-- [ ] **T011** Confirmer. Test : le même. (P9 ; FR-11, FR-17 ; AC-5, AC-9)
-- [ ] **T012** Le suivant, l'arrêt, le doute. Test : `test_email_sending.py`. (P10 ; FR-13, FR-14, FR-16 ; AC-6, AC-8)
-- [ ] **T013** Limites du jour, doublons de 7 jours. Test : le même. (FR-15 ; AC-7)
-- [ ] **T014** Expiration par le worker. Test : `test_email_expiry.py`. (P11 ; FR-12, FR-21)
-- [ ] **T015** Injection, journaux, `SECURITY`, inventaires. Test : `test_email_logs.py`, `test_email_batches.py`. (P13 ; FR-20 à FR-22 ; AC-11, AC-12)
-- [ ] **T016** Méthodes. Test : `test_method_services.py`. (P14)
+- [x] **T009** Ranger le lot chiffré ; le lire ; résultat et historique. Test : `test_email_batches.py`. (P7 ; FR-8, FR-12)
+- [x] **T010** Corriger et retirer. Test : le même. (P8 ; FR-10 ; AC-4)
+- [x] **T011** Confirmer. Test : le même. (P9 ; FR-11, FR-17 ; AC-5, AC-9)
+- [x] **T012** Le suivant, l'arrêt, le doute. Test : `test_email_sending.py`. (P10 ; FR-13, FR-14, FR-16 ; AC-6, AC-8)
+- [x] **T013** Limites du jour, doublons de 7 jours. Test : le même. (FR-15 ; AC-7)
+- [x] **T014** Expiration par le worker. Test : `test_email_expiry.py`. (P11 ; FR-12, FR-21)
+- [x] **T015** Injection, journaux, `SECURITY`, inventaires. Test : `test_email_logs.py`, `test_email_batches.py`. (P13 ; FR-20 à FR-22 ; AC-11, AC-12)
+- [x] **T016** Méthodes. Test : `test_method_services.py`. (P14)
 
 ## Phase 4 — Écran
 

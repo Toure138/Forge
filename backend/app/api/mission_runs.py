@@ -50,6 +50,7 @@ from app.api.plan_runs import (
 )
 from app.core.authz import OrganizationPermission, permissions_now
 from app.db.context import RequestDb
+from app.outgoing.batch import Batch
 from app.schemas.calendar import ApprovalEvent
 from app.schemas.mail import ApprovalEmail
 from app.schemas.missions import (
@@ -68,6 +69,7 @@ from app.schemas.outside import KeptItem, KeptOutside, OutsideItem, OutsideUse, 
 from app.schemas.web import WebSource, WebUse
 from app.services import (
     analyses,
+    email_batches,
     galleries,
     knowledge_bases,
     mission_services,
@@ -603,6 +605,11 @@ class _Execution(ApprovedStream):
         if message_id is None:  # stopped, or replaced, during the last step
             raise AnalysisStopped
         self._ended_as = done.ending
+        no_emails = done.emails if not isinstance(done.emails, Batch) else None
+        if isinstance(done.emails, Batch) and not await email_batches.keep(
+            db, self.run.state, self._mission.id, done.emails, self.run.state.clock.now()
+        ):
+            no_emails = "not_written"
         await self._journal(db, None, citations=(answer.citations_kept, answer.citations_removed))
         charts = blocks_of(
             answer.answer,
@@ -629,5 +636,6 @@ class _Execution(ApprovedStream):
             calculations=refs_of(kept),
             web=web,
             outside=None if outside is None else outside[0],
+            no_emails=no_emails,
         )
         return sse("final", final.model_dump(mode="json"))

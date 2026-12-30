@@ -42,7 +42,8 @@ makes its previews, in a directory of the staging area removed whatever happens.
 the document: too long, a crash or an answer refused, and it is indexed without any.
 
 Spec 018 (FR-18, FR-19): BESIDE this loop, a task ends the runs of workflows whose approval is
-overdue (`workflow_expiry`), when the worker starts, then every five minutes of the injected clock:
+overdue (`workflow_expiry`), and the batches of emails that nobody follows any more
+(`email_expiry`, spec 041), when the worker starts, then every five minutes of the injected clock:
 a long reading does not delay it. An error is logged and stops neither the task nor the worker. A
 run that cannot be ended is passed over until the next pass, and holds no other back. The worker
 stops once the transaction in progress is over.
@@ -69,7 +70,7 @@ import logging
 import math
 import os
 import sys
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -97,6 +98,7 @@ from app.drive.transport import GoogleOnlyTransport
 from app.ingestion import (
     conversation_expiry,
     drive_fetch,
+    email_expiry,
     jobs,
     local_models,
     organization_erasure,
@@ -161,6 +163,8 @@ IngestionEvent = Literal[
     # Spec 018: a run of a workflow whose approval was overdue, and a pass that failed.
     "workflow_run_expired",
     "workflow_expiry_error",
+    "email_batch_expired",
+    "email_expiry_error",
     "conversation_expired",
     "conversation_expiry_error",
     # Spec 030: an organization erased for good, one whose files are in use, and a failure.
@@ -505,28 +509,42 @@ class Worker:
                 )
 
     async def _expire_workflow_runs(self, stopping: asyncio.Event) -> None:
-        """One pass at the start, then every `EXPIRY_EVERY` (injected clock), until `stopping`."""
+        """One pass at the start, then every `EXPIRY_EVERY` (injected clock), until `stopping`; the
+        batches of emails after the runs (spec 041)."""
         passed_at: datetime | None = None
         while not stopping.is_set():
             now = self.clock.now()
             if passed_at is None or now - passed_at >= workflow_expiry.EXPIRY_EVERY:
                 passed_at = now
-                await self._expiry_pass(stopping)
+                await self._expiry_pass(stopping, self._end_a_run, "workflow")
+                await self._expiry_pass(stopping, self._end_a_batch, "email")
             with suppress(TimeoutError):
                 await asyncio.wait_for(stopping.wait(), self.poll_seconds)
 
-    async def _expiry_pass(self, stopping: asyncio.Event) -> None:
-        """End every overdue run. One that fails is logged and passed over: nothing is tried twice
-        in a pass. It ends after `MAX_FAILURES`, or as soon as an error is not about one run."""
+    async def _end_a_run(self, skip: int) -> UUID | None:
+        return await workflow_expiry.expire_one(
+            self.engine, catalog=self.catalog, now=self.clock.now(), skip=skip
+        )
+
+    async def _end_a_batch(self, skip: int) -> UUID | None:
+        return await email_expiry.expire_one(self.engine, now=self.clock.now(), skip=skip)
+
+    async def _expiry_pass(
+        self,
+        stopping: asyncio.Event,
+        expire: Callable[[int], Awaitable[UUID | None]],
+        what: Literal["workflow", "email"],
+    ) -> None:
+        """End every overdue run, or batch of emails. One that fails is logged and passed over:
+        nothing is tried twice in a pass. It ends after `MAX_FAILURES`, or as soon as an error is
+        not about one of them."""
         failures = 0
         while failures < workflow_expiry.MAX_FAILURES and not stopping.is_set():
             try:
-                ended = await workflow_expiry.expire_one(
-                    self.engine, catalog=self.catalog, now=self.clock.now(), skip=failures
-                )
+                ended = await expire(failures)
             except Exception as exc:
                 log_event(
-                    "workflow_expiry_error",
+                    "workflow_expiry_error" if what == "workflow" else "email_expiry_error",
                     level=logging.ERROR,
                     error_class=type(exc).__name__,
                     stack=stack_frames(exc),
@@ -537,7 +555,10 @@ class Worker:
                 continue
             if ended is None:
                 return
-            log_event("workflow_run_expired", organization_id=ended)
+            log_event(
+                "workflow_run_expired" if what == "workflow" else "email_batch_expired",
+                organization_id=ended,
+            )
 
     async def _process_jobs(self, stop: Callable[[], bool]) -> None:
         """Process jobs until `stop()` is true; wait `poll_seconds` when nothing was claimed. The

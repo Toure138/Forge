@@ -31,6 +31,7 @@ from app.schemas.answer_blocks import AnswerBlocks
 from app.schemas.calculations import CalculationRef
 from app.schemas.calendar import ApprovalEvent, CalendarPeriod
 from app.schemas.common import MissionCapability as MissionCapability
+from app.schemas.emails import NoEmails
 from app.schemas.mail import ApprovalEmail
 from app.schemas.models import ModelRef
 from app.schemas.outside import OutsideUse, ServiceReason
@@ -447,6 +448,9 @@ class MissionFinal(BaseModel):
     calculations: list[CalculationRef] = []  # those it was written from (spec 035)
     web: WebUse | None = None  # what left and the pages cited (spec 037)
     outside: OutsideUse | None = None  # what came from the mail, the calendar, a tool (spec 044)
+    # Of a plan that wants emails (spec 041): why there is none; null when they wait at
+    # `GET /missions/{id}/emails`.
+    no_emails: NoEmails | None = None
 
     @model_validator(mode="after")
     def _a_partial_result_says_so(self) -> Self:

@@ -52,6 +52,9 @@ SECURITY: Final = (
     "api/test_mission_services.py",
     "api/test_mission_services_injection.py",
     "api/test_mission_services_logs.py",
+    "api/test_email_batches.py",  # spec 041
+    "api/test_email_sending.py",
+    "api/test_email_logs.py",
     "api/test_mission_sources.py",
     "api/test_mission_exports.py",
     "api/test_method_services.py",
@@ -124,7 +127,6 @@ SECURITY: Final = (
     "api/test_calendar_connection.py",
     "api/test_mail_sending_connection.py",  # spec 041
     "api/test_mail_sending_setting.py",
-    "db/test_email_expiry.py",
     "services/test_gmail_send.py",
     "outgoing/test_batch.py",
     "agents/test_mission_emails.py",

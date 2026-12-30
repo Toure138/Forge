@@ -1,6 +1,7 @@
 """Sending emails from one's own Gmail (spec 041, ADR-0034): the authorization and what an
 organization allows. An address, a subject and a text are untrusted data."""
 
+from datetime import datetime
 from typing import Annotated, Final, Literal, Self
 
 from pydantic import (
@@ -88,3 +89,73 @@ BatchProblem = Literal[
     "no_recipient",
     "too_many",
 ]
+EmailState = Literal["ready", "removed", "sending", "sent", "refused", "uncertain", "not_sent"]
+EmailBatchStatus = Literal["draft", "sending", "finished", "stopped", "expired"]
+# Why a batch stopped before its end.
+EmailBatchReason = Literal[
+    "person",
+    "uncertain",
+    "day_limit",
+    "google_limit",
+    "not_authorized",
+    "disabled",
+    "access_lost",
+    "unreachable",
+    "abandoned",
+]
+
+
+class PreparedEmail(BaseModel):
+    """`n`: its place, from 1. Once the batch is over, only `state` is left (FR-21). All of it is
+    plain text, to be shown as such."""
+
+    n: int = Field(ge=1)
+    state: EmailState
+    to: str | None = None
+    origin: EmailOrigin | None = None
+    subject: str | None = None
+    text: str | None = None
+    flags: list[EmailFlag] = []
+
+
+class EmailAside(BaseModel):
+    named: str  # untrusted
+    reason: AsideReason
+
+
+class EmailBatchView(BaseModel):
+    """GET /api/missions/{id}/emails, and the answer of every change. `version`: what the person has
+    on screen, which each change and the confirmation name. `sender`: the address that sends, once
+    the authorization is given; `allowed`: the organization and the role still allow it. `left`: how
+    many emails may still leave today."""
+
+    version: int
+    status: EmailBatchStatus
+    reason: EmailBatchReason | None
+    emails: list[PreparedEmail]
+    aside: list[EmailAside]
+    set_aside: int
+    copy_to_me: bool
+    allowed: bool
+    sender: str | None
+    batch_limit: int
+    left: int
+    expires_at: datetime
+
+
+class CorrectEmail(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = Field(ge=1, strict=True)
+    to: Annotated[str, StringConstraints(max_length=320)]
+    subject: Annotated[str, StringConstraints(max_length=MAX_SUBJECT)]
+    text: Annotated[str, StringConstraints(max_length=MAX_TEXT)]
+
+
+class ConfirmEmails(BaseModel):
+    """The click on « Envoyer N messages »: for what this version shows, and nothing else."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = Field(ge=1, strict=True)
+    copy_to_me: bool = Field(default=False, strict=True)

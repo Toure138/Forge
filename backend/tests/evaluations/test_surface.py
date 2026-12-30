@@ -441,6 +441,12 @@ ROUTES_ADDED_BY_041: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/api/drive/mail-sending-authorize"),
         ("GET", "/api/organization/mail-sending"),
         ("PUT", "/api/organization/mail-sending"),
+        ("GET", "/api/missions/{mission_id}/emails"),
+        ("PUT", "/api/missions/{mission_id}/emails/messages/{n}"),
+        ("DELETE", "/api/missions/{mission_id}/emails/messages/{n}"),
+        ("POST", "/api/missions/{mission_id}/emails/send"),
+        ("POST", "/api/missions/{mission_id}/emails/next"),
+        ("POST", "/api/missions/{mission_id}/emails/stop"),
     }
 )
 

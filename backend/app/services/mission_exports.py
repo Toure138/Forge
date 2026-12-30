@@ -12,8 +12,9 @@ which. The rest is that of the sendings of the workflows (`result_exports.delive
 the setting and the levels read again just before Google is called, one audit entry.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 from uuid import UUID
 
 from starlette.datastructures import State
@@ -89,20 +90,44 @@ async def _block(
 ) -> ResultExportBlock | None:
     if not await result_exports.is_enabled(db, ctx.organization_id):
         return "result_export_disabled"
-    if result.label not in ("public", "private_standard"):
+    held = await held_back(
+        db,
+        ctx,
+        state,
+        label=result.label,
+        plan=result.plan,
+        outside=result.outside,
+        knowledge_base_ids=result.knowledge_base_ids,
+    )
+    return held or ("result_access_lost" if result.answer is None else None)
+
+
+async def held_back(
+    db: RequestDb,
+    ctx: OrgContext,
+    state: State,
+    *,
+    label: str,
+    plan: MissionPlan,
+    outside: KeptOutside | None,
+    knowledge_base_ids: Sequence[UUID],
+) -> Literal["result_confidential", "result_access_lost"] | None:
+    """Why nothing of a result may leave now, by its mark and by the levels of the moment (module
+    docstring); what it cites is read apart."""
+    if label not in ("public", "private_standard"):
         return "result_confidential"
-    if await result_exports.any_confidential(db, result.knowledge_base_ids):
+    if await result_exports.any_confidential(db, knowledge_base_ids):
         return "result_confidential"
-    if result.outside is not None and result.outside.services:
+    if outside is not None and outside.services:
         try:
-            services = await mission_services.now(db, ctx, state, result.plan)
+            services = await mission_services.now(db, ctx, state, plan)
         except AccessLost:
             return "result_access_lost"
         if services.confidential:
             return "result_confidential"
-        if not set(result.outside.services) <= services.levels.keys():
+        if not set(outside.services) <= services.levels.keys():
             return "result_access_lost"
-    return "result_access_lost" if result.answer is None else None
+    return None
 
 
 async def _titles(ctx: OrgContext, state: State, result: _Result) -> dict[int, str] | None:
