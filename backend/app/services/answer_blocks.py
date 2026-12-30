@@ -79,7 +79,7 @@ def blocks_of(
     """The blocks of a verified answer, in the order of its tables. `truncated`: rows of the last
     one may be missing. `calculated`: the calculations of Forge that the text cites, by their
     number, and whether the tables take the right numbers from them (spec 035, FR-12). `web`: the
-    extracts of the pages that it cites (spec 037)."""
+    extracts of the pages that it cites (spec 037), or of what a service gave (spec 044)."""
     if outcome != "answered" or "|" not in text or len(text) > MAX_ANSWER_LENGTH:
         return []
     try:

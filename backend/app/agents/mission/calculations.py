@@ -26,6 +26,7 @@ from app.schemas.calculations import (
     KeptCalculation,
     TableSource,
 )
+from app.services.outside import is_outside
 
 SHOWN_TO_WRITE: Final = 60  # rows of a result, for the model that writes
 _CELL: Final = 80  # characters of one, in what proposes a calculation
@@ -170,11 +171,14 @@ def to_keep(
     calculations: Mapping[int, NamedCalculation], right: Collection[int]
 ) -> list[KeptCalculation]:
     """What gives them again, by their number: the ones that the text cites come first. Beyond what
-    a Mission may keep, the last ones cannot be opened; the result is shown all the same."""
+    a Mission may keep, the last ones cannot be opened; the result is shown all the same. Those on
+    the answer of an external tool are not kept: nothing would give it again (spec 044, Q9)."""
     kept: list[KeptCalculation] = []
     size = 0
     for n in sorted(calculations)[:MAX_CALCULATIONS]:
         one = calculations[n]
+        if any(is_outside(table.knowledge_base_id) for table in one.made.calculation.tables):
+            continue
         made = KeptCalculation(
             n=n, task=one.place, calculation=one.made.calculation, right=n in right
         )

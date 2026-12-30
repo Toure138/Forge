@@ -59,8 +59,10 @@ from app.agents.mission.prompts import (
     USED_BY,
     TaskRequest,
     organization_origin,
+    personal_origin,
     read_messages,
     recipe_messages,
+    tool_origin,
     web_origin,
     write_messages,
 )
@@ -72,6 +74,7 @@ from app.schemas.missions import MAX_TASK_NAME, MissionTask
 from app.schemas.workflows import MAX_SEARCH_TEXT_LENGTH
 from app.services.calculations import Calculated, Calculations, NotCalculable, OutOfReach
 from app.services.document_access import DocumentAccess, PlannedReading
+from app.services.outside import Outside
 from app.services.search import Passage
 from app.services.web_access import is_web
 from app.services.web_access import passages_of as page_passages
@@ -425,16 +428,23 @@ async def _write(work: Work) -> Outcome:
     passages = await passages_of(access, Found(tuple(found)), max_characters=PASSAGES_BYTES)
     texts, calculations = work.texts, work.calculations
     names = [*(name for name, _ in texts), *work.missing]
-    tables = _of_calculations(calculations)
+    tables = of_calculations(calculations)
     given_ids = [d.document_id for d in (*noted, *passages, *tables)]
     origins = await _origins(context, access, given_ids)
     web_ids = _of_the_web(context, texts)
+    outside_ids = _of_a_service(context, texts)
 
     def messages(material: Material) -> list[BaseMessage]:
         left = tuple(None for _ in work.missing)
         material = replace(material, texts=(*material.texts, *left))
         return write_messages(
-            asked, names, material, calculations, origins=origins, web_ids=web_ids
+            asked,
+            names,
+            material,
+            calculations,
+            origins=origins,
+            web_ids=web_ids,
+            outside_ids=outside_ids,
         )
 
     if noted or passages or texts or tables:
@@ -477,17 +487,29 @@ async def _write(work: Work) -> Outcome:
 async def _origins(
     context: Executing, access: DocumentAccess, document_ids: Sequence[UUID]
 ) -> dict[UUID, str] | None:
-    """Where each document comes from, once pages of the web were read; None: nothing does."""
-    if context.web is None or not context.web.pages:
+    """Where each document comes from, once pages of the web, or something of a service, were read;
+    None: nothing was."""
+    pages = {} if context.web is None else context.web.pages
+    outside = {} if context.outside is None else _origins_outside(context.outside)
+    if not pages and not outside:
         return None
-    pages = context.web.pages
-    others = [one for one in dict.fromkeys(document_ids) if one not in pages]
+    others = [one for one in dict.fromkeys(document_ids) if one not in pages | outside]
     listed = (await access.list_documents(others)).documents if others else []
     added = {one.document_id: one.added_at for one in listed}
     return {
         one: organization_origin(when.date() if (when := added.get(one)) else None)
         for one in others
-    } | {one: web_origin(page.site, page.read_at.date()) for one, page in pages.items()}
+    } | {
+        **{one: web_origin(page.site, page.read_at.date()) for one, page in pages.items()},
+        **outside,
+    }
+
+
+def _origins_outside(outside: Outside) -> dict[UUID, str]:
+    return {one: personal_origin(source) for one, source in outside.kept.items()} | {
+        one: tool_origin(reply.server, reply.called_at.date())
+        for one, reply in outside.replies.items()
+    }
 
 
 def _of_the_web(context: Executing, texts: Sequence[tuple[str, WrittenText]]) -> list[str]:
@@ -499,7 +521,15 @@ def _of_the_web(context: Executing, texts: Sequence[tuple[str, WrittenText]]) ->
     return [short_id(chunk) for chunk in cited if chunk in pages]
 
 
-def _of_calculations(calculations: Sequence[NamedCalculation]) -> list[DocumentNotes]:
+def _of_a_service(context: Executing, texts: Sequence[tuple[str, WrittenText]]) -> list[str]:
+    """The same, of emails, events and answers."""
+    if context.outside is None:
+        return []
+    cited = dict.fromkeys(chunk for _, text in texts for chunk in text.sources)
+    return [short_id(chunk) for chunk in cited if context.outside.gave(chunk)]
+
+
+def of_calculations(calculations: Sequence[NamedCalculation]) -> list[DocumentNotes]:
     """The documents that the calculations come from, as sources of the text: their first passage
     carries their rights, and only their name is given."""
     users: dict[UUID, list[str]] = {}

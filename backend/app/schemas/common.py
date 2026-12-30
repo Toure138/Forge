@@ -55,5 +55,14 @@ Permission = Literal[
 
 # What a task of a Mission does (spec 033; `agents/capabilities/registry.py`).
 MissionCapability = Literal[
-    "search", "read", "table", "calculate", "write", "web_search", "web_read"
+    "search",
+    "read",
+    "table",
+    "calculate",
+    "write",
+    "web_search",
+    "web_read",
+    "mail",  # these three: spec 044
+    "calendar",
+    "tool",
 ]

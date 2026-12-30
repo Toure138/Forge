@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
+from types import MappingProxyType
 from typing import Any, Final, Literal
 from uuid import UUID, uuid4
 
@@ -26,7 +27,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import and_, func, insert, null, select, update
 
 from app.agents.blocks.limits import Limits
-from app.agents.capabilities.labels import Label
+from app.agents.capabilities.labels import Label, kept_label
 from app.agents.capabilities.registry import WEB_SEARCH
 from app.agents.mission.context import DocumentRead
 from app.agents.mission.cost import documents_at_most, maximum_micros
@@ -53,11 +54,14 @@ from app.schemas.missions import (
     MissionRevision,
     MissionStatus,
     MissionTaskView,
+    MissionTool,
+    MissionToolView,
     MissionView,
     TaskModels,
     TaskState,
 )
 from app.schemas.models import ModelRef
+from app.schemas.outside import KeptOutside, Service, ServiceReason
 from app.schemas.search import Citation
 from app.schemas.web import WebUse
 from app.services import audit, person_runs
@@ -71,6 +75,7 @@ from app.services.conversations import (
     require_alive,
     visible,
 )
+from app.tool_servers.arguments import shown_arguments
 
 AGENT_NAME: Final = person_runs.MISSION
 EARLIER_REQUESTS: Final = 3
@@ -558,7 +563,12 @@ async def answer_sending(db: RequestDb, mission_id: UUID, answer: AnswerSending)
     await find(db, mission_id)
     m = _missions
     asked = str(answer.sending_id)
-    given = {"id": asked, "agreed": answer.agreed, "words": answer.words}
+    given = {
+        "id": asked,
+        "agreed": answer.agreed,
+        "words": answer.words,
+        "kept": answer.kept,
+    }
     result = await db.connection.execute(
         update(m)
         .where(_of_person(db), m.c.id == mission_id, m.c.status == "running")
@@ -586,7 +596,12 @@ async def take_sending(
         await _change(db, mission_id, "running", sending=null())
     if not answered:
         return None
-    return AnswerSending(sending_id=sending_id, agreed=found["agreed"], words=found["words"])
+    return AnswerSending(
+        sending_id=sending_id,
+        agreed=found["agreed"],
+        words=found["words"],
+        kept=found.get("kept"),
+    )
 
 
 async def stop(db: RequestDb, mission_id: UUID) -> None:
@@ -639,12 +654,14 @@ async def finish(
     label: Label,
     calculations: Sequence[KeptCalculation] = (),
     web: WebUse | None = None,
+    outside: KeptOutside | None = None,
     executed: MissionPlan | None = None,
     now: datetime,
 ) -> UUID | None:
     """Record the verified result, in one transaction: the exchange, the states of the tasks, how
-    each document was read, what gives its calculations again, and what it took from the `web`.
-    `executed`: the plan that really gave the result, when it is not the one approved (spec 039).
+    each document was read, what gives its calculations again, and what it took from the `web` and
+    from `outside`. `executed`: the plan that really gave the result, when it is not the one
+    approved (spec 039).
     `citations` and `readings`: of documents only. Returns the id of the answer;
     None, with nothing written, if the Mission is not at work any more."""
     await person_runs.lock(db)
@@ -683,8 +700,9 @@ async def finish(
         revisions=_dumped(revisions),
         calculations=_dumped(calculations),
         web=null() if web is None else web.model_dump(mode="json"),
+        outside=null() if outside is None else outside.model_dump(mode="json"),
         executed=null() if executed is None else executed.model_dump(mode="json"),
-        label=label,
+        label=kept_label(label),
         message_id=message_id,
     )
     return message_id
@@ -729,10 +747,15 @@ def limits_of(mission: Mission, crew: Crew, settings: Settings) -> Limits:
 
 
 def offer(
-    mission: Mission, readable: Sequence[KbContext], crew: Crew, settings: Settings
+    mission: Mission,
+    readable: Sequence[KbContext],
+    crew: Crew,
+    settings: Settings,
+    services: Mapping[Service, str] = MappingProxyType({}),
 ) -> MissionOffer | None:
     """What an approval would agree to now, on the bases of the plan among those that the person can
-    read, `readable`; None without any. A plan on the web alone needs none of them (spec 037)."""
+    read, `readable`; None without any. A plan on the web, or on the `services` of the person, alone
+    needs none of them (spec 037, spec 044). `services`: the level of each one that it uses."""
     used = set(bases_of(mission.plan))
     bases = sorted(
         (base for base in readable if base.knowledge_base_id in used),
@@ -749,6 +772,8 @@ def offer(
         "model": [entry.id, entry.provider, repr(entry.cost)],
         "limits": [limits.documents, minutes, limits.cost_micros],
     }
+    if services:  # the servers and their tools are in the plan
+        agreed["services"] = dict(sorted(services.items()))
     if not crew.is_alone:
         agreed["strong_model"] = [crew.strong.id, crew.strong.provider, repr(crew.strong.cost)]
     canonical = json.dumps(agreed, sort_keys=True, ensure_ascii=True).encode()
@@ -763,6 +788,17 @@ def offer(
     )
 
 
+def tool_view(tool: MissionTool) -> MissionToolView:
+    """Every argument of every call, as it would leave."""
+    return MissionToolView(
+        server=tool.server,
+        host=tool.host,
+        name=tool.name,
+        kind=tool.kind,
+        calls=[shown_arguments(call) for call in tool.calls],
+    )
+
+
 def view(
     mission: Mission,
     names: Mapping[UUID, str],
@@ -770,9 +806,11 @@ def view(
     now: datetime,
     offer: MissionOffer | None = None,
     models: TaskModels | None = None,
+    closed: Sequence[ServiceReason] = (),
 ) -> MissionView:
     """`names`: those of the bases that the person can read now. `models`: those that `offer` would
-    give to the tasks; once approved, those that were agreed to. What waited too long is abandoned,
+    give to the tasks; once approved, those that were agreed to. `closed`: why a service of the plan
+    can no longer be used. What waited too long is abandoned,
     even if nothing wrote it yet; a task at work, or still to come, of a Mission that is over was
     not done."""
     plan, status = mission.plan, mission.status
@@ -795,7 +833,8 @@ def view(
                 name=task.name,
                 capability=task.capability,
                 # Those of a method that somebody shared are its owner's (spec 039, FR-12); but
-                # what leaves for the web is always shown to who agrees to it (spec 037, FR-5).
+                # what leaves, or is looked for, is always shown to who agrees to it (spec 037,
+                # FR-5; spec 044, FR-3).
                 instructions=""
                 if mission.is_received and task.capability != WEB_SEARCH.name
                 else task.instructions,
@@ -805,6 +844,9 @@ def view(
                 max_documents=task.max_documents,
                 recent_days=task.recent_days,
                 addresses=list(task.addresses),
+                words=task.words,
+                period=task.period,
+                tool=None if task.tool is None else tool_view(task.tool),
                 state=state,
                 model=model,
                 redone=n in given.redone,
@@ -814,6 +856,8 @@ def view(
         not_possible=list(plan.not_possible),
         expected_items=list(plan.expected_items),
         slides=plan.slides,
+        deposit=plan.deposit,
+        closed=list(dict.fromkeys([*plan.closed, *closed])),
         revisions=list(mission.revisions),
         added=states[len(plan.tasks) :],
         ending=mission.ending,

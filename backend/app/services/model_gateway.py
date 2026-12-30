@@ -654,6 +654,19 @@ class WebUsage:
 
 
 @dataclass(frozen=True)
+class ServicesUsage:
+    """What a Mission took from the mail, the calendar and an external tool (spec 044, FR-16):
+    numbers, never a word, a subject, an argument nor the name of a tool."""
+
+    found: int
+    kept: int
+    calls: int
+    failed: int
+    agreements: int  # asked for
+    refused: int
+
+
+@dataclass(frozen=True)
 class TasksUsage:
     """The tasks of a Mission: the capabilities used, the number of tasks and of their links, and,
     of a run, how many failed or were not done, how many were not needed, how many times the plan
@@ -668,6 +681,7 @@ class TasksUsage:
     ending: str | None = None
     calculation: CalculationUsage | None = None
     web: WebUsage | None = None
+    services: ServicesUsage | None = None
 
 
 def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]:
@@ -705,6 +719,11 @@ def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]
         if (web := usage.tasks.web) is not None:
             details["web_searches"], details["web_pages"] = web.searches, web.pages
             details["web_agreements"], details["web_refused"] = web.agreements, web.refused
+        if (services := usage.tasks.services) is not None:
+            details["services_found"], details["services_kept"] = services.found, services.kept
+            details["services_calls"], details["services_failed"] = services.calls, services.failed
+            details["services_agreements"] = services.agreements
+            details["services_refused"] = services.refused
     if usage.models is not None:
         details |= automatic_details(usage.models)
     if usage.redone is not None:

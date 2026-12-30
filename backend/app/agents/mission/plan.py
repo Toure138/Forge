@@ -14,15 +14,29 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
-from app.agents.capabilities.registry import CAPABILITIES, WEB, WEB_READ, WEB_SEARCH, Declaration
+from app.agents.capabilities.registry import (
+    CALENDAR,
+    CAPABILITIES,
+    MAIL,
+    SERVICES,
+    TOOL,
+    WEB,
+    WEB_READ,
+    WEB_SEARCH,
+    Declaration,
+)
+from app.agents.mission.offered import NOTHING, Offered, OfferedTool
+from app.schemas.calendar import CalendarPeriod
 from app.schemas.missions import (
     MAX_INSTRUCTIONS,
     MAX_ITEMS,
+    MAX_OUTSIDE_ITEMS,
     MAX_QUESTIONS,
     MAX_SENTENCE,
     MAX_SENTENCES,
     MAX_TASK_NAME,
     MAX_TASKS,
+    MAX_TOOL_CALLS,
     MIN_TASKS,
     ExpectedItem,
     ItemForm,
@@ -34,12 +48,19 @@ from app.schemas.missions import (
     RecentDays,
     Understanding,
 )
+from app.schemas.outside import Service
+from app.schemas.result_exports import ResultExportKind
 from app.schemas.workflows import MAX_SEARCH_TEXT_LENGTH, MAX_WORKFLOW_DOCUMENTS
+from app.tool_servers.arguments import checked_calls
 from app.web.engine import MAX_WORDS
 from app.web.session import MAX_PAGES
 
 RESULT: Final = "write"  # the capability that gives the result of a Mission
 PAGES: Final = 5  # of a « Lire une page » that says nothing else
+# Of a task that reads outside Forge, when it says nothing else (spec 044).
+MAIL_DAYS: Final = 30
+ITEMS: Final = 10
+WRITTEN_CALLS: Final = 5  # those that a model writes while the Mission runs
 
 Outcome = Literal["plan", "questions", "simple", "impossible"]
 
@@ -113,6 +134,51 @@ class WebTask(ProposedTask):
     )
 
 
+class ServiceTask(WebTask):
+    """One task. Fill only the settings of its capability."""
+
+    capability: str = Field(
+        description="search, read, table, calculate, write, or one of those that the rules and "
+        "<services> open to you."
+    )
+    instructions: str = Field(
+        description=str(WebTask.model_fields["instructions"].description).replace(
+            "read: what to note",
+            "mail and calendar: what is looked for, in one sentence. tool: what to ask the tool. "
+            "read: what to note",
+        )
+    )
+    max_documents: int | None = Field(
+        default=None,
+        description=f"{WebTask.model_fields['max_documents'].description} mail and calendar: how "
+        f"many emails or events at most, {MAX_OUTSIDE_ITEMS} at most, {ITEMS} if empty. tool "
+        f"without calls: how many calls at most, {WRITTEN_CALLS} if empty.",
+    )
+    recent_days: int | None = Field(
+        default=None,
+        description="search: 7, 30 or 90 to take the documents added lately instead of searching "
+        f"for words. mail: the emails of the last 7, 30 or 90 days, {MAIL_DAYS} if empty.",
+    )
+    words: str | None = Field(
+        default=None,
+        description="mail and calendar: the words that must all be there, on one line; empty for "
+        "everything of the period. Few words: each one leaves emails or events out.",
+    )
+    period: str | None = Field(
+        default=None,
+        description=f"calendar only, required: {', '.join(get_args(CalendarPeriod))}.",
+    )
+    tool: str | None = Field(
+        default=None, description="tool only, required: the number of the tool, for example x1."
+    )
+    calls: list[str] | None = Field(
+        default=None,
+        description="tool only: the arguments of each call, as a JSON object that follows the "
+        f"schema of the tool, {MAX_TOOL_CALLS} calls at most, when the request says them; the task "
+        "then receives nothing. Empty: they will be written from what the task receives.",
+    )
+
+
 class ProposedItem(_Flat):
     """One thing that the result must hold."""
 
@@ -154,6 +220,11 @@ class PrepareMission(_Flat):
         default=None,
         description="plan only: true when the person wants a presentation or slides.",
     )
+    deposit: str | None = Field(
+        default=None,
+        description="plan only: document when the person wants the result in Google Docs, "
+        "spreadsheet when they want it in Google Sheets; empty otherwise.",
+    )
     not_possible: list[str] | None = Field(
         default=None,
         description="plan and impossible: what the request asks for that Forge cannot do yet, 0 "
@@ -169,6 +240,26 @@ PrepareWebMission: Final = create_model(
     tasks=(
         list[WebTask] | None,
         Field(default=None, description=PrepareMission.model_fields["tasks"].description),
+    ),
+)
+
+
+# The same, when it may use the services of the person (spec 044).
+PrepareServicesMission: Final = create_model(
+    "PrepareMission",
+    __base__=PrepareMission,
+    __doc__=PrepareMission.__doc__,
+    tasks=(
+        list[ServiceTask] | None,
+        Field(default=None, description=PrepareMission.model_fields["tasks"].description),
+    ),
+    closed_services=(
+        list[str] | None,
+        Field(
+            default=None,
+            description="Those of mail, calendar and tool that the request needs and that "
+            "<services> says are closed.",
+        ),
     ),
 )
 
@@ -189,15 +280,20 @@ def checked(
     may_ask: bool,
     web: bool = False,
     addresses: Sequence[str] = (),
+    offered: Offered = NOTHING,
 ) -> Prepared | Problems:
     """The outcome with its plan, or everything that is wrong with it. `bases`: those that the
     person chose, shown to the model as `b1`, `b2`… `may_ask`: no question was asked before.
-    `web`: it may be used, and `addresses` are those that the person wrote, shown as `a1`, `a2`…"""
+    `web`: it may be used, and `addresses` are those that the person wrote, shown as `a1`, `a2`…
+    `offered`: the services that may be (spec 044), whose tools are shown as `x1`, `x2`…"""
     understanding = _understanding(answer)
     questions = _sentences(answer.questions, MAX_QUESTIONS)
     not_possible = _sentences(answer.not_possible, MAX_SENTENCES)
     if understanding is None:
         return ("empty_text",)
+    named = getattr(answer, "closed_services", None) or []
+    needed = [cast(Service, name.strip().lower()) for name in named]
+    closed = tuple(dict.fromkeys(offered.closed[one] for one in needed if one in offered.closed))
     if answer.outcome == "questions":
         if not may_ask:
             return ("already_asked",)
@@ -210,9 +306,14 @@ def checked(
         if not not_possible:
             return ("empty_text",)
         return Prepared(
-            "impossible", MissionPlan(understanding=understanding, not_possible=not_possible)
+            "impossible",
+            MissionPlan(understanding=understanding, not_possible=not_possible, closed=closed),
         )
-    room = Room(capabilities=tuple(CAPABILITIES), addresses=addresses) if web else Room()
+    room = Room(
+        capabilities=(*_DOCUMENTS, *(sorted(WEB) if web else ()), *offered.capabilities),
+        addresses=addresses if web else (),
+        tools=offered.tools,
+    )
     tasks = tasks_of(answer.tasks or [], bases, room)
     items = _items(answer.expected_items or [])
     if not isinstance(tasks, list):
@@ -220,6 +321,7 @@ def checked(
     if not items:
         return ("wrong_items",)
     language = (answer.language or "").strip().lower()
+    deposit = (answer.deposit or "").strip().lower()
     return Prepared(
         "plan",
         MissionPlan(
@@ -229,6 +331,10 @@ def checked(
             expected_items=items,
             language=cast(Language, language) if language in get_args(Language) else None,
             slides=bool(answer.slides),
+            deposit=cast(ResultExportKind, deposit)
+            if deposit in get_args(ResultExportKind)
+            else None,
+            closed=closed,
         ),
     )
 
@@ -244,19 +350,25 @@ def _items(proposed: Sequence[ProposedItem]) -> tuple[ExpectedItem, ...] | None:
     return tuple(items) if 1 <= len(items) <= MAX_ITEMS else None
 
 
+# Those that need nothing but the documents of the organization.
+_DOCUMENTS: Final = tuple(name for name in CAPABILITIES if name not in WEB | SERVICES)
+
+
 @dataclass(frozen=True)
 class Room:
     """What proposed tasks have room for: by default, that of a new plan. While it runs
     (`revision`), `given` holds the capability of each finished task by its id and its position,
     `first` the position of the first new task. The web is offered or not (spec 037): `addresses`
-    are those of the person, `pages` how many may be read."""
+    are those of the person, `pages` how many may be read. So are the services (spec 044): `tools`
+    are those that may be called."""
 
     fewest: int = MIN_TASKS
     most: int = MAX_TASKS
     documents: int = MAX_WORKFLOW_DOCUMENTS
     pages: int = MAX_PAGES
-    capabilities: Collection[str] = tuple(name for name in CAPABILITIES if name not in WEB)
+    capabilities: Collection[str] = _DOCUMENTS
     addresses: Sequence[str] = ()
+    tools: Sequence[OfferedTool] = ()
     given: Mapping[str, tuple[str, int]] = field(default_factory=dict)
     first: int = 0
 
@@ -293,6 +405,8 @@ def tasks_of(
     reads = [name for name in order if by_id[name].capability == WEB_READ.name]
     if any(not named[name] and not after[name] for name in reads):
         found.append("wrong_input")  # it needs links, or addresses
+    outside, wrong = _outside(by_id, after, room)
+    found += wrong
     awaited = {name for waited in after.values() for name in waited}
     ends = [by_id[name].capability for name in order if name not in awaited]
     if RESULT not in ends:
@@ -312,9 +426,10 @@ def tasks_of(
         i: by_id[i].max_documents or len(named[i]) or min(PAGES, room.pages // len(reads))
         for i in reads
     }
-    left = room.documents - sum(pages.values())
+    taken = {name: settings["max_documents"] for name, settings in outside.items()}
+    left = room.documents - sum(pages.values()) - sum(taken.values())
     share = left // max(1, len(searches))
-    most = pages | {i: by_id[i].max_documents or share for i in searches}
+    most = pages | taken | {i: by_id[i].max_documents or share for i in searches}
     if (
         sum(most.values()) > room.documents
         or sum(pages.values()) > room.pages
@@ -345,7 +460,9 @@ def tasks_of(
     for name in order:
         task, (title, instructions, expected) = by_id[name], texts[name]
         settings: dict[str, Any] = {}
-        if name in pages:
+        if name in outside:
+            settings = outside[name]
+        elif name in pages:
             settings = {
                 "max_documents": pages[name],
                 "addresses": tuple(written[number] for number in named[name]),
@@ -368,6 +485,56 @@ def tasks_of(
             )
         )
     return tasks
+
+
+def _outside(
+    tasks: Mapping[str, ProposedTask], after: Mapping[str, Sequence[str]], room: Room
+) -> tuple[dict[str, dict[str, Any]], list[MissionProblem]]:
+    """The settings of the tasks that read outside Forge, or call a tool (spec 044, plan P3), and
+    what is wrong with them. Several servers: what one answered could go to the other (Q1)."""
+    settings: dict[str, dict[str, Any]] = {}
+    found: list[MissionProblem] = []
+    tools = {f"x{n + 1}": tool for n, tool in enumerate(room.tools)}
+    servers = set()
+    sources = sum(t.capability in (*SERVICES, WEB_READ.name, "search") for t in tasks.values())
+    share = max(1, room.documents // max(1, sources))
+    for name, task in tasks.items():
+        if task.capability not in SERVICES:
+            continue
+        assert isinstance(task, ServiceTask)  # nothing else is offered any
+        words = one_line(task.words or "", MAX_SENTENCE)
+        if task.capability != TOOL.name:
+            most = min(ITEMS, share) if task.max_documents is None else task.max_documents
+            settings[name] = {"words": words, "max_documents": most}
+        if task.capability == MAIL.name:
+            days = task.recent_days or MAIL_DAYS
+            settings[name]["recent_days"] = days
+            if days not in get_args(RecentDays):
+                found.append("wrong_input")
+        elif task.capability == CALENDAR.name:
+            period = (task.period or "").strip().lower()
+            settings[name]["period"] = period
+            if period not in get_args(CalendarPeriod):
+                found.append("wrong_input")
+        else:
+            tool = tools.get((task.tool or "").strip().lower())
+            if tool is None:
+                found.append("unknown_tool")
+                continue
+            servers.add(tool.server_id)
+            calls = checked_calls(task.calls or [], tool.schema, MAX_TOOL_CALLS)
+            if not isinstance(calls, list):
+                found.append("wrong_call")
+                continue
+            if bool(calls) == bool(after[name]):  # written in the plan, or from what it receives
+                found.append("wrong_input")
+            most = len(calls) or task.max_documents or min(WRITTEN_CALLS, share)
+            settings[name] = {"tool": tool.planned(tuple(calls)), "max_documents": most}
+        if not 1 <= most <= MAX_OUTSIDE_ITEMS:
+            found.append("too_many_documents")
+    if len(servers) > 1:
+        found.append("several_servers")
+    return settings, found
 
 
 def _addresses(task: ProposedTask) -> list[str]:

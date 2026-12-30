@@ -222,6 +222,51 @@ def _by_document(sources: Sequence[Passage]) -> list[DocumentNotes]:
     ]
 
 
+@dataclass(frozen=True)
+class Gathered:
+    """What a call may be made from now. `material`: None when nothing of it can be given.
+    `documents`: all of them, those out of reach « unread »; `sources`: the passages of the texts
+    `used`, those that can still serve."""
+
+    documents: list[DocumentNotes]
+    sources: list[Passage]
+    used: list[WrittenText]
+    material: Material | None
+
+
+async def gathered(
+    access: SourceAccess,
+    documents: Sequence[DocumentNotes],
+    texts: Sequence[WrittenText],
+    messages_of: MaterialMessages,
+    wanted: frozenset[str],
+    *,
+    fixed: bool = False,
+    most: int = MAX_INPUT_BYTES,
+) -> Gathered:
+    """The documents and the texts with the rights of the moment, cut to fit in a call of `most`
+    bytes. `AccessLost` or `NothingRead`: nothing of them can be used any more."""
+    readable = await _readable_now(access, documents)
+    shown: list[WrittenText | None] = []
+    sources: list[Passage] = []
+    for text in texts:
+        try:
+            sources += await read_again(access, text)
+            shown.append(text)
+        except AccessLost:
+            shown.append(None)
+    used = [text for text in shown if text is not None and text.sources]
+    material = None
+    if not used and all(document.reading == "unread" for document in readable):
+        if readable:
+            raise await _why_nothing(access, readable)
+        if None in shown or not shown:
+            raise AccessLost
+    if used or any(d.lines or d.passages for d in readable):
+        material = _material(messages_of, readable, shown, wanted, fixed=fixed, most=most)
+    return Gathered(readable, sources, used, material)
+
+
 async def write_from(
     model: BaseChatModel,
     access: SourceAccess,
@@ -239,43 +284,25 @@ async def write_from(
     draft are those given, then those of the texts taken up. `wanted`: the words by which to choose
     what to give of what is too long (`useful`); none: its beginning. `fixed_shares`: each sort of
     material has its own share, even when the others leave room (spec 038, FR-11)."""
-    material = Material((), ())
-    sources: list[Passage] = []
-    used: list[WrittenText] = []
+    now = Gathered(list(documents), [], [], None)
 
     async def prepare() -> list[BaseMessage] | None:
-        nonlocal documents, material, sources, used
-        documents = await _readable_now(access, documents)
-        shown: list[WrittenText | None] = []
-        sources = []
-        for text in texts:
-            try:
-                sources += await read_again(access, text)
-                shown.append(text)
-            except AccessLost:
-                shown.append(None)
-        used = [text for text in shown if text is not None and text.sources]
-        if not used and all(document.reading == "unread" for document in documents):
-            if documents:
-                raise await _why_nothing(access, documents)
-            if None in shown or not shown:
-                raise AccessLost
-        if not used and not any(d.lines or d.passages for d in documents):
-            return None
-        material = _material(messages_of, documents, shown, wanted, fixed=fixed_shares)
-        return messages_of(material)
+        nonlocal now
+        now = await gathered(access, now.documents, texts, messages_of, wanted, fixed=fixed_shares)
+        return None if now.material is None else messages_of(now.material)
 
     text, truncated = await _attempts(model, meter, prepare)
+    material = now.material or Material((), ())
     given = [document for document in material.documents if document.passages]
     supports = [d.passages[0].chunk_id for d in given]
-    supports += [chunk_id for taken in used for chunk_id in taken.supports]
+    supports += [chunk_id for taken in now.used for chunk_id in taken.supports]
     cut = any(
         shown is not None and shown != whole.text
         for shown, whole in zip(material.texts, texts, strict=False)
     )
     return Draft(
         text,
-        [*(material.documents or documents), *_by_document(sources)],
+        [*(material.documents or now.documents), *_by_document(now.sources)],
         truncated or cut,
         tuple(dict.fromkeys(supports)),
         left_out=None in material.texts,
@@ -424,6 +451,7 @@ def _material(
     wanted: frozenset[str],
     *,
     fixed: bool,
+    most: int,
 ) -> Material:
     """What fits in one call: the texts first, half of the room at most when there are documents,
     then the notes and the passages, half of the rest each when there are both. `fixed`: no sort
@@ -436,7 +464,7 @@ def _material(
     bare = [replace(document, lines=(), passages=()) for document in [*noted, *found]]
     written = [text for text in texts if text is not None]
     around = messages_of(Material(tuple(bare), tuple(None if t is None else "" for t in texts)))
-    room = MAX_INPUT_BYTES - input_bytes(around)
+    room = most - input_bytes(around)
 
     for_texts = min(most_texts, room // 2 if bare else room)
     shown = [

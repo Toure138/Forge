@@ -6,7 +6,7 @@ them would mean rewriting the runs that wait, for nothing that anyone sees (spec
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
@@ -15,7 +15,7 @@ from uuid import UUID
 
 from app.agents.blocks.write import AccessLost
 from app.auth.dependencies import Principal
-from app.core.authz import OrgContext, permissions_now
+from app.core.authz import OrganizationPermission, OrgContext, permissions_now
 from app.core.clock import Clock
 from app.core.mail_refs import MailRefs
 from app.db.context import RequestDb
@@ -51,11 +51,16 @@ class SourceSearchFailed(Exception):
 
 
 async def source_level_now(
-    db: RequestDb, ctx: OrgContext, source: PersonalSource
+    db: RequestDb,
+    ctx: OrgContext,
+    source: PersonalSource,
+    *,
+    permission: OrganizationPermission = "workflows:use",
 ) -> Literal["standard", "confidential"]:
-    """What the organization allows of `source` now, for a person who may still read their own."""
+    """What the organization allows of `source` now, for a person who may still read their own.
+    `permission`: that of what reads it."""
     await organizations.require_open(db)  # spec 030
-    if "workflows:use" not in await permissions_now(db, ctx.organization_id, ctx.principal.user_id):
+    if permission not in await permissions_now(db, ctx.organization_id, ctx.principal.user_id):
         raise AccessLost
     if source == "mail":
         level, mine = await organizations.mail_access_now(db), await mail_connections.read_mine(db)
@@ -125,6 +130,14 @@ class PersonalAccess(ABC):
         self._keys = keys
         self._clock = clock
         self._texts: dict[UUID, DocumentText | None] = {}
+
+    def add(self, items: Sequence[FoundItem]) -> None:
+        """More items that the person agreed to, for a Mission of several tasks (spec 044)."""
+        self._items.update({item.email_id: item for item in items})
+
+    @property
+    def items(self) -> Mapping[UUID, FoundItem]:
+        return self._items
 
     @abstractmethod
     async def _get_text(

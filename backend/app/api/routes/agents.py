@@ -205,7 +205,7 @@ from app.schemas.answer_blocks import AnswerBlock, GalleryBlock
 from app.schemas.audit import AuditDetailValue
 from app.schemas.configured_agents import ConfiguredRunRequest
 from app.schemas.copilot import CopilotAccess, CopilotAsk, CopilotFinal, CopilotScope
-from app.schemas.missions import MissionOffer, MissionView
+from app.schemas.missions import MissionOffer, MissionPlan, MissionView
 from app.schemas.models import Strength, UsableModels
 from app.schemas.search import CitedSource, SearchQuery
 from app.schemas.spending import SpendingLimit, SpendingRefusal
@@ -227,6 +227,7 @@ from app.services import (
     galleries,
     knowledge_bases,
     methods,
+    mission_services,
     missions,
     model_gateway,
     organizations,
@@ -2176,11 +2177,15 @@ async def _still_permitted(
     conversation_id: UUID,
     knowledge_base_ids: Sequence[UUID],
     entries: Sequence[ModelEntry],
+    plan: MissionPlan | None = None,
+    *,
+    confidential: bool = False,
 ) -> bool:
     """Whether all of `entries` may still be given the bases of a run of the agent `name`, asked
     before each call to one of them (FR-15, FR-18): the person's permission, the bases they can
     read, their levels, that of a discussion with « Forge » (spec 040), and the rules, all read
-    again. `AccessLost` when they can read none."""
+    again. `AccessLost` when they can read none. `plan`: of a Mission, whose services count too
+    (spec 044); `confidential`: one of them was when it started, and may have been read."""
 
     async def bases(db: RequestDb) -> Sequence[UUID]:
         return knowledge_base_ids
@@ -2192,6 +2197,9 @@ async def _still_permitted(
         held = discussion is not None and await conversations.holds_confidential(
             tx, ctx, conversation_id, discussion
         )
+        if plan is not None:
+            services = await mission_services.now(tx, ctx, request.app.state, plan)
+            held = held or confidential or services.confidential
         return await _may_receive(
             tx, request, ctx, name, "agents:use", bases, entries, confidential=held
         )
@@ -2282,6 +2290,9 @@ async def _stream_mission(
     readable = await knowledge_bases.readable_now(db, ctx, scope.knowledge_base_ids)
     engine = request.app.state.web_engine
     web = engine is not None and (await web_settings.rules_now(db, ctx.principal.user_id)).allowed
+    offered = await mission_services.offered(
+        db, ctx, request.app.state, confidential=forge is not None and scope.confidential
+    )
     if forge is not None and scope.confidential:
         web = False  # spec 040: the requests of the discussion may tell something confidential
     crew = await _crew_of_run(db, clock, request, decided, confidential=scope.confidential)
@@ -2320,7 +2331,9 @@ async def _stream_mission(
         return await mission_view(tx, ctx, clock, request, mission)
 
     bases = [(base.knowledge_base_id, base.name) for base in readable]
-    return mission_runs.preparation(run, preparation, bases, shown, account, web=web)
+    return mission_runs.preparation(
+        run, preparation, bases, shown, account, web=web, offered=offered
+    )
 
 
 async def mission_view(
@@ -2332,13 +2345,17 @@ async def mission_view(
     recorded = await conversations.knowledge_bases_of(db, mission.conversation_id)
     readable = await knowledge_bases.readable_now(db, ctx, recorded)
     waiting = mission.status == "pending" and mission.expires_at > now
-    if waiting and readable and await methods.still_open(db, ctx, mission):
+    services = await mission_services.now(db, ctx, state, mission.plan) if waiting else None
+    can_go_on = services is not None and not services.closed
+    if can_go_on and readable and await methods.still_open(db, ctx, mission):
+        assert services is not None
         confidential = knowledge_bases.confidential_scope(readable)
         discussion = await conversations.discussion_of(db, mission.conversation_id)
         if discussion is not None:
             confidential = await conversations.holds_confidential(
                 db, ctx, mission.conversation_id, discussion
             )
+        confidential = confidential or services.confidential
         decided = await _choice(
             db,
             request,
@@ -2355,10 +2372,11 @@ async def mission_view(
             decided = replace(decided, automatic=mission.automatic)
             crew = await _crew(db, request, decided, confidential=confidential)
         if not isinstance(crew, ModelRefusal):
-            offer = missions.offer(mission, readable, crew, state.settings)
+            offer = missions.offer(mission, readable, crew, state.settings, services.levels)
             models = missions.models_of(mission.plan, crew)
     names = {base.knowledge_base_id: base.name for base in readable}
-    return missions.view(mission, names, now=now, offer=offer, models=models)
+    closed = () if services is None else services.closed
+    return missions.view(mission, names, now=now, offer=offer, models=models, closed=closed)
 
 
 async def approved_mission(
@@ -2379,6 +2397,17 @@ async def approved_mission(
             "stream",
         )
     run = await _approved(db, ctx, clock, request, name, mission)
+    services = await mission_services.now(db, ctx, state, mission.plan)
+    if services.closed:
+        await _refuse_run(
+            db,
+            missions.mission_changed(),
+            run.entry.id,
+            state.catalog,
+            clock,
+            RunAgent(name),
+            "stream",
+        )
     planned = missions.bases_of(mission.plan)
     everything = await knowledge_bases.readable_now(db, ctx, run.knowledge_base_ids)
     readable = [one for one in everything if not planned or one.knowledge_base_id in planned]
@@ -2387,9 +2416,11 @@ async def approved_mission(
         clock,
         request,
         Decided(run.entry, run.free_model_available, run.automatic),
-        confidential=run.confidential or knowledge_bases.confidential_scope(everything),
+        confidential=run.confidential
+        or services.confidential
+        or knowledge_bases.confidential_scope(everything),
     )
-    offer = missions.offer(mission, readable, crew, state.settings)
+    offer = missions.offer(mission, readable, crew, state.settings, services.levels)
     if offer is None:
         await _refuse_run(
             db,
@@ -2410,7 +2441,14 @@ async def approved_mission(
                 if not await methods.still_open(tx, ctx, mission):
                     raise AccessLost
         return await _still_permitted(
-            request, ctx, name, mission.conversation_id, used, crew.entries
+            request,
+            ctx,
+            name,
+            mission.conversation_id,
+            used,
+            crew.entries,
+            mission.plan,
+            confidential=services.confidential,
         )
 
     return replace(run, knowledge_base_ids=used, still_permitted=still_permitted, crew=crew), offer

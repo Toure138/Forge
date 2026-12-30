@@ -10,9 +10,12 @@ from langchain_core.messages import AIMessage, BaseMessage
 
 from app.agents.method.variables import VARIABLES_PROMPT
 from app.agents.mission.prompts import (
+    CALLS_PROMPT,
     OPINION_PROMPT,
     PREPARE_PROMPT,
+    PREPARE_SERVICES_PROMPT,
     PREPARE_WEB_PROMPT,
+    PREPARE_WEB_SERVICES_PROMPT,
     READ_PROMPT,
     RECIPE_PROMPT,
     REVISE_PROMPT,
@@ -33,6 +36,9 @@ STAGES = {
     READ_PROMPT: "read",
     RECIPE_PROMPT: "recipe",
     WRITE_PROMPT: "write",
+    PREPARE_SERVICES_PROMPT: "prepare",
+    PREPARE_WEB_SERVICES_PROMPT: "prepare",
+    CALLS_PROMPT[:200]: "calls",
     REVISE_PROMPT[:200]: "revise",  # it tells how many documents are left
     OPINION_PROMPT: "opinion",
     VARIABLES_PROMPT: "variables",

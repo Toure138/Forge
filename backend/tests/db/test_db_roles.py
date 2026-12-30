@@ -483,6 +483,7 @@ ANALYSIS_WRITES = {
         "readings",
         "limits",
         "label",
+        "outside",  # spec 044 (migration 0037)
         "ending",  # spec 034 (migration 0029)
         "findings",
         "revisions",

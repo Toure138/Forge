@@ -4294,3 +4294,47 @@ def test_0036_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
     left = pg_app.execute("SELECT purpose FROM drive_authorization_requests").fetchall()
     assert ("mail",) in left and ("calendar",) not in left
     pg_app.rollback()
+
+
+# --- Spec 044: migration 0037 (the services of a Mission) ----------------------------------------
+
+
+def test_mission_services_constraints(migrated_db, pg_owner):
+    missions, exports = TempTable(pg_owner, "missions"), TempTable(pg_owner, "result_exports")
+    assert not missions.rejects(Exception, {"outside": Jsonb({"items": []})})
+    for bad in (Jsonb([]), Jsonb({"items": "x" * 20_000_000})):
+        assert missions.rejects(errors.CheckViolation, {"outside": bad})
+    of_mission = {"run_id": None, "mission_id": uuid.uuid4()}
+    assert not exports.rejects(Exception, of_mission)
+    for bad in ({"run_id": None}, {"mission_id": uuid.uuid4()}):  # neither, both
+        assert exports.rejects(errors.CheckViolation, bad), bad
+
+
+def test_0037_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """What a Mission sent goes with it, and with the migration; the workflows' stay. One never
+    names a Mission of another organization."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    set_context(pg_app, user=alice, org=acme)
+    mission = pg_app.execute("SELECT id FROM missions").fetchone()[0]
+    before = {row[0] for row in pg_app.execute("SELECT id FROM result_exports").fetchall()}
+    sent = org_row("result_exports", acme, alice, run_id=None, mission_id=mission)
+    insert(pg_app, "result_exports", sent)
+    pg_app.commit()
+    set_context(pg_app, user=two_orgs.gina, org=two_orgs.globex)
+    with pytest.raises(errors.ForeignKeyViolation), pg_app.transaction():
+        stolen = org_row(
+            "result_exports", two_orgs.globex, two_orgs.gina, run_id=None, mission_id=mission
+        )
+        insert(pg_app, "result_exports", stolen)
+    pg_app.rollback()
+    try:
+        alembic_command.downgrade(migrated_db, "0036")
+        assert "outside" not in table_columns(pg_owner, "public", "missions")
+        assert "mission_id" not in table_columns(pg_owner, "public", "result_exports")
+        pg_owner.rollback()
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, user=alice, org=acme)
+    left = {row[0] for row in pg_app.execute("SELECT id FROM result_exports").fetchall()}
+    assert before and left == before
+    pg_app.rollback()

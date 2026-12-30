@@ -11,11 +11,13 @@ from typing import Any
 import pytest
 
 from app.agents.capabilities import registry
-from app.agents.capabilities.labels import label_of, may_leave, strictest
+from app.agents.capabilities.labels import kept_label, label_of, may_call, may_leave, strictest
 from app.agents.capabilities.registry import (
+    APPROVED_ONLY,
     CAPABILITIES,
     READ,
     SEARCH,
+    SERVICES,
     SHOWN_FIRST,
     WEB,
     WRITE,
@@ -34,13 +36,20 @@ FIELDS = [field.name for field in dataclasses.fields(Declaration)]
 def test_the_registry_says_everything_and_cannot_be_changed() -> None:
     check(CAPABILITIES)
     documents = ["search", "read", "table", "calculate", "write"]
-    assert list(CAPABILITIES) == [*documents, "web_search", "web_read"]
+    services = ["mail", "calendar", "tool"]
+    assert list(CAPABILITIES) == [*documents, "web_search", "web_read", *services]
     out = {name for name, declared in CAPABILITIES.items() if declared.sends_out}
     # Spec 037: the web sends out, only what it shows, and for those who may use it.
-    assert out == SHOWN_FIRST == WEB == {"web_search", "web_read"}
+    # Spec 044: so does an external tool, even one that only reads.
+    assert out == SHOWN_FIRST == WEB | {"tool"} == {"web_search", "web_read", "tool"}
     assert {CAPABILITIES[name].permission for name in WEB} == {"web:use"}
     # Nothing that was read can reach a search without being shown; a page is no file.
     assert CAPABILITIES["web_search"].accepts == frozenset()
+    # Nor change what is looked for in the mail or in the calendar.
+    assert SERVICES == APPROVED_ONLY == set(services)
+    for name in ("mail", "calendar"):
+        assert CAPABILITIES[name].accepts == frozenset()
+        assert CAPABILITIES[name].permission == f"{name}:connect"
     assert "pages" not in CAPABILITIES["table"].accepts
     assert all(f.default is dataclasses.MISSING for f in dataclasses.fields(Declaration))
     with pytest.raises(TypeError):
@@ -100,7 +109,7 @@ def test_the_workflows_run_the_same_functions() -> None:
     assert searches == ["agents/blocks/search.py"]
 
 
-MARKS = ("public", "private_standard", "private_confidential")
+MARKS = ("public", "private_standard", "server_confidential", "private_confidential")
 
 
 def test_a_result_takes_the_strictest_mark() -> None:
@@ -113,6 +122,8 @@ def test_a_result_takes_the_strictest_mark() -> None:
         "private_standard",
         *["private_confidential"] * 3,
     ]
+    assert label_of("server_confidential") == "server_confidential"
+    assert [kept_label(mark) for mark in MARKS] == [*MARKS[:2], *["private_confidential"] * 2]
 
 
 @pytest.mark.parametrize(
@@ -121,9 +132,32 @@ def test_a_result_takes_the_strictest_mark() -> None:
         ("public", False, True),
         ("private_standard", False, False),
         ("private_standard", True, True),
+        ("server_confidential", True, False),
         ("private_confidential", True, False),
         ("whatever", True, False),
     ],
 )
 def test_what_may_leave_forge(mark: str, agreed: bool, leaves: bool) -> None:
     assert may_leave(mark, agreed=agreed) is leaves
+
+
+@pytest.mark.parametrize(
+    ("mark", "action", "confidential_server", "said"),
+    [
+        ("public", False, False, "goes"),
+        ("public", False, True, "goes"),
+        ("public", True, False, "asks"),
+        ("private_standard", False, False, "asks"),
+        ("private_standard", True, True, "asks"),
+        ("server_confidential", False, True, "asks"),  # back to where it comes from
+        ("server_confidential", False, False, "refused"),
+        ("private_confidential", False, True, "refused"),
+        ("private_confidential", True, False, "refused"),
+        ("whatever", False, True, "refused"),
+    ],
+)
+def test_what_may_go_to_an_external_tool(
+    mark: str, action: bool, confidential_server: bool, said: str
+) -> None:
+    """Spec 044, FR-7: an action is always shown, and what is confidential never leaves."""
+    assert may_call(mark, action=action, confidential_server=confidential_server) == said

@@ -16,9 +16,8 @@ class ReducedResult:
     is_error: bool
 
 
-def reduce_result(
-    server: str, tool: str, result: Mapping[str, Any], limits: ToolLimits | None = None
-) -> ReducedResult:
+def plain_result(result: Mapping[str, Any], limits: ToolLimits | None = None) -> ReducedResult:
+    """What a tool answered, as a text of bounded length: untrusted, nothing escaped yet."""
     limits = limits if limits is not None else ToolLimits()
     texts: list[str] = []
     omitted = False
@@ -45,8 +44,15 @@ def reduce_result(
     is_error = result.get("isError") is True
     if is_error:
         text += "\n[l'outil signale une erreur]"
+    return ReducedResult(text, truncated, is_error)
+
+
+def reduce_result(
+    server: str, tool: str, result: Mapping[str, Any], limits: ToolLimits | None = None
+) -> ReducedResult:
+    plain = plain_result(result, limits)
     wrapped = (
         f'<external_tool_result server="{escape_attribute(server)}" '
-        f'tool="{escape_attribute(tool)}">{escape_text(text)}</external_tool_result>'
+        f'tool="{escape_attribute(tool)}">{escape_text(plain.text)}</external_tool_result>'
     )
-    return ReducedResult(wrapped, truncated, is_error)
+    return ReducedResult(wrapped, plain.truncated, plain.is_error)

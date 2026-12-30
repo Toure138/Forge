@@ -4,7 +4,8 @@ FR-2, FR-5)."""
 from collections.abc import Collection, Sequence
 
 from app.agents.capabilities.registry import CAPABILITIES
-from app.agents.mission.plan import MIN_TASKS, RESULT, Problems, Room, WebTask, tasks_of
+from app.agents.mission.offered import OfferedTool
+from app.agents.mission.plan import MIN_TASKS, RESULT, Problems, Room, ServiceTask, tasks_of
 from app.schemas.missions import MissionPlan, MissionTask
 
 ALL: Collection[str] = tuple(CAPABILITIES)
@@ -17,8 +18,9 @@ def checked_again(
     that is wrong with them. `capabilities`: those that exist here now."""
     bases = list(dict.fromkeys(base for task in tasks for base in task.knowledge_base_ids))
     addresses = list(dict.fromkeys(one for task in tasks for one in task.addresses))
+    tools = list(dict.fromkeys(OfferedTool.of(t.tool) for t in tasks if t.tool is not None))
     proposed = [
-        WebTask(
+        ServiceTask(
             id=f"t{place}",
             name=task.name,
             capability=task.capability,
@@ -29,10 +31,16 @@ def checked_again(
             max_documents=task.max_documents,
             recent_days=task.recent_days,
             addresses=[f"a{addresses.index(one) + 1}" for one in task.addresses],
+            words=task.words,
+            period=task.period,
+            tool=None if task.tool is None else f"x{tools.index(OfferedTool.of(task.tool)) + 1}",
+            calls=None if task.tool is None else list(task.tool.calls),
         )
         for place, task in enumerate(tasks)
     ]
-    return tasks_of(proposed, bases, Room(capabilities=capabilities, addresses=addresses))
+    return tasks_of(
+        proposed, bases, Room(capabilities=capabilities, addresses=addresses, tools=tools)
+    )
 
 
 def executed(

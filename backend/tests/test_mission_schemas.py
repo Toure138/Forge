@@ -6,7 +6,7 @@ from typing import Any, get_args
 import pytest
 from pydantic import ValidationError
 
-from app.agents.capabilities.labels import Label
+from app.agents.capabilities.labels import KeptLabel
 from app.agents.capabilities.registry import CAPABILITIES
 from app.db import tables
 from app.schemas import missions
@@ -18,7 +18,7 @@ def test_literals_mirror_the_database_and_the_registry() -> None:
     assert get_args(missions.TaskState) == tables.MISSION_TASK_STATE_VALUES
     assert get_args(missions.MissionLimit) == tables.MISSION_LIMIT_VALUES
     assert get_args(missions.MissionEnding) == tables.MISSION_ENDING_VALUES
-    assert get_args(Label) == tables.MISSION_LABEL_VALUES
+    assert get_args(KeptLabel) == tables.MISSION_LABEL_VALUES
     assert set(get_args(missions.MissionCapability)) == set(CAPABILITIES)
 
 

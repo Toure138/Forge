@@ -26,7 +26,14 @@ from app.agents.blocks.limits import AnalysisStopped, Halted, LimitReached, Mode
 from app.agents.blocks.read import shares
 from app.agents.blocks.write import AccessLost, WritingFailed
 from app.agents.capabilities.labels import Label, label_of, may_leave, strictest
-from app.agents.capabilities.registry import SHOWN_FIRST, WEB, WEB_READ, Declaration, Registry
+from app.agents.capabilities.registry import (
+    SERVICES,
+    SHOWN_FIRST,
+    WEB,
+    WEB_READ,
+    Declaration,
+    Registry,
+)
 from app.agents.mission.context import Executing, SendingNotAgreed
 from app.agents.mission.cost import again_micros, writing_reserve
 from app.agents.mission.crew import Team, strength_of
@@ -40,6 +47,7 @@ from app.schemas.missions import (
     MissionTask,
     TaskState,
 )
+from app.services.outside import BASES
 from app.services.web_access import WEB_BASE
 
 # The limits a result names; that on searches is never one: the order of the passages is lost.
@@ -124,7 +132,8 @@ class Running:
             for n, task in enumerate(tasks)
         ]
         left = [n for n, state in enumerate(progress.states) if state not in _ENDED]
-        searches = [n for n in left if tasks[n].capability in ("search", WEB_READ.name)]
+        opened = {"search", WEB_READ.name, *SERVICES}
+        searches = [n for n in left if tasks[n].capability in opened]
         room = max(0, meter.max_documents - len(progress.found))
         asked = [tasks[n].max_documents or room for n in searches]
         self._documents = dict(zip(searches, shares(asked, room), strict=True))
@@ -135,21 +144,25 @@ class Running:
         """Those that the documents received by a reading may come from."""
         tasks = self.progress.tasks
         found = {base for waited in tasks[n].after for base in tasks[waited].knowledge_base_ids}
-        web = any(tasks[waited].capability == WEB_READ.name for waited in tasks[n].after)
-        return found | {WEB_BASE} if web else found
+        given = {tasks[waited].capability for waited in tasks[n].after}
+        found |= {BASES[one] for one in given if one in BASES}
+        return found | {WEB_BASE} if WEB_READ.name in given else found
 
     def _web_before(self, n: int) -> set[int]:
-        """In the plan, the web comes first: nothing private is read yet (spec 037)."""
+        """In the plan, the web comes first: nothing private is read yet (spec 037, spec 044)."""
         tasks = self.progress.tasks
-        if tasks[n].capability != "search":
+        if tasks[n].capability not in {"search", *SERVICES}:
             return set()
         planned = range(len(self.context.plan.tasks))
         return {other for other in planned if tasks[other].capability in WEB}
 
     async def _read_until_now(self) -> Label:
-        """Of all that a revision may owe something to: every result, and the bases of the plan."""
+        """Of all that a revision may owe something to: every result, the bases and the services of
+        the plan."""
         levels = await self.context.levels()
-        bases = {b for task in self.context.plan.tasks for b in task.knowledge_base_ids}
+        tasks = self.context.plan.tasks
+        bases = {b for task in tasks for b in task.knowledge_base_ids}
+        bases |= {BASES[task.capability] for task in tasks if task.capability in BASES}
         return strictest(
             [
                 *(outcome.handed.label for outcome in self.progress.outcomes.values()),

@@ -14,6 +14,7 @@ from app.agents.capabilities.registry import RECIPE_BYTES
 from app.agents.mission import prompts
 from app.agents.mission.calculations import RecipeInput
 from app.agents.mission.context import NamedCalculation
+from app.agents.mission.offered import Offered, OfferedTool
 from app.agents.mission.prompts import TaskRequest
 from app.calculation.process import Asked, CalculationResult, ColumnView, RowsView, StepView
 from app.calculation.recipe import Recipe
@@ -77,6 +78,51 @@ def test_the_preparation_receives_requests_and_names_only() -> None:
     assert list(found["previous_plan"]) == []
     assert ORDER in (found["previous_plan"].text or "")
     assert ORDER not in str(messages[0].content)
+
+
+def test_what_a_server_says_of_its_tools_stays_in_its_zone() -> None:
+    """Spec 044, FR-6 bis: the names, the descriptions and the schemas of an external server."""
+    tool = OfferedTool(uuid4(), HOSTILE, "h.example", HOSTILE, "action", "a" * 64, HOSTILE, HOSTILE)
+    messages = prompts.prepare_messages(
+        HOSTILE,
+        [(uuid4(), HOSTILE)],
+        offered=Offered(mail=True, tools=(tool,), closed={"calendar": "calendar_disabled"}),
+        today=date(2026, 12, 30),
+    )
+    found = zones(messages, prompts.PREPARE_SERVICES_PROMPT, prompts.PREPARE_REMINDER)
+    assert set(found) == {
+        *("knowledge_bases", "earlier_requests", "previous_plan", "request"),
+        *("today", "services", "tools"),
+    }
+    assert found["today"].text == "2026-12-30"
+    assert [(e.get("name"), e.text) for e in found["services"]] == [
+        ("mail", "open"),
+        ("calendar", "closed"),
+        ("tool", "open"),
+    ]
+    (shown,) = found["tools"]
+    assert (shown.get("number"), shown.get("server"), shown.get("name")) == ("x1", HOSTILE, HOSTILE)
+    assert [(e.tag, (e.text or "").strip()) for e in shown] == [
+        ("description", HOSTILE),
+        ("arguments", HOSTILE),
+    ]
+    assert ORDER not in str(messages[0].content)
+
+    noted = DocumentNotes(uuid4(), "full", HOSTILE, lines=(HOSTILE,))
+    asked = prompts.calls_messages(
+        ASKED,
+        prompts.tool_shown(tool),
+        ["un"],
+        Material((noted,), (HOSTILE,)),
+        most=3,
+        today=date(2026, 12, 30),
+        problem="wrong_arguments",
+    )
+    prompt = prompts.CALLS_PROMPT.replace("{most}", "3")
+    found = zones(asked, prompt, prompts.CALLS_REMINDER)
+    assert {"tool", "notes", "passages", "calculations", "results", "request", "task"} <= set(found)
+    assert [e.text for e in found["tool"]] and found["tool"].get("name") == HOSTILE
+    assert ORDER not in str(asked[0].content)
 
 
 def test_a_reading_keeps_everything_in_its_zone() -> None:
@@ -168,13 +214,17 @@ def test_a_revision_and_an_opinion_keep_everything_in_their_zones() -> None:
 
 # A changed text is a new version.
 FINGERPRINTS = {
-    "mission-prepare-v4": "d22364ff0146fe688203d249d4599c3af7d3d0aefc2816af3c7d4312eaa47fbd",
+    "mission-prepare-v5": "5506ef6a5e4f23ff6d4ba6560efc4bbbfd38c92845b9ec41e6a3d6e502702bc5",
+    "mission-prepare-web-v2": "6bafc90c22d1d2d0b888a28235a2c6d91fd54caa54a4c7a697805600801a0981",
+    "mission-prepare-services-v1": "9ac5242ac2de66e15ebc01bcc047c9290445357542435af9db383282d9f459c6",  # noqa: E501
+    "mission-revise-services-v1": "79b95ead6e1112105254be7c394c3c420011f0a0e134ae705253b56f989a715a",  # noqa: E501
+    "mission-write-services-v1": "d6ad92c98d7cdb5fbdab170b24bfb7a5a35c638e83280dd9eaabbd3ff566ed4b",
+    "mission-calls-v1": "cfc803a5d9dd9efd9832b1f26fc852fc7a4a83f3347907a55508962f9068ea77",
     "mission-read-v2": "62964e4f73374586c5c76df00ddf2d58ff445aa10bd2f3dc47580c1d5785ca4b",
     "mission-write-v4": "9ec32698958169947c3c53f9bd0d542dde813438ca2bc266f3a04f8947d5e5af",
     "mission-recipe-v1": "c4958f513b97474d88de8d8262ed48450723a6244dd62fbdb92ce75613120203",
     "mission-revise-v2": "e4a562b2c51ad02435f5562fb47e9a865d2f97d8504c7628e2e6ebc59187a222",
     "mission-opinion-v1": "62dbf7f054d48eb80dd050bb8779fd8d627100e86b93d655c7c959bc720f1d84",
-    "mission-prepare-web-v1": "e4597c4f189fb79e287c2cc4c9318aee9736dbe917286f614623b4632ff3cf54",
     "mission-revise-web-v1": "f2649253a3d1d470e0c04c1389f868eb3ac90bc6635fc81c415a1f8ea57d10af",
     "mission-write-web-v1": "f6f43227346c0bad677463a381c161453b83385df8ab4e1af6d78f7ff49c4138",
 }
@@ -259,6 +309,44 @@ FINGERPRINTS = {
                 prompts.ADDED_ON,
             ),
         ),
+        (
+            prompts.PREPARE_SERVICES_PROMPT_VERSION,
+            (
+                prompts.PREPARE_SERVICES_PROMPT,
+                prompts.PREPARE_WEB_SERVICES_PROMPT,
+                prompts.SERVICES_TEMPLATE,
+                prompts.SERVICE_TEMPLATE,
+                prompts.TOOL_TEMPLATE,
+                *prompts.SERVICE_PROBLEMS.values(),
+            ),
+        ),
+        (
+            prompts.REVISE_SERVICES_PROMPT_VERSION,
+            (
+                prompts.REVISE_SERVICES_PROMPT,
+                prompts.REVISE_WEB_SERVICES_PROMPT,
+                prompts.WEB_CAUSES["no_service"],
+            ),
+        ),
+        (
+            prompts.WRITE_SERVICES_RULE_VERSION,
+            (
+                prompts.SERVICES_RULE,
+                prompts.SERVICES_IDS,
+                prompts.PERSONAL_ORIGIN,
+                prompts.TOOL_ORIGIN,
+            ),
+        ),
+        (
+            prompts.CALLS_PROMPT_VERSION,
+            (
+                prompts.CALLS_PROMPT,
+                prompts.CALLS_TEMPLATE,
+                prompts.CALLS_REMINDER,
+                prompts.CALLS_AGAIN,
+                *prompts.CALLS_PROBLEMS.values(),
+            ),
+        ),
     ],
     ids=[
         "prepare",
@@ -270,6 +358,10 @@ FINGERPRINTS = {
         "prepare-web",
         "revise-web",
         "write-web",
+        "prepare-services",
+        "revise-services",
+        "write-services",
+        "calls",
     ],
 )
 def test_prompt_versions_are_pinned(version: str, texts: tuple[str, ...]) -> None:

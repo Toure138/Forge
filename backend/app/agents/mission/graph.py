@@ -57,6 +57,7 @@ from app.agents.mission.frozen import executed
 from app.agents.mission.plan import (
     Prepared,
     PrepareMission,
+    PrepareServicesMission,
     PrepareWebMission,
     Problems,
     checked,
@@ -71,8 +72,8 @@ from app.agents.mission.revision import (
     worth_revising,
 )
 from app.agents.mission.running import Progress, Running
+from app.agents.mission.services import ALL_RUNNERS
 from app.agents.mission.tasks import Outcome, Runner
-from app.agents.mission.web import ALL_RUNNERS
 from app.agents.rag.citations import VerifiedAnswer, verify_citations
 from app.core.llm.catalog import Capability
 from app.schemas.analyses import DocumentReading
@@ -86,6 +87,7 @@ from app.schemas.missions import (
     MissionTask,
 )
 from app.services.calculations import NotCalculable
+from app.services.outside import ServiceNotUsed
 from app.web.addresses import written_by_a_person
 from app.web.errors import WebError
 from app.web.session import MAX_PAGES
@@ -221,6 +223,8 @@ async def _prepare(model: BaseChatModel, context: Preparing) -> Prepared:
     problems: Problems = ()
     addresses = written_by_a_person(context.request) if context.web else ()
     tool = PrepareWebMission if context.web else PrepareMission
+    if context.offered.is_told:
+        tool = PrepareServicesMission
     for _ in range(2):
         messages = prepare_messages(
             context.request,
@@ -230,6 +234,8 @@ async def _prepare(model: BaseChatModel, context: Preparing) -> Prepared:
             problems=problems,
             web=context.web,
             addresses=addresses,
+            offered=context.offered,
+            today=context.today,
         )
         try:
             if failure is not None:
@@ -246,7 +252,12 @@ async def _prepare(model: BaseChatModel, context: Preparing) -> Prepared:
             ("unreadable_answer",)
             if answer is None
             else checked(
-                answer, bases, may_ask=context.may_ask, web=context.web, addresses=addresses
+                answer,
+                bases,
+                may_ask=context.may_ask,
+                web=context.web,
+                addresses=addresses,
+                offered=context.offered,
             )
         )
         if isinstance(found, Prepared):
@@ -376,6 +387,8 @@ async def _why_unanswered(context: Executing, progress: Progress) -> MissionCaus
             return failure.cause
         if isinstance(failure, WebError | SendingNotAgreed):
             return "no_web"
+        if isinstance(failure, ServiceNotUsed):
+            return "no_service"
     if any(not isinstance(failure, AccessLost) for failure in progress.failures.values()):
         return "task_failed"
     unread = [one.document_id for one in _readings(progress) if one.reading == "unread"]

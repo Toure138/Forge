@@ -9,7 +9,7 @@ them.
 import asyncio
 from collections.abc import Awaitable, Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -19,9 +19,12 @@ from app.agents.blocks.search import Found
 from app.agents.blocks.write import WrittenText
 from app.agents.capabilities.labels import Label
 from app.agents.mission.crew import Team
+from app.agents.mission.offered import NOTHING, Offered
 from app.agents.rag.citations import VerifiedAnswer
 from app.core.authz import OrganizationPermission
 from app.schemas.analyses import DocumentReading
+from app.schemas.calendar import ApprovalEvent
+from app.schemas.mail import ApprovalEmail
 from app.schemas.missions import (
     Finding,
     MissionEnding,
@@ -29,10 +32,12 @@ from app.schemas.missions import (
     MissionPlan,
     MissionProblem,
     MissionRevision,
+    MissionTool,
     TaskState,
 )
 from app.services.calculations import Calculated, Calculations, NotCalculable, OpenedTable
 from app.services.document_access import DocumentAccess
+from app.services.outside import Outside
 from app.web.engine import Link
 from app.web.session import WebSession
 
@@ -58,6 +63,8 @@ class Preparing:
     previous: MissionPlan | None = None
     may_ask: bool = True
     web: bool = False  # may the plan use it (spec 037)
+    offered: Offered = NOTHING  # the services that it may use (spec 044)
+    today: date | None = None
 
 
 # Another access of the same person: to these bases only, or to all of the Mission when None.
@@ -88,7 +95,27 @@ class Proposed:
     texts: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class Listed:
+    """What the person approves line by line (spec 044, FR-4, FR-9): the emails or the events found,
+    or the calls of `tool`, each in its canonical form."""
+
+    kind: Literal["mail", "calendar", "calls"]
+    emails: tuple[ApprovalEmail, ...] = ()
+    events: tuple[ApprovalEvent, ...] = ()
+    tool: MissionTool | None = None
+
+    @property
+    def lines(self) -> int:
+        calls = self.tool.calls if self.tool is not None else ()
+        return len(self.emails) + len(self.events) + len(calls)
+
+
 async def _nobody_agrees(proposed: Proposed) -> tuple[str, ...] | None:
+    return None
+
+
+async def _nobody_keeps(listed: Listed) -> frozenset[int] | None:
     return None
 
 
@@ -132,7 +159,10 @@ class Executing:
     calculates (spec 035). `web`: the web of this run (spec 037), whose pages `open_access` serves;
     `agree`: asks the person whether these exact texts may leave, and gives what may, None when they
     refuse or do not answer. `team`: the models of an automatic choice (spec 038), None for the one
-    the graph was built with; `redone`: told of a task about to be done again by the rank above."""
+    the graph was built with; `redone`: told of a task about to be done again by the rank above.
+    `outside`: what this run takes from the mail, the calendar and a tool (spec 044), that
+    `open_access` serves; `approve`: shows a list to the person, and gives the positions that they
+    keep, None when they refuse or do not answer."""
 
     meter: Meter
     plan: MissionPlan
@@ -151,6 +181,8 @@ class Executing:
     calculations: Calculations | None = field(default=None, repr=False, compare=False)
     web: WebSession | None = field(default=None, repr=False, compare=False)
     agree: Callable[[Proposed], Awaitable[tuple[str, ...] | None]] = _nobody_agrees
+    outside: Outside | None = field(default=None, repr=False, compare=False)
+    approve: Callable[[Listed], Awaitable[frozenset[int] | None]] = _nobody_keeps
     kept: Kept = field(default_factory=Kept, repr=False, compare=False)
     team: Team | None = field(default=None, repr=False, compare=False)
     redone: Callable[[int], Awaitable[None]] = _untold

@@ -7,11 +7,11 @@ created: 2026-12-30
 
 ## Phase 1 — Règles et plan
 
-- [ ] **T001** Étiquette `server_confidential`, `may_call`, registre. Test : `test_capabilities.py`. (P1, P2 ; FR-1, FR-7)
-- [ ] **T002** Schémas : réglages des tâches, accords, résultat, `deposit`. (P3, P9, P11)
-- [ ] **T003** Règles du plan : un serveur, outil connu, paramètres contrôlés, révisions. Test : `test_mission_services_plan.py`. (FR-3, FR-5, FR-6 bis ; AC-3)
-- [ ] **T004** Prompts et outil de préparation, coûts. Test : `test_mission_prompts.py`, `test_mission_services_plan.py`. (P4 ; FR-2)
-- [ ] **T005** Migration 0037. Test : `test_migrations.py`, `test_isolation.py`, `test_db_roles.py`. (P11, P12)
+- [x] **T001** Étiquette `server_confidential`, `may_call`, registre. Test : `test_capabilities.py`. (P1, P2 ; FR-1, FR-7)
+- [x] **T002** Schémas : réglages des tâches, accords, résultat, `deposit`. (P3, P9, P11)
+- [x] **T003** Règles du plan : un serveur, outil connu, paramètres contrôlés, révisions. Test : `test_mission_services_plan.py`. (FR-3, FR-5, FR-6 bis ; AC-3)
+- [x] **T004** Prompts et outil de préparation, coûts. Test : `test_mission_prompts.py`, `test_mission_services_plan.py`. (P4 ; FR-2)
+- [x] **T005** Migration 0037. Test : `test_migrations.py`, `test_isolation.py`, `test_db_roles.py`. (P11, P12)
 
 ## Phase 2 — Courriels et agenda
 

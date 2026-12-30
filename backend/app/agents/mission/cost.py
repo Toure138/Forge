@@ -13,7 +13,7 @@ from app.agents.blocks.limits import CALL_TIME, OUTPUT_TOKENS, Limits, largest_c
 from app.agents.blocks.write import WRITING_ATTEMPTS
 from app.agents.capabilities.registry import CAPABILITIES
 from app.agents.mission.crew import MAY_BE_REDONE, Crew, strength_of
-from app.agents.mission.plan import PrepareWebMission
+from app.agents.mission.plan import PrepareServicesMission
 from app.agents.mission.prompts import OPINION_BYTES, PREPARE_BYTES, REVISE_BYTES
 from app.agents.mission.revision import Opinion, RevisePlanWithWeb
 from app.core.llm import ModelEntry, bounded, input_bytes, reserved_micros
@@ -26,7 +26,7 @@ CAP_MICROS: Final = int(MAX_WORKFLOW_COST_USD * 1_000_000)
 
 def first_call_bytes() -> int:
     """The most one call of a preparation can send, its tool included."""
-    return PREPARE_BYTES + input_bytes([], [PrepareWebMission])
+    return PREPARE_BYTES + input_bytes([], [PrepareServicesMission])
 
 
 def preparation_micros(entry: ModelEntry) -> int:
@@ -51,6 +51,8 @@ def _task_micros(
     crew: Crew, tasks: Sequence[MissionTask], n: int, documents: int, items: int
 ) -> int:
     task, strength = tasks[n], strength_of(tasks, n, items=items)
+    if task.tool is not None and task.tool.calls:
+        return 0  # written in the plan: nothing is asked of a model
     received = min(documents, sum(tasks[waited].max_documents or 0 for waited in task.after))
     micros = CAPABILITIES[task.capability].cost(crew.of(strength), received)
     above = crew.above(strength)

@@ -7,12 +7,13 @@ from uuid import uuid4
 
 import pytest
 
-from app.agents.blocks.limits import CallFailed
+from app.agents.blocks.limits import MAX_INPUT_BYTES, CallFailed
 from app.agents.mission import graph as mission
 from app.agents.mission.context import PlanRejected, Preparing
 from app.agents.mission.cost import first_call_bytes, preparation_micros
+from app.agents.mission.offered import NOTHING, Offered, OfferedTool
 from app.agents.mission.plan import Prepared, PrepareMission, PrepareWebMission, checked
-from app.agents.mission.prompts import PROBLEMS
+from app.agents.mission.prompts import PROBLEMS, TOOLS_BYTES, tool_shown
 from app.schemas.missions import MAX_FULL_REQUEST, MissionPlan
 from tests.agents.bench import GEMINI, Bench, model_of, sent
 from tests.agents.missions import SUMMARY, THREE, UNDERSTOOD, answer, prepared, task
@@ -173,9 +174,12 @@ async def test_simple_and_impossible_requests(bench: Bench) -> None:
     assert checked(silent, BASES, may_ask=True) == ("empty_text",)
 
 
-@pytest.mark.parametrize("web", [False, True])
-async def test_the_most_a_preparation_costs_is_known(bench: Bench, web: bool) -> None:
-    """FR-11: two of the largest calls, whatever the person writes and corrects."""
+@pytest.mark.parametrize(("web", "services"), [(False, False), (True, False), (True, True)])
+async def test_the_most_a_preparation_costs_is_known(
+    bench: Bench, web: bool, services: bool
+) -> None:
+    """FR-11: two of the largest calls, whatever the person writes and corrects, and whatever the
+    external servers say of their tools (spec 044)."""
     address = "https://regles.example.com/" + "&" * 1_000
     longest = " ".join(f"{address}{n}" for n in range(5)) if web else ""
     longest += '"' * (MAX_FULL_REQUEST - len(longest))
@@ -191,6 +195,9 @@ async def test_the_most_a_preparation_costs_is_known(bench: Bench, web: bool) ->
         earlier=[longest] * 5,
         previous=previous.plan,
         web=web,
+        offered=Offered(mail=True, calendar=True, tools=as_many_tools_as_shown())
+        if services
+        else NOTHING,
     )
     models = FakeModels(default=[prepared({"outcome": "?"})] * 2)
     with pytest.raises(PlanRejected):
@@ -198,7 +205,13 @@ async def test_the_most_a_preparation_costs_is_known(bench: Bench, web: bool) ->
     assert len(models.received) == 2
     # The fake model does not say what it used: each call keeps its whole reservation.
     assert 0 < meter.spent_micros <= preparation_micros(GEMINI)
-    assert first_call_bytes() < 95_000
+    assert first_call_bytes() <= MAX_INPUT_BYTES
+
+
+def as_many_tools_as_shown() -> tuple[OfferedTool, ...]:
+    one = OfferedTool(uuid4(), "S" * 80, "h.example.com", "t" * 60, "read", "a" * 64, "&" * 900)
+    size = len(tool_shown(one, 100).encode()) + 1
+    return (one,) * (TOOLS_BYTES // size)
 
 
 ADDRESSES = ("https://regles.example.com/a", "https://autre.example.com/b")

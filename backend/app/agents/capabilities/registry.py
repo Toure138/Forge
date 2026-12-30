@@ -27,18 +27,26 @@ from app.agents.blocks.write import WRITING_ATTEMPTS, write_from
 from app.calculation.recipe import Recipe
 from app.core.authz import ORGANIZATION_PERMISSIONS, OrganizationPermission
 from app.core.llm import ModelEntry, bounded, input_bytes, reserved_micros
+from app.schemas.missions import MAX_OUTSIDE_ITEMS, MAX_TOOL_CALLS
 from app.schemas.workflows import MAX_WORKFLOW_DOCUMENTS
 from app.services.calculations import Calculations
+from app.services.outside import Outside
+from app.tool_servers.arguments import ProposedCalls
 from app.web.engine import SEARCH_MICROS
 from app.web.session import MAX_PAGES, WebSession
 
 # What a task gives to those that wait for it.
-Kind = Literal["documents", "notes", "text", "tables", "calculation", "links", "pages"]
+Kind = Literal[
+    "documents", "notes", "text", "tables", "calculation", "links", "pages", "items", "replies"
+]
 
 # Of the call that proposes a calculation, asked twice at most (spec 035, plan P4): the names of the
 # columns and a few rows of each table, whatever their size.
 RECIPE_ATTEMPTS: Final = 2
 RECIPE_BYTES: Final = 60_000
+# Of the call that writes the arguments of an external tool, asked twice at most (spec 044, P8).
+CALLS_ATTEMPTS: Final = 2
+CALLS_BYTES: Final = 60_000
 
 
 class IncompleteDeclaration(Exception):
@@ -75,6 +83,11 @@ def _recipe(entry: ModelEntry, documents: int) -> int:
     return RECIPE_ATTEMPTS * reserved_micros(bounded(entry, OUTPUT_TOKENS), size)
 
 
+def _calls(entry: ModelEntry, documents: int) -> int:
+    size = CALLS_BYTES + input_bytes([], [ProposedCalls])
+    return CALLS_ATTEMPTS * reserved_micros(bounded(entry, OUTPUT_TOKENS), size)
+
+
 SEARCH: Final = Declaration(
     name="search",
     accepts=frozenset({"text"}),
@@ -88,8 +101,8 @@ SEARCH: Final = Declaration(
 )
 READ: Final = Declaration(
     name="read",
-    accepts=frozenset({"documents", "pages", "text"}),
-    needs=frozenset({"documents", "pages"}),
+    accepts=frozenset({"documents", "pages", "items", "replies", "text"}),
+    needs=frozenset({"documents", "pages", "items", "replies"}),
     gives="notes",
     permission="knowledge_bases:use",
     cost=_reading,
@@ -99,8 +112,8 @@ READ: Final = Declaration(
 )
 TABLE: Final = Declaration(
     name="table",
-    accepts=frozenset({"documents"}),
-    needs=frozenset({"documents"}),
+    accepts=frozenset({"documents", "replies"}),
+    needs=frozenset({"documents", "replies"}),
     gives="tables",
     permission="knowledge_bases:use",
     cost=lambda entry, documents: 0,
@@ -122,8 +135,8 @@ CALCULATE: Final = Declaration(
 )
 WRITE: Final = Declaration(
     name="write",
-    accepts=frozenset({"documents", "pages", "notes", "text", "calculation"}),
-    needs=frozenset({"documents", "pages", "notes", "text", "calculation"}),
+    accepts=frozenset({"documents", "pages", "items", "replies", "notes", "text", "calculation"}),
+    needs=frozenset({"documents", "pages", "items", "replies", "notes", "text", "calculation"}),
     gives="text",
     permission="agents:use",
     cost=lambda entry, documents: WRITING_ATTEMPTS * largest_call(entry),
@@ -156,14 +169,62 @@ WEB_READ: Final = Declaration(
     sends_out=True,
     run=WebSession.open,
 )
+# The person's own mail and calendar (spec 044). They receive nothing: their words, their period and
+# their number are in the approved plan, and nothing read can change them (FR-5).
+MAIL: Final = Declaration(
+    name="mail",
+    accepts=frozenset(),
+    needs=frozenset(),
+    gives="items",
+    permission="mail:connect",
+    cost=lambda entry, documents: 0,
+    max_documents=MAX_OUTSIDE_ITEMS,
+    sends_out=False,
+    run=Outside.emails,
+)
+CALENDAR: Final = Declaration(
+    name="calendar",
+    accepts=frozenset(),
+    needs=frozenset(),
+    gives="items",
+    permission="calendar:connect",
+    cost=lambda entry, documents: 0,
+    max_documents=MAX_OUTSIDE_ITEMS,
+    sends_out=False,
+    run=Outside.events,
+)
+# An external tool sends out even when it only reads: its arguments leave (ADR-0033, point 1).
+TOOL: Final = Declaration(
+    name="tool",
+    accepts=frozenset({"documents", "pages", "items", "replies", "notes", "text", "calculation"}),
+    needs=frozenset(),
+    gives="replies",
+    permission="agents:use",
+    cost=_calls,
+    max_documents=MAX_TOOL_CALLS,
+    sends_out=True,
+    run=Outside.call,
+)
 WEB: Final = frozenset({WEB_SEARCH.name, WEB_READ.name})
+PERSONAL: Final = frozenset({MAIL.name, CALENDAR.name})
+SERVICES: Final = PERSONAL | {TOOL.name}
 # Those that send out only what they show first, with the label of all that was read to write it
-# (`mission/web.py`). Any other one that sends out receives public texts only.
-SHOWN_FIRST: Final = WEB
+# (`mission/web.py`, `mission/services.py`). Any other one that sends out receives public texts
+# only.
+SHOWN_FIRST: Final = WEB | {TOOL.name}
+# What only the approved plan may open: a revision is written by a model that has read (spec 044,
+# FR-6 bis).
+APPROVED_ONLY: Final = SERVICES
 
 Registry = Mapping[str, Declaration[Any]]
 CAPABILITIES: Final[Registry] = MappingProxyType(
-    {d.name: d for d in (SEARCH, READ, TABLE, CALCULATE, WRITE, WEB_SEARCH, WEB_READ)}
+    {
+        d.name: d
+        for d in (
+            *(SEARCH, READ, TABLE, CALCULATE, WRITE, WEB_SEARCH, WEB_READ),
+            *(MAIL, CALENDAR, TOOL),
+        )
+    }
 )
 
 

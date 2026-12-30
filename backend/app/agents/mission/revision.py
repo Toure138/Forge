@@ -13,6 +13,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
+from app.agents.capabilities.registry import APPROVED_ONLY
 from app.agents.mission.plan import Problems, ProposedTask, Room, WebTask, tasks_of
 from app.schemas.missions import (
     MAX_ADDED_TASKS,
@@ -103,7 +104,7 @@ def revised(
             most=MAX_ADDED_TASKS,
             documents=documents,
             pages=pages,
-            capabilities={task.capability for task in plan.tasks},
+            capabilities={task.capability for task in plan.tasks} - APPROVED_ONLY,
             given={f"t{n + 1}": (tasks[n].capability, n) for n in done},
             first=len(tasks),
         ),

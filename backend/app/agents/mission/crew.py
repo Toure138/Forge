@@ -27,6 +27,13 @@ MANY_ITEMS: Final = 3
 # The tasks that may be done again, one rank above, when the answers of their model are of no use.
 MAY_BE_REDONE: Final = frozenset({"calculate", "write"})
 ASKS_A_MODEL: Final = MAY_BE_REDONE | {"read"}
+# Those that give documents to read, or what is read like them.
+_SOURCES: Final = frozenset({"search", "web_read", "mail", "calendar", "tool"})
+
+
+def asks_a_model(task: MissionTask) -> bool:
+    """A tool too, when the plan does not hold its calls (spec 044)."""
+    return task.capability in ASKS_A_MODEL or (task.tool is not None and not task.tool.calls)
 
 
 @dataclass(frozen=True)
@@ -59,7 +66,7 @@ class Crew:
         """The model of each task, what a person is shown before they approve; None: it asks
         nothing of one."""
         return tuple(
-            self.of(strength_of(tasks, n, items=items)) if task.capability in ASKS_A_MODEL else None
+            self.of(strength_of(tasks, n, items=items)) if asks_a_model(task) else None
             for n, task in enumerate(tasks)
         )
 
@@ -94,7 +101,7 @@ def _several_documents(tasks: Sequence[MissionTask], n: int) -> bool:
         if waited not in owed:
             owed.add(waited)
             left += tasks[waited].after
-    sources = [tasks[one] for one in owed if tasks[one].capability in ("search", "web_read")]
+    sources = [tasks[one] for one in owed if tasks[one].capability in _SOURCES]
     return any(one.max_documents is None for one in sources) or (
         sum(one.max_documents or 0 for one in sources) > 1
     )

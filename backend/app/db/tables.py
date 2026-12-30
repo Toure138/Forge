@@ -1550,6 +1550,9 @@ missions = Table(
     # while it runs, the answer of its person to what is about to leave, erased once read.
     Column("web", JSONB),
     Column("sending", JSONB),
+    # Spec 044 (migration 0037): the emails, the events and the answers of a tool that the result
+    # cites (`schemas.outside.KeptOutside`): of the first two, encrypted references only.
+    Column("outside", JSONB),
     # Spec 038 (migration 0033): the models agreed to, by task (`services.missions.TaskModels`).
     Column("models", JSONB),
     # Spec 039 (migration 0034): the plan that gave a complete result, when it is not `plan`; the
@@ -1604,6 +1607,12 @@ missions = Table(
         "web IS NULL OR (jsonb_typeof(web) = 'object' AND pg_column_size(web) <= 200000)",
         name="web",
     ),
+    CheckConstraint(
+        "outside IS NULL "
+        "OR (jsonb_typeof(outside) = 'object' AND pg_column_size(outside) <= 200000)",
+        name="outside",
+    ),
+    UniqueConstraint("organization_id", "id"),  # the target of `result_exports` (0037)
     CheckConstraint(
         "sending IS NULL OR (status = 'running' AND jsonb_typeof(sending) = 'object' "
         "AND pg_column_size(sending) <= 4000)",
@@ -1949,7 +1958,8 @@ result_exports = Table(
     Column("id", Uuid, primary_key=True),
     Column("organization_id", Uuid, nullable=False),
     Column("user_id", Uuid, ForeignKey("users.id"), nullable=False),
-    Column("run_id", Uuid, nullable=False),
+    Column("run_id", Uuid),  # of a workflow, or
+    Column("mission_id", Uuid),  # of a Mission (spec 044, migration 0037)
     Column("confirmation_id", Uuid, nullable=False, unique=True),
     Column("kind", Text, nullable=False),
     Column("outcome", Text),
@@ -1960,6 +1970,12 @@ result_exports = Table(
         ["workflow_runs.organization_id", "workflow_runs.id"],
         ondelete="CASCADE",
     ),
+    ForeignKeyConstraint(
+        ["organization_id", "mission_id"],
+        ["missions.organization_id", "missions.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint("(run_id IS NULL) <> (mission_id IS NULL)", name="origin"),
     CheckConstraint(_in("kind", RESULT_EXPORT_KIND_VALUES), name="kind"),
     CheckConstraint(
         f"outcome IS NULL OR {_in('outcome', RESULT_EXPORT_OUTCOME_VALUES)}", name="outcome"
@@ -1970,6 +1986,12 @@ result_exports = Table(
         name="finished",
     ),
     Index("ix_result_exports_organization_id_run_id", "organization_id", "run_id"),
+    Index(
+        "ix_result_exports_organization_id_mission_id",
+        "organization_id",
+        "mission_id",
+        postgresql_where=text("mission_id IS NOT NULL"),
+    ),
 )
 
 # Checkpoints of `assistant` (AsyncPostgresSaver, langgraph-checkpoint-postgres 3.2.1): the

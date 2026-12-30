@@ -29,9 +29,14 @@ from app.schemas.agents import RagOutcome
 from app.schemas.analyses import DocumentReading
 from app.schemas.answer_blocks import AnswerBlocks
 from app.schemas.calculations import CalculationRef
+from app.schemas.calendar import ApprovalEvent, CalendarPeriod
 from app.schemas.common import MissionCapability as MissionCapability
+from app.schemas.mail import ApprovalEmail
 from app.schemas.models import ModelRef
+from app.schemas.outside import OutsideUse, ServiceReason
+from app.schemas.result_exports import ResultExportKind
 from app.schemas.search import CitedSource
+from app.schemas.tool_servers import ExternalArgument, Fingerprint, ToolKind
 from app.schemas.web import WebUse
 from app.schemas.workflows import MAX_WORKFLOW_COST_USD, MAX_WORKFLOW_DOCUMENTS
 
@@ -49,6 +54,10 @@ MAX_RUN_TASKS: Final = MAX_TASKS + MAX_REVISIONS * MAX_ADDED_TASKS
 MAX_TASK_NAME: Final = 80
 MAX_INSTRUCTIONS: Final = 1_500
 MAX_SENTENCE: Final = 300
+# Of a task that reads outside Forge (spec 044): the emails or the events, and the calls of a tool.
+MAX_OUTSIDE_ITEMS: Final = 20
+MAX_TOOL_CALLS: Final = 20
+MAX_CALLS_LENGTH: Final = 20_000  # characters of all the calls of a task, once written
 
 MissionStatus = Literal[
     "asking",  # waits for the answers to its questions
@@ -89,6 +98,7 @@ MissionCause = Literal[
     "no_table",
     "not_calculable",
     "no_web",  # spec 037: refused, not available, or no page that could be read
+    "no_service",  # spec 044: the mail, the calendar or the tool, refused or not available
 ]
 # Why a plan was refused: our words, for the model that tries again and for the person.
 MissionProblem = Literal[
@@ -106,6 +116,9 @@ MissionProblem = Literal[
     "no_result",
     "unknown_knowledge_base",
     "unknown_address",
+    "unknown_tool",  # these three: spec 044
+    "several_servers",
+    "wrong_call",
     "too_many_documents",
     "empty_text",
     "wrong_items",
@@ -124,6 +137,7 @@ MissionErrorCode = Literal[
     "mission_no_table",
     "mission_not_calculable",
     "mission_no_web",
+    "mission_no_service",
     "spending_limit_reached",
 ]
 
@@ -172,10 +186,26 @@ class MissionRevision(_Strict):
     added: Annotated[tuple[MissionCapability, ...], Field(min_length=1, max_length=MAX_ADDED_TASKS)]
 
 
+class MissionTool(_Strict):
+    """The external tool that a task calls (spec 044, FR-3), as it was when the plan was made: one
+    that changed since is not called. `calls`: the arguments of each call, a JSON object in its
+    canonical form; empty: they are written while the Mission runs, from what the task receives."""
+
+    server_id: UUID
+    server: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+    host: Annotated[str, StringConstraints(min_length=1, max_length=253)]
+    name: Annotated[str, StringConstraints(min_length=1, max_length=60)]
+    kind: ToolKind
+    fingerprint: Fingerprint
+    calls: Annotated[tuple[str, ...], Field(max_length=MAX_TOOL_CALLS)] = ()
+
+
 class MissionTask(_Strict):
     """One task; `after`: the positions of those whose results it receives, all before it. The
-    bases and the days are of « Chercher » only. Of « Lire une page » (spec 037): how many pages, in
-    `max_documents`, and the `addresses` that the person wrote, instead of links."""
+    bases are of « Chercher » only. Of « Lire une page » (spec 037): how many pages, in
+    `max_documents`, and the `addresses` that the person wrote, instead of links. Of the mail and of
+    the calendar (spec 044): the `words` to look for, none for everything, the days or the `period`,
+    and how many items; of an external tool, `tool`, and how many calls."""
 
     name: Annotated[str, StringConstraints(min_length=1, max_length=MAX_TASK_NAME)]
     capability: MissionCapability
@@ -186,13 +216,18 @@ class MissionTask(_Strict):
     max_documents: int | None = Field(default=None, ge=1, le=MAX_WORKFLOW_DOCUMENTS)
     recent_days: RecentDays | None = None
     addresses: Annotated[tuple[str, ...], Field(max_length=5)] = ()
+    words: Annotated[str | None, StringConstraints(max_length=MAX_SENTENCE)] = None
+    period: CalendarPeriod | None = None
+    tool: MissionTool | None = None
 
 
 class MissionPlan(_Strict):
     """What the preparation gave, checked (`agents/mission/plan.py`). `tasks`, in the order they
     run, the last one giving the result: none unless there is a plan to approve. `expected_items`:
     what the result must hold; `language`: the one it is written in, if it is known; `slides`: it is
-    a presentation (spec 036)."""
+    a presentation (spec 036); `deposit`: the person wants it in Google Docs or Sheets, which they
+    confirm once they have it (spec 044, Q6); `closed`: why the plan does without a service that the
+    request needs."""
 
     understanding: Understanding
     questions: Annotated[tuple[Sentence, ...], Field(max_length=MAX_QUESTIONS)] = ()
@@ -201,6 +236,8 @@ class MissionPlan(_Strict):
     expected_items: Annotated[tuple[ExpectedItem, ...], Field(max_length=MAX_ITEMS)] = ()
     language: Language | None = None
     slides: bool = False
+    deposit: ResultExportKind | None = None
+    closed: tuple[ServiceReason, ...] = ()
 
     @model_validator(mode="after")
     def _each_task_waits_for_those_before(self) -> Self:
@@ -239,6 +276,16 @@ class MissionOffer(BaseModel):
     max_cost_usd: float = Field(ge=0, le=MAX_WORKFLOW_COST_USD)
 
 
+class MissionToolView(BaseModel):
+    """`calls`: the arguments of each call, shown whole."""
+
+    server: str  # untrusted, like all that follows
+    host: str
+    name: str
+    kind: ToolKind
+    calls: list[list[ExternalArgument]]
+
+
 class MissionTaskView(BaseModel):
     """`model`: the one that does it, when the Mission may use several (spec 038); `redone`: it was
     done again by that of the rank above."""
@@ -252,6 +299,9 @@ class MissionTaskView(BaseModel):
     max_documents: int | None
     recent_days: RecentDays | None
     addresses: list[str]
+    words: str | None = None
+    period: CalendarPeriod | None = None
+    tool: MissionToolView | None = None
     state: TaskState
     model: ModelRef | None = None
     redone: bool = False
@@ -262,7 +312,8 @@ class MissionView(BaseModel):
     approved. `from_method`: launched from a method (spec 039); « received » from somebody else, the
     `instructions` and `expected` of its tasks are empty, but for the words of a web search.
     `tasks`: those of the plan; `added`: those of its revisions, in their order. `ending`: of a
-    Mission that gave a result."""
+    Mission that gave a result. `closed`: why the plan could not use, or can no longer use, a
+    service (spec 044, FR-2)."""
 
     mission_id: UUID
     status: MissionStatus
@@ -272,6 +323,7 @@ class MissionView(BaseModel):
     not_possible: list[str]
     expected_items: list[ExpectedItem]
     slides: bool
+    deposit: ResultExportKind | None = None
     revisions: list[MissionRevision]
     added: list[TaskState]
     ending: MissionEnding | None
@@ -279,6 +331,7 @@ class MissionView(BaseModel):
     offer: MissionOffer | None
     expires_at: datetime
     from_method: MissionOrigin | None = None
+    closed: list[ServiceReason] = []
 
 
 class ApproveMission(BaseModel):
@@ -314,12 +367,29 @@ class MissionProgress(BaseModel):
 class MissionSending(BaseModel):
     """The data of the SSE `sending` event (spec 037, FR-7): the exact texts that would leave for
     the web, from private documents. The Mission waits for `AnswerSending`, `seconds` at most, then
-    does without. Only the words of a search may be corrected."""
+    does without. Only the words of a search may be corrected.
+
+    Also what the person approves line by line (spec 044, FR-4, FR-9): the `emails` or the `events`
+    found, before anything of them is read, or the `calls` of `tool`, with all their arguments."""
 
     sending_id: UUID
-    kind: Literal["search", "pages"]
-    texts: list[str] = Field(min_length=1)
+    kind: Literal["search", "pages", "mail", "calendar", "calls"]
+    texts: list[str] = []
+    emails: list[ApprovalEmail] = []
+    events: list[ApprovalEvent] = []
+    tool: MissionToolView | None = None
     seconds: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _something_to_approve(self) -> Self:
+        given = {
+            "mail": self.emails,
+            "calendar": self.events,
+            "calls": self.tool.calls if self.tool is not None else [],
+        }
+        if not given.get(self.kind, self.texts):
+            raise ValueError("nothing is asked")
+        return self
 
 
 def _on_one_line(words: str) -> str:
@@ -329,7 +399,8 @@ def _on_one_line(words: str) -> str:
 
 
 class AnswerSending(BaseModel):
-    """`words`: those that leave instead, written by the person; of a search only."""
+    """`words`: those that leave instead, written by the person; of a search only. `kept`: the
+    positions of the lines agreed to, from 0, of a list; None: all of them."""
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
@@ -339,6 +410,10 @@ class AnswerSending(BaseModel):
         str | None,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=300),
         AfterValidator(lambda words: None if words is None else _on_one_line(words)),
+    ] = None
+    kept: Annotated[
+        list[Annotated[int, Field(ge=0, lt=MAX_OUTSIDE_ITEMS, strict=True)]] | None,
+        Field(min_length=1, max_length=MAX_OUTSIDE_ITEMS),
     ] = None
 
 
@@ -368,6 +443,7 @@ class MissionFinal(BaseModel):
     blocks: AnswerBlocks = []
     calculations: list[CalculationRef] = []  # those it was written from (spec 035)
     web: WebUse | None = None  # what left and the pages cited (spec 037)
+    outside: OutsideUse | None = None  # what came from the mail, the calendar, a tool (spec 044)
 
     @model_validator(mode="after")
     def _a_partial_result_says_so(self) -> Self:
