@@ -449,8 +449,13 @@ def test_invitation_sends_no_email_and_appears_at_next_login(
         (i["id"], i["organization_name"], i["role"], i["invited_by_name"]) for i in mine.json()
     ] == [(created.json()["id"], "Acme", "guest", "Bob Durand")]
     assert client.get("/api/organizations").json() == []  # not a member before accepting
-    # Spec 023 reads the headers of received messages with it: nothing there sends.
-    assert mail_imports(APP_DIR) == ["drive/mail_text.py: email.message"]
+    # Spec 023 reads the headers of received messages with it: nothing there sends. Spec 041 writes
+    # the emails that a person confirmed; an invitation does not come near it.
+    assert mail_imports(APP_DIR) == [
+        "drive/gmail_send.py: email.message",
+        "drive/gmail_send.py: email.policy",
+        "drive/mail_text.py: email.message",
+    ]
 
 
 def test_same_domain_without_invitation_gets_no_membership(

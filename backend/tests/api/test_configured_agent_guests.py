@@ -149,6 +149,22 @@ OPEN_TO_GUESTS = {
     "get_mail_connection",
     "remove_mail_connection",
     "authorize_mail",
+    # the same for their calendar (spec 029) and for sending (spec 041)
+    "get_calendar_connection",
+    "remove_calendar_connection",
+    "authorize_calendar",
+    "get_mail_sending_connection",
+    "remove_mail_sending_connection",
+    "authorize_mail_sending",
+}
+# Refused to a Guest by `require_somewhere`.
+ABOUT_THEMSELVES = {
+    "start_drive_authorization",
+    "list_drive_folders",
+    "start_mail_authorization",
+    "start_calendar_authorization",
+    "start_mail_sending_authorization",
+    "create_copilot_link",
 }
 # The door of these is open, then `require_agent` refuses (`test_configured_agent_access.py`).
 REFUSED_BY_THE_AGENT = {
@@ -226,15 +242,16 @@ def test_guest_reader_is_refused_everywhere_else(drive_world: World) -> None:
             let_in[name] = response.status_code
 
     assert let_in == {}
-    # Audited, one by one, except what is about the person's own Google account (their Drive, its
-    # folders, their mailbox) or their own browser, which belongs to no organization.
+    # Audited, one by one, except what is about the person's own Google account or browser, which
+    # belongs to no organization: a refusal goes to the security log of the platform.
     denials = [e for e in world.audit(world.acme)[len(before) :] if e["actor_user_id"]]
     assert {(e["action"], e["actor_user_id"]) for e in denials} == {
         ("permission.denied", world.dave.id)
     }
     # A refusal that says « it does not exist » journals nothing.
     hidden = [name for name in swept if "support:operate" in declared[name]]
-    assert len(denials) == len(swept) - 4 - len(hidden)
+    assert swept >= ABOUT_THEMSELVES
+    assert len(denials) == len(swept) - len(ABOUT_THEMSELVES) - len(hidden)
     assert rows() == state
 
 

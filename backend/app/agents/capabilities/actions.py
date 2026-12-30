@@ -32,6 +32,8 @@ RESERVED: Final[frozenset[OrganizationPermission]] = frozenset(
         "spending:manage",
         "results:manage_export",
         "mail:manage",
+        "mail:manage_sending",
+        "calendar:manage",
         "tool_servers:manage",
         "copilot:manage",
         "web:manage",

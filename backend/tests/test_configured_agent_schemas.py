@@ -187,6 +187,7 @@ def test_run_request_accepts_a_model_and_a_conversation() -> None:
         "message": "Quel préavis ?",
         "stopped_answer_ids": None,  # spec 025
         "as_table": False,  # spec 027
+        "forge": False,  # spec 040
     }
 
 

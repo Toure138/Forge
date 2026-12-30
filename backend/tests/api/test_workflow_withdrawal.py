@@ -60,7 +60,7 @@ def withdraw(owner: TestClient, workflow: Workflow, cause: str, person: Person) 
     elif cause == "other owner":
         # The same facts as without any run (`test_workflow_administration.py`).
         answer = owner.put(f"{path}/owner", json={"user_id": str(person.id)})
-        facts = {"id", "name", "owner", "scope", "created_at"}
+        facts = {"id", "name", "owner", "scope", "created_at", "is_method"}
         assert (answer.status_code, {*answer.json()}) == (200, facts)
         return
     else:

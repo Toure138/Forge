@@ -109,6 +109,7 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "results:download",
             "results:export",
             "copilot:use",
+            "copilot:act",
             "web:use",
         ]
     ),
@@ -145,6 +146,7 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "mail:manage_sending",
             "results:manage_export",
             "copilot:use",
+            "copilot:act",
             "web:use",
             "copilot:manage",
             "web:manage",

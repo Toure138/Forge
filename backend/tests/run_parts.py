@@ -273,17 +273,18 @@ def parts(tests: Path = TESTS) -> dict[str, list[str]]:
 
 
 def whole(tests: Path = TESTS) -> dict[str, list[str]]:
-    """The parts of the whole suite, about as long as each other. The API tests alone take 30
-    minutes and the other parts 18 (2026-12-25): each of those takes one API file in eight."""
+    """The parts of the whole suite, about as long as each other. Alone, the API tests take
+    110 minutes, « rest » 39 and « forge_test » 29 (2026-12-30): of ten API files, two go to the
+    second and three to the third."""
     chosen = parts(tests)
     api = sorted(
         file.relative_to(tests).as_posix()
         for path in chosen["api"]
         for file in (tests / path).rglob("test_*.py")
     )
-    chosen["forge_test"] += api[::8]
-    chosen["rest"] += api[4::8]
-    chosen["api"] = [file for i, file in enumerate(api) if i % 4 != 0]
+    chosen["forge_test"] += [file for i, file in enumerate(api) if i % 10 in (0, 3, 7)]
+    chosen["rest"] += [file for i, file in enumerate(api) if i % 10 in (2, 5)]
+    chosen["api"] = [file for i, file in enumerate(api) if i % 10 in (1, 4, 6, 8, 9)]
     return chosen
 
 

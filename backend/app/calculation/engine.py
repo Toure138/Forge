@@ -155,8 +155,8 @@ def _sure(rows: Iterable[Row], places: Sequence[int]) -> _Done:
 
 def _filter(rows: Sequence[Row], step: FilterStep) -> _Done:
     done = _sure(rows, [place for place, _, _ in step.conditions])
-    tests = [(place, _test(test, values)) for place, test, values in step.conditions]
-    done.rows = [row for row in done.rows if all(test(row.cells[p]) for p, test in tests)]
+    checks = [(place, _test(test, values)) for place, test, values in step.conditions]
+    done.rows = [row for row in done.rows if all(test(row.cells[p]) for p, test in checks)]
     return done
 
 

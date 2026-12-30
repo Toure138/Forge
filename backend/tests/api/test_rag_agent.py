@@ -388,7 +388,8 @@ def test_start_checks_in_order(kb_world: World) -> None:
 def test_rag_outcomes_mirror_the_database_and_the_graph() -> None:
     """Contract (plan « Schémas Pydantic »): `RagResult.outcome` has exactly the outcomes of the
     RAG graph and of the `conversation_messages.outcome` constraint."""
-    assert get_args(RagOutcome) == RAG_OUTCOME_VALUES == get_args(Outcome)
+    # Spec 043: « acted » is written by the copilot, never by the graph.
+    assert get_args(RagOutcome) == RAG_OUTCOME_VALUES == (*get_args(Outcome), "acted")
 
 
 class PoolProbeEmbedder(FakeEmbedder):

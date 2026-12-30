@@ -29,6 +29,11 @@ BY_ID = {example["id"]: example for example in EXAMPLES}
 each_example = pytest.mark.parametrize("example", EXAMPLES, ids=IDS)
 
 
+def kept(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """As they are read back: `period` is a setting of the calendar only (spec 029)."""
+    return [step | ({"period": None} if step["block"] == "search" else {}) for step in steps]
+
+
 def copy(
     client: TestClient, example: dict[str, Any], /, *bases: KnowledgeBase, **fields: Any
 ) -> Any:
@@ -74,7 +79,7 @@ def test_each_example_is_created_as_it_is(kb_world: World, example: dict[str, An
         workflow = saved(world, world.carole, answer)
         detail = carole.get(f"{WORKFLOWS}/{workflow.id}").json()
         assert answer.json() == detail
-        assert detail["steps"] == example["steps"]
+        assert detail["steps"] == kept(example["steps"])
         assert (detail["name"], detail["description"]) == (example["name"], example["description"])
         assert detail["default_model_id"] is None
         assert detail["knowledge_bases"] == [{"id": str(world.contrats.id), "name": "Contrats"}]
@@ -106,13 +111,13 @@ def test_copies_are_independent(kb_world: World) -> None:
     answer = eve.put(
         f"{WORKFLOWS}/{mine.id}", json=sent(example, world.contrats.id, steps=steps, name="À moi")
     )
-    assert (answer.status_code, answer.json()["steps"]) == (200, steps)
+    assert (answer.status_code, answer.json()["steps"]) == (200, kept(steps))
     assert (world.workflow_row(theirs), carole.get(path).json()) == before
 
     assert eve.delete(f"{WORKFLOWS}/{mine.id}").status_code == 204
     assert world.workflow_row(mine) is None
     assert (world.workflow_row(theirs), carole.get(path).json()) == before
-    assert copy(eve, example, world.contrats).json()["steps"] == example["steps"]
+    assert copy(eve, example, world.contrats).json()["steps"] == kept(example["steps"])
 
 
 def test_copy_outlives_its_example(kb_world: World) -> None:
@@ -129,7 +134,7 @@ def test_copy_outlives_its_example(kb_world: World) -> None:
     carole = office.client(careful())
     workflow = saved(world, world.carole, copy(carole, former, world.contrats))
     path = f"{WORKFLOWS}/{workflow.id}"
-    assert carole.get(path).json()["steps"] == former["steps"]
+    assert carole.get(path).json()["steps"] == kept(former["steps"])
     changed = sent(former, world.contrats.id, description="Encore utile.")
     assert carole.put(path, json=changed).json()["description"] == "Encore utile."
     final = to_the_end(office, carole, workflow, answers_to(former))

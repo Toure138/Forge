@@ -127,7 +127,7 @@ def _filled(
         if one is None:
             return "unknown_table"
         rows = Rows.of(one.made.result)
-    batch = filled(
+    found = filled(
         Template(
             subject=answer.subject,
             text=answer.text,
@@ -137,7 +137,7 @@ def _filled(
         ),
         known,
     )
-    return "no_recipient" if isinstance(batch, Batch) and not batch.emails else batch
+    return "no_recipient" if isinstance(found, Batch) and not found.emails else found
 
 
 def _calculations(outcomes: Mapping[int, Outcome]) -> list[NamedCalculation]:

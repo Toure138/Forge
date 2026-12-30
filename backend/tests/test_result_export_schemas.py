@@ -104,6 +104,7 @@ def test_seal_and_closed_lists() -> None:
     assert get_args(result_exports.ResultExportOutcome) == tables.RESULT_EXPORT_OUTCOME_VALUES
     assert set(get_args(result_exports.ResultExportErrorCode)) == {
         "workflow_run_not_found",
+        "conversation_not_found",  # spec 044: the result of a Mission
         "result_not_recognized",
         "result_export_disabled",
         "result_has_no_table",
