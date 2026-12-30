@@ -134,6 +134,8 @@ CALENDAR_029 = """
   |---|:-:|:-:|:-:|:-:|
   | Autoriser la lecture de son agenda | ✅ | ✅ | ✅ | ❌ |
   | Régler la lecture de l'agenda pour l'organisation | ✅ | ✅ | ❌ | ❌ |
+  | Autoriser l'envoi de courriels | ✅ | ✅ | ✅ | ❌ |
+  | Régler l'envoi de courriels pour l'organisation | ✅ | ✅ | ❌ | ❌ |
 """
 
 # specs/031-acces-de-support/spec.md, FR-5, FR-7 and FR-8 (rows added to the matrix).
@@ -518,6 +520,20 @@ ACTIONS: dict[str, dict[str, Action]] = {
             "/api/organization/calendar-access", json={"mode": "off"}
         ),
     },
+    # Spec 041 (FR-18, FR-19).
+    "Autoriser l'envoi de courriels": {
+        "connect_mail_sending": lambda c, _: c.post("/api/drive/mail-sending-authorizations"),
+    },
+    "Régler l'envoi de courriels pour l'organisation": {
+        "get_mail_sending": lambda c, _: c.get("/api/organization/mail-sending"),
+        "set_mail_sending": lambda c, _: c.put(
+            "/api/organization/mail-sending",
+            json={
+                **{"mode": "off", "domain": None, "batch_limit": 30, "person_limit": 50},
+                "organization_limit": 200,
+            },
+        ),
+    },
     "Savoir qu'un accès de support est ouvert": {
         "list_open_support": lambda c, _: c.get("/api/organization/support"),
     },
@@ -564,10 +580,10 @@ def test_every_row_of_the_matrix_is_tried() -> None:
     assert list(ACTIONS) == list(MATRIX)
     # 9 rows of spec 001, 3 of spec 003, 6 of spec 004, 1 of spec 006, 3 of spec 009,
     # 2 of spec 013, 1 of spec 018 (two actions of spec 021 in it), 1 of spec 020, 2 of spec 022,
-    # 2 of spec 031, 2 of spec 029
-    assert len(MATRIX) == 35
+    # 2 of spec 031, 2 of spec 029, 2 of spec 041
+    assert len(MATRIX) == 37
     assert all(ACTIONS[label] for label in MATRIX)
-    assert len(CASES) == len(set(CASES)) == 276  # 69 actions, 4 roles
+    assert len(CASES) == len(set(CASES)) == 288  # 72 actions, 4 roles
     assert {name for actions in ACTIONS.values() for name in actions} >= ACTIONS_ON_ANOTHER_BASE
 
 

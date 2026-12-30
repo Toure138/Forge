@@ -60,6 +60,7 @@ from app.db.engine import create_engine
 from app.drive.calendar import CalendarClient
 from app.drive.export import GoogleExport
 from app.drive.gmail import GmailClient
+from app.drive.gmail_send import GmailSend
 from app.drive.log import warn_if_drive_unavailable
 from app.drive.transport import GoogleOnlyTransport
 from app.ingestion.embedder import Embedder
@@ -70,6 +71,7 @@ from app.services.calendar_connections import CalendarConnections
 from app.services.drive_connections import DriveConnections
 from app.services.drive_export_connections import DriveExportConnections
 from app.services.mail_connections import MailConnections
+from app.services.mail_sending_connections import MailSendingConnections
 from app.services.rerank import Reranker
 from app.services.storage import OriginalStore
 from app.services.tool_servers import ToolServers
@@ -182,10 +184,14 @@ def create_app(
             app.state.calendar = CalendarConnections(
                 app.state.engine, settings, app.state.drive.oauth, app.state.clock
             )
+            app.state.mail_sending = MailSendingConnections(  # spec 041
+                app.state.engine, settings, app.state.drive.oauth, app.state.clock
+            )
             # Spec 022 (plan P5): the creations of the sending of a result, on the same client.
             app.state.gmail = GmailClient(drive_http)
             app.state.calendar_client = CalendarClient(drive_http)  # spec 029
             app.state.google_export = GoogleExport(drive_http)
+            app.state.gmail_send = GmailSend(drive_http)  # spec 041
             app.state.identity_provider = GoogleOIDCProvider(settings, google_http, app.state.clock)
             app.state.tool_servers = ToolServers(
                 app.state.engine,

@@ -16,6 +16,7 @@ from app.services.drive_access import FileAccess
 from app.services.drive_connections import DriveConnections
 from app.services.drive_export_connections import DriveExportConnections
 from app.services.mail_connections import MailConnections
+from app.services.mail_sending_connections import MailSendingConnections
 from app.services.storage import OriginalStore
 
 
@@ -64,6 +65,11 @@ def _calendar(request: Request) -> CalendarConnections:
     return calendar
 
 
+def _mail_sending(request: Request) -> MailSendingConnections:
+    sending: MailSendingConnections = request.app.state.mail_sending
+    return sending
+
+
 def _file_access(request: Request) -> FileAccess:
     state = request.app.state
     return FileAccess(state.engine, state.drive, state.settings, state.clock)
@@ -78,4 +84,5 @@ DriveDep = Annotated[DriveConnections, Depends(_drive)]
 DriveExportDep = Annotated[DriveExportConnections, Depends(_drive_export)]
 MailDep = Annotated[MailConnections, Depends(_mail)]
 CalendarDep = Annotated[CalendarConnections, Depends(_calendar)]
+MailSendingDep = Annotated[MailSendingConnections, Depends(_mail_sending)]
 FileAccessDep = Annotated[FileAccess, Depends(_file_access)]

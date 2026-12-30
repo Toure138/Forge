@@ -135,6 +135,12 @@ WRITES = {
         can_delete=False,
         columns_only=True,
     ),
+    # Spec 041 (migration 0038): a batch moves on and goes with its Mission; a line of the count
+    # is taken back by its person when nothing left.
+    "email_batches": Writes(
+        "version = version + 1", can_update=True, can_delete=False, columns_only=True
+    ),
+    "email_sendings": Writes("sent_at = sent_at", can_update=False, can_delete=True),
     # Spec 042 (migration 0025): a forbidden site is added or taken back, never changed.
     "copilot_forbidden_sites": Writes("site = 'hacked'", can_update=False, can_delete=True),
     # Spec 031 (migration 0027): the code is replaced, never deleted but with its organization.
@@ -556,6 +562,14 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("result_exports", "app"): Access(
         "outcome = 'refused', finished_at = started_at", can_insert=True, can_delete=False
     ),
+    # Spec 041 (migration 0038, AC-12): a batch is its person's only; the lines are counted by the
+    # organization. What forge_expiry reaches is in `test_email_expiry.py`.
+    ("email_batches", "app"): Access(
+        "version = version + 1", can_insert=True, can_delete=False, owner_only=True
+    ),
+    ("email_sendings", "app"): Access(
+        None, can_insert=True, can_delete=True, owner_only=True, org_read=True
+    ),
     # Spec 042 (migration 0025, AC-13): forge_app only.
     ("copilot_forbidden_sites", "app"): Access(None, can_insert=True, can_delete=True),
     # Spec 031 (migration 0027, AC-9): what forge_support reaches is in
@@ -853,6 +867,10 @@ ANALYSIS_FIXED_VALUES: tuple[tuple[str, str, object], ...] = (
     # Spec 039: whose method it comes from is not changed either.
     ("missions", "method_id", None),
     ("missions", "from_method", "own"),
+    # Spec 041: nor when a batch expires, nor whose it is.
+    ("email_batches", "expires_at", datetime(2030, 1, 1, tzinfo=UTC)),
+    ("email_batches", "mission_id", uuid.uuid4()),
+    ("email_batches", "user_id", uuid.uuid4()),
 )
 
 
@@ -1409,6 +1427,8 @@ PERSONAL_UPDATES = {
     "gmail_connections": "status = 'reconnect_required'",
     # Spec 029: the authorization to read one's calendar, likewise.
     "calendar_connections": "status = 'reconnect_required'",
+    # Spec 041: the authorization to send an email, likewise.
+    "gmail_send_connections": "status = 'reconnect_required'",
 }
 assert PERSONAL_UPDATES.keys() == set(PERSONAL_TABLES)
 
@@ -1599,7 +1619,9 @@ def test_worker_never_reaches_the_sendings(
         pg_worker.rollback()
 
 
-@pytest.mark.parametrize("table", ["gmail_connections", "calendar_connections"])
+@pytest.mark.parametrize(
+    "table", ["gmail_connections", "calendar_connections", "gmail_send_connections"]
+)
 def test_only_the_api_reaches_a_reading_authorization(
     two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection, table: str
 ) -> None:

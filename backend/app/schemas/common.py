@@ -42,6 +42,8 @@ Permission = Literal[
     "mail:manage",  # spec 023 (FR-22)
     "calendar:connect",  # spec 029 (FR-15)
     "calendar:manage",  # spec 029 (FR-14)
+    "mail:send",  # spec 041 (FR-19)
+    "mail:manage_sending",  # spec 041 (FR-18)
     "tool_servers:manage",  # spec 024 (FR-1)
     "conversations:manage_own",  # spec 014
     "attachments:add",  # spec 017

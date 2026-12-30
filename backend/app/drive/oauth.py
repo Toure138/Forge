@@ -47,23 +47,28 @@ MAIL_SCOPE: Final = f"openid email {GMAIL_READONLY_SCOPE}"
 # Only the calendars that the person owns (spec 029, ADR-0032).
 CALENDAR_READONLY_SCOPE: Final = "https://www.googleapis.com/auth/calendar.events.owned.readonly"
 CALENDAR_SCOPE: Final = f"openid email {CALENDAR_READONLY_SCOPE}"
+# To send, and nothing else: it reads neither the mail nor the contacts (spec 041, ADR-0034).
+GMAIL_SEND_SCOPE: Final = "https://www.googleapis.com/auth/gmail.send"
+SEND_SCOPE: Final = f"openid email {GMAIL_SEND_SCOPE}"
 
 # Independent grants: reading Drive (006), sending a result (022), reading Gmail (023) or
-# one's calendar (029).
+# one's calendar (029), sending an email (041).
 # Mirror of `tables.DRIVE_AUTHORIZATION_PURPOSE_VALUES`.
-DrivePurpose = Literal["read", "export", "mail", "calendar"]
+DrivePurpose = Literal["read", "export", "mail", "calendar", "send"]
 # The scope asked for each purpose, and the one a grant must keep to serve it.
 CONSENT_SCOPES: Final[dict[DrivePurpose, str]] = {
     "read": DRIVE_SCOPE,
     "export": DRIVE_EXPORT_SCOPE,
     "mail": MAIL_SCOPE,
     "calendar": CALENDAR_SCOPE,
+    "send": SEND_SCOPE,
 }
 REQUIRED_SCOPES: Final[dict[DrivePurpose, str]] = {
     "read": DRIVE_READONLY_SCOPE,
     "export": DRIVE_FILE_SCOPE,
     "mail": GMAIL_READONLY_SCOPE,
     "calendar": CALENDAR_READONLY_SCOPE,
+    "send": GMAIL_SEND_SCOPE,
 }
 REVOKE_URL: Final = "https://oauth2.googleapis.com/revoke"
 

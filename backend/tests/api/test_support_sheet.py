@@ -150,6 +150,7 @@ FIELDS = {
         "result_files_enabled",
         "mail_access",
         "calendar_access",
+        "mail_sending",
         "copilot_access",
         "web_enabled",
     },

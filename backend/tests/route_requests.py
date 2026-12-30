@@ -129,6 +129,7 @@ def _valid_sample(annotation: Any) -> Any:
 # The last one is a challenge, or a code, of the browser copilot (spec 042).
 _STRING_CANDIDATES = (
     "x",
+    "acme.example",
     "user@example.com",
     "2026-11-24T12:00:00Z",
     "anthropic:claude-opus-5-5",

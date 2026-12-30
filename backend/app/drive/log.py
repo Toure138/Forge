@@ -66,6 +66,7 @@ DriveOperation = Literal[
     # Spec 022: the creations of the sending of a result, and nothing else.
     "files.create",
     "spreadsheets.create",
+    "messages.send",  # spec 041: one email
 ]
 
 

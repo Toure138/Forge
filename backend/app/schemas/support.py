@@ -18,6 +18,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstra
 from app.schemas.calendar import CalendarAccessMode
 from app.schemas.common import Role
 from app.schemas.copilot import CopilotAccess
+from app.schemas.emails import MailSendingMode
 from app.schemas.mail import MailAccessMode
 
 SupportStatus = Literal["pending", "open", "refused", "ended"]
@@ -112,6 +113,7 @@ class SettingsSheet(_Closed):
     result_files_enabled: bool
     mail_access: MailAccessMode
     calendar_access: CalendarAccessMode
+    mail_sending: MailSendingMode  # spec 041: neither its domain nor its limits
     copilot_access: CopilotAccess
     web_enabled: bool
 

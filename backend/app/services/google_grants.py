@@ -1,4 +1,4 @@
-"""Storage and service common to the independent Google grants of specs 022, 023 and 029.
+"""Storage and service common to the independent Google grants of specs 022, 023, 029 and 041.
 
 Each purpose uses its own personal table, encrypted refresh tokens and in-memory access tokens.
 The original Drive connection (006) has its own lifecycle because mounts depend on it.
@@ -32,7 +32,7 @@ from app.services.drive_connections import (
     log_rejection,
 )
 
-GrantPurpose = Literal["export", "mail", "calendar"]
+GrantPurpose = Literal["export", "mail", "calendar", "send"]
 
 
 @dataclass(frozen=True)
@@ -72,6 +72,7 @@ class PersonalGrantStore:
             "export": tables.drive_export_connections,
             "mail": tables.gmail_connections,
             "calendar": tables.calendar_connections,
+            "send": tables.gmail_send_connections,
         }[purpose]
         c = self._table.c
         self._columns = (c.connection_id, c.google_email, c.status, c.refresh_token_ciphertext)

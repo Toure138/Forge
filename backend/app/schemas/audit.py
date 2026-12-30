@@ -106,6 +106,10 @@ AuditAction = Literal[
     "organization.result_files_changed",
     "organization.mail_access_changed",  # spec 023 (FR-22)
     "organization.calendar_access_changed",  # spec 029 (FR-14)
+    "organization.mail_sending_changed",  # spec 041 (FR-22): the mode and the limits, no domain
+    # spec 041 (FR-22): one per batch of emails; a closed reason and numbers, never an address, a
+    # subject nor a text
+    "mail.batch_ended",
     "organization.copilot_access_changed",  # spec 042 (FR-20)
     "organization.copilot_sites_changed",  # spec 042 (FR-21): how many, never which ones
     "organization.web_changed",  # spec 037 (FR-18): how many sites, never which ones

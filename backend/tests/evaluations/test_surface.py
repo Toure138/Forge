@@ -200,6 +200,8 @@ TABLES_ADDED_BY_022 = frozenset({"drive_export_connections", "result_exports"})
 TABLES_ADDED_BY_023 = frozenset({"gmail_connections"})
 # Spec 029 (lecture de l'agenda, migration 0036): the evaluation uses none of them.
 TABLES_ADDED_BY_029 = frozenset({"calendar_connections"})
+# Spec 041 (envoyer un courriel, migration 0038): the evaluation uses none of them.
+TABLES_ADDED_BY_041 = frozenset({"gmail_send_connections", "email_batches", "email_sendings"})
 # Spec 024 (external MCP servers): the evaluation uses none of them.
 TABLES_ADDED_BY_024 = frozenset({"tool_servers", "tool_server_tools", "tool_confirmations"})
 # Spec 015 (versions, draft and trial of an agent, migration 0024).
@@ -429,6 +431,19 @@ ROUTES_ADDED_BY_044: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
+# Spec 041 (plan, « Contrat »): the authorization to send an email, what an organization allows, and
+# the emails that a Mission prepared.
+ROUTES_ADDED_BY_041: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/drive/mail-sending-connection"),
+        ("DELETE", "/api/drive/mail-sending-connection"),
+        ("POST", "/api/drive/mail-sending-authorizations"),
+        ("GET", "/api/drive/mail-sending-authorize"),
+        ("GET", "/api/organization/mail-sending"),
+        ("PUT", "/api/organization/mail-sending"),
+    }
+)
+
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
 # not a direct one and is allowed.
@@ -545,6 +560,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_038
         | ROUTES_ADDED_BY_039
         | ROUTES_ADDED_BY_044
+        | ROUTES_ADDED_BY_041
         | ROUTES_ADDED_BY_040
     )
     assert routes == expected_routes, (
@@ -567,6 +583,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_022
         | TABLES_ADDED_BY_023
         | TABLES_ADDED_BY_029
+        | TABLES_ADDED_BY_041
         | TABLES_ADDED_BY_024
         | TABLES_ADDED_BY_028
         | TABLES_ADDED_BY_015

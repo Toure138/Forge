@@ -1,13 +1,17 @@
 """A per-account Gmail mailbox, served only through the fake Google's transport.
 
-Every request is recorded. Only listing and reading message metadata or full content is supported.
+Every request is recorded. Only listing, reading message metadata or full content, and sending
+(spec 041) are supported.
 """
 
 import base64
+import json
 import re
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime
+from email import message_from_bytes, policy
+from email.message import EmailMessage
 from email.utils import format_datetime
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -18,10 +22,13 @@ if TYPE_CHECKING:
 
 GMAIL_HOST = "gmail.googleapis.com"
 GMAIL_READONLY = "https://www.googleapis.com/auth/gmail.readonly"
+GMAIL_SEND = "https://www.googleapis.com/auth/gmail.send"
 MESSAGES_PATH = "/gmail/v1/users/me/messages"
 MESSAGES_URL = f"https://{GMAIL_HOST}{MESSAGES_PATH}"
+SEND_PATH = f"{MESSAGES_PATH}/send"
 EXCLUDED_LABELS = {"DRAFT", "SPAM", "TRASH"}
-Failure = int | Literal["network", "timeout"]
+# `cut`: the email is delivered, and the answer never comes back.
+Failure = int | Literal["network", "timeout", "cut"]
 
 
 @dataclass(frozen=True)
@@ -74,11 +81,32 @@ class GmailMessage:
         }
 
 
+@dataclass(frozen=True)
+class SentMessage:
+    """What the fake Gmail delivered, as its recipient gets it."""
+
+    sender: str
+    message: EmailMessage
+
+    @property
+    def to(self) -> str:
+        return str(self.message["To"])
+
+    @property
+    def subject(self) -> str:
+        return str(self.message["Subject"])
+
+    @property
+    def text(self) -> str:
+        return self.message.get_content().replace("\r\n", "\n").rstrip("\n")
+
+
 class FakeGmail:
     def __init__(self, google: "FakeGoogle") -> None:
         self.google = google
         self.mailboxes: dict[str, dict[str, GmailMessage]] = defaultdict(dict)
         self.requests: list[httpx.Request] = []
+        self.delivered: list[SentMessage] = []
         self._faults: dict[str, deque[Failure]] = defaultdict(deque)
 
     def add(self, account: "GoogleAccount", message: GmailMessage) -> None:
@@ -88,7 +116,7 @@ class FakeGmail:
         self.mailboxes[account.sub].pop(message_id, None)
 
     def fail(self, operation: str, failure: Failure, *, times: int = 1) -> None:
-        """Fail the next `times` calls of list, metadata or full."""
+        """Fail the next `times` calls of list, metadata, full or send."""
         self._faults[operation].extend([failure] * times)
 
     def _fault(self, operation: str, request: httpx.Request) -> httpx.Response | None:
@@ -132,9 +160,30 @@ class FakeGmail:
             ]
         return httpx.Response(200, json=result)
 
+    def _send(self, request: httpx.Request) -> httpx.Response:
+        info = self.google.access_token_info(request.headers.get("authorization", "")[7:])
+        if info is None:
+            return httpx.Response(401, json={"error": "invalid_token"})
+        if GMAIL_SEND not in info.scopes:
+            return httpx.Response(403, json={"error": "insufficient_scope"})
+        cut = bool(self._faults["send"]) and self._faults["send"][0] == "cut"
+        if not cut and (fault := self._fault("send", request)) is not None:
+            return fault
+        raw = base64.urlsafe_b64decode(json.loads(request.content)["raw"])
+        message = message_from_bytes(raw, policy=policy.default)
+        assert isinstance(message, EmailMessage)
+        self.delivered.append(SentMessage(info.account.email, message))
+        if cut:
+            self._faults["send"].popleft()
+            raise httpx.ReadError("fake Gmail cut", request=request)
+        number = len(self.delivered)
+        return httpx.Response(200, json={"id": f"sent{number}", "threadId": f"sent{number}"})
+
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         path = request.url.path
+        if request.method == "POST" and path == SEND_PATH:
+            return self._send(request)
         message_id = path.removeprefix(f"{MESSAGES_PATH}/")
         mode = request.url.params.get("format")
         if request.method != "GET":

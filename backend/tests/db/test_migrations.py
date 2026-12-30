@@ -117,6 +117,10 @@ EXPECTED_TABLES = {
     "missions",
     # Spec 029 (migration 0036).
     "calendar_connections",
+    # Spec 041 (migration 0038).
+    "gmail_send_connections",
+    "email_batches",
+    "email_sendings",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -139,7 +143,8 @@ TABLES_ADDED_BY_0025 = {"copilot_links", "copilot_forbidden_sites"}
 TABLES_ADDED_BY_0027 = {"support_codes", "support_requests"}
 TABLES_ADDED_BY_0028 = {"missions"}
 TABLES_ADDED_BY_0036 = {"calendar_connections"}
-TABLES_ADDED_SINCE_0028 = TABLES_ADDED_BY_0028 | TABLES_ADDED_BY_0036
+TABLES_ADDED_BY_0038 = {"gmail_send_connections", "email_batches", "email_sendings"}
+TABLES_ADDED_SINCE_0028 = TABLES_ADDED_BY_0028 | TABLES_ADDED_BY_0036 | TABLES_ADDED_BY_0038
 TABLES_ADDED_SINCE_0027 = TABLES_ADDED_BY_0027 | TABLES_ADDED_SINCE_0028
 TABLES_ADDED_SINCE_0026 = {"erased_organizations"} | TABLES_ADDED_SINCE_0027
 NOW = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
@@ -274,6 +279,8 @@ def base_row(table: str) -> dict[str, Any]:
                 "workflow_runs",
                 "workflow_shares",
                 "result_exports",
+                "email_batches",
+                "email_sendings",
                 "support_requests",
             )
         },
@@ -2438,7 +2445,8 @@ def test_0012_downgrade_and_upgrade(
         assert removed == {
             # `result_export_enabled`: migration 0018, `mail_access`: 0019,
             # `copilot_access`: 0025, the deletion: 0026, `result_files_enabled`: 0031, the web:
-            # 0032, the ranks: 0033, `calendar_access`: 0036, on the way down to 0011.
+            # 0032, the ranks: 0033, `calendar_access`: 0036, the sending of emails: 0038, on the
+            # way down to 0011.
             "organizations": {
                 *LIMIT_COLUMNS,
                 "result_export_enabled",
@@ -2452,6 +2460,11 @@ def test_0012_downgrade_and_upgrade(
                 "fast_model_id",
                 "balanced_model_id",
                 "strong_model_id",
+                "mail_sending",
+                "mail_sending_domain",
+                "mail_batch_limit",
+                "mail_person_limit",
+                "mail_organization_limit",
                 "deletion_requested_by",
                 "deletion_requested_at",
                 "deletion_due_at",
@@ -3341,7 +3354,7 @@ def test_mail_reading_constraints(migrated_db: AlembicConfig, pg_owner: psycopg.
     of the authorization to read the mail, those of the Drive connection, one per person; the
     setting of an organization, cut by default (Q7); a run is on bases unless told."""
     requests = TempTable(pg_owner, "drive_authorization_requests")
-    for purpose in ("read", "export", "mail", "calendar"):
+    for purpose in ("read", "export", "mail", "calendar", "send"):
         assert not requests.rejects(Exception, {"purpose": purpose}), purpose
     for purpose in ("gmail", "Mail", ""):
         assert requests.rejects(errors.CheckViolation, {"purpose": purpose}), purpose
@@ -4337,4 +4350,107 @@ def test_0037_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
     set_context(pg_app, user=alice, org=acme)
     left = {row[0] for row in pg_app.execute("SELECT id FROM result_exports").fetchall()}
     assert before and left == before
+    pg_app.rollback()
+
+
+# --- Spec 041: migration 0038 (sending emails) ---------------------------------------------------
+
+
+def test_mail_sending_constraints(migrated_db, pg_owner):
+    """The content exists only while it may still leave; a reason, only when stopped; the limits
+    of an organization never exceed those of Forge."""
+    batches = TempTable(pg_owner, "email_batches")
+    over = {"content": None, "ended_at": NOW}
+    sending = {"status": "sending", "confirmed_at": NOW}
+    good = (
+        {},
+        sending | {"current": 2, "claimed_at": NOW, "states": ["sent", "sending"]},
+        over | {"status": "expired"},
+        over | {"status": "finished", "confirmed_at": NOW},
+        over | {"status": "stopped", "confirmed_at": NOW, "reason": "uncertain"},
+    )
+    for row in good:
+        assert not batches.rejects(Exception, row), row
+    for row in (
+        {"content": None},
+        {"status": "expired", "ended_at": NOW},  # its content is still there
+        {"status": "finished", "confirmed_at": NOW, "ended_at": NOW},
+        over | {"status": "stopped", "confirmed_at": NOW},
+        over | {"status": "stopped", "confirmed_at": NOW, "reason": "tired"},
+        {"reason": "person"},
+        {"status": "sending"},
+        {"current": 1, "claimed_at": NOW},
+        sending | {"current": 3, "claimed_at": NOW},
+        sending | {"current": 1},
+        {"states": []},
+        {"states": ["ready"] * 31},
+        {"states": ["read"]},
+        {"content": b"x" * 1_000_001},
+    ):
+        assert batches.rejects(errors.CheckViolation, row), row
+
+    organizations = TempTable(pg_owner, "organizations")
+    for row in (
+        {"mail_sending": "any"},
+        {"mail_sending": "domain", "mail_sending_domain": "acme.fr"},
+        {"mail_batch_limit": 1, "mail_person_limit": 1, "mail_organization_limit": 1},
+    ):
+        assert not organizations.rejects(Exception, row), row
+    for row in (
+        {"mail_sending": "on"},
+        {"mail_sending": "domain"},
+        {"mail_sending_domain": "acme.fr/x"},
+        {"mail_batch_limit": 31},
+        {"mail_person_limit": 51},
+        {"mail_organization_limit": 201},
+        {"mail_batch_limit": 0},
+    ):
+        assert organizations.rejects(errors.CheckViolation, row), row
+    organizations.insert()
+    setting = "SELECT mail_sending, mail_batch_limit, mail_person_limit, mail_organization_limit"
+    found = pg_owner.execute(f"{setting} FROM tmp_organizations").fetchall()
+    assert found == [("off", 30, 50, 200)]
+
+
+def test_0038_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    acme, alice = two_orgs.acme, two_orgs.alice
+
+    def sheet():
+        found = pg_owner.execute(
+            "SELECT pg_get_functiondef(p.oid), r.rolname FROM pg_proc p"
+            " JOIN pg_roles r ON r.oid = p.proowner WHERE proname = 'app_read_support_sheet'"
+        ).fetchone()
+        pg_owner.rollback()
+        return found
+
+    newest = sheet()
+    assert "o.mail_sending" in newest[0] and newest[1] == "forge_support"
+    set_context(pg_app, user=alice, org=acme)
+    for purpose in ("calendar", "send"):
+        request = personal_row("drive_authorization_requests", alice, purpose=purpose)
+        insert(pg_app, "drive_authorization_requests", request)
+    pg_app.commit()
+    try:
+        alembic_command.downgrade(migrated_db, "0037")
+        before = sheet()
+        assert "mail_sending" not in before[0] and before[1] == "forge_support"
+        assert not {
+            name
+            for name in table_columns(pg_owner, "public", "organizations")
+            if name.startswith(("mail_sending", "mail_batch", "mail_person", "mail_organization"))
+        }
+        assert not TABLES_ADDED_BY_0038 & set(public_tables(pg_owner))
+        assert (
+            pg_owner.execute(
+                "SELECT 1 FROM pg_proc WHERE proname = 'app_expire_email_batch'"
+            ).fetchone()
+            is None
+        )
+        pg_owner.rollback()
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    assert sheet() == newest
+    set_context(pg_app, user=alice, org=acme)
+    left = pg_app.execute("SELECT purpose FROM drive_authorization_requests").fetchall()
+    assert ("calendar",) in left and ("send",) not in left
     pg_app.rollback()

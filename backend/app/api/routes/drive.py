@@ -29,12 +29,16 @@ DELETE /drive/export-connection     -> 204; 503 `drive_unreachable` when Google 
 POST   /drive/export-authorizations -> 204 + the same cookie; 503 `drive_unavailable`
 GET    /drive/export-authorize      -> 302 to Google's consent page (`drive.file`)
 
+The same four routes exist for reading one's mail (`mail-`, spec 023), one's calendar (`calendar-`,
+spec 029) and for sending an email (`mail-sending-`, spec 041, `?mail_sending=`).
+
 Nothing of it reaches the organization's audit log (FR-25).
 
 These routes belong to the person: none reads `X-Organization-Id`.
 """
 
 import hmac
+from collections.abc import Mapping
 from typing import Annotated, Final
 
 from fastapi import APIRouter, Query, Request, Response
@@ -47,6 +51,7 @@ from app.api.dependencies import (
     DriveDep,
     DriveExportDep,
     MailDep,
+    MailSendingDep,
     SettingsDep,
 )
 from app.auth.people import SessionPrincipal
@@ -71,22 +76,22 @@ from app.schemas.drive import (
     DriveFolderLocation,
     DriveId,
 )
+from app.schemas.emails import MailSendingConnection
 from app.schemas.mail import MailConnection
 from app.services import (
     calendar_connections,
     drive_connections,
     drive_export_connections,
     mail_connections,
+    mail_sending_connections,
 )
-from app.services.calendar_connections import CalendarConnections
 from app.services.drive_connections import (
     AUTHORIZATION_TTL,
     DriveConnections,
     PendingAuthorization,
     drive_unreachable,
 )
-from app.services.drive_export_connections import DriveExportConnections
-from app.services.mail_connections import MailConnections
+from app.services.google_grants import GoogleGrants
 
 router = APIRouter(prefix="/drive", tags=["drive"])
 
@@ -104,6 +109,7 @@ _TO_CONNECT: Final[dict[DrivePurpose, tuple[OrganizationPermission, SecurityEven
     "read": ("drive:connect", "drive_connect_denied"),
     "mail": ("mail:connect", "mail_connect_denied"),
     "calendar": ("calendar:connect", "calendar_connect_denied"),
+    "send": ("mail:send", "mail_send_connect_denied"),
 }
 
 
@@ -116,6 +122,7 @@ _RESULT_PARAMETERS: Final[dict[DrivePurpose, str]] = {
     "export": "drive_export",
     "mail": "mail",
     "calendar": "calendar",
+    "send": "mail_sending",
 }
 
 
@@ -240,9 +247,7 @@ async def _complete(
     principal: SessionPrincipal,
     db: RequestDb,
     drive: DriveConnections,
-    exports: DriveExportConnections,
-    mail: MailConnections,
-    calendar: CalendarConnections,
+    personal: Mapping[DrivePurpose, GoogleGrants],
     clock: Clock,
     code: str | None,
     state: str | None,
@@ -264,15 +269,14 @@ async def _complete(
         return refusal, purpose
     assert pending is not None and code  # no refusal
     if pending.purpose == "export":  # spec 022: `drive:manage_own`, held by everyone signed in
+        exports = personal["export"]
         return await exports.complete(principal, pending, code=code, google_sub=google_sub), purpose
     if not may_connect:  # no longer, since the departure (FR-1, constitution XI)
         security_event(denied_event, user_id=principal.user_id)
         return "error", purpose
-    if pending.purpose == "mail":
-        return await mail.complete(principal, pending, code=code, google_sub=google_sub), purpose
-    if pending.purpose == "calendar":
-        done = await calendar.complete(principal, pending, code=code, google_sub=google_sub)
-        return done, purpose
+    grant = personal.get(pending.purpose)
+    if grant is not None:
+        return await grant.complete(principal, pending, code=code, google_sub=google_sub), purpose
     return await drive.complete(principal, pending, code=code, google_sub=google_sub), purpose
 
 
@@ -285,6 +289,7 @@ async def drive_callback(
     exports: DriveExportDep,
     mail: MailDep,
     calendar: CalendarDep,
+    sending: MailSendingDep,
     settings: SettingsDep,
     clock: ClockDep,
     code: str | None = None,
@@ -293,9 +298,16 @@ async def drive_callback(
 ) -> RedirectResponse:
     """Google's answer, then the interface with its closed result; the cookie is cleared. An
     answer to an authorization to send goes back with `?drive_export=` (spec 022), `?mail=`
-    for the mail grant (spec 023) or `?calendar=` for that of the calendar (spec 029)."""
+    for the mail grant (spec 023), `?calendar=` for that of the calendar (spec 029) or
+    `?mail_sending=` for that of the emails (spec 041)."""
+    personal: dict[DrivePurpose, GoogleGrants] = {
+        "export": exports,
+        "mail": mail,
+        "calendar": calendar,
+        "send": sending,
+    }
     result, purpose = await _complete(
-        request, principal, db, drive, exports, mail, calendar, clock, code, state, error
+        request, principal, db, drive, personal, clock, code, state, error
     )
     response = _to_application(settings, result, purpose)
     response.delete_cookie(
@@ -525,3 +537,74 @@ async def authorize_calendar(
     clock: ClockDep,
 ) -> RedirectResponse:
     return await _to_consent_page(request, principal, db, drive, settings, clock, "calendar")
+
+
+# --- authorization to send an email in one's own name (spec 041) ---
+
+
+@router.get(
+    "/mail-sending-connection",
+    name="get_mail_sending_connection",
+    response_model=MailSendingConnection,
+)
+async def get_mail_sending_connection(
+    principal: OwnDrive, db: RequestDbDep, sending: MailSendingDep
+) -> MailSendingConnection:
+    return mail_sending_connections.view(
+        await mail_sending_connections.read_mine(db),
+        can_connect=await holds_somewhere(db, "mail:send"),
+        available=sending.available,
+    )
+
+
+@router.delete(
+    "/mail-sending-connection",
+    name="remove_mail_sending_connection",
+    status_code=204,
+    response_class=Response,
+)
+async def remove_mail_sending_connection(
+    principal: OwnDrive, db: RequestDbDep, sending: MailSendingDep
+) -> Response:
+    if not await sending.remove(db, principal):
+        raise drive_unreachable()
+    return Response(status_code=204)
+
+
+@router.post(
+    "/mail-sending-authorizations",
+    name="start_mail_sending_authorization",
+    status_code=204,
+    response_class=Response,
+)
+async def start_mail_sending_authorization(
+    principal: Annotated[SessionPrincipal, require_somewhere("mail:send")],
+    db: RequestDbDep,
+    drive: DriveDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> Response:
+    drive.require_available()
+    token = await drive_connections.start_authorization(
+        db, principal, now=clock.now(), purpose="send"
+    )
+    response = Response(status_code=204)
+    _set_authorization_cookie(response, settings, token)
+    return response
+
+
+@router.get(
+    "/mail-sending-authorize",
+    name="authorize_mail_sending",
+    response_class=RedirectResponse,
+    status_code=302,
+)
+async def authorize_mail_sending(
+    request: Request,
+    principal: OwnDrive,
+    db: RequestDbDep,
+    drive: DriveDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> RedirectResponse:
+    return await _to_consent_page(request, principal, db, drive, settings, clock, "send")

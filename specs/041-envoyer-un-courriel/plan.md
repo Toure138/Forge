@@ -61,12 +61,12 @@ Le plan d'une Mission dit qu'un lot est voulu (`emails`). Une fois le résultat 
 | 1 | `tests/api/test_mail_sending_connection.py` |
 | 2, 3 | `tests/outgoing/test_batch.py`, `tests/agents/test_mission_emails.py` |
 | 4, 5, 9, 11 | `tests/api/test_email_batches.py` |
-| 6, 7, 8 | `tests/api/test_email_sending.py`, `tests/drive/test_gmail_send.py` |
+| 6, 7, 8 | `tests/api/test_email_sending.py`, `tests/services/test_gmail_send.py` |
 | 10 | `tests/api/test_mail_sending_setting.py` |
 | 12 | `tests/api/test_email_logs.py`, `tests/db/test_isolation.py`, `tests/db/test_email_expiry.py` |
 | 13 | tests de l'interface, parcours au navigateur |
 
-Tous ceux de `tests/api`, `tests/outgoing` et `tests/drive` ci-dessus rejoignent `SECURITY`.
+Tous ceux de `tests/api`, `tests/outgoing` et `tests/services` ci-dessus rejoignent `SECURITY`.
 
 ## Conformité à la constitution
 

@@ -46,7 +46,9 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_038,
     ROUTES_ADDED_BY_039,
     ROUTES_ADDED_BY_040,
+    ROUTES_ADDED_BY_041,
     ROUTES_ADDED_BY_042,
+    ROUTES_ADDED_BY_044,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -334,6 +336,11 @@ APP_PRIVILEGES = {
     # Spec 023 (migration 0019): a person's authorization to read her mail, likewise.
     "gmail_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "calendar_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},  # spec 029 (migration 0036)
+    # Spec 041 (migration 0038): a person's authorization to send an email, likewise; a batch (its
+    # state: columns below), which goes with its Mission; the lines that count what left.
+    "gmail_send_connections": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+    "email_batches": {"SELECT", "INSERT"},
+    "email_sendings": {"SELECT", "INSERT", "DELETE"},
     "tool_servers": {"SELECT", "INSERT", "DELETE"},
     "tool_server_tools": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "tool_confirmations": {"SELECT", "INSERT"},
@@ -357,6 +364,7 @@ ORGANIZATION_WRITES = (
     "result_export_enabled",
     "mail_access",
     "calendar_access",  # spec 029 (migration 0036)
+    "mail_sending",  # spec 041 (migration 0038)
     "copilot_access",
     "result_files_enabled",  # spec 036 (migration 0031)
     "web_enabled",  # spec 037 (migration 0032)
@@ -365,6 +373,10 @@ ORGANIZATION_WRITES = (
     "fast_model_id",  # spec 038 (migration 0033)
     "balanced_model_id",
     "strong_model_id",
+    "mail_sending_domain",  # spec 041 (migration 0038)
+    "mail_batch_limit",
+    "mail_person_limit",
+    "mail_organization_limit",
     "deletion_requested_by",
     "deletion_requested_at",
     "deletion_due_at",
@@ -408,7 +420,7 @@ SUPPORT_WRITES = {
 # Spec 031 (FR-9, FR-10): the columns of the sheet. Adding one here is a decision of the spec.
 SUPPORT_PRIVILEGES = {"support_requests": {"SELECT", "INSERT"}}
 SUPPORT_READS = {
-    "organizations": ("id", "name", "created_at", *ORGANIZATION_WRITES[1:13], "deletion_due_at"),
+    "organizations": ("id", "name", "created_at", *ORGANIZATION_WRITES[1:14], "deletion_due_at"),
     "memberships": ("organization_id", "user_id", "role"),
     "knowledge_bases": ("organization_id", "id", "created_at"),
     "documents": ("organization_id", "knowledge_base_id", "status", "error_reason"),
@@ -497,6 +509,13 @@ ANALYSIS_WRITES = {
         "message_id",
     ),
 }
+# Spec 041: where a batch is, never its Mission, its person nor its expiry.
+EMAIL_WRITES = {
+    "email_batches": (
+        *("status", "reason", "version", "content", "states", "copy_to_me", "current"),
+        *("claimed_at", "stop_requested", "confirmed_at", "active_at", "ended_at"),
+    )
+}
 # Spec 013: the counter of a person, and the end of a reservation, never its amount nor its month.
 SPENDING_WRITES = {
     "person_spending": ("used_micros",),
@@ -555,7 +574,13 @@ EXPIRY_PRIVILEGES = {
     "person_spending": {"SELECT"},
     "workflow_runs": {"DELETE"},
     "conversations": {"DELETE"},
+    "email_sendings": {"DELETE"},  # spec 041: after seven days
 }
+# Spec 041 (migration 0038): what ends a batch, never its content, which it erases all the same.
+EXPIRY_EMAIL_READS = (
+    *("id", "organization_id", "user_id", "status", "states", "set_aside"),
+    *("expires_at", "active_at"),
+)
 EXPIRY_RUN_READS = (
     "id",
     "organization_id",
@@ -596,6 +621,9 @@ EXPIRY_WRITES = {
     ),
     "spending_reservations": ("spent_micros", "settled_at"),
     "person_spending": ("used_micros",),
+    "email_batches": (
+        *("status", "reason", "content", "states", "current", "claimed_at", "ended_at"),
+    ),
 }
 # Owner of `app_count_platform_spending`, and nothing else than the total of the platform.
 SPENDING_PRIVILEGES = {"platform_spending": {"SELECT", "INSERT", "UPDATE"}}
@@ -653,6 +681,7 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
             | RESULT_EXPORT_WRITES
             | TOOL_SERVER_WRITES
             | SUPPORT_WRITES
+            | EMAIL_WRITES
             | {
                 "organizations": ORGANIZATION_WRITES,
                 "configured_agent_drafts": DRAFT_WRITES,
@@ -685,7 +714,9 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
         ("documents", col, "SELECT")
         for col in ("organization_id", "conversation_id", "size_bytes", "preview_bytes")
     }
-    | {("memberships", col, "SELECT") for col in ("organization_id", "user_id")},
+    | {("memberships", col, "SELECT") for col in ("organization_id", "user_id")}
+    | {("email_batches", col, "SELECT") for col in EXPIRY_EMAIL_READS}
+    | {("email_sendings", "sent_at", "SELECT")},
     "forge_eraser": {
         (table, column, "SELECT")
         for table, key in ERASER_KEYS.items()
@@ -1073,6 +1104,8 @@ SECURITY_DEFINER_WHITELIST = {
         True,  # the API only, in the active organization only
         False,
     ),
+    # Spec 041 (ADR-0034): the end of the emails that nobody confirmed, or follows any more.
+    "app_expire_email_batch": ("forge_expiry", FROZEN_SEARCH_PATH, "v", False, False, True),
     # Spec 020 (FR-12, ADR-0016 amended): the end of the runs of a workflow whose people lose it,
     # or that is deleted, and which the person who acts must not see.
     "app_end_workflow_runs": (
@@ -1276,6 +1309,8 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_038
         | ROUTES_ADDED_BY_039
         | ROUTES_ADDED_BY_040
+        | ROUTES_ADDED_BY_041
+        | ROUTES_ADDED_BY_044
     )
     api_sources = [
         path
@@ -1530,6 +1565,7 @@ def test_expiry_role_reads_no_text(
         ("app_end_member_workflow_runs",),
         ("app_end_workflow_runs",),
         ("app_expire_conversations",),
+        ("app_expire_email_batch",),
         ("app_expire_workflow_run",),
         ("app_organization_attachment_bytes",),
     ]
@@ -1542,6 +1578,8 @@ def test_expiry_role_reads_no_text(
         ("conversations", 1),
         ("conversations", 1),
         ("documents", 1),
+        ("email_batches", 1),
+        ("email_sendings", 1),
         ("memberships", 1),
         ("person_spending", 1),
         ("spending_reservations", 1),

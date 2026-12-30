@@ -8,6 +8,8 @@ POST /organization/leave -> the user leaves it, unless last Owner (`organization
 PUT  /organization/result-export -> allow or stop the sending of results to Google (spec 022,
                                     `results:manage_export`)
 PUT  /organization/result-files -> allow or stop the files made from a result (spec 036, same)
+GET, PUT /organization/mail-sending -> whether its people may send emails, to whom and how many
+                                       (spec 041, `mail:manage_sending`)
 GET, PUT /organization/web -> whether its Missions may search the web, and which sites (spec 037,
                               `web:manage`)
 
@@ -29,6 +31,7 @@ from app.core.config import Settings
 from app.db.context import RequestDbDep
 from app.schemas.calendar import CalendarAccessSetting
 from app.schemas.copilot import CopilotSetting, CopilotSites
+from app.schemas.emails import MailSendingSetting
 from app.schemas.mail import MailAccessSetting
 from app.schemas.organizations import (
     ActiveOrganization,
@@ -44,6 +47,7 @@ from app.schemas.result_files import ResultFilesSetting
 from app.schemas.web import WebSetting, WebSettings
 from app.services import (
     copilot_sites,
+    mail_sending,
     memberships,
     organization_deletion,
     organizations,
@@ -78,6 +82,7 @@ def active_organization(
         result_export_enabled=ctx.result_export_enabled,
         mail_access=ctx.mail_access,
         calendar_access=ctx.calendar_access,
+        mail_sending=ctx.mail_sending,
         copilot_access=ctx.copilot_access,
         result_files_enabled=ctx.result_files_enabled,
         support_available=ctx.support_available,
@@ -202,6 +207,28 @@ async def set_calendar_access(
 ) -> ActiveOrganization:
     await organizations.set_calendar_access(db, mode=body.mode, now=clock.now())
     return active_organization(ctx, settings).model_copy(update={"calendar_access": body.mode})
+
+
+@router.get(
+    "/organization/mail-sending", name="get_mail_sending", response_model=MailSendingSetting
+)
+async def get_mail_sending(
+    _: Annotated[OrgContext, require("mail:manage_sending")], db: RequestDbDep
+) -> MailSendingSetting:
+    return await mail_sending.read(db)
+
+
+@router.put(
+    "/organization/mail-sending", name="set_mail_sending", response_model=MailSendingSetting
+)
+async def set_mail_sending(
+    body: MailSendingSetting,
+    _: Annotated[OrgContext, require("mail:manage_sending")],
+    db: RequestDbDep,
+    clock: ClockDep,
+) -> MailSendingSetting:
+    """Spec 041 (FR-15, FR-18)."""
+    return await mail_sending.change(db, body, now=clock.now())
 
 
 @router.put("/organization/copilot", name="set_copilot_access", response_model=ActiveOrganization)

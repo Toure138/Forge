@@ -133,7 +133,25 @@ DRIVE_SKIP_REASON_VALUES = (
 DRIVE_CONNECTION_STATUS_VALUES = ("connected", "reconnect_required")
 # Spec 022 (migration 0018): what an authorization in progress is for (plan P2). Spec 023
 # (migration 0019): reading one's mail. Spec 029 (migration 0036): reading one's calendar.
-DRIVE_AUTHORIZATION_PURPOSE_VALUES = ("read", "export", "mail", "calendar")
+# Spec 041 (migration 0038): sending an email.
+DRIVE_AUTHORIZATION_PURPOSE_VALUES = ("read", "export", "mail", "calendar", "send")
+
+# The emails that a Mission prepared (spec 041, migration 0038): mirrors of the literals of
+# `app/schemas/emails.py`.
+MAIL_SENDING_VALUES = ("off", "domain", "any")
+EMAIL_BATCH_STATUS_VALUES = ("draft", "sending", "finished", "stopped", "expired")
+EMAIL_BATCH_REASON_VALUES = (
+    "person",
+    "uncertain",
+    "day_limit",
+    "google_limit",
+    "not_authorized",
+    "disabled",
+    "access_lost",
+    "unreachable",
+    "abandoned",
+)
+EMAIL_STATE_VALUES = ("ready", "removed", "sending", "sent", "refused", "uncertain", "not_sent")
 
 # Configured agents (spec 009, migration 0010): the kinds open to creation (FR-3), and the name
 # that marks a conversation with a configured agent (reserved: no agent of the registry has it).
@@ -357,6 +375,25 @@ organizations = Table(
     # Reading the calendar of the people (spec 029, FR-14, migration 0036): a setting apart.
     Column("calendar_access", Text, nullable=False, server_default=text("'off'")),
     CheckConstraint(_in("calendar_access", MAIL_ACCESS_VALUES), name="calendar_access"),
+    # Sending emails (spec 041, FR-15, FR-18, migration 0038): off by default; the limits only go
+    # down, from what the CHECK allows.
+    Column("mail_sending", Text, nullable=False, server_default=text("'off'")),
+    Column("mail_sending_domain", Text),
+    Column("mail_batch_limit", Integer, nullable=False, server_default=text("30")),
+    Column("mail_person_limit", Integer, nullable=False, server_default=text("50")),
+    Column("mail_organization_limit", Integer, nullable=False, server_default=text("200")),
+    CheckConstraint(
+        f"{_in('mail_sending', MAIL_SENDING_VALUES)} "
+        "AND (mail_sending <> 'domain' OR mail_sending_domain IS NOT NULL) "
+        "AND (mail_sending_domain IS NULL OR (char_length(mail_sending_domain) BETWEEN 3 AND 253 "
+        "AND mail_sending_domain !~ '[^a-z0-9.-]'))",
+        name="mail_sending",
+    ),
+    CheckConstraint(
+        "mail_batch_limit BETWEEN 1 AND 30 AND mail_person_limit BETWEEN 1 AND 50 "
+        "AND mail_organization_limit BETWEEN 1 AND 200",
+        name="mail_limits",
+    ),
     # The browser copilot (spec 042, FR-20, migration 0025): cut by default (Q4).
     Column("copilot_access", Text, nullable=False, server_default=text("'off'")),
     CheckConstraint(_in("copilot_access", COPILOT_ACCESS_VALUES), name="copilot_access"),
@@ -1215,6 +1252,22 @@ calendar_connections = Table(
     CheckConstraint(_in("status", DRIVE_CONNECTION_STATUS_VALUES), name="status"),
 )
 
+# The authorization to send an email in the name of a person (spec 041, ADR-0034, migration 0038):
+# `gmail.send` only, the same columns and the same rules.
+gmail_send_connections = Table(
+    "gmail_send_connections",
+    metadata,
+    Column("user_id", Uuid, ForeignKey("users.id"), primary_key=True),
+    Column("connection_id", Uuid, nullable=False, unique=True),
+    Column("google_sub", Text, nullable=False),
+    Column("google_email", Text, nullable=False),
+    Column("refresh_token_ciphertext", LargeBinary, nullable=False),
+    Column("status", Text, nullable=False),
+    _ts("granted_at"),
+    _ts("updated_at"),
+    CheckConstraint(_in("status", DRIVE_CONNECTION_STATUS_VALUES), name="status"),
+)
+
 # --- Configured agents (spec 009, migration 0010, ADR-0012) -------------------------------------
 
 # A configured agent: a row run by the `rag` graph with the rights of the person who asks, never
@@ -1658,6 +1711,88 @@ missions = Table(
         unique=True,
         postgresql_where=text(_in("status", MISSION_WAITING_VALUES)),
     ),
+)
+
+# The emails that a Mission prepared (spec 041, plan P7, migration 0038), its person's only. The
+# content is encrypted and exists only as long as it may still leave; the states stay. forge_app
+# never deletes a batch: it goes with its Mission.
+email_batches = Table(
+    "email_batches",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("mission_id", Uuid, nullable=False, unique=True),
+    Column("status", Text, nullable=False),
+    Column("reason", Text),  # why it was stopped, and only then
+    Column("version", Integer, nullable=False),  # what the person has on screen
+    Column("content", LargeBinary),
+    Column("states", ARRAY(Text), nullable=False),  # one per message
+    Column("set_aside", Integer, nullable=False),
+    Column("copy_to_me", Boolean, nullable=False),
+    Column("current", Integer),  # the message that is leaving, from 1
+    _ts("claimed_at", nullable=True),
+    Column("stop_requested", Boolean, nullable=False),
+    _ts("created_at"),
+    _ts("expires_at"),
+    _ts("confirmed_at", nullable=True),
+    _ts("active_at"),
+    _ts("ended_at", nullable=True),
+    ForeignKeyConstraint(
+        ["organization_id", "mission_id"],
+        ["missions.organization_id", "missions.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(_in("status", EMAIL_BATCH_STATUS_VALUES), name="status"),
+    CheckConstraint(
+        "(reason IS NOT NULL) = (status = 'stopped') "
+        f"AND (reason IS NULL OR {_in('reason', EMAIL_BATCH_REASON_VALUES)})",
+        name="reason",
+    ),
+    CheckConstraint(
+        "(content IS NOT NULL) = (status IN ('draft', 'sending')) "
+        "AND (content IS NULL OR octet_length(content) <= 1000000)",
+        name="content",
+    ),
+    CheckConstraint(
+        "cardinality(states) BETWEEN 1 AND 30 AND array_position(states, NULL) IS NULL "
+        f"AND states <@ ARRAY[{', '.join(repr(v) for v in EMAIL_STATE_VALUES)}]::text[]",
+        name="states",
+    ),
+    CheckConstraint("version >= 1 AND set_aside >= 0", name="counters"),
+    CheckConstraint(
+        "(current IS NULL) = (claimed_at IS NULL) AND (current IS NULL "
+        "OR (status = 'sending' AND current BETWEEN 1 AND cardinality(states)))",
+        name="current",
+    ),
+    CheckConstraint(
+        "(ended_at IS NOT NULL) = (status IN ('finished', 'stopped', 'expired')) "
+        "AND (confirmed_at IS NOT NULL) = (status IN ('sending', 'finished', 'stopped'))",
+        name="times",
+    ),
+    Index(
+        "ix_email_batches_active_at",
+        "active_at",
+        postgresql_where=text("status IN ('draft', 'sending')"),
+    ),
+)
+
+# One line per email that left, or may have (spec 041, FR-15): for the limits of 24 hours and the
+# doubles of seven days. `digest` is keyed: neither the address nor the text can be found from it.
+# Counted by the organization, written by its person only; no link to the batch.
+email_sendings = Table(
+    "email_sendings",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column(
+        "organization_id", Uuid, ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
+    ),
+    Column("user_id", Uuid, nullable=False),
+    _ts("sent_at"),
+    Column("digest", LargeBinary, nullable=False),
+    CheckConstraint("octet_length(digest) = 32", name="digest"),
+    Index("ix_email_sendings_organization_id_sent_at", "organization_id", "sent_at"),
+    Index("ix_email_sendings_sent_at", "sent_at"),
 )
 
 # --- Spending (spec 013, migration 0012) ------------------------------------------------------

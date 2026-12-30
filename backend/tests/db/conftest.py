@@ -126,6 +126,10 @@ ORG_TABLES: dict[str, str] = {
     # Spec 022 (migration 0018): the sendings of a result to Google, read by the organization
     # (like `workflow_shares`); forge_app writes their outcome only.
     "result_exports": "organization_id",
+    # Spec 041 (migration 0038): the emails a Mission prepared, its person's only; the lines that
+    # count what left, read by the organization, written by the person only.
+    "email_batches": "organization_id",
+    "email_sendings": "organization_id",
     # Spec 042 (migration 0025): the sites the organization refuses to the browser copilot.
     "copilot_forbidden_sites": "organization_id",
     # Spec 031 (migration 0027): the code of the organization, and the requests of the operators,
@@ -148,6 +152,8 @@ PERSONAL_TABLES = (
     "gmail_connections",
     # Spec 029 (migration 0036, ADR-0032): likewise for one's calendar.
     "calendar_connections",
+    # Spec 041 (migration 0038, ADR-0034): likewise for sending an email.
+    "gmail_send_connections",
 )
 # Tables the generic tests of `forge_app` cannot exercise (it may not INSERT, or not SELECT, or
 # the organization column is generated).
@@ -582,6 +588,35 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "finished_at": None,
             "message_id": None,
         },
+        # Spec 041 (migration 0038). A real Mission of `user`: pass `mission_id=`.
+        "email_batches": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "user_id": user,
+            "mission_id": uuid.uuid4(),
+            "status": "draft",
+            "reason": None,
+            "version": 1,
+            "content": b"gAAAAA-not-a-real-content",
+            "states": ["ready", "ready"],
+            "set_aside": 1,
+            "copy_to_me": False,
+            "current": None,
+            "claimed_at": None,
+            "stop_requested": False,
+            "created_at": NOW,
+            "expires_at": NOW + timedelta(hours=24),
+            "confirmed_at": None,
+            "active_at": NOW,
+            "ended_at": None,
+        },
+        "email_sendings": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "user_id": user,
+            "sent_at": NOW,
+            "digest": uuid.uuid4().bytes * 2,
+        },
         "analysis_documents": {
             "organization_id": org,
             "user_id": user,
@@ -767,6 +802,17 @@ def personal_row(table: str, user: uuid.UUID, **overrides: Any) -> dict[str, Any
             "granted_at": NOW,
             "updated_at": NOW,
         },
+        # Spec 041 (migration 0038): the authorization to send an email, the same columns.
+        "gmail_send_connections": {
+            "user_id": user,
+            "connection_id": uuid.uuid4(),
+            "google_sub": f"sub-{user}",
+            "google_email": f"send-{seed.hex[:8]}@example.com",
+            "refresh_token_ciphertext": b"gAAAAA-not-a-real-token-" + seed.bytes,
+            "status": "connected",
+            "granted_at": NOW,
+            "updated_at": NOW,
+        },
         # Spec 029 (migration 0036): the authorization to read one's calendar, the same columns.
         "calendar_connections": {
             "user_id": user,
@@ -905,6 +951,7 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
     reservations: dict[uuid.UUID, uuid.UUID] = {}
     workflows: dict[uuid.UUID, uuid.UUID] = {}
     runs: dict[uuid.UUID, uuid.UUID] = {}
+    missions: dict[uuid.UUID, uuid.UUID] = {}
     with connect_test_database("TEST_DATABASE_URL") as conn:
         alice = insert_user(conn, "Alice")
         gina = insert_user(conn, "Gina")
@@ -948,6 +995,10 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                     agents[org] = row["id"]
                 if table == "analyses":
                     analyses[org] = row["id"]
+                if table == "missions":
+                    missions[org] = row["id"]
+                if table == "email_batches":
+                    row["mission_id"] = missions[org]
                 if table == "analysis_documents":
                     row |= {
                         "analysis_id": analyses[org],

@@ -9,10 +9,10 @@ Pendant une tâche : ses tests, ruff et mypy, ou lint et typecheck. Fin de phase
 
 ## Phase 1 — Autoriser
 
-- [ ] **T001** Migration 0038 : tables, réglage, droits, RLS, fonction d'expiration, fiche de support. Tests : `tests/db/`. (P7, P11 ; AC-12)
-- [ ] **T002** Autorisation `send` : OAuth, jetons, connexion, routes. Test : `test_mail_sending_connection.py`. (P1 ; FR-1, FR-2 ; AC-1)
-- [ ] **T003** Permissions et réglage de l'organisation. Test : `test_mail_sending_setting.py`, matrice, inventaire. (P2 ; FR-15, FR-18, FR-19 ; AC-10)
-- [ ] **T004** `gmail_send.py` : le message et l'appel unique. Test : `tests/drive/test_gmail_send.py`. (P1 ; FR-4, FR-7, FR-14)
+- [x] **T001** Migration 0038 : tables, réglage, droits, RLS, fonction d'expiration, fiche de support. Tests : `tests/db/`. (P7, P11 ; AC-12)
+- [x] **T002** Autorisation `send` : OAuth, jetons, connexion, routes. Test : `test_mail_sending_connection.py`. (P1 ; FR-1, FR-2 ; AC-1)
+- [x] **T003** Permissions et réglage de l'organisation. Test : `test_mail_sending_setting.py`, matrice, inventaire. (P2 ; FR-15, FR-18, FR-19 ; AC-10)
+- [x] **T004** `gmail_send.py` : le message et l'appel unique. Test : `tests/services/test_gmail_send.py`. (P1 ; FR-4, FR-7, FR-14)
 
 ## Phase 2 — Préparer
 

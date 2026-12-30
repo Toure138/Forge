@@ -414,6 +414,23 @@ PERSONAL_DRIVE_ROUTES: dict[str, tuple[str, str, set[str]]] = {
         {"calendar:connect"},
     ),
     "authorize_calendar": ("GET", "/api/drive/calendar-authorize", {"drive:manage_own"}),
+    # Spec 041: the same for sending an email.
+    "get_mail_sending_connection": (
+        "GET",
+        "/api/drive/mail-sending-connection",
+        {"drive:manage_own"},
+    ),
+    "remove_mail_sending_connection": (
+        "DELETE",
+        "/api/drive/mail-sending-connection",
+        {"drive:manage_own"},
+    ),
+    "start_mail_sending_authorization": (
+        "POST",
+        "/api/drive/mail-sending-authorizations",
+        {"mail:send"},
+    ),
+    "authorize_mail_sending": ("GET", "/api/drive/mail-sending-authorize", {"drive:manage_own"}),
 }
 
 
@@ -742,6 +759,10 @@ def test_mail_setting_declares_expected_permission() -> None:
     route = routes["set_calendar_access"]
     assert (set(route.methods), route.path) == ({"PUT"}, "/api/organization/calendar-access")
     assert declared_permissions(route.dependant) == {"calendar:manage"}
+    for name, method in (("get_mail_sending", "GET"), ("set_mail_sending", "PUT")):  # spec 041
+        route = routes[name]
+        assert (set(route.methods), route.path) == ({method}, "/api/organization/mail-sending")
+        assert declared_permissions(route.dependant) == {"mail:manage_sending"}
 
 
 # Spec 042 (ADR-0027): the setting and the sites are those of the organization, with the session.
@@ -1020,6 +1041,9 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/drive/mail-connection"),
         ("POST", "/api/drive/calendar-authorizations"),  # spec 029
         ("DELETE", "/api/drive/calendar-connection"),
+        ("POST", "/api/drive/mail-sending-authorizations"),  # spec 041
+        ("DELETE", "/api/drive/mail-sending-connection"),
+        ("PUT", "/api/organization/mail-sending"),
         # the sending of a result (its body: a sealed result, never a model), and the setting
         ("POST", "/api/workflow-runs/{run_id}/exports"),
         ("POST", "/api/conversations/{conversation_id}/messages/{message_id}/exports"),  # spec 044
