@@ -327,6 +327,13 @@ const MESSAGES: Readonly<Record<string, string>> = {
   emails_not_authorized: "Autorisez d'abord l'envoi depuis votre Gmail.",
   emails_confidential: 'Une source de ces messages est confidentielle : ils ne peuvent pas partir.',
   emails_access_lost: "Une source de ces messages n'est plus disponible pour vous.",
+  // Spec 045: the rules by which emails leave without a click.
+  rules_disabled: "Les envois automatiques sont coupés dans votre organisation.",
+  rule_not_possible: 'Ces envois ne peuvent pas être automatisés.',
+  rule_too_early: "Envoyez d'abord vous-même deux lots de cette méthode.",
+  rule_changed: 'Les messages ont changé. Refaites un essai.',
+  rule_incomplete: 'Cette règle ne peut rien envoyer.',
+  recent_login_required: 'Reconnectez-vous pour continuer.',
   email_address_invalid: "Ce n'est pas l'adresse d'une personne.",
   email_empty: 'Un message a besoin d’un objet et d’un texte.',
   // Google Drive (spec 006).

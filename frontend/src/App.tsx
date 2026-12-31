@@ -23,6 +23,7 @@ import { RecentConversations } from './features/history/RecentConversations'
 import { useRecent } from './features/history/useRecent'
 import { MyBrowsers } from './features/copilot/MyBrowsers'
 import { MyDrivePanel } from './features/drive/MyDrivePanel'
+import { MyEmailRules } from './features/drive/MyEmailRules'
 import { type MyDrive, useDriveConnection } from './features/drive/useDriveConnection'
 import { useDriveResult } from './features/drive/useDriveResult'
 import { KnowledgeBasesPanel } from './features/knowledge-bases/KnowledgeBasesPanel'
@@ -740,7 +741,13 @@ function OrganizationShell({
             )}
           </OpenMyDriveProvider>
           {current === 'drive' && (
-            <MyDrivePanel drive={drive} result={driveResult} onAction={onDriveResultSeen} />
+            <>
+              <MyDrivePanel drive={drive} result={driveResult} onAction={onDriveResultSeen} />
+              {organization.mail_sending !== 'off' &&
+                organization.permissions.includes('mail:send') && (
+                  <MyEmailRules orgId={organization.id} />
+                )}
+            </>
           )}
           {current === 'browsers' && <MyBrowsers />}
           {current === 'spending' && <SpendingPanel organization={organization} />}

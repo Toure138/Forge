@@ -81,6 +81,7 @@ def test_a_value_that_says_something_waits_alone(desk: RuleDesk) -> None:
         ("awa@ecole.example", True)
     ]
     assert waiting["held"] is None and desk.rule()["status"] == "active"
+    assert waiting["also_by_rule"] is True
     # It is an ordinary batch: the person reads it, corrects it, and sends it.
     fixed = desk.correct(waiting, 1, text="Bonjour Awa").json()
     assert desk.confirm(fixed).status_code == 200
@@ -156,6 +157,8 @@ def test_the_day_something_is_unusual_everything_waits(desk: RuleDesk, what: str
             "sent": 0,
         }
         assert rows(desk.world, "email_rule_contents") == []
+        assert desk.launch()["no_emails"] is None
+        nothing_by_rule(desk, held)  # told at each launch, until the person removes the rule
     assert len(desk.delivered) == before
 
 

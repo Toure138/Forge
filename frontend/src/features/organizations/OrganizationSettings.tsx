@@ -9,6 +9,7 @@ import {
   type MailAccessMode,
   type PersonalSource,
 } from '../../lib/api'
+import { MailRulesSettings } from './MailRulesSettings'
 import { MailSendingSettings } from './MailSendingSettings'
 import { errorMessage } from '../../lib/errors'
 import { ROLE_LABELS } from '../../lib/roles'
@@ -98,6 +99,8 @@ export function OrganizationSettings({
       {organization.permissions.includes('mail:manage_sending') && (
         <MailSendingSettings orgId={organization.id} onSet={onChanged} />
       )}
+      {organization.permissions.includes('mail:manage_sending') &&
+        organization.mail_sending !== 'off' && <MailRulesSettings orgId={organization.id} />}
       {organization.permissions.includes('copilot:manage') && (
         <CopilotSettings organization={organization} onSet={onChanged} />
       )}

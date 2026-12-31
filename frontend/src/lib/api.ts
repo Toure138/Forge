@@ -259,6 +259,10 @@ export type AuditAction =
   // limits, never the domain.
   | 'organization.mail_sending_changed'
   | 'mail.batch_ended'
+  | 'mail.rule_activated'
+  | 'mail.rule_suspended'
+  | 'mail.rule_ended'
+  | 'organization.mail_rules_changed'
   // Spec 042: what is allowed of the copilot; how many forbidden sites, never which ones.
   | 'organization.copilot_access_changed'
   | 'organization.copilot_sites_changed'
@@ -1732,7 +1736,13 @@ export interface MissionFinal {
 }
 
 /** `app/schemas/emails.py` (spec 041). All that is written in an email is untrusted. */
-export type NoEmails = 'confidential' | 'closed' | 'too_many' | 'no_recipient' | 'not_written'
+export type NoEmails =
+  | 'confidential'
+  | 'closed'
+  | 'too_many'
+  | 'no_recipient'
+  | 'not_written'
+  | 'too_soon'
 export type EmailState =
   | 'ready'
   | 'removed'
@@ -1752,6 +1762,8 @@ export type EmailBatchReason =
   | 'access_lost'
   | 'unreachable'
   | 'abandoned'
+  | 'rule_off'
+  | 'rule_suspended'
 /** The first two prevent the sending. */
 export type EmailFlag =
   | 'forbidden'
@@ -1761,12 +1773,23 @@ export type EmailFlag =
   | 'number'
   | 'identical'
   | 'sent_recently'
+  | 'odd'
 export type EmailAsideReason =
   | 'no_address'
   | 'invalid_address'
   | 'unknown_address'
   | 'ambiguous'
   | 'unsafe_value'
+  | 'too_soon'
+/** Spec 045: why a rule stopped by itself, and why the emails of a launch all wait for a click. */
+export type RuleSuspended =
+  | 'numbers'
+  | 'refused'
+  | 'uncertain'
+  | 'table'
+  | 'method'
+  | 'authorization'
+export type RuleHold = 'other_answers' | 'over_limit' | RuleSuspended
 /** `n`: its place, from 1. Once the batch is over, only `state` is left. */
 export interface PreparedEmail {
   n: number
@@ -1779,7 +1802,9 @@ export interface PreparedEmail {
 }
 /**
  * `version`: what is on the screen; each change and the confirmation name it. `sender`: my address,
- * once I authorized the sending. `left`: how many may still leave today.
+ * once I authorized the sending. `left`: how many may still leave today. Spec 045: `by_rule`: these
+ * leave without a click; `held`: why those of a rule wait; `can_automate`: a rule can be made of
+ * them; `also_by_rule`: others of the same Mission left by a rule.
  */
 export interface EmailBatch {
   version: number
@@ -1794,11 +1819,116 @@ export interface EmailBatch {
   batch_limit: number
   left: number
   expires_at: string
+  by_rule: boolean
+  held: RuleHold | null
+  can_automate: boolean
+  also_by_rule: boolean
 }
 export interface CorrectedEmail {
   to: string
   subject: string
   text: string
+}
+
+/** `app/schemas/email_rules.py` (spec 045): my emails that leave without a click. */
+export type PlaceKind = 'name' | 'date' | 'number' | 'reference'
+export type EveryDays = 7 | 14 | 30
+export type EmailRuleStatus = 'active' | 'suspended' | 'ended'
+export type RuleEnded =
+  | 'person'
+  | 'administrator'
+  | 'date'
+  | 'replaced'
+  | 'left'
+  | 'guest'
+  | 'authorization'
+export interface RulePlace {
+  name: string
+  kind: PlaceKind
+}
+/** `knowledge_base`: null when I cannot read it any more. */
+export interface RuleSource {
+  name: string
+  knowledge_base: string | null
+}
+/** What a rule would start from. `most`: emails at once that my organization allows. */
+export interface RuleDraft {
+  method: string
+  subject: string
+  text: string
+  places: RulePlace[]
+  columns: string[]
+  recipients: string[]
+  sources: RuleSource[]
+  steps: string[]
+  most: number
+  replaces: boolean
+}
+export interface RuleTerms {
+  mission_id: string
+  version: number
+  subject: string
+  text: string
+  places: RulePlace[]
+  per_sending: number
+  per_day: number
+  every_days: EveryDays
+  days: number
+}
+export interface RuleEmail {
+  to: string
+  subject: string
+  text: string
+}
+/** What it would have sent today. `waiting`: for a click; `soon`: written to too recently. */
+export interface RuleTrial {
+  emails: RuleEmail[]
+  waiting: RuleEmail[]
+  soon: number
+  set_aside: number
+  digest: string
+}
+/** What it says is null, and its lists empty, once it is over. `left`: emails of today. */
+export interface EmailRule {
+  id: string
+  method_id: string
+  method: string
+  status: EmailRuleStatus
+  reason: RuleSuspended | RuleEnded | null
+  per_sending: number
+  per_day: number
+  every_days: EveryDays
+  created_at: string
+  ends_at: string
+  ended_at: string | null
+  sent_total: number
+  last_sent_at: string | null
+  left: number
+  subject: string | null
+  text: string | null
+  recipients: string[]
+  sources: RuleSource[]
+  steps: string[]
+}
+export interface EmailRules {
+  allowed: boolean
+  rules: EmailRule[]
+}
+/** For an administrator: numbers, never a text, a method nor an address. */
+export interface OrganizationRule {
+  id: string
+  author: string
+  status: EmailRuleStatus
+  reason: RuleSuspended | RuleEnded | null
+  created_at: string
+  ends_at: string
+  ended_at: string | null
+  sent_total: number
+  last_sent_at: string | null
+}
+export interface OrganizationRules {
+  allowed: boolean
+  rules: OrganizationRule[]
 }
 
 /**
@@ -4597,8 +4727,15 @@ export function getCalculationRows(
 
 const emailsPath = (missionId: string) => `/missions/${id(missionId)}/emails`
 
-export function getMissionEmails(orgId: string, missionId: string): Promise<EmailBatch> {
-  return requestJson(emailsPath(missionId), { orgId, cache: 'no-store' })
+/** `byRule`: those that leave without a click (spec 045), a batch apart. */
+const whichBatch = (byRule: boolean) => (byRule ? '?by_rule=true' : '')
+
+export function getMissionEmails(
+  orgId: string,
+  missionId: string,
+  byRule = false,
+): Promise<EmailBatch> {
+  return requestJson(`${emailsPath(missionId)}${whichBatch(byRule)}`, { orgId, cache: 'no-store' })
 }
 
 /** 409 `emails_changed` (another version), `emails_over`; 422 `email_address_invalid`, `email_empty`. */
@@ -4643,12 +4780,51 @@ export function confirmMissionEmails(
 }
 
 /** One email leaves, at most. 409 `emails_busy`: another tab sends one; `emails_over`. */
-export function sendNextMissionEmail(orgId: string, missionId: string): Promise<EmailBatch> {
-  return requestJson(`${emailsPath(missionId)}/next`, { method: 'POST', orgId })
+export function sendNextMissionEmail(
+  orgId: string,
+  missionId: string,
+  byRule = false,
+): Promise<EmailBatch> {
+  const path = `${emailsPath(missionId)}/next${whichBatch(byRule)}`
+  return requestJson(path, { method: 'POST', orgId })
 }
 
-export function stopMissionEmails(orgId: string, missionId: string): Promise<EmailBatch> {
-  return requestJson(`${emailsPath(missionId)}/stop`, { method: 'POST', orgId })
+export function stopMissionEmails(
+  orgId: string,
+  missionId: string,
+  byRule = false,
+): Promise<EmailBatch> {
+  const path = `${emailsPath(missionId)}/stop${whichBatch(byRule)}`
+  return requestJson(path, { method: 'POST', orgId })
+}
+
+// The rules by which my emails leave without a click (spec 045, ADR-0035).
+
+/** 409 `rules_disabled`, `rule_not_possible`, `rule_too_early`. */
+export function getRuleDraft(orgId: string, missionId: string): Promise<RuleDraft> {
+  return requestJson(`/email-rules/draft?mission_id=${id(missionId)}`, { orgId, cache: 'no-store' })
+}
+
+/** Nothing leaves and nothing is kept. 422 `rule_incomplete`, with a reason. */
+export function tryRule(orgId: string, terms: RuleTerms): Promise<RuleTrial> {
+  return requestJson('/email-rules/trial', { method: 'POST', orgId, body: terms })
+}
+
+/** `digest`: of the trial on the screen. 409 `rule_changed`; 403 `recent_login_required`. */
+export function activateRule(orgId: string, terms: RuleTerms, digest: string): Promise<EmailRule> {
+  return requestJson('/email-rules', { method: 'POST', orgId, body: { ...terms, digest } })
+}
+
+export function listRules(orgId: string): Promise<EmailRules> {
+  return requestJson('/email-rules', { orgId, cache: 'no-store' })
+}
+
+export async function stopRule(orgId: string, ruleId: string): Promise<void> {
+  await request(`/email-rules/${id(ruleId)}`, { method: 'DELETE', orgId })
+}
+
+export function stopRules(orgId: string): Promise<EmailRules> {
+  return requestJson('/email-rules/stop-all', { method: 'POST', orgId })
 }
 
 /** Every calculation of the result in one Excel file, made for this request and not kept. */
@@ -5319,6 +5495,20 @@ export function setMailSending(
   setting: MailSendingSetting,
 ): Promise<MailSendingSetting> {
   return requestJson('/organization/mail-sending', { method: 'PUT', orgId, body: setting })
+}
+
+/** Spec 045 (FR-11, FR-12): needs `mail:manage_sending`. */
+export function getOrganizationRules(orgId: string): Promise<OrganizationRules> {
+  return requestJson('/organization/mail-rules', { orgId })
+}
+
+/** Closed: every rule ends. */
+export function allowRules(orgId: string, allowed: boolean): Promise<OrganizationRules> {
+  return requestJson('/organization/mail-rules', { method: 'PUT', orgId, body: { allowed } })
+}
+
+export function stopOrganizationRules(orgId: string): Promise<OrganizationRules> {
+  return requestJson('/organization/mail-rules/stop-all', { method: 'POST', orgId })
 }
 
 // --- The web (spec 037, ADR-0029) --------------------------------------------------------------

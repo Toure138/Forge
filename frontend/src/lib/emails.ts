@@ -22,6 +22,7 @@ export const NO_EMAILS_LABELS: Readonly<Record<NoEmails, string>> = {
   too_many: 'Aucun courriel préparé : il y en aurait plus que permis en une fois.',
   no_recipient: 'Aucun courriel préparé : aucune adresse trouvée.',
   not_written: "Aucun courriel préparé : Forge n'a pas pu les écrire.",
+  too_soon: 'Aucun courriel préparé : votre règle a déjà écrit à tout le monde.',
 }
 
 export const STATE_LABELS: Readonly<Record<EmailState, string>> = {
@@ -42,6 +43,7 @@ export const FLAG_LABELS: Readonly<Record<EmailFlag, string>> = {
   number: "Un nombre n'est pas dans le résultat",
   identical: 'Même texte pour deux personnes',
   sent_recently: 'Déjà envoyé il y a moins de 7 jours',
+  odd: 'Une valeur inattendue : relisez le texte',
 }
 const BLOCKING: readonly EmailFlag[] = ['forbidden', 'missing']
 
@@ -51,6 +53,7 @@ export const ASIDE_LABELS: Readonly<Record<EmailAsideReason, string>> = {
   unknown_address: 'adresse absente des sources',
   ambiguous: 'deux personnes possibles',
   unsafe_value: 'une valeur ne peut pas être envoyée',
+  too_soon: 'message trop récent',
 }
 
 /** Why a batch ended before its last email. */
@@ -65,6 +68,8 @@ export const BATCH_REASON_LABELS: Readonly<Record<EmailBatchReason | 'expired', 
   access_lost: "Une source de ces messages n'est plus disponible.",
   unreachable: 'Gmail est injoignable.',
   abandoned: 'Envoi interrompu.',
+  rule_off: 'La règle ne permet plus cet envoi.',
+  rule_suspended: 'Trop de refus : la règle est suspendue.',
   expired: 'Ces messages ont expiré.',
 }
 

@@ -46,6 +46,10 @@ const DRAFT: EmailBatch = {
   batch_limit: 30,
   left: 50,
   expires_at: '2026-12-31T12:00:00Z',
+  by_rule: false,
+  held: null,
+  can_automate: false,
+  also_by_rule: false,
 }
 const SENDING: EmailBatch = { ...DRAFT, version: 2, status: 'sending' }
 /** What the server gives once the batch is over: the states, and nothing else. */
@@ -329,4 +333,78 @@ it.each([
   await vi.waitFor(() => expect(callsTo(spy, GET)).toHaveLength(1))
   if (shown === 1) await screen.findByRole('heading', { name: '3 messages à envoyer' })
   expect(screen.queryAllByRole('list', { name: 'Messages' })).toHaveLength(shown)
+})
+
+/** Those that leave without a click, and what makes them (spec 045). */
+describe('les envois selon une règle', () => {
+  const NOTHING = apiError(404, 'not_found')
+  const which =
+    (byRule: Handler, ordinary: Handler): Handler =>
+    (call) =>
+      (call.query.get('by_rule') === 'true' ? byRule : ordinary)(call)
+
+  it('partent seuls dès que la page les lit, un par un, et peuvent être arrêtés (AC-5)', async () => {
+    const ruled = { ...at(['ready', 'ready', 'ready']), by_rule: true }
+    const spy = mockFetch({
+      [GET]: which(json(ruled), NOTHING),
+      [NEXT]: [
+        json({ ...at(['sent', 'ready', 'ready']), by_rule: true }),
+        json(over(['sent', 'sent', 'sent'], { by_rule: true })),
+      ],
+    })
+    render(<MissionEmails orgId="org-acme" missionId={MISSION} />)
+    expect(await screen.findByRole('heading', { name: 'Envoi automatique terminé' })).toBeVisible()
+    const sent = callsTo(spy, NEXT)
+    expect(sent).toHaveLength(2)
+    expect(sent.every(({ query }) => query.get('by_rule') === 'true')).toBe(true)
+    expect(screen.queryByRole('button', { name: /^Envoyer/ })).toBeNull()
+  })
+
+  it("arrêtés, ce qui n'est pas parti revient à confirmer d'un clic (FR-6)", async () => {
+    const ruled = { ...SENDING, by_rule: true }
+    let answer: ((response: Response) => void) | undefined
+    let isStopped = false
+    const spy = mockFetch({
+      [GET]: which(json(ruled), (call) =>
+        isStopped ? json({ ...DRAFT, also_by_rule: true })(call) : NOTHING(call)),
+      [NEXT]: () => new Promise<Response>((resolve) => { answer = resolve }),
+      [STOP]: () => {
+        isStopped = true
+        return jsonResponse(over(['not_sent', 'not_sent', 'not_sent'], {
+          by_rule: true, status: 'stopped', reason: 'person',
+        }))
+      },
+    })
+    render(<MissionEmails orgId="org-acme" missionId={MISSION} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Arrêter' }))
+    expect(await screen.findByRole('heading', { name: 'Envoi automatique arrêté' })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: '3 messages à envoyer' })).toBeVisible()
+    expect(callsTo(spy, STOP)[0].query.get('by_rule')).toBe('true')
+    answer?.(jsonResponse({ code: 'emails_over', message: '' }, 409))
+  })
+
+  it("« Automatiser » n'est proposé que si le serveur le permet (FR-1)", async () => {
+    const { card } = await show({ ...DRAFT, can_automate: true }, {
+      'GET /api/email-rules/draft': apiError(409, 'rule_too_early'),
+    })
+    await userEvent.click(card.getByRole('button', { name: 'Automatiser ces envois…' }))
+    expect(await card.findByRole('heading', { name: 'Envoi automatique' })).toBeVisible()
+    await userEvent.click(await card.findByRole('button', { name: 'Fermer' }))
+    expect(card.getByRole('button', { name: 'Automatiser ces envois…' })).toBeVisible()
+  })
+
+  it('un lot ordinaire ne part jamais seul, même avec une règle à côté', async () => {
+    const spy = mockFetch({
+      [GET]: which(
+        json(over(['sent', 'sent', 'sent'], { by_rule: true })),
+        json({ ...DRAFT, held: 'numbers', also_by_rule: true }),
+      ),
+    })
+    render(<MissionEmails orgId="org-acme" missionId={MISSION} />)
+    expect(await screen.findByText(
+      'Envoi automatique suspendu : nombre de messages inhabituel.',
+    )).toBeVisible()
+    expect(send()).toBeVisible()
+    expect(callsTo(spy, NEXT)).toHaveLength(0)
+  })
 })

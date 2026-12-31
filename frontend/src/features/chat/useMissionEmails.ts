@@ -34,9 +34,10 @@ export type MissionEmails = ReturnType<typeof useMissionEmails>
 /**
  * The emails that a Mission prepared (spec 041, FR-8 to FR-14). Once confirmed, this page asks for
  * each one in turn: closing it stops the sending, and « Continuer » goes on from where it is. Every
- * answer is the whole batch, as the server has it.
+ * answer is the whole batch, as the server has it. `byRule` (spec 045): the batch that the person
+ * approved in advance, that leaves as soon as it is read.
  */
-export function useMissionEmails(orgId: string, missionId: string) {
+export function useMissionEmails(orgId: string, missionId: string, byRule = false) {
   /** `undefined` until read; null: this Mission has none, or no longer. */
   const [batch, setBatch] = useState<EmailBatch | null | undefined>(undefined)
   const [error, setError] = useState<string | null>(null)
@@ -58,22 +59,14 @@ export function useMissionEmails(orgId: string, missionId: string) {
 
   const reload = useCallback(async (): Promise<EmailBatch | null> => {
     try {
-      const read = await getMissionEmails(orgId, missionId)
+      const read = await getMissionEmails(orgId, missionId, byRule)
       show(read)
       return read
     } catch (failure) {
       unread(failure)
       return null
     }
-  }, [orgId, missionId, show, unread])
-
-  useEffect(() => {
-    alive.current = true
-    getMissionEmails(orgId, missionId).then(show, unread)
-    return () => {
-      alive.current = false
-    }
-  }, [orgId, missionId, show, unread])
+  }, [orgId, missionId, byRule, show, unread])
 
   /** One email after the other, until the server says that nothing leaves any more. */
   const send = useCallback(async () => {
@@ -85,7 +78,7 @@ export function useMissionEmails(orgId: string, missionId: string) {
       let status: EmailBatch['status'] = 'sending'
       while (status === 'sending' && alive.current) {
         try {
-          const next = await sendNextMissionEmail(orgId, missionId)
+          const next = await sendNextMissionEmail(orgId, missionId, byRule)
           show(next)
           status = next.status
         } catch (failure) {
@@ -108,7 +101,21 @@ export function useMissionEmails(orgId: string, missionId: string) {
       sending.current = false
       if (alive.current) setSending(false)
     }
-  }, [orgId, missionId, show, reload])
+  }, [orgId, missionId, byRule, show, reload])
+
+  useEffect(() => {
+    alive.current = true
+    let isCurrent = true
+    getMissionEmails(orgId, missionId, byRule).then((read) => {
+      if (!isCurrent) return
+      show(read)
+      if (byRule && read.status === 'sending') void send()
+    }, unread)
+    return () => {
+      isCurrent = false
+      alive.current = false
+    }
+  }, [orgId, missionId, byRule, show, unread, send])
 
   /** One change at a time; true once the server made it. A refusal shows what is there now. */
   const change = async (ask: () => Promise<EmailBatch>): Promise<boolean> => {
@@ -147,6 +154,6 @@ export function useMissionEmails(orgId: string, missionId: string) {
       return confirmed
     },
     resume: () => void send(),
-    stop: () => change(() => stopMissionEmails(orgId, missionId)),
+    stop: () => change(() => stopMissionEmails(orgId, missionId, byRule)),
   }
 }

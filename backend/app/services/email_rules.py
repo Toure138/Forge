@@ -709,7 +709,8 @@ async def settle(
     now = state.clock.now()
     rule = await _in_force(db, ctx, state, mission, lock=True)
     if rule is None:
-        return await _keep(db, state, mission, found, now)
+        told = await _suspended_already(db, ctx, mission, now)
+        return await _keep(db, state, mission, found, now, told)
     held = await _held(db, ctx, state, mission, rule, found)
     if held is None and isinstance(found, Batch):
         return await _settle(db, ctx, state, mission, rule, found, now)
@@ -732,6 +733,24 @@ async def _keep(
         found = replace(found, basis=None)
     kept = await email_batches.keep(db, state, mission.id, found, now, held=held)
     return None if kept else "not_written"
+
+
+async def _suspended_already(
+    db: RequestDb, ctx: OrgContext, mission: missions.Mission, now: datetime
+) -> SuspendedReason | None:
+    """Why emails that used to leave alone wait: told at each launch, until the person removes the
+    rule or activates another one."""
+    if mission.method_id is None or mission.from_method != "own":
+        return None
+    statement = select(_r.c.reason).where(
+        _r.c.organization_id == ctx.organization_id,
+        _r.c.user_id == ctx.principal.user_id,
+        _r.c.workflow_id == mission.method_id,
+        _r.c.status == "suspended",
+        _r.c.ends_at > now,
+    )
+    latest = statement.order_by(_r.c.created_at.desc()).limit(1)
+    return cast(SuspendedReason | None, (await db.connection.execute(latest)).scalar_one_or_none())
 
 
 async def _held(

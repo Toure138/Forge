@@ -10,21 +10,56 @@ import {
   outcome,
   preventing,
 } from '../../lib/emails'
+import { heldBecause } from '../../lib/emailRules'
 import { messageFor } from '../../lib/errors'
 import { formatDeadline } from '../../lib/format'
 import { AUTHORIZATIONS } from '../../lib/personalSources'
 import { BUTTON, DANGER_BUTTON, DARK_BUTTON, FIELD, FIELD_LABEL } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import { useGoogleAuthorization } from '../workflows/useGoogleAuthorization'
+import { EmailRuleForm } from './EmailRuleForm'
 import { type MissionEmails as Emails, useMissionEmails } from './useMissionEmails'
 
 /**
  * The emails that a Mission prepared, under its result and in the history (spec 041, FR-8 to
  * FR-14, FR-23): every recipient and every text can be read, corrected or taken out, then ONE click
  * sends them. What a model, a table or a document wrote is shown as plain text. Nothing without any.
+ * Those of a rule (spec 045) leave above, without a click; what it holds back waits here.
  */
 export function MissionEmails({ orgId, missionId }: { orgId: string; missionId: string }) {
   const emails = useMissionEmails(orgId, missionId)
+  const { batch, reload } = emails
+  return (
+    <>
+      {(batch === null || batch?.also_by_rule) && (
+        <ByRule orgId={orgId} missionId={missionId} onStopped={reload} />
+      )}
+      <Waiting orgId={orgId} missionId={missionId} emails={emails} />
+    </>
+  )
+}
+
+function ByRule({ orgId, missionId, onStopped }: {
+  orgId: string
+  missionId: string
+  /** What did not leave waits for a click now. */
+  onStopped: () => unknown
+}) {
+  const emails = useMissionEmails(orgId, missionId, true)
+  const status = emails.batch?.status
+  const before = useRef(status)
+  useEffect(() => {
+    if (before.current === 'sending' && status === 'stopped') void onStopped()
+    before.current = status
+  }, [status, onStopped])
+  return emails.batch ? <Card batch={emails.batch} emails={emails} /> : null
+}
+
+function Waiting({ orgId, missionId, emails }: {
+  orgId: string
+  missionId: string
+  emails: Emails
+}) {
   const { batch, error } = emails
   if (batch === null) return null
   if (batch === undefined) {
@@ -39,10 +74,14 @@ export function MissionEmails({ orgId, missionId }: { orgId: string; missionId: 
       </div>
     )
   }
-  return <Card batch={batch} emails={emails} />
+  return <Card batch={batch} emails={emails} orgId={orgId} missionId={missionId} />
 }
 
 function title(batch: EmailBatch, isSending: boolean): string {
+  if (batch.by_rule) {
+    if (batch.status === 'sending') return 'Envoi automatique en cours'
+    return batch.status === 'finished' ? 'Envoi automatique terminé' : 'Envoi automatique arrêté'
+  }
   const waiting = batch.emails.filter(({ state }) => state === 'ready').length
   if (batch.status === 'draft') return `${messages(waiting)} à envoyer`
   if (batch.status === 'expired') return 'Messages non envoyés'
@@ -50,12 +89,19 @@ function title(batch: EmailBatch, isSending: boolean): string {
   return batch.status === 'finished' ? 'Envoi terminé' : 'Envoi arrêté'
 }
 
-function Card({ batch, emails }: { batch: EmailBatch; emails: Emails }) {
+function Card({ batch, emails, orgId, missionId }: {
+  batch: EmailBatch
+  emails: Emails
+  /** For a rule: of the emails that wait only. */
+  orgId?: string
+  missionId?: string
+}) {
   const { error, isBusy, isSending } = emails
   const titleId = useId()
   const heading = useRef<HTMLHeadingElement>(null)
   const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set([1]))
   const [corrected, setCorrected] = useState<number | null>(null)
+  const [isAutomating, setAutomating] = useState(false)
   const isDraft = batch.status === 'draft'
   const shown = batch.emails.filter(({ state }) => state !== 'removed')
   const readable = shown.filter(({ to }) => to !== null)
@@ -103,6 +149,9 @@ function Card({ batch, emails }: { batch: EmailBatch; emails: Emails }) {
       {batch.status === 'expired' && (
         <p className="text-pretty text-warn">{BATCH_REASON_LABELS.expired}</p>
       )}
+      {isDraft && batch.held !== null && (
+        <p className="text-pretty text-warn">{heldBecause(batch.held)}</p>
+      )}
 
       {readable.length > 1 && (
         <button
@@ -138,6 +187,23 @@ function Card({ batch, emails }: { batch: EmailBatch; emails: Emails }) {
       )}
       {isDraft && (
         <Confirm batch={batch} emails={emails} editing={corrected !== null} onSent={toHeading} />
+      )}
+      {isDraft && batch.can_automate && orgId !== undefined && missionId !== undefined && (
+        isAutomating ? (
+          <EmailRuleForm
+            orgId={orgId}
+            missionId={missionId}
+            version={batch.version}
+            onClose={() => {
+              setAutomating(false)
+              toHeading()
+            }}
+          />
+        ) : (
+          <button type="button" onClick={() => setAutomating(true)} className={BUTTON}>
+            Automatiser ces envois…
+          </button>
+        )
       )}
       {batch.status === 'sending' && (
         <div className="flex flex-wrap gap-2">

@@ -561,6 +561,13 @@ async def connection_now(db: RequestDb) -> GrantConnection | None:
     return mine if status_of(mine) == "active" else None
 
 
+async def _also_by_rule(db: RequestDb, kept: Kept) -> bool:
+    if kept.method_id is None or kept.rule_id is not None:
+        return False
+    statement = select(_b.c.id).where(_b.c.mission_id == kept.mission_id, _b.c.rule_id.is_not(None))
+    return (await db.connection.execute(statement)).one_or_none() is not None
+
+
 async def view(db: RequestDb, ctx: OrgContext, state: State, kept: Kept) -> EmailBatchView:
     """Every answer goes through here: whoever may no longer read a base that the emails come from
     sees their states only."""
@@ -600,6 +607,7 @@ async def view(db: RequestDb, ctx: OrgContext, state: State, kept: Kept) -> Emai
         left=0 if setting is None else await left_today(db, ctx, setting, now),
         expires_at=kept.expires_at,
         by_rule=kept.rule_id is not None,
+        also_by_rule=await _also_by_rule(db, kept),
         held=None if kept.content is None else kept.content.held,
         can_automate=setting is not None
         and mine is not None

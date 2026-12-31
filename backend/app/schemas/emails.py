@@ -150,7 +150,8 @@ class EmailBatchView(BaseModel):
     on screen, which each change and the confirmation name. `sender`: the address that sends, once
     the authorization is given; `allowed`: the organization and the role still allow it. `left`: how
     many emails may still leave today. Spec 045: `by_rule`: these leave by a rule, without a click;
-    `held`: why those of a rule all wait for one; `can_automate`: a rule can be made of them."""
+    `held`: why those of a rule all wait for one; `can_automate`: a rule can be made of them;
+    `also_by_rule`: others of the same Mission left by a rule."""
 
     version: int
     status: EmailBatchStatus
@@ -167,6 +168,7 @@ class EmailBatchView(BaseModel):
     by_rule: bool = False
     held: RuleHold | None = None
     can_automate: bool = False
+    also_by_rule: bool = False
 
 
 class CorrectEmail(BaseModel):

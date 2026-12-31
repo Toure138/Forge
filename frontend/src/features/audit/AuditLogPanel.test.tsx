@@ -337,6 +337,11 @@ const NEW_ACTION_LABELS = [
   // Spec 041 (FR-22).
   ['organization.mail_sending_changed', "Envoi de courriels modifié pour l'organisation"],
   ['mail.batch_ended', 'Envoi de courriels terminé'],
+  // Spec 045 (FR-13).
+  ['mail.rule_activated', 'Envoi automatique activé'],
+  ['mail.rule_suspended', 'Envoi automatique suspendu'],
+  ['mail.rule_ended', 'Envoi automatique terminé'],
+  ['organization.mail_rules_changed', "Envois automatiques modifiés pour l'organisation"],
   // Spec 042 (FR-20, FR-21).
   ['organization.copilot_access_changed', "Copilote modifié pour l'organisation"],
   ['organization.copilot_sites_changed', 'Sites interdits au copilote modifiés'],
@@ -1392,4 +1397,30 @@ it('envoi de courriels : des nombres et une raison, jamais une adresse (spec 041
   expect(lines[0]).toBe('Envoi : Coupé → Vers notre domaine seulement')
   expect(lines).toContain('Messages par envoi : 10')
   expect(lines.join(' ')).not.toContain('acme.example')
+})
+
+it('envois automatiques : des nombres et une raison, jamais un texte (spec 045, FR-13)', () => {
+  const activated = event(1, {
+    action: 'mail.rule_activated',
+    details: { per_sending: 10, per_day: 20, every_days: 7, days: 60, rule_id: 'r-1', text: 'Secret' },
+  })
+  expect(detailLines(activated)).toEqual([
+    'Messages par envoi : 10',
+    'Messages par jour : 20',
+    'Jours entre deux messages à une adresse : 7',
+    'Durée en jours : 60',
+  ])
+  const suspended = event(2, {
+    action: 'mail.rule_suspended', details: { reason: 'numbers', sent: 4, rule_id: 'r-1' },
+  })
+  expect(detailLines(suspended)).toEqual([
+    'Envoyés : 4',
+    'Raison : nombre de messages inhabituel',
+  ])
+  const changed = event(3, {
+    action: 'organization.mail_rules_changed', details: { allowed: false },
+  })
+  expect(detailLines(changed)).toEqual(['Envois automatiques coupés'])
+  const ended = event(4, { action: 'mail.batch_ended', details: { sent: 3, by_rule: true } })
+  expect(detailLines(ended)).toEqual(['Envoyés : 3', 'Sans clic, selon une règle'])
 })

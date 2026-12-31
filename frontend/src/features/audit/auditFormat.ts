@@ -137,6 +137,7 @@ import {
 } from '../../lib/knowledgeBases'
 import { PROVIDER_LABELS } from '../../lib/models'
 import { ROLE_LABELS, isRole } from '../../lib/roles'
+import { RULE_REASON_LABELS } from '../../lib/emailRules'
 import { BATCH_REASON_LABELS, MAIL_SENDING_LABELS } from '../../lib/emails'
 import { CAPABILITY_LABELS } from '../../lib/missions'
 import { BLOCK_LABELS } from '../../lib/workflows'
@@ -228,6 +229,10 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'organization.calendar_access_changed': "Lecture de l'agenda modifiée pour l'organisation",
   'organization.mail_sending_changed': "Envoi de courriels modifié pour l'organisation",
   'mail.batch_ended': 'Envoi de courriels terminé',
+  'mail.rule_activated': 'Envoi automatique activé',
+  'mail.rule_suspended': 'Envoi automatique suspendu',
+  'mail.rule_ended': 'Envoi automatique terminé',
+  'organization.mail_rules_changed': "Envois automatiques modifiés pour l'organisation",
   'organization.copilot_access_changed': "Copilote modifié pour l'organisation",
   'organization.copilot_sites_changed': 'Sites interdits au copilote modifiés',
   'organization.copilot_actions_changed': 'Actions du copilote sur les pages modifiées',
@@ -960,7 +965,15 @@ const EMAIL_COUNTS: Readonly<Record<string, string>> = {
   uncertain: 'Incertains',
   not_sent: 'Non envoyés',
 }
-const EMAIL_BATCH_KEYS = new Set([...Object.keys(EMAIL_COUNTS), 'reason', 'user_id'])
+const EMAIL_BATCH_KEYS = new Set([...Object.keys(EMAIL_COUNTS), 'reason', 'user_id', 'by_rule'])
+const RULE_COUNTS: Readonly<Record<string, string>> = {
+  per_sending: 'Messages par envoi',
+  per_day: 'Messages par jour',
+  every_days: 'Jours entre deux messages à une adresse',
+  days: 'Durée en jours',
+  sent: 'Envoyés',
+}
+const RULE_KEYS = new Set([...Object.keys(RULE_COUNTS), 'reason', 'user_id'])
 
 function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (isDocumentAction(action)) return DOCUMENT_KEYS
@@ -974,6 +987,8 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   }
   if (action === 'organization.mail_sending_changed') return SENDING_SETTING_KEYS
   if (action === 'mail.batch_ended') return EMAIL_BATCH_KEYS
+  if (action.startsWith('mail.rule_')) return RULE_KEYS
+  if (action === 'organization.mail_rules_changed') return new Set(['allowed'])
   if (action === 'organization.copilot_sites_changed') return new Set(['added', 'removed'])
   if (action === 'organization.copilot_actions_changed') {
     return new Set(['before', 'after', 'added', 'removed'])
@@ -1108,7 +1123,20 @@ export function detailLines(event: AuditEntry): string[] {
     }
     const reason = take('reason')
     if (typeof reason === 'string') lines.push(`Fin : ${lookup(BATCH_REASON_LABELS, reason)}`)
+    if (take('by_rule') === true) lines.push('Sans clic, selon une règle')
     return lines
+  }
+  if (event.action.startsWith('mail.rule_')) {
+    for (const [key, name] of Object.entries(RULE_COUNTS)) {
+      const value = take(key)
+      if (typeof value === 'number') lines.push(`${name} : ${value}`)
+    }
+    const reason = take('reason')
+    if (typeof reason === 'string') lines.push(`Raison : ${lookup(RULE_REASON_LABELS, reason)}`)
+    return lines
+  }
+  if (event.action === 'organization.mail_rules_changed') {
+    return [take('allowed') === true ? 'Envois automatiques permis' : 'Envois automatiques coupés']
   }
   if (event.action === 'organization.copilot_access_changed') {
     const labels: Readonly<Record<string, string>> = {
