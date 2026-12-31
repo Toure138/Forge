@@ -44,7 +44,7 @@ describe('un seul mot (spec 050, AC-5)', () => {
       readFileSync(path, 'utf-8')
         .split('\n')
         .flatMap((line, i) => {
-          const found = AGENT.exec(line)?.[0]
+          const found = /^\s*(?:\/|\*)/.test(line) ? undefined : AGENT.exec(line)?.[0]
           // A name of the code, such as `'agent'`, is not a text.
           return found === undefined || /^["'`>]agents?$/.test(found) ? [] : [`${relative(SRC, path)}:${i + 1}`]
         }),

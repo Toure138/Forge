@@ -7,7 +7,7 @@ const choice = (mode: ChoiceView['mode']): ChoiceView => ({
   agent: 'rag',
   rule: 'one_answer',
   mode_by: 'automatic',
-  model: { id: 'm', provider: 'google', display_name: 'Gemini 4 Hydrogen' },
+  model: { id: 'm', provider: 'google_genai', display_name: 'Gemini 4 Hydrogen' },
   model_by: 'automatic',
   max_cost_usd: 2.21,
   cost_of: 'answer',

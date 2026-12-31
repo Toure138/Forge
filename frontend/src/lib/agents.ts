@@ -64,7 +64,7 @@ export function configuredAgentLabel({ name, ...owned }: Owned & { name: string 
 
 const VOWEL = /^[aeiouàâäéèêëîïôöùûü]/i
 
-/** « Agent de Carole », « Agent d'Alice »; null when the agent has no owner left (FR-19). */
+/** « Assistant de Carole », « Assistant d'Alice »; null when the agent has no owner left (FR-19). */
 export function agentOwnerLine({ is_owner, owner_name }: Owned): string | null {
   if (is_owner) return 'Votre assistant'
   if (owner_name === null) return null
