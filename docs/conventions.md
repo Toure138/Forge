@@ -67,6 +67,7 @@ pour calculer un titre ou relire la mémoire.
 - **Un passage peut ne pas avoir de vecteur** (047, ADR-0037) : c'est celui d'un fichier `reading = 'immediate'`. Une tâche de fond qui refait des vecteurs ou des aperçus filtre `reading = 'indexed'`. Dans un test, l'horloge de l'application doit être à l'heure de la base, sinon le fichier est déjà échu.
 - **Chercher** : seulement par `search.AttachedTo`, avec la conversation en cours. La recherche directe, l'Analyste et les workflows ne la donnent jamais.
 - **Image donnée à un modèle** (048) : toujours refaite par `ImmediateReading.photo`, jamais les octets reçus. `input_bytes` la compte pour `IMAGE_TOKENS`, quelle que soit sa taille en octets. Un agent qui en envoie demande la capacité `vision`.
+- **Assistant en préparation** (049) : le modèle ne reçoit que les réponses de la personne et le fait qu'un fichier est joint, jamais son nom ni son contenu. Il ne nomme aucune base. Le niveau de la discussion suit la fiche jusque dans son essai.
 - **Administration** : aucun nom, nombre, taille ni date d'un fichier joint dans un écran, un journal d'audit ou une entrée d'usage. Seul le volume total de l'organisation en tient compte.
 - **Modèle** : le niveau est choisi par la personne, jamais proposé. Un fichier confidentiel que le modèle de la conversation ne peut pas lire est refusé avant d'être gardé.
 

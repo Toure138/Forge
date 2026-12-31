@@ -13,11 +13,15 @@
 
 ## Phase B : interface
 
-- [ ] T009 `lib/api.ts`, `useAssistantGuide` (AC-1, AC-3)
-- [ ] T010 Question, choix, fichier, photo, exemple (AC-1, AC-10)
-- [ ] T011 Fiche : modifier, essayer, créer (AC-5, AC-6, AC-10)
-- [ ] T012 `ForgeConversation` : demande, reprise, « Fais-en un assistant » (AC-1, AC-8)
-- [ ] T013 Agent sans base : éditeur et discussion (AC-7)
-- [ ] T014 Parcours au navigateur, docs, `review.md`
+- [x] T009 `lib/api.ts`, `useAssistantGuide` (AC-1, AC-3)
+- [x] T010 Question, choix, fichier, photo, exemple (AC-1, AC-10)
+- [x] T011 Fiche : modifier, essayer, créer (AC-5, AC-6, AC-10)
+- [x] T012 `ForgeConversation` : demande, reprise, « Fais-en un assistant » (AC-1, AC-8)
+- [x] T013 Agent sans base : éditeur et discussion (AC-7)
+- [x] T014 Parcours au navigateur, docs, `review.md`
 
 ## Journal
+
+- 2026-12-31 : l'essai suit la portée de la fiche (ses bases, les fichiers de la discussion) et non les bases de la discussion : on essaie ce qu'aura le vrai assistant.
+- 2026-12-31 : l'inventaire des routes ouvertes aux Invités ignorait les trois routes de calcul de la 048 ; complété.
+- 2026-12-31 : le journal du worker ne disait pas combien de fichiers joints étaient effacés (047) ; corrigé.

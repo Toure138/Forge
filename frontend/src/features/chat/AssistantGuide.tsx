@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { exampleSales } from '../../lib/exampleSales'
 import { ACCEPT_ATTRIBUTE } from '../../lib/knowledgeBases'
@@ -48,6 +49,13 @@ export function AssistantGuide(props: Props) {
   const refusalMessage = useRefusalMessage()
   const current = guide.guide
   const busy = guide.isBusy || isBusy
+  const section = useRef<HTMLElement>(null)
+  // The button that gave the file is gone: the keyboard goes on from the next thing to do.
+  useEffect(() => {
+    if (files.hasAny && document.activeElement === document.body) {
+      section.current?.querySelector('button')?.focus()
+    }
+  }, [files.hasAny])
 
   if (guide.waiting !== null && current !== null) {
     const { waiting } = guide
@@ -79,8 +87,9 @@ export function AssistantGuide(props: Props) {
   const answered = current.turns.filter((turn) => turn.answer !== null)
   const question = current.draft === null ? (current.turns.at(-1)?.question ?? null) : null
   return (
-    <section aria-label="Création de votre assistant" className="mb-6 space-y-5">
-      {!props.wasTried && answered.length > 0 && (
+    <section ref={section} aria-label="Création de votre assistant" className="mb-6 space-y-5">
+      {/* Under the card, they would push what matters off a phone; « Revenir » shows them again. */}
+      {current.draft === null && answered.length > 0 && (
         <ol aria-label="Vos réponses" className="space-y-3">
           {answered.map((turn, i) => (
             <li key={i} className="wrap-anywhere">

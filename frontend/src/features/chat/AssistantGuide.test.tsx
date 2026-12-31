@@ -155,6 +155,7 @@ describe('créer son assistant (spec 049)', () => {
 
     // The example is Forge's: nothing to choose, and its name says what it is.
     await press('Prendre un exemple')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continuer' })).toHaveFocus())
     await press('Continuer')
     expect(callsTo(spy, GIVE)).toHaveLength(1)
     expect(callsTo(spy, `POST ${GUIDE}/answers`).map(({ body }) => body)).toEqual([

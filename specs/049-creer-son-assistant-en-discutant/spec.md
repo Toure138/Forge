@@ -1,7 +1,7 @@
 ---
 id: "049"
 title: Créer son assistant en discutant
-status: in-progress   # draft → planned → ready → in-progress → review → done
+status: done   # draft → planned → ready → in-progress → review → done
 created: 2026-12-31
 owner: utilisateur
 ---
