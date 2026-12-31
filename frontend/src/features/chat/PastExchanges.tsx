@@ -118,7 +118,9 @@ function PastAnswerView({ orgId, conversationId, answer, missionId, slides, depo
   const outside = shown?.outside ?? null
   const others = useMemo(() => othersOf(web, outside, missionId), [web, outside, missionId])
   const viewer = useCitationViewer(orgId, conversationId, shown?.message_id ?? '', shown?.citations, others)
-  const refs = shown !== null && missionId !== undefined ? shown.calculations : NONE
+  const refs = shown?.calculations ?? NONE
+  const messageId = shown?.message_id ?? null
+  const of = missionId !== undefined ? { missionId } : messageId === null ? null : { conversationId, messageId }
   const calculations = useCalculations(refs)
   const calculated = useMemo(() => new Set(refs.map(({ n }) => n)), [refs])
   if (shown === null) {
@@ -128,7 +130,8 @@ function PastAnswerView({ orgId, conversationId, answer, missionId, slides, depo
   }
   if (shown.outcome === 'acted') return <p>{shown.text}</p>
   if (shown.outcome !== null && shown.outcome !== 'answered' && shown.outcome !== 'unsourced') {
-    return <><p>{OUTCOME_MESSAGES[shown.outcome]}</p><SentToWeb web={shown.web} /><NotCalled outside={outside} /></>
+    return <><p>{OUTCOME_MESSAGES[shown.outcome]}</p>
+      {of !== null && <Calculations orgId={orgId} of={of} calculations={calculations} />}<SentToWeb web={shown.web} /><NotCalled outside={outside} /></>
   }
   const numbers = [...shown.citations.map((source) => source.n), ...numbersOf(others)]
   const onCite = (n: number, returnTo: HTMLElement) =>
@@ -143,7 +146,7 @@ function PastAnswerView({ orgId, conversationId, answer, missionId, slides, depo
     <Gallery orgId={orgId} blocks={shown.blocks} sources={shown.citations}
       openNumber={viewer.opened?.n} onCite={onCite} />
     <AnswerCopy text={shown.text} citationNumbers={[...numbers, ...calculated, ...shown.page_sources]} />
-    {missionId !== undefined && <Calculations orgId={orgId} missionId={missionId} calculations={calculations} />}
+    {of !== null && <Calculations orgId={orgId} of={of} calculations={calculations} />}
     {givesResults && shown.outcome === 'answered' && shown.message_id !== null && <ResultFiles
       check={() => checkResultFile(orgId, conversationId, shown.message_id ?? '')}
       make={(format, choice) => downloadResultFile(orgId, conversationId, shown.message_id ?? '', { format, ...choice })}

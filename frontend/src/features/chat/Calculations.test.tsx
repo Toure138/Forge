@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { CalculationOrigin, CalculationView, HistoryExchange } from '../../lib/api'
+import type { CalculationOrigin, CalculationRef, CalculationView, HistoryExchange } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { MESSAGE, SOURCE } from '../../test/analysis'
 import { type Handler, apiError, callsTo, json, mockFetch } from '../../test/fetch'
@@ -9,6 +9,7 @@ import { HOSTILE_NAME } from '../../test/fixtures'
 import { FINAL, MISSION, PENDING } from '../../test/mission'
 import { ResultFilesAllowed } from '../files/allowed'
 import { AnalysisResult } from './AnalysisResult'
+import { DOUBTFUL } from './calculationWords'
 import { PastExchanges } from './PastExchanges'
 
 /** Spec 035, FR-10, FR-11, FR-13, FR-20; AC-7, AC-12. */
@@ -33,6 +34,7 @@ const CALCULATED: CalculationView = {
     { step: null, table: 'ventes.csv', line: 12, column: 'Montant', written: 'à voir', reason: "n'est pas un nombre." },
   ],
   aside_total: 3,
+  left_out: 1,
   result: { columns: COLUMNS, rows: [['3A', '16,90 €'], ['3B', '20,20 €']], total: 250, lines: [] },
   rounding: null,
 }
@@ -163,4 +165,57 @@ it("dans l'historique : le même calcul, de la même Mission", async () => {
   expect(await screen.findByRole('cell', { name: '20,20 €' })).toBeInTheDocument()
   expect(callsTo(spy, VIEW)).toHaveLength(1)
   expect(screen.getByRole('button', { name: 'Télécharger en Excel' })).toBeInTheDocument()
+})
+
+/** Spec 048: the answer to a plain question about an attached sheet. */
+describe('le calcul d’une réponse', () => {
+  const ANSWER = `GET /api/conversations/conv/messages/${MESSAGE}/calculations/2`
+  const LEFT_OUT: CalculationOrigin = {
+    tables: [
+      { table: 'ventes.csv', rows: { columns: COLUMNS, rows: [['3C', '4 €']], total: 1, lines: [4] } },
+    ],
+  }
+  const showPast = (calculations: CalculationRef[]) => {
+    const past: HistoryExchange = {
+      position: 0,
+      question: 'Les totaux',
+      page_site: null,
+      mission: null,
+      answer: {
+        status: 'shown', text: TEXT, outcome: 'answered', citations: [SOURCE], message_id: MESSAGE,
+        blocks: [], limits: [], page_sources: [], calculations, web: null, outside: null,
+      },
+    }
+    const spy = mockFetch({
+      [ANSWER]: json(CALCULATED), [`${ANSWER}/rows/1`]: json(BEHIND), [`${ANSWER}/left-out`]: json(LEFT_OUT),
+    })
+    render(
+      <ResultFilesAllowed value={true}><PastExchanges orgId="org-acme" conversationId="conv" exchanges={[past]}
+        hasOlder={false} olderLoading={false} olderError={false} onOlder={vi.fn()} canDownload /></ResultFilesAllowed>,
+    )
+    return spy
+  }
+
+  it('AC-1, AC-11 : les lignes comptées et celles qui ne le sont pas, au clavier', async () => {
+    const user = userEvent.setup()
+    const spy = showPast(CALCULATIONS)
+    line().focus()
+    await user.keyboard('{Enter}')
+    ;(await screen.findByRole('button', { name: "Lignes d'origine de 3B" })).focus()
+    await user.keyboard('{Enter}')
+    const counted = await screen.findByRole('region', { name: 'Lignes de ventes.csv' })
+    expect(within(counted).getByRole('cell', { name: '3' })).toBeInTheDocument()
+    expect(callsTo(spy, `${ANSWER}/left-out`)).toHaveLength(0)
+    screen.getByRole('button', { name: '1 ligne non comptée' }).focus()
+    await user.keyboard('{Enter}')
+    expect(await screen.findByRole('cell', { name: '4 €' })).toBeInTheDocument()
+    expect(screen.queryByText(DOUBTFUL)).toBeNull()
+    // The Excel file is that of a Mission.
+    expect(screen.queryByRole('button', { name: 'Télécharger en Excel' })).toBeNull()
+  })
+
+  it('AC-4 : un nombre du texte qui ne vient pas du calcul est signalé', () => {
+    showPast([{ ...CALCULATIONS[0]!, doubtful: true }])
+    expect(screen.getByText(DOUBTFUL)).toBeInTheDocument()
+  })
 })

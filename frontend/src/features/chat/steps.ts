@@ -90,6 +90,7 @@ const RAG_LABELS: Readonly<Record<RagStep['name'], string>> = {
   retrieval: 'Recherche dans les documents',
   rephrasing: 'Nouvelle formulation',
   generation: 'Génération de la réponse',
+  calculation: 'Calcul',
   verification: 'Vérification des sources',
 }
 

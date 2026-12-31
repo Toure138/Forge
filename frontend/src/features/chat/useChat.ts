@@ -8,6 +8,7 @@ import {
   type DriveNotice,
   type ModelRef,
   type PartialAccess,
+  type CalculationFailed,
   type RagFinal,
   type StreamEvent,
   type StreamOptions,
@@ -87,6 +88,8 @@ export type ChatMessage =
       filesNotReady?: number
       /** Spec 047 (FR-4): the files did not fit whole beside the question. */
       partlyRead?: { read: number; total: number }
+      /** Spec 048 (FR-6): no exact calculation could be made. */
+      calculationFailed?: CalculationFailed
       answer: RagAnswer
     }
 
@@ -157,6 +160,9 @@ function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | 
       if (ev.code === 'attachments_partly_read') {
         return { ...m, partlyRead: { read: ev.read, total: ev.total } }
       }
+      if (ev.code === 'calculation_failed') {
+        return { ...m, calculationFailed: { cause: ev.cause, doubtful: ev.doubtful } }
+      }
       return ev.code === 'partial_access'
         ? { ...m, partialAccess: { readable: ev.readable, total: ev.total } }
         : m
@@ -176,6 +182,7 @@ function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | 
         truncated: ev.truncated,
         blocks: ev.blocks,
         ...(ev.elsewhere === undefined ? {} : { elsewhere: ev.elsewhere }),
+        ...(ev.calculations === undefined ? {} : { calculations: ev.calculations }),
       }
       return {
         ...m,

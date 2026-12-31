@@ -5,6 +5,7 @@ import { CITATION, MESSAGE, PLAN, THREAD, controlledStream, ev } from '../../tes
 import { type Handler, apiError, callsTo, mockFetch, sse } from '../../test/fetch'
 import { MY_LIMIT_REACHED } from '../../test/fixtures'
 import { filesNotReadyMessage, partlyReadMessage } from './attachmentWords'
+import { calculationFailedMessage } from './calculationWords'
 import { type AgentTarget, useChat } from './useChat'
 
 const ORG = 'org-acme'
@@ -444,6 +445,15 @@ describe('fichiers joints (spec 017)', () => {
     await act(async () => void (await result.current.send('Quel total ?')))
     expect(last()).toMatchObject({ partlyRead: { read: 34, total: 210 } })
     expect(partlyReadMessage(34, 210)).toBe('Fichier lu en partie : 34 extraits sur 210.')
+  })
+
+  it('un calcul impossible est dit, avec sa raison (spec 048, AC-5)', async () => {
+    const failed = { cause: 'not_calculable', doubtful: true } as const
+    const notice = ev('notice', { code: 'calculation_failed', ...failed })
+    const { result, last } = chat(RAG, sse(metadata() + notice + FINAL + DONE))
+    await act(async () => void (await result.current.send('Quel total ?')))
+    expect(last()).toMatchObject({ calculationFailed: failed })
+    expect(calculationFailedMessage(failed)).toContain('Vérifiez les nombres')
   })
 
   it('un premier fichier commence la conversation : la question y va, sans modèle ni base', async () => {

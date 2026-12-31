@@ -1345,7 +1345,7 @@ export type StreamErrorCode =
 export type RagStep =
   | { name: 'retrieval'; status: 'start'; query?: string }
   | { name: 'retrieval'; status: 'end'; passages: number; documents: number }
-  | { name: 'contextualization' | 'rephrasing' | 'generation' | 'verification' }
+  | { name: 'contextualization' | 'rephrasing' | 'calculation' | 'generation' | 'verification' }
 /** Spec 026 (FR-10): the step at work came to nothing, and the answer goes on; never why. */
 export interface SkippedStep {
   name: RagStep['name']
@@ -1367,6 +1367,14 @@ export interface RagFinal {
   blocks: GivenBlock[]
   /** Spec 040 (FR-7): another of my bases, where the answer may be; its name is plain text. */
   elsewhere?: NamedBase
+  /** Spec 048: what Forge calculated on an attached sheet, cited in the text by its number. */
+  calculations?: CalculationRef[]
+}
+
+/** Spec 048 (FR-6): no exact calculation could be made. `doubtful`: a number has no source. */
+export interface CalculationFailed {
+  cause: 'table_too_large' | 'no_table' | 'not_calculable'
+  doubtful: boolean
 }
 
 /** SSE events of `POST /api/agents/{name}/stream` (docs/architecture.md). */
@@ -1395,6 +1403,7 @@ export type StreamEvent =
   | { type: 'notice'; code: 'attachments_not_ready'; count: number }
   /** Spec 047: `read` of the `total` passages of the files read at once were given. */
   | { type: 'notice'; code: 'attachments_partly_read'; read: number; total: number }
+  | ({ type: 'notice'; code: 'calculation_failed' } & CalculationFailed)
   /** RAG agent only (spec 006, FR-43): the Drive documents are left out, and why; at most once. */
   | { type: 'notice'; code: 'drive_excluded'; reason: DriveNotice }
   /** `assistant` only (spec 013): stopped between two calls; the text already sent stays. */
@@ -2019,7 +2028,13 @@ export interface AnswerSending {
 export interface CalculationRef {
   n: number
   title: string
+  /** Spec 048: a number of the text is in no calculation nor source. */
+  doubtful?: boolean
 }
+/** The result that a calculation belongs to: of a Mission, or an answer of a conversation. */
+export type CalculationPlace =
+  | { missionId: string }
+  | { conversationId: string; messageId: string }
 export interface CalculatedRows {
   columns: { name: string; kind: string; unit: string | null }[]
   /** The first ones of `total`, as a person reads them. */
@@ -2042,6 +2057,8 @@ export interface CalculationView extends CalculationRef {
     reason: string
   }[]
   aside_total: number
+  /** How many rows are behind none of the result (spec 048). */
+  left_out: number
   result: CalculatedRows
   rounding: string | null
 }
@@ -3289,6 +3306,7 @@ function isCount(value: unknown, min = 0): value is number {
 const RAG_STEPS: readonly RagStep['name'][] = [
   'contextualization',
   'retrieval',
+  'calculation',
   'generation',
   'verification',
   'rephrasing',
@@ -3481,9 +3499,12 @@ function toRagFinal(payload: Record<string, unknown>): RagFinal | null {
   const read = citations.map(toCitedSource)
   const valid = read.filter((c): c is CitedSource => c !== null)
   const { elsewhere } = payload
+  const calculations = toList(payload.calculations ?? [], toCalculationRef)
+  if (calculations === null) return null
   return valid.length === read.length
     ? {
         ...(isNamedBase(elsewhere) ? { elsewhere } : {}),
+        ...(calculations.length > 0 ? { calculations } : {}),
         text,
         outcome: known,
         citations: valid,
@@ -3526,6 +3547,12 @@ function toMetadata(payload: Record<string, unknown>): MetadataEvent | null {
   return metadata
 }
 
+const CALCULATION_FAILURES: readonly CalculationFailed['cause'][] = [
+  'table_too_large',
+  'no_table',
+  'not_calculable',
+]
+
 function toNotice(payload: Record<string, unknown>): NoticeEvent | null {
   const { code, readable, total, reason } = payload
   if (code === 'attachments_not_ready') {
@@ -3535,6 +3562,11 @@ function toNotice(payload: Record<string, unknown>): NoticeEvent | null {
     const { read } = payload
     return isCount(read) && isCount(total, 1) && read < total
       ? { type: 'notice', code, read, total } : null
+  }
+  if (code === 'calculation_failed') {
+    const cause = CALCULATION_FAILURES.find((known) => known === payload.cause)
+    return cause === undefined
+      ? null : { type: 'notice', code, cause, doubtful: payload.doubtful === true }
   }
   if (code === 'external_tools_unavailable') {
     return reason === 'removed' || reason === 'not_allowed' || reason === 'unreachable'
@@ -3910,7 +3942,8 @@ function toMissionProgress(payload: Record<string, unknown>): MissionProgress | 
 
 function toCalculationRef(item: unknown): CalculationRef | null {
   if (!isObject(item) || !isCount(item.n, 1) || typeof item.title !== 'string') return null
-  return { n: item.n, title: item.title }
+  const { n, title } = item
+  return item.doubtful === true ? { n, title, doubtful: true } : { n, title }
 }
 
 function toWebSource(item: unknown): WebSource | null {
@@ -4714,20 +4747,37 @@ export function stopMission(orgId: string, missionId: string): Promise<void> {
  */
 export function getCalculation(
   orgId: string,
-  missionId: string,
+  place: CalculationPlace,
   n: number,
 ): Promise<CalculationView> {
-  return requestJson(`/missions/${id(missionId)}/calculations/${n}`, { orgId })
+  return requestJson(calculationPath(place, n), { orgId })
+}
+
+function calculationPath(place: CalculationPlace, n: number): string {
+  const result =
+    'missionId' in place
+      ? `/missions/${id(place.missionId)}`
+      : `/conversations/${id(place.conversationId)}/messages/${id(place.messageId)}`
+  return `${result}/calculations/${n}`
 }
 
 /** `row`: its place in the result, from 0. */
 export function getCalculationRows(
   orgId: string,
-  missionId: string,
+  place: CalculationPlace,
   n: number,
   row: number,
 ): Promise<CalculationOrigin> {
-  return requestJson(`/missions/${id(missionId)}/calculations/${n}/rows/${row}`, { orgId })
+  return requestJson(`${calculationPath(place, n)}/rows/${row}`, { orgId })
+}
+
+/** The rows of the files that the calculation did not count (spec 048). */
+export function getCalculationLeftOut(
+  orgId: string,
+  place: CalculationPlace,
+  n: number,
+): Promise<CalculationOrigin> {
+  return requestJson(`${calculationPath(place, n)}/left-out`, { orgId })
 }
 
 // The emails that a Mission of mine prepared (spec 041). 404 `conversation_not_found`: none.

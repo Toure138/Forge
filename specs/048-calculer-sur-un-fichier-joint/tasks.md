@@ -7,7 +7,7 @@
 - [x] T003 Fiche, consigne et nœud `calculate` (AC-1 à AC-5, AC-10)
 - [x] T004 Garde, relecture dans l'historique, routes (AC-1, AC-6, AC-10)
 - [x] T005 Coût annoncé (AC-7)
-- [ ] T006 Interface du calcul (AC-1, AC-4, AC-11)
+- [x] T006 Interface du calcul (AC-1, AC-4, AC-11)
 
 ## Phase B : photo
 

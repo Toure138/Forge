@@ -3,8 +3,10 @@ import {
   ApiError,
   type CalculatedRows,
   type CalculationOrigin,
+  type CalculationPlace,
   type CalculationView as View,
   getCalculation,
+  getCalculationLeftOut,
   getCalculationRows,
 } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
@@ -37,8 +39,15 @@ const rowsOf = (count: number) => `${COUNT.format(count)} ${count > 1 ? 'lignes'
 
 interface Place {
   orgId: string
-  missionId: string
+  of: CalculationPlace
   n: number
+}
+const keyOf = ({ of, n }: Place) => `${'missionId' in of ? of.missionId : of.messageId}/${n}`
+
+/** People write FCFA; the unit is not said again when the name of the column says it. */
+function titleOf({ name, unit }: CalculatedRows['columns'][number]): string {
+  const shown = unit === 'XOF' ? 'FCFA' : unit
+  return shown === null || name.includes(shown) ? name : `${name} (${shown})`
 }
 
 /**
@@ -47,9 +56,9 @@ interface Place {
  * with the rights of the moment. Every name and every cell is untrusted: plain text only.
  */
 export function CalculationView({ takesFocus, ...place }: Place & { takesFocus: boolean }) {
-  const { orgId, missionId, n } = place
+  const { orgId, of, n } = place
   const zone = useArrival<HTMLDivElement>(takesFocus)
-  const state = useLoaded(() => getCalculation(orgId, missionId, n), `${missionId}/${n}`)
+  const state = useLoaded(() => getCalculation(orgId, of, n), keyOf(place))
   return (
     <div
       ref={zone}
@@ -70,7 +79,8 @@ export function CalculationView({ takesFocus, ...place }: Place & { takesFocus: 
 }
 
 function Details({ view, place }: { view: View; place: Place }) {
-  const { documents, rows_read, steps, aside, aside_total, result, rounding } = view
+  const { documents, rows_read, steps, aside, aside_total, left_out, result, rounding } = view
+  const [showsLeftOut, setShowsLeftOut] = useState(false)
   return (
     <>
       <Rows label={`Résultat du calcul ${view.n}`} rows={result} origin={place} />
@@ -92,6 +102,17 @@ function Details({ view, place }: { view: View; place: Place }) {
             </li>
           ))}
         </ol>
+        {left_out > 0 && (
+          <button
+            type="button"
+            aria-expanded={showsLeftOut}
+            onClick={() => setShowsLeftOut(!showsLeftOut)}
+            className="min-h-11 cursor-pointer rounded-lg px-1 font-semibold underline hover:bg-control"
+          >
+            {rowsOf(left_out)} non {left_out > 1 ? 'comptées' : 'comptée'}
+          </button>
+        )}
+        {showsLeftOut && <Origin {...place} row={null} />}
         {rounding !== null && <p className="mt-1 text-sm text-muted">{rounding}</p>}
       </div>
       {aside_total > 0 && (
@@ -144,9 +165,9 @@ function Rows({ label, rows: shown, origin }: {
                   Ligne
                 </th>
               )}
-              {columns.map(({ name, unit }, index) => (
+              {columns.map((column, index) => (
                 <th key={index} scope="col" className={`${CELL} font-semibold`}>
-                  {unit === null ? name : `${name} (${unit})`}
+                  {titleOf(column)}
                 </th>
               ))}
               {origin !== undefined && (
@@ -204,10 +225,15 @@ function Rows({ label, rows: shown, origin }: {
   )
 }
 
-function Origin({ orgId, missionId, n, row }: Place & { row: number }) {
+/** The rows behind `row` or, without it, those behind none. */
+function Origin({ row, ...place }: Place & { row: number | null }) {
+  const { orgId, of, n } = place
   const state = useLoaded<CalculationOrigin>(
-    () => getCalculationRows(orgId, missionId, n, row),
-    `${missionId}/${n}/${row}`,
+    () =>
+      row === null
+        ? getCalculationLeftOut(orgId, of, n)
+        : getCalculationRows(orgId, of, n, row),
+    `${keyOf(place)}/${row}`,
   )
   if (state.status === 'loading') return <p role="status">Lecture des lignes…</p>
   if (state.status === 'error') {

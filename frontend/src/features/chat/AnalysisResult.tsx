@@ -148,7 +148,7 @@ export function AnalysisResult({
         </CalculatedNumbers>
       )}
       {missionId !== undefined && (
-        <Calculations orgId={orgId} missionId={missionId} calculations={calculations} />
+        <Calculations orgId={orgId} of={{ missionId }} calculations={calculations} />
       )}
       {text !== null && final.outcome === 'answered' && (
         <ResultFiles

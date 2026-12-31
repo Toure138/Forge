@@ -1,7 +1,7 @@
 # ADR-0038 : une question sur un tableau joint déclenche un calcul de Forge
 
 - **Statut** : accepté (2026-12-31, spec 048)
-- **Complète** : [ADR-0026](0026-agent-generaliste.md), [ADR-0037](0037-lire-un-fichier-joint-sans-l-indexer.md)
+- **Complète** : [ADR-0026](0026-missions-plan-propose-controle-puis-execute.md), [ADR-0037](0037-lire-un-fichier-joint-sans-l-indexer.md)
 
 ## Contexte
 

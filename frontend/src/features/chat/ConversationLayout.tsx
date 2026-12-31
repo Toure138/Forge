@@ -1,5 +1,5 @@
 import { memo, useMemo, useState, type ReactNode } from 'react'
-import type { PartialAccess } from '../../lib/api'
+import type { CalculationRef, PartialAccess } from '../../lib/api'
 import {
   ANSWER_CUT,
   ANSWER_INCOMPLETE,
@@ -10,6 +10,7 @@ import {
   stoppedMessage,
 } from '../../lib/errors'
 import { Answer } from '../answer/Answer'
+import { CalculatedNumbers } from '../answer/calculated'
 import { Gallery } from '../answer/Gallery'
 import { AnswerCopy } from '../answer/AnswerCopy'
 import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
@@ -17,13 +18,18 @@ import { ConfirmationCard } from './ConfirmationCard'
 import { ExternalCall } from './ExternalCall'
 import { AnswerSteps } from './AnswerSteps'
 import { filesNotReadyMessage, partlyReadMessage } from './attachmentWords'
+import { Calculations } from './Calculations'
+import { calculationFailedMessage } from './calculationWords'
 import { ConversationFrame, type FrameProps, RequestTitle } from './ConversationFrame'
 import { Sources } from './Sources'
 import { useRefusalMessage } from './refusal'
 import { useAnnouncement } from './useAnnouncement'
+import { useCalculations } from './useCalculations'
 import type { AnswerNotice, ChatMessage, RagAnswer, useChat } from './useChat'
 import { OpenedAnswerContext, useCitationViewer } from './useCitationViewer'
 import { useFollowEnd } from './useFollowEnd'
+
+const NONE: readonly CalculationRef[] = []
 
 interface LayoutProps extends FrameProps {
   orgId: string
@@ -180,6 +186,11 @@ export const Message = memo(function Message({
               {partlyReadMessage(message.partlyRead.read, message.partlyRead.total)}
             </p>
           )}
+          {message.calculationFailed !== undefined && (
+            <p role="status" className="text-sm text-warn">
+              {calculationFailedMessage(message.calculationFailed)}
+            </p>
+          )}
           {message.driveNotice !== null && <DriveNoticeBanner notice={message.driveNotice} />}
           <RagAnswerView orgId={orgId} answer={message.answer} canDownload={canDownload} />
         </div>
@@ -256,35 +267,55 @@ function DocumentAnswer({
     verified?.final.message_id ?? '',
     verified?.final.citations,
   )
+  const refs = verified?.final.calculations ?? NONE
+  const calculations = useCalculations(refs)
+  const calculated = useMemo(() => new Set(refs.map(({ n }) => n)), [refs])
   if (answer.status === 'streaming') {
     return (
-      <div className="text-muted">
-        {answer.draft === '' ? <p>…</p> : <Answer text={answer.draft} inProgress />}
-      </div>
+      <CalculatedNumbers value={calculated}>
+        <div className="text-muted">
+          {answer.draft === '' ? <p>…</p> : <Answer text={answer.draft} inProgress />}
+        </div>
+      </CalculatedNumbers>
     )
   }
   const { final } = answer
+  const made = (
+    <Calculations
+      orgId={orgId}
+      of={{ conversationId: answer.conversationId, messageId: final.message_id }}
+      calculations={calculations}
+    />
+  )
   // FR-45, FR-48: no answer at all, its message instead ("" from the server).
   if (final.outcome === 'no_source' || final.outcome === 'no_documents') {
-    return <p>{OUTCOME_MESSAGES[final.outcome]}</p>
+    return (
+      <div className="space-y-3">
+        <p>{OUTCOME_MESSAGES[final.outcome]}</p>
+        {made}
+      </div>
+    )
   }
   if (final.text.trim() === '') {
     // Cut before anything that can be verified: « not found » would be false.
     return final.truncated ? <AnswerCut /> : <p>{OUTCOME_MESSAGES.not_found}</p>
   }
-  const numbers = final.citations.map((c) => c.n)
+  const numbers = [...final.citations.map((c) => c.n), ...calculated]
   // T085: the citation takes the focus; closing it gives the focus back to this marker.
   const onCite = (n: number, returnTo: HTMLElement) =>
-    viewer.open(n, { returnTo, moveFocus: true })
+    calculations.has(n)
+      ? calculations.open(n, returnTo)
+      : viewer.open(n, { returnTo, moveFocus: true })
   return (
-    <div>
+    <CalculatedNumbers value={calculated}><div>
       <Answer
         text={final.text}
         blocks={final.blocks}
         citationNumbers={numbers}
-        openNumber={viewer.opened?.n}
+        openNumber={viewer.opened?.n ?? calculations.opened?.n}
         onCite={onCite}
       />
+      {refs.length > 0 && <div className="mt-3">{made}</div>}
       {final.truncated && <AnswerCut />}
       <Gallery
         orgId={orgId}
@@ -302,6 +333,6 @@ function DocumentAnswer({
         viewer={viewer}
         canDownload={canDownload}
       />
-    </div>
+    </div></CalculatedNumbers>
   )
 }

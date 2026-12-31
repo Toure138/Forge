@@ -1,20 +1,21 @@
 import { useContext, useState } from 'react'
-import { ApiError, downloadWorkbook } from '../../lib/api'
+import { ApiError, type CalculationPlace, downloadWorkbook } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { BUTTON } from '../agents/styles'
 import { ResultFilesAllowed } from '../files/allowed'
 import { Icon } from '../layout/Icon'
 import { CalculationView } from './CalculationView'
+import { DOUBTFUL } from './calculationWords'
 import type { OpenedCalculations } from './useCalculations'
 import { saveBlob } from './useCitationViewer'
 
 /**
- * Under the text of a Mission that calculated (spec 035, FR-10, FR-13): each calculation, which
- * opens in its place, and one Excel file for all of them. Nothing without any calculation.
+ * Under the text of a Mission or of an answer (spec 048) that calculated (spec 035, FR-10, FR-13): each calculation, which
+ * opens in its place, and one Excel file for those of a Mission. Nothing without any calculation.
  */
-export function Calculations({ orgId, missionId, calculations }: {
+export function Calculations({ orgId, of, calculations }: {
   orgId: string
-  missionId: string
+  of: CalculationPlace
   calculations: OpenedCalculations
 }) {
   const { refs, opened, open, close } = calculations
@@ -22,6 +23,9 @@ export function Calculations({ orgId, missionId, calculations }: {
   if (refs.length === 0) return null
   return (
     <section aria-label="Calculs" className="space-y-2 leading-normal">
+      {refs.some(({ doubtful }) => doubtful) && (
+        <p className="text-sm text-warn">{DOUBTFUL}</p>
+      )}
       <ul className="space-y-2">
         {refs.map(({ n, title }) => {
           const isOpen = opened?.n === n
@@ -56,7 +60,7 @@ export function Calculations({ orgId, missionId, calculations }: {
               {isOpen && (
                 <CalculationView
                   orgId={orgId}
-                  missionId={missionId}
+                  of={of}
                   n={n}
                   // Opened from the text, far above: it is shown, and read.
                   takesFocus={opened.returnTo !== undefined}
@@ -66,7 +70,9 @@ export function Calculations({ orgId, missionId, calculations }: {
           )
         })}
       </ul>
-      {mayDownload && <WorkbookButton orgId={orgId} missionId={missionId} />}
+      {mayDownload && 'missionId' in of && (
+        <WorkbookButton orgId={orgId} missionId={of.missionId} />
+      )}
     </section>
   )
 }
