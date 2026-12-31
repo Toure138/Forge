@@ -240,6 +240,11 @@ function ChosenRow({
           <p role="alert" className="text-sm text-pretty text-danger">
             {`${file.name} : ${refusal.message}`}
           </p>
+          {refusal.mayPass === true && (
+            <button type="button" onClick={() => files.retry(key)} className={BUTTON}>
+              Réessayer
+            </button>
+          )}
           {refusal.code === NO_TEXT && (
             <button type="button" onClick={() => files.readLong(key)} className={BUTTON}>
               Lancer la lecture longue

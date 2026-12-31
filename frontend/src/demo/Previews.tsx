@@ -38,6 +38,7 @@ const FILES: AttachmentsOf = {
   choose: nothing,
   setLevel: nothing,
   readLong: nothing,
+  retry: nothing,
   replaceWithTable: nothing,
   drop: nothing,
   send: async () => {},

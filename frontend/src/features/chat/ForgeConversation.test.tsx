@@ -191,7 +191,7 @@ describe('un tour par message (AC-1)', () => {
       [QUESTION]: verified,
     })
     await send()
-    const told = 'Question sur documents : choisissez les bases à lire, puis envoyez.'
+    const told = 'Joignez un fichier ou choisissez une base, puis envoyez.'
     expect((await screen.findAllByText(told))[0]).toHaveAttribute('role', 'status')
     expect(field()).toHaveValue(REQUEST)
     expect(callsTo(spy, QUESTION)).toHaveLength(0)

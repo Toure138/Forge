@@ -39,8 +39,9 @@ export interface ChosenFile {
   /** Spec 047: the long reading, with an index, only when the person asked for it. */
   reading: AttachmentReading
   status: 'waiting' | 'sending' | 'refused'
-  /** Why it was refused: its code, and its words (never the server's text). */
-  refusal: { code: string; message: string } | null
+  /** Why it was refused: its code, and its words (never the server's text). `mayPass`: nothing is
+   * wrong with the file, the same one may be sent again. */
+  refusal: { code: string; message: string; mayPass?: boolean } | null
 }
 
 interface Known {
@@ -57,10 +58,14 @@ function codeOf(error: unknown): string {
 }
 const inProgress = ({ status }: Attachment) => status === 'pending' || status === 'processing'
 
+/** The network, a server at fault, or too many requests. */
+const mayPass = (error: unknown): boolean =>
+  !(error instanceof ApiError) || error.status === 0 || error.status === 429 || error.status >= 500
+
 function refusalOf(error: unknown): ChosenFile['refusal'] {
   const message = errorMessage(error, { purpose: 'attachment' })
   const volume = error instanceof ApiError ? error.attachmentVolume : null
-  if (volume === null) return { code: codeOf(error), message }
+  if (volume === null) return { code: codeOf(error), message, mayPass: mayPass(error) }
   const used = `${formatBytes(volume.used_bytes)} utilisés sur ${formatBytes(volume.limit_bytes)}`
   return { code: codeOf(error), message: `${message} ${used}.` }
 }
@@ -172,6 +177,12 @@ export function useAttachments(
 
   const setLevel = useCallback(
     (key: number, level: AttachmentLevel) => update(key, { level }),
+    [update],
+  )
+
+  /** The same file once more, as it was asked. */
+  const retry = useCallback(
+    (key: number) => update(key, { status: 'waiting', refusal: null }),
     [update],
   )
 
@@ -293,6 +304,7 @@ export function useAttachments(
     chooseExample,
     setLevel,
     readLong,
+    retry,
     replaceWithTable,
     drop,
     send,

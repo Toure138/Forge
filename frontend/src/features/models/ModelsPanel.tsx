@@ -271,7 +271,7 @@ function ModelRow({
           </div>
         )}
         <details className="text-muted">
-          <summary className="w-fit cursor-pointer underline underline-offset-3">
+          <summary className="w-fit cursor-pointer underline underline-offset-3 pointer-coarse:py-3">
             Détails<span className="sr-only"> : {name}</span>
           </summary>
           <div className="space-y-0.5 pt-1">

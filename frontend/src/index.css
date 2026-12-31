@@ -73,6 +73,17 @@
   ::placeholder {
     @apply text-muted opacity-100;
   }
+  /* Under a finger, a choice is as high as a button, its box easy to see (spec 050, FR-11). */
+  @media (pointer: coarse) {
+    label:has(> input:is([type='checkbox'], [type='radio'])) {
+      min-height: 2.75rem;
+    }
+    input:is([type='checkbox'], [type='radio']) {
+      width: 1.25rem;
+      height: 1.25rem;
+      flex: none;
+    }
+  }
 }
 
 /* The menu, and the header of who has no organization: dark in both themes. */

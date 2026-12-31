@@ -192,6 +192,7 @@ export function ForgeConversation({
   const isBusy = choosing !== null || opening || isAnswering || guide.isBusy
   const canMake = canMakeAgent && readsBases
   const making = guide.isOpen && guide.waiting === null ? guide.guide : null
+  const hasFiles = files.list?.attachments.some((one) => one.status === 'indexed') ?? false
   const isHome = entries.length === 0 && past === undefined && !guide.isOpen
   const over = refusal?.code === 'conversation_not_found' || refusal?.code === 'conversation_deleted'
   const readsConfidential =
@@ -298,7 +299,7 @@ export function ForgeConversation({
     }
     if (choice.needs_bases) {
       setMissing(choice)
-      setSaid(basesNeeded(choice))
+      setSaid(basesNeeded(choice, canAttach))
       return false
     }
     if (await answer(request, choice, ids, names, asTable)) return true
@@ -481,7 +482,7 @@ export function ForgeConversation({
           )
         }
         onDropFiles={canAttach && readsBases && !over ? files.choose : undefined}
-        needsChoice={missing !== null}
+        needsChoice={missing !== null && !hasFiles}
         chosen={[
           ...(bases.names.length === 0 ? [] : [`Bases : ${bases.names.join(', ')}`]),
           ...(wanted.mode === null ? [] : [`Mode : ${MODE_LABELS[wanted.mode]}`]),
@@ -628,7 +629,7 @@ export function ForgeConversation({
             orgId={orgId}
             guide={guide}
             files={{
-              hasAny: files.list?.attachments.some((one) => one.status === 'indexed') ?? false,
+              hasAny: hasFiles,
               canAdd: canAttach && !over,
               choose: files.choose,
               chooseExample: files.chooseExample,
@@ -653,8 +654,8 @@ export function ForgeConversation({
             />
           )
         )}
-        {missing !== null && (
-          <p className="mt-4 text-pretty text-warn">{basesNeeded(missing)}</p>
+        {missing !== null && !hasFiles && (
+          <p className="mt-4 text-pretty text-warn">{basesNeeded(missing, canAttach)}</p>
         )}
         {refusal !== null && (
           <p role="alert" className="text-pretty text-danger">
@@ -677,7 +678,9 @@ function exchangesOf(messages: readonly ChatMessage[]): Entry[] {
   )
 }
 
-function basesNeeded({ mode }: ChoiceView): string {
+function basesNeeded({ mode }: ChoiceView, canAttach: boolean): string {
+  // Only a question reads a file attached to the discussion.
+  if (mode === 'question' && canAttach) return 'Joignez un fichier ou choisissez une base, puis envoyez.'
   return `${MODE_LABELS[mode]} : choisissez les bases à lire, puis envoyez.`
 }
 

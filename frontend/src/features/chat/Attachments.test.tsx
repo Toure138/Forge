@@ -238,6 +238,24 @@ describe('Attachments (spec 017)', () => {
     expect(screen.getByRole('list', { name: 'Fichiers joints' })).toBeInTheDocument()
   })
 
+  it('le réseau revient : le même fichier repart ; un refus du fichier ne se retente pas (spec 050)', async () => {
+    const refused = { code: 'attachment_not_read', message: 'x', reason: 'encrypted' }
+    const spy = show({
+      [ADD]: [
+        () => Promise.reject(new TypeError('Failed to fetch')),
+        () => jsonResponse(refused, 422),
+      ],
+    })
+    await choose(pdf())
+    await level('Offre.pdf', 'Standard')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Le serveur est injoignable')
+    await userEvent.click(screen.getByRole('button', { name: 'Réessayer' }))
+    await waitFor(() => expect(callsTo(spy, ADD)).toHaveLength(2))
+    expect(callsTo(spy, ADD)[1].headers.get('X-Attachment-Level')).toBe('standard')
+    await waitFor(() => expect(screen.getByRole('alert')).not.toHaveTextContent('injoignable'))
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).not.toBeInTheDocument()
+  })
+
   it('un document scanné : la raison, puis la lecture longue', async () => {
     const refused = { code: 'attachment_not_read', message: 'x', reason: 'no_text' }
     const spy = show({ [ADD]: [() => jsonResponse(refused, 422), json(added(), 201)] })
