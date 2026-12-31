@@ -63,6 +63,7 @@ import type {
   ActiveOrganization,
   DriveCallbackResult,
   ForgeScreen,
+  KeyedApplication,
   Permission,
   User,
 } from './lib/api'
@@ -450,6 +451,8 @@ interface Visit {
   /** What the agents open with: a Mission to keep (spec 039), or what « Forge » opens (spec 040). */
   agents?: AgentsStart
   knowledgeBaseId?: string
+  /** The application to plug in with a key (spec 055). */
+  plug?: KeyedApplication
 }
 
 const TAB_OF: Readonly<Record<ForgeScreen, TabId>> = {
@@ -809,6 +812,7 @@ function OrganizationShell({
                 orgId={organization.id}
                 onChat={startChat}
                 onScreen={(screen) => leaveFor({ tab: TAB_OF[screen] })}
+                onPlug={(plug) => leaveFor({ tab: 'tool-servers', plug })}
               />
             )}
             {current === 'knowledge-bases' && (
@@ -837,7 +841,7 @@ function OrganizationShell({
               onOwnRoleChanged={onChanged}
             />
           )}
-          {current === 'tool-servers' && <ToolServersPanel orgId={organization.id} />}
+          {current === 'tool-servers' && <ToolServersPanel orgId={organization.id} plug={visited.plug} />}
           {current === 'data-sources' && (
             <DataSourcesPanel organization={organization} />
           )}

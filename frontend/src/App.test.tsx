@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { KEYED } from './test/toolServers'
 import App from './App'
 import type { KnowledgeBaseSummary, MyInvitation, OrganizationSummary } from './lib/api'
 import { setCsrfToken } from './lib/api'
@@ -1150,5 +1151,19 @@ describe('retour drive_export dans la fenêtre ouverte par Forge (spec 022, FR-1
 
     if (isShown) expect(await screen.findByText(/Accès de support ouvert jusqu'au/)).toBeVisible()
     else expect(callsTo(spy, 'GET /api/organization/support')).toHaveLength(0)
+  })
+
+  it('from « Applications » to the form of a server, filled (spec 055)', async () => {
+    backend([{ ...ACME, role: 'admin' }], {
+      'GET /api/applications': json({ applications: [], keyed: [KEYED], planned: null }),
+      'GET /api/tool-servers/manage': json({
+        available: true, allowed_hosts: [KEYED.host], max_servers: 10, servers: [],
+      }),
+    })
+    render(<App />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Applications' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Brancher.*Notion$/ }))
+    expect(await screen.findByLabelText('Adresse HTTPS')).toHaveValue(KEYED.url)
+    expect(screen.getByRole('tab', { name: 'Serveurs MCP' })).toHaveAttribute('aria-selected', 'true')
   })
 })

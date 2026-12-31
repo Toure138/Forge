@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Application, type Applications, setCsrfToken } from '../../lib/api'
 import { apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
+import { KEYED, keyedOne } from '../../test/toolServers'
 import { ApplicationsPanel } from './ApplicationsPanel'
 
 const APPLICATIONS = 'GET /api/applications'
@@ -35,13 +36,14 @@ function open(
 ) {
   const onChat = vi.fn()
   const onScreen = vi.fn()
+  const onPlug = vi.fn()
   const spy = mockFetch({
-    [APPLICATIONS]: json({ applications: ALL, planned: null, ...found }),
+    [APPLICATIONS]: json({ applications: ALL, keyed: null, planned: null, ...found }),
     [STATUS]: json({ answers: true }),
     ...routes,
   })
-  render(<ApplicationsPanel orgId="org-acme" onChat={onChat} onScreen={onScreen} />)
-  return { onChat, onScreen, spy }
+  render(<ApplicationsPanel orgId="org-acme" onChat={onChat} onScreen={onScreen} onPlug={onPlug} />)
+  return { onChat, onScreen, onPlug, spy }
 }
 const names = () =>
   within(screen.getByRole('list', { name: 'Applications' }))
@@ -140,6 +142,28 @@ describe('Applications (spec 051)', () => {
     const planned = summary.closest('details')!
     expect(planned).toHaveTextContent('PostgreSQL, Supabase · Prévue ensuite')
     expect(within(planned).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('à brancher avec une clé : chacune selon son état (spec 055, AC-1, AC-4)', async () => {
+    const { onPlug, onScreen } = open({
+      keyed: [KEYED, keyedOne('GitHub', 'discovered'), keyedOne('Linear', 'expired')],
+    })
+    const list = within(await screen.findByRole('list', { name: 'À brancher avec une clé' }))
+    const row = (name: string) => within(list.getByText(name).closest('li')!)
+    expect(row('Notion').getByRole('link')).toHaveAttribute('href', KEYED.guide)
+    await userEvent.click(row('Notion').getByRole('button', { name: /^Brancher.*Notion$/ }))
+    expect(onPlug).toHaveBeenCalledExactlyOnceWith(KEYED)
+
+    expect(row('GitHub').getByText('Hôte à permettre : github.example.com')).toBeVisible()
+    expect(row('GitHub').queryByRole('button')).not.toBeInTheDocument()
+
+    expect(row('Linear').getByText('Expiré')).toBeVisible()
+    await userEvent.click(row('Linear').getByRole('button', { name: /^Gérer.*Linear$/ }))
+    expect(onScreen).toHaveBeenCalledWith('tool_servers')
+
+    await userEvent.type(screen.getByLabelText('Rechercher une application'), 'notion')
+    expect(list.getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.queryByText('Aucune application ne correspond.')).not.toBeInTheDocument()
   })
 
   it('sans la liste du serveur, rien n’est dit à l’étude (AC-4)', async () => {

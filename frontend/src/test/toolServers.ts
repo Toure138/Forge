@@ -1,4 +1,4 @@
-import type { ToolServerAdmin } from '../lib/api'
+import type { KeyedApplication, ToolServerAdmin } from '../lib/api'
 
 /** A server of tools (specs 024 and 054), for the tests of the screens. */
 export const TOOL_SERVER: ToolServerAdmin = {
@@ -18,3 +18,19 @@ export const TOOL_SERVER: ToolServerAdmin = {
   registry: null,
   tools: [],
 }
+
+export const KEYED: KeyedApplication = {
+  name: 'Notion',
+  family: 'work',
+  url: 'https://mcp.notion.com/mcp',
+  host: 'mcp.notion.com',
+  example: null,
+  guide: 'https://developers.notion.com/guides/mcp',
+  state: 'verified',
+}
+export const keyedOne = (name: string, state: KeyedApplication['state']): KeyedApplication => ({
+  ...KEYED,
+  name,
+  state,
+  host: `${name.toLowerCase()}.example.com`,
+})

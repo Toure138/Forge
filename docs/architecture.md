@@ -163,7 +163,7 @@ Toutes les routes sont sous `/api`. **Refus par défaut** : une route sans permi
 | PUT | `/organization/result-export` | `results:manage_export` | ✓ | *022* : `{enabled}`, permettre ou couper l'envoi vers Google dans l'organisation (permis par défaut) ; `ActiveOrganization` ; journalisé avec `{enabled}` seulement |
 | PUT | `/organization/result-files` | `results:manage_export` | ✓ | *036* : `{enabled}`, permettre ou couper les fichiers faits d'un résultat, Excel compris (permis par défaut) ; `ActiveOrganization` |
 | GET, PUT | `/organization/public-data` | `web:manage` | ✓ | *051* : `{enabled}`, permis au départ ; journalisé |
-| GET | `/applications` | `agents:use` | ✓ | *051* : l'état réel de chaque application pour cette personne ; `planned` seulement avec `tool_servers:manage`. Aucun appel réseau |
+| GET | `/applications` | `agents:use` | ✓ | *051* : l'état réel de chaque application pour cette personne ; `planned` et `keyed` (*055*, à brancher avec une clé) seulement avec `tool_servers:manage`. Aucun appel réseau |
 | GET, POST | `/data-sources/manage`, `/data-sources` | `data_sources:manage` | ✓ | *052* : les bases de l'organisation ; ajouter une base essaie d'abord la connexion et le rôle |
 | PATCH, DELETE | `/data-sources/{id}` | `data_sources:manage` | ✓ | *052* : nom, niveau, public visé ; retrait |
 | PUT | `/data-sources/{id}/connection` | `data_sources:manage` | ✓ | *052* : adresse et mot de passe, toujours ensemble. Une autre base ferme les tables |

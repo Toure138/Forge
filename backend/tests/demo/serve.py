@@ -41,6 +41,7 @@ from tests.run_parts import _create, _drop, _environment
 
 DATABASE: Final = "forge_tmp_demo"
 HOST: Final = "tools.example.com"
+NOTION: Final = "mcp.notion.com"  # its address; a fake server answers
 FIRST: Final = "Qu'est-ce que j'ai vendu cette semaine ?"
 QUESTIONS: Final = {
     1: ("Où notez-vous vos ventes ?", ["Dans un cahier", "Dans un tableau Excel"]),
@@ -138,7 +139,7 @@ class Server(uvicorn.Server):
         """The service of the MCP servers is made when the application starts."""
         await super().startup(sockets)
         service = self.config.app.state.tool_servers  # type: ignore[union-attr]
-        service.resolver = FakeResolver()
+        service.resolver = FakeResolver({HOST: ["8.8.8.8"], NOTION: ["8.8.4.4"]})
         service.transport_factory = FakeMcpServer(resources=[["Tickets ouverts"]]).transport
 
 
@@ -169,7 +170,7 @@ def _application(world: World, clock: FakeClock, origin: str) -> Any:
         cookie_secure=False,
         app_base_url=origin,
         cors_origins=[origin],
-        mcp_allowed_hosts=[HOST],
+        mcp_allowed_hosts=[HOST, NOTION],
         drive_token_encryption_key=Fernet.generate_key().decode(),
     )
 

@@ -17,7 +17,8 @@ Source : le prompt 02 de l'utilisateur (2026-12-31), « Refonte UX/UI, création
 | [052](../specs/052-bases-de-donnees/spec.md) | PostgreSQL et Supabase, en lecture seule ; [guide](bases-de-donnees.md) (faite) |
 | [053](../specs/053-fichier-externe/spec.md) | Prendre un fichier de Google Drive sans l'indexer, « Relire la source » (faite) |
 | [054](../specs/054-registre-mcp/spec.md) | Registre MCP officiel, états des serveurs, [démonstration et bilan](demonstration.md) (faite) |
-| 055 et suivantes | Les autres familles d'intégrations, une par une, quand un compte ou une licence existe |
+| [055](../specs/055-applications-avec-une-cle/spec.md) | Brancher une application avec une clé : onze applications, serveurs MCP officiels (faite) |
+| 056 et suivantes | Chaque personne se connecte avec son compte (Slack, HubSpot, Microsoft 365…), puis les autres familles d'intégrations, une par une, quand un compte ou une licence existe |
 
 ## Demande par demande
 

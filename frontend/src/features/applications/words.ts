@@ -138,17 +138,22 @@ const EMPTY = new Set(
   'a au aux avec chercher dans de des du en et il je la le les ma mes mon ou par pour quelqu retrouver sa ses sur trouver un une utiliser veux voir'.split(' '),
 )
 
-/** FR-3: by its name or by a goal, « retrouver une facture »; each word that counts is in it. */
-export function isAbout(query: string, application: Application): boolean {
-  const { name, publisher, use, goals } = wordsOf(application)
-  const words = query
+/** Those that count. « factures » and « facture » are the same goal. */
+const wordsIn = (query: string): string[] =>
+  query
     .toLowerCase()
     .split(/[\s,.;:!?'’]+/)
     .filter((word) => word !== '' && !EMPTY.has(word))
-    // « factures » and « facture » are the same goal.
     .map((word) => (word.length > 4 ? word.replace(/[sx]$/, '') : word))
-  return words.every((word) => matches(word, name, publisher, use, ...goals))
+
+/** FR-3: by its name or by a goal, « retrouver une facture »; each word that counts is in it. */
+export function isAbout(query: string, application: Application): boolean {
+  const { name, publisher, use, goals } = wordsOf(application)
+  return wordsIn(query).every((word) => matches(word, name, publisher, use, ...goals))
 }
+
+export const isNamed = (query: string, name: string): boolean =>
+  wordsIn(query).every((word) => matches(word, name))
 
 export const FAMILY_LABELS: Readonly<Record<PlannedFamily, string>> = {
   databases: 'Bases de données',
@@ -162,5 +167,6 @@ export const FAMILY_LABELS: Readonly<Record<PlannedFamily, string>> = {
 export const REASON_LABELS: Readonly<Record<PlannedReason, string>> = {
   next: 'Prévue ensuite',
   account: 'Demande un compte ou une licence',
+  person: 'Demande une connexion personnelle, pas encore possible',
   to_study: 'À étudier',
 }

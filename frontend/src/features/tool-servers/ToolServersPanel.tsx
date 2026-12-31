@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import {
   createToolServer, updateToolServer, deleteToolServer, replaceToolServerSecret,
-  clearToolServerSecret, refreshToolServer, setToolServerTool, type RegistryServer, type ToolServerAdmin,
+  clearToolServerSecret, refreshToolServer, setToolServerTool, type KeyedApplication, type ToolServerAdmin,
 } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
 import {
@@ -11,7 +11,7 @@ import { Icon } from '../layout/Icon'
 import { RegistryCatalogue, State } from './RegistryCatalogue'
 import { count } from './serverWords'
 import { ToolList } from './ToolList'
-import { ToolServerForm } from './ToolServerForm'
+import { type ServerStart, ToolServerForm } from './ToolServerForm'
 import { useToolServers } from './useToolServers'
 
 type Run = ReturnType<typeof useToolServers>['run']
@@ -111,10 +111,13 @@ function ServerCard({ orgId, server, busy, available, run }: {
   </section>
 }
 
-export function ToolServersPanel({ orgId }: { orgId: string }) {
+/** `plug`: chosen in « Applications », to add at once (spec 055). */
+export function ToolServersPanel({ orgId, plug }: { orgId: string; plug?: KeyedApplication }) {
   const { data, error, busy, run } = useToolServers(orgId)
   /** null: closed; else a new server, from the registry or by its address. */
-  const [adding, setAdding] = useState<{ found: RegistryServer | null } | null>(null)
+  const [adding, setAdding] = useState<{ start: ServerStart | null } | null>(
+    plug === undefined ? null : { start: plug },
+  )
   const [isSearching, setIsSearching] = useState(false)
   const isFull = data !== null && data.servers.length >= data.max_servers
   return <div className="space-y-4">
@@ -125,12 +128,12 @@ export function ToolServersPanel({ orgId }: { orgId: string }) {
         <p className="text-sm text-muted wrap-anywhere">Hôtes autorisés : {data.allowed_hosts.join(', ') || 'Aucun'}</p>
         {adding === null && <div className="flex flex-wrap gap-2">
           {data.available && <button type="button" className={MAIN_BUTTON} disabled={busy || isFull}
-            onClick={() => setAdding({ found: null })}><Icon name="add" />Ajouter</button>}
+            onClick={() => setAdding({ start: null })}><Icon name="add" />Ajouter</button>}
           <button type="button" className={BUTTON} onClick={() => setIsSearching(true)}>Chercher dans le registre</button>
         </div>}
         {isSearching && <RegistryCatalogue orgId={orgId} onClose={() => setIsSearching(false)}
-          onAdd={(found) => { setIsSearching(false); setAdding({ found }) }} />}
-        {adding !== null && data.available && <ToolServerForm key={adding.found?.name} found={adding.found ?? undefined}
+          onAdd={({ title, url, name }) => { setIsSearching(false); setAdding({ start: { name: title, url, registryName: name } }) }} />}
+        {adding !== null && data.available && <ToolServerForm key={adding.start?.registryName ?? adding.start?.name} start={adding.start ?? undefined}
           busy={busy} onCancel={() => setAdding(null)}
           onSave={async (value) => {
             const ok = await run(() => createToolServer(orgId, value))

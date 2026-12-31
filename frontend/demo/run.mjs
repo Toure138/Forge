@@ -1,6 +1,7 @@
 // Plays the journeys in the browser already installed (Edge or Chrome: nothing is downloaded), on a
 // phone and on a computer, against the real application with fake services. Started by
 // `scripts/demo.ps1`. Exit code: 0 if every journey ended.
+//   a name  plays only the journeys named (`node demo/run.mjs cle`).
 //   --open  instead, opens Forge in a window, signed in as an owner, until it is closed or Enter.
 
 import { spawn } from 'node:child_process'
@@ -113,6 +114,8 @@ async function played(app, origin, world, journey, device) {
 }
 
 const isOpen = process.argv.includes('--open')
+const named = process.argv.slice(2).filter((one) => !one.startsWith('--'))
+const chosen = journeys.filter((one) => named.length === 0 || named.includes(one.name))
 const folder = await mkdtemp(join(tmpdir(), 'forge-demo-'))
 const worldFile = join(folder, 'world.json')
 if (!isOpen) {
@@ -150,7 +153,7 @@ try {
   await until(`http://127.0.0.1:${apiPort}/api/auth/session`, () => isOver)
   const world = JSON.parse(await readFile(worldFile, 'utf8'))
   app = await browser(!isOpen)
-  for (const journey of isOpen ? [] : journeys)
+  for (const journey of isOpen ? [] : chosen)
     for (const device of Object.keys(DEVICES)) {
       const result = await played(app, origin, world, journey, device)
       results.push(result)

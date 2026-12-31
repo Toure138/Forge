@@ -22,20 +22,46 @@ La liste de ce que Forge peut utiliser, et de ce qu'il ne peut pas encore. Les n
 | `browser` | Votre navigateur, Forge | Extension Forge | Lire la page ouverte, au geste | Questionner une page, agir dessus | Oui | Non | Extension à installer ; permis par l'organisation |
 | `tool_server` | Serveurs de l'organisation | Serveurs MCP tiers, trouvés dans le registre officiel ou par leur adresse | Ceux ouverts par l'administrateur | Outils ouverts un par un ; ressources et consignes comptées, jamais lues | Oui | Registre : voir la [revue 054](../specs/054-registre-mcp/review.md). Serveur : non | Hôte permis par `MCP_ALLOWED_HOSTS` |
 
+## À brancher avec une clé (spec 055)
+
+Le serveur MCP officiel de chaque éditeur accepte une clé partagée. Un administrateur la colle depuis « Applications ». **Simulé** : le branchement, avec un faux serveur. **Réel** : aucun, il faut un compte ; le 2026-12-31, les adresses fixes répondaient bien « clé demandée ».
+
+| Nom | Adresse | Clé à créer |
+|---|---|---|
+| GitHub | `https://api.githubcopilot.com/mcp/` | [Jeton d'accès personnel](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server) |
+| Notion | `https://mcp.notion.com/mcp` | [Jeton MCP](https://developers.notion.com/guides/mcp/get-started-with-mcp), par un propriétaire de l'espace |
+| Jira et Confluence | `https://mcp.atlassian.com/v2/mcp` | [Clé d'un compte de service](https://support.atlassian.com/atlassian-rovo-mcp-server/docs/configuring-authentication-via-api-token/), permise par l'administrateur Atlassian |
+| Linear | `https://mcp.linear.app/mcp/readonly` | [Clé en lecture seule](https://linear.app/docs/mcp) |
+| Airtable | `https://mcp.airtable.com/mcp` | [Jeton d'accès personnel](https://airtable.com/developers/agents/mcp/other) |
+| Zapier | `https://mcp.zapier.com/api/v1/connect` | [Jeton de connexion](https://docs.zapier.com/mcp/get-started/connect/other) |
+| Make | Selon votre zone : `https://eu2.make.com/mcp/v2` | [Clé MCP](https://developers.make.com/mcp-server/make-mcp-server). L'adresse avec clé n'y figure que dans un exemple |
+| n8n | Celle de votre espace, finie par `/mcp-server/http` | [Jeton d'accès](https://docs.n8n.io/connect/connect-to-n8n-mcp-server) |
+| Odoo | Celle de votre base, finie par `/mcp` | [Clé de portée « MCP »](https://www.odoo.com/documentation/20.0/applications/productivity/ai/mcp_server.html), Odoo 20 |
+| Snowflake | Celle de votre serveur MCP | [Jeton d'accès programmatique](https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-agents-mcp), avec une règle réseau |
+
+La clé est la même pour toute l'organisation : chacun agit avec ses droits. La créer en lecture seule, limitée au nécessaire. Hôtes à permettre, dans `.env`, en gardant seulement ceux qui servent :
+
+```
+MCP_ALLOWED_HOSTS=["api.githubcopilot.com","mcp.notion.com","mcp.atlassian.com","mcp.linear.app","mcp.airtable.com","mcp.zapier.com"]
+```
+
 ## Non livrés, visibles des administrateurs
 
-« Prévu » : une spec est décidée. « Compte nécessaire » : rien ne peut être essayé sans un compte ou une licence. « À étudier » : ni la documentation, ni les conditions d'usage n'ont été vérifiées. Aucun serveur MCP officiel n'est supposé exister.
+« Connexion personnelle » : chaque personne doit se connecter avec son compte (OAuth), ce que Forge ne sait pas encore faire (spec 056). « Compte ou licence » : rien ne peut être essayé sans. « À étudier » : ni la documentation, ni les conditions d'usage n'ont été vérifiées.
 
 | Nom | Famille | État | Ce qu'il faut |
 |---|---|---|---|
-| BigQuery, Snowflake, SQL Server | Bases de données | Compte nécessaire | Compte ou licence d'essai |
-| MySQL, MariaDB, MongoDB | Bases de données | À étudier | Pilotes et droits de lecture seule |
-| INSEE, Eurostat, Banque mondiale | Données publiques | À étudier | Conditions d'usage des API |
+| Slack | Communication | Connexion personnelle | Une application Slack déclarée ; [serveur officiel](https://docs.slack.dev/ai/slack-mcp-server/) |
+| Outlook, Microsoft Teams, OneDrive, SharePoint | Communication, fichiers | Connexion personnelle | Compte professionnel, accord de l'administrateur, facturation à l'usage ; [Work IQ](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/mcp/overview) |
+| Dropbox, Box | Fichiers | Connexion personnelle | Application déclarée ; serveurs officiels ([Dropbox](https://help.dropbox.com/integrations/connect-dropbox-mcp-server), [Box](https://developer.box.com/guides/box-mcp/setup)) |
+| Trello, Asana | Travail | Connexion personnelle | Serveurs officiels, sans clé possible ([Trello](https://support.atlassian.com/trello/docs/connect-trello-to-ai-assistants-with-trello-mcp/), [Asana](https://developers.asana.com/docs/using-asanas-mcp-server)) |
+| GitLab | Travail | Connexion personnelle | [Serveur officiel](https://docs.gitlab.com/user/model_context_protocol/mcp_server/) ; un jeton fin est accepté, sans que la façon de l'envoyer soit écrite |
+| HubSpot, Salesforce | Entreprise | Connexion personnelle | Application déclarée ; serveurs officiels ([HubSpot](https://developers.hubspot.com/docs/build-with-ai/remote-mcp-server), [Salesforce](https://developer.salesforce.com/docs/platform/hosted-mcp-servers/guide/hosted-mcp-servers-overview.html)) |
+| BigQuery | Bases de données | Connexion personnelle | Projet Google Cloud ; [serveur officiel](https://docs.cloud.google.com/bigquery/docs/use-bigquery-mcp) |
+| SQL Server | Bases de données | Compte ou licence | Licence d'essai |
+| MySQL, MariaDB, MongoDB | Bases de données | À étudier | Pilotes et droits de lecture seule. MongoDB a un serveur officiel, qui n'accepte pas de clé fixe |
+| INSEE, Eurostat, Banque mondiale | Données publiques | À étudier | Aucun serveur officiel trouvé ; conditions d'usage des API |
 | Portails ouverts de Côte d'Ivoire | Données publiques | À étudier | Adresses officielles, licences |
-| OneDrive, SharePoint, Dropbox, Box | Fichiers | Compte nécessaire | Application déclarée chez l'éditeur |
-| Outlook, Microsoft Teams, Slack | Communication | Compte nécessaire | Idem |
-| Notion, Jira, Confluence, Linear, Trello, Asana, GitHub, GitLab | Travail collaboratif | Compte nécessaire | Idem |
-| Airtable, HubSpot, Salesforce, Odoo, n8n, Make, Zapier | Gestion et automatisation | Compte nécessaire | Idem |
 
 ## Ajouter un connecteur
 

@@ -6,6 +6,7 @@ import {
   type ApplicationKey,
   type Applications,
   type ForgeScreen,
+  type KeyedApplication,
   type PlannedApplication,
   type PlannedReason,
   getApplications,
@@ -16,9 +17,10 @@ import { ACCEPT_ATTRIBUTE } from '../../lib/knowledgeBases'
 import { AUTHORIZATIONS } from '../../lib/personalSources'
 import { BADGE, BUTTON, FIELD, QUIET_BUTTON, SMALL_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
+import { State as ServerState } from '../tool-servers/RegistryCatalogue'
 import type { Picking } from '../chat/useAttachments'
 import { type GoogleAuthorization, useGoogleAuthorization } from '../workflows/useGoogleAuthorization'
-import { FAMILY_LABELS, REASON_LABELS, isAbout, wordsOf } from './words'
+import { FAMILY_LABELS, REASON_LABELS, isAbout, isNamed, wordsOf } from './words'
 
 /** What a discussion opens with. */
 export interface Wish {
@@ -33,6 +35,8 @@ interface Props {
   /** Opens a new discussion. */
   onChat: (wish: Wish) => void
   onScreen: (screen: ForgeScreen) => void
+  /** To the form of a server, whose key is given there (spec 055). */
+  onPlug: (application: KeyedApplication) => void
 }
 
 type Loaded =
@@ -44,7 +48,7 @@ type Loaded =
 type Answers = 'asking' | 'yes' | 'no'
 
 /** What Forge can use, and in what state it is for me (spec 051). The server says each state. */
-export function ApplicationsPanel({ orgId, onChat, onScreen }: Props) {
+export function ApplicationsPanel({ orgId, onChat, onScreen, onPlug }: Props) {
   const [loaded, setLoaded] = useState<Loaded>({ status: 'loading' })
   const [answers, setAnswers] = useState<Answers>('asking')
   const [query, setQuery] = useState('')
@@ -101,7 +105,8 @@ export function ApplicationsPanel({ orgId, onChat, onScreen }: Props) {
       </div>
     )
   }
-  const { applications, planned } = loaded.found
+  const { applications, keyed, planned } = loaded.found
+  const plugged = keyed?.filter(({ name }) => isNamed(query, name)) ?? []
   const shown = applications.filter((one) => isAbout(query, one))
   return (
     <div className="space-y-5">
@@ -114,11 +119,11 @@ export function ApplicationsPanel({ orgId, onChat, onScreen }: Props) {
         onChange={(e) => setQuery(e.target.value)}
         className={`${FIELD} max-w-md`}
       />
-      <p role="status" className={shown.length === 0 ? 'text-muted' : 'sr-only'}>
-        {shown.length === 0
+      <p role="status" className={shown.length + plugged.length === 0 ? 'text-muted' : 'sr-only'}>
+        {shown.length + plugged.length === 0
           ? 'Aucune application ne correspond.'
           : query.trim() !== '' &&
-            `${shown.length} ${shown.length > 1 ? 'applications' : 'application'}`}
+            `${shown.length + plugged.length} ${shown.length + plugged.length > 1 ? 'applications' : 'application'}`}
       </p>
       {shown.length > 0 && (
         <ul aria-label="Applications" className="grid gap-3 split:grid-cols-2">
@@ -133,6 +138,9 @@ export function ApplicationsPanel({ orgId, onChat, onScreen }: Props) {
             />
           ))}
         </ul>
+      )}
+      {plugged.length > 0 && (
+        <Keyed applications={plugged} onPlug={onPlug} onManage={() => onScreen('tool_servers')} />
       )}
       {planned !== null && planned.length > 0 && <Planned applications={planned} />}
     </div>
@@ -405,6 +413,64 @@ function Said({
     default:
       return null
   }
+}
+
+/** Spec 055: administrators only. The key is made at the publisher, then given in the form. */
+function Keyed({
+  applications,
+  onPlug,
+  onManage,
+}: {
+  applications: readonly KeyedApplication[]
+  onPlug: Props['onPlug']
+  onManage: () => void
+}) {
+  return (
+    <section aria-labelledby="keyed-title" className="border-t border-line pt-4">
+      <h3 id="keyed-title" className="font-semibold">
+        À brancher avec une clé
+      </h3>
+      <ul aria-labelledby="keyed-title" className="mt-1 grid gap-x-8 split:grid-cols-2">
+        {applications.map((one) => {
+          const { name, host, guide, state } = one
+          return (
+            <li
+              key={name}
+              className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line py-2.5"
+            >
+              <div className="min-w-0 leading-snug">
+                <p className="flex flex-wrap items-center gap-2 font-medium">
+                  {name}
+                  {state !== null && state !== 'discovered' && state !== 'verified' && (
+                    <ServerState state={state} />
+                  )}
+                </p>
+                <a
+                  href={guide}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-block py-1 text-sm underline pointer-coarse:py-3"
+                >
+                  Créer la clé<span className="sr-only"> : {name}</span>
+                </a>
+              </div>
+              {state === 'discovered' ? (
+                <p className="min-w-0 text-sm wrap-anywhere text-muted">{`Hôte à permettre : ${host}`}</p>
+              ) : state === null || state === 'verified' ? (
+                <button type="button" onClick={() => onPlug(one)} className={SMALL_BUTTON}>
+                  Brancher<span className="sr-only"> : {name}</span>
+                </button>
+              ) : (
+                <button type="button" onClick={onManage} className={SMALL_BUTTON}>
+                  Gérer<span className="sr-only"> : {name}</span>
+                </button>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
 }
 
 const REASONS = Object.keys(REASON_LABELS) as PlannedReason[]

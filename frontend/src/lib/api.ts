@@ -6826,7 +6826,7 @@ export type PlannedFamily =
   | 'communication'
   | 'work'
   | 'business'
-export type PlannedReason = 'next' | 'account' | 'to_study'
+export type PlannedReason = 'next' | 'account' | 'person' | 'to_study'
 export interface Application {
   key: ApplicationKey
   state: ApplicationState
@@ -6846,9 +6846,21 @@ export interface PlannedApplication {
   family: PlannedFamily
   reason: PlannedReason
 }
-/** `planned`: null for whoever does not manage the servers of the organization. */
+/** An official MCP server that takes a key (spec 055): its address and its state, or, when each
+ *  organization has its own, the shape of one. `guide`: how to make the key, at the publisher. */
+export interface KeyedApplication {
+  name: string
+  family: PlannedFamily
+  url: string | null
+  host: string | null
+  example: string | null
+  guide: string
+  state: RegistryServerState | null
+}
+/** `keyed`, `planned`: null for whoever does not manage the servers of the organization. */
 export interface Applications {
   applications: Application[]
+  keyed: KeyedApplication[] | null
   planned: PlannedApplication[] | null
 }
 export function getApplications(orgId: string): Promise<Applications> {

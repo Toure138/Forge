@@ -7,12 +7,18 @@ allows is left out.
 
 from dataclasses import dataclass
 from typing import Final, Literal, get_args
+from urllib.parse import urlsplit
 
-from app.applications.catalog import PLANNED
+from app.applications.catalog import KEYED, PLANNED
 from app.core.authz import OrganizationPermission, OrgContext
 from app.core.config import Settings
 from app.db.context import RequestDb
-from app.schemas.applications import Application, ApplicationKey, Applications
+from app.schemas.applications import (
+    Application,
+    ApplicationKey,
+    Applications,
+    KeyedApplication,
+)
 from app.schemas.data_sources import DataSourceKind
 from app.services import (
     calendar_connections,
@@ -169,9 +175,35 @@ async def of_person(
             )
             for server in (await servers.list_choices(db)).servers
         ]
+    is_manager = "tool_servers:manage" in may
     return Applications(
-        applications=found, planned=list(PLANNED) if "tool_servers:manage" in may else None
+        applications=found,
+        keyed=await _keyed(db, settings, servers) if is_manager else None,
+        planned=list(PLANNED) if is_manager else None,
     )
+
+
+async def _keyed(db: RequestDb, settings: Settings, servers: ToolServers) -> list[KeyedApplication]:
+    mine = await servers.states(db, [one.url for one in KEYED if one.url is not None])
+    found = []
+    for one in KEYED:
+        host = None if one.url is None else urlsplit(one.url).hostname
+        found.append(
+            KeyedApplication(
+                name=one.name,
+                family=one.family,
+                url=one.url,
+                host=host,
+                example=one.example,
+                guide=one.guide,
+                state=None
+                if one.url is None
+                else mine.get(
+                    one.url, "verified" if host in settings.mcp_allowed_hosts else "discovered"
+                ),
+            )
+        )
+    return found
 
 
 async def _databases(

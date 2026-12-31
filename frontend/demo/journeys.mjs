@@ -112,4 +112,25 @@ export const journeys = [
       await shot('connecte')
     },
   },
+  {
+    name: 'cle',
+    title: 'Brancher une application avec une clé',
+    who: 'admin',
+    async play({ page, click, act, shot, isPhone }) {
+      if (isPhone) await click('button', /menu/i)
+      await click('tab', 'Applications')
+      const keyed = page.getByRole('list', { name: 'À brancher avec une clé' })
+      await keyed.scrollIntoViewIfNeeded()
+      await shot('applications')
+      // The second device finds it there.
+      if (await keyed.getByText('Connecté').isVisible()) return
+      await click('button', /^Brancher.*Notion$/, keyed)
+      await act(() => page.getByLabel('Niveau').selectOption('standard'))
+      await act(() => page.getByLabel('Clé', { exact: true }).fill('cle-fictive'))
+      await shot('formulaire')
+      await click('button', 'Enregistrer')
+      await page.getByRole('region', { name: 'Notion' }).getByText('Connecté').waitFor()
+      await shot('connecte')
+    },
+  },
 ]

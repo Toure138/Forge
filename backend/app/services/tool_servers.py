@@ -5,7 +5,7 @@ lock the current row and compare the snapshot before writing. The organization r
 serializes server creation; each server row serializes its catalog and approvals.
 """
 
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -41,6 +41,7 @@ from app.schemas.tool_servers import (
     ToolServerEntry,
     ToolServerInput,
     ToolServersAdmin,
+    ToolServerState,
     ToolServerTest,
     ToolServerUpdate,
     ToolSetting,
@@ -450,6 +451,19 @@ class ToolServers:
     async def is_confidential(self, db: RequestDb, server_id: UUID) -> bool:
         row = await _server_row(db, server_id)
         return row["level"] == "confidential"
+
+    async def states(self, db: RequestDb, urls: Sequence[str]) -> dict[str, ToolServerState]:
+        """Of the servers of the organization at these addresses (spec 055)."""
+        rows = await db.connection.execute(
+            select(SERVERS)
+            .where(SERVERS.c.organization_id == _org(db), SERVERS.c.url.in_(urls))
+            .order_by(SERVERS.c.created_at)
+        )
+        now = self.clock.now()
+        return {
+            row["url"]: state_of(row, self.settings.mcp_allowed_hosts, now)
+            for row in rows.mappings()
+        }
 
     async def list_choices(self, db: RequestDb) -> ToolServerChoices:
         if not self.available:

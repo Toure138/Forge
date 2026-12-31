@@ -97,7 +97,7 @@ src/
 │                                 charts/, chargé à la demande : Chart (cadre), Bars, Curve, Indicators, scale, signs, parts
 ├── features/files/               spec 036 : ResultFiles (boutons Word et PowerPoint sous un résultat), ResultFileDialog (titre,
 │                                 sources, niveau), allowed (contexte : permission et réglage, posé par App, suivi par l'Excel)
-├── features/applications/        spec 051 : ApplicationsPanel (fiches, états, « À l'étude »), words (nom, but, droits de chacune),
+├── features/applications/        spec 051 : ApplicationsPanel (fiches, états, « À brancher avec une clé » (spec 055), « À l'étude »), words (nom, but, droits de chacune),
 │                                 PublicData (fenêtre : mots, jeu, aperçu, prendre), Origin et originWords (provenance), allowed
 │                                 (contexte : permission et réglage, posé par App)
 ├── features/data-sources/        spec 052 : DataSourcesPanel (écran « Bases de données »), SourceForm, TablesForm ; CompanyData,

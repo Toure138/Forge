@@ -1,11 +1,11 @@
 # Démonstration et bilan de la refonte « copilote »
 
-État au 2026-12-31, specs 046 à 054.
+État au 2026-12-31, specs 046 à 055.
 
 ## Rejouer la démonstration
 
 ```powershell
-.\scripts\demo.ps1          # joue les quatre parcours, sur téléphone et ordinateur
+.\scripts\demo.ps1          # joue les cinq parcours, sur téléphone et ordinateur
 .\scripts\demo.ps1 -Open    # ouvre Forge dans une fenêtre, en propriétaire, avec des données fictives
 ```
 
@@ -17,6 +17,7 @@ Il faut Docker, un `.env` avec les variables `TEST_*`, et Edge ou Chrome. Rien n
 | Interroger un fichier temporaire | 6 actions, 1,6 s | 6 actions, 1,8 s | 20 000, sans la vente annulée ni celle d'il y a trois semaines, et les lignes d'origine |
 | Utiliser une application | 9 actions, 1,9 s | 9 actions, 2,0 s | Un fichier public trouvé, pris, additionné |
 | Brancher un serveur MCP (administrateur) | 9 actions, 6,3 s | 8 actions, 0,9 s | « Connecté » après un vrai échange avec le faux serveur |
+| Brancher une application avec une clé (administrateur) | 6 actions, 1,3 s | déjà branchée : « Gérer » | « Connecté », avec un faux serveur à l'adresse de Notion |
 
 Une action est un appui, une saisie ou un choix de fichier. Les durées sont celles d'un automate **avec un faux modèle** : un vrai modèle ajoute les siennes, et une personne lit. Sur téléphone, le quatrième parcours attend la première copie du registre.
 
@@ -27,7 +28,7 @@ Une action est un appui, une saisie ou un choix de fichier. Les durées sont cel
 | **Réel** | L'application, Postgres, ses droits et son isolation ; la lecture des fichiers et les calculs ; le navigateur ; data.gouv.fr (recherche et fichier, 2026-12-31) ; PostgreSQL 18 avec TLS, sur un serveur jetable ; le registre MCP officiel, copié en entier (2026-12-31) |
 | **Simulé** | Les modèles, donc la qualité de leurs réponses et de leurs questions ; Google (Drive, Gmail, Agenda, Docs) ; les serveurs MCP des organisations ; la recherche web |
 | **Bloqué : votre accord** | Un vrai modèle, avec son coût ; votre compte Google |
-| **Bloqué : un compte ou une licence** | Supabase, et les applications « Compte nécessaire » de la [matrice](connecteurs.md) |
+| **Bloqué : un compte ou une licence** | Une vraie clé pour chacune des applications « À brancher avec une clé » ; Supabase, et les applications « Compte nécessaire » de la [matrice](connecteurs.md) |
 | **Bloqué : des personnes, du matériel** | L'essai ci-dessous ; un vrai iPhone ; un lecteur d'écran |
 
 ## Variables ajoutées

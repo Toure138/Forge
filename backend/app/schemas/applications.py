@@ -9,6 +9,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, model_validator
 
+from app.schemas.registry import RegistryServerState
+
 ApplicationKey = Literal[
     "files",  # reading and calculating on a file of the person
     "result_files",  # Word, PowerPoint, Excel
@@ -29,8 +31,9 @@ ApplicationState = Literal["ready", "to_connect", "reconnect", "ask_admin"]
 # Where an administrator settles it; `operator`: in the configuration of the installation.
 ApplicationFix = Literal["organization", "databases", "operator"]
 PlannedFamily = Literal["databases", "public_data", "files", "communication", "work", "business"]
-# `next`: planned. `account`: an account or a license is needed. `to_study`: not looked at yet.
-PlannedReason = Literal["next", "account", "to_study"]
+# `next`: planned. `account`: an account or a license is needed. `person`: each person must connect
+# with their own account, which Forge cannot do yet. `to_study`: not looked at yet.
+PlannedReason = Literal["next", "account", "person", "to_study"]
 
 
 class Application(BaseModel):
@@ -66,8 +69,30 @@ class PlannedApplication(BaseModel):
     reason: PlannedReason
 
 
+class KeyedApplication(BaseModel):
+    """An official MCP server that takes a key (spec 055). `url`: the address of the publisher;
+    null when each organization has its own, whose shape is `example`. `state`: of the former."""
+
+    name: str
+    family: PlannedFamily
+    url: str | None
+    host: str | None
+    example: str | None
+    guide: str  # the page of the publisher that says how to make the key
+    state: RegistryServerState | None
+
+    @model_validator(mode="after")
+    def _one_address(self) -> Self:
+        if (self.url is None) is (self.example is None) or (self.url is None) != (
+            self.state is None and self.host is None
+        ):
+            raise ValueError("an address with its state, or the shape of one")
+        return self
+
+
 class Applications(BaseModel):
-    """`planned`: null for who does not manage the servers of the organization (FR-5)."""
+    """`keyed`, `planned`: null for who does not manage the servers of the organization (FR-5)."""
 
     applications: list[Application]
+    keyed: list[KeyedApplication] | None
     planned: list[PlannedApplication] | None
