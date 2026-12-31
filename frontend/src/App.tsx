@@ -437,6 +437,8 @@ function visitOf(destination: Destination): Visit {
   switch (destination.to) {
     case 'screen':
       return { tab: TAB_OF[destination.screen] }
+    case 'assistant':
+      return { tab: 'chat', agentId: destination.id }
     case 'item': {
       const { kind, id, knowledgeBaseId } = destination
       if (kind === 'conversation') return { tab: 'chat', conversationId: id }
@@ -700,6 +702,7 @@ function OrganizationShell({
                     }}
                   >
                     <ChatPanel
+                      key={visited.agentId ?? 'chat'}
                       orgId={organization.id}
                       permissions={organization.permissions}
                       initialAgent={visited.agentId}

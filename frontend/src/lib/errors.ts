@@ -150,6 +150,11 @@ const MESSAGES: Readonly<Record<string, string>> = {
   // apart (FR-7); the bases are neither named nor counted (FR-11).
   agent_default_model_unavailable:
     "Le modèle par défaut de cet agent n'est pas utilisable. Choisissez un autre modèle ou contactez le propriétaire de l'agent.",
+  agent_needs_file: 'Joignez un fichier : cet assistant travaille dessus.',
+  guide_failed: "La suite n'a pas pu être préparée. Réessayez.",
+  guide_changed: 'Cet assistant a été modifié ailleurs. Voici où il en est.',
+  guide_not_found: "Cet assistant n'est plus en préparation. Recommencez.",
+  guide_exists: 'Un autre assistant est en préparation. Rechargez la page pour le reprendre.',
   no_readable_agent_knowledge_base:
     "Vous n'avez accès à aucune base de cet agent. Contactez son propriétaire ou un administrateur.",
   too_many_agent_knowledge_bases:

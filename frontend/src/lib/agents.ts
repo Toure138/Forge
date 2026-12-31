@@ -81,6 +81,14 @@ export function accessLabel({
   return readable === total ? bases : `${bases} sur ${total}`
 }
 
+/** An agent without any base works on the files given to it (spec 049, FR-9). */
+export const worksOnFiles = (agent: Pick<ConfiguredAgentSummary, 'total_knowledge_bases'>) =>
+  agent.total_knowledge_bases === 0
+
+export const agentAccessLabel = (
+  agent: Pick<ConfiguredAgentSummary, 'readable_knowledge_bases' | 'total_knowledge_bases'>,
+): string => (worksOnFiles(agent) ? 'Sur vos fichiers' : accessLabel(agent))
+
 /** The title that goes with it: I can read none of the bases of the agent (FR-11). */
 export const NO_READABLE_BASE_TITLE = "Vous n'avez accès à aucune base de cet agent"
 

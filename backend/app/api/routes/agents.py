@@ -1374,18 +1374,12 @@ async def _ask_forge(
             "External tools are only available for the assistant.",
         )
     question = _rag_question(body.message) if spec.uses_knowledge_bases else body.message
-    tried = None
     if body.guide_revision is not None:
         if name != RAG_NAME:
             raise ApiError(422, "guide_needs_rag", "An assistant is tried on a question only.")
-        tried = await agent_guides.shown(db, body.guide_revision)
-        if tried.draft is None:
-            raise agent_guides.guide_changed()
-    instructions = "" if tried is None or tried.draft is None else tried.draft.instructions
+        return await _try_card(question, body.guide_revision, body, ctx, db, clock, request)
     agent = RunAgent(name, forge=True)
     scope = await forge_scope(db, ctx, clock, request, body.thread_id, body.knowledge_base_ids)
-    if tried is not None and tried.confidential:
-        scope = replace(scope, confidential=True)  # what the card was made from (spec 049)
     enough = scope.knowledge_base_ids or (name == RAG_NAME and scope.files.total)
     if spec.uses_knowledge_bases and not enough:
         if not scope.total:
@@ -1405,7 +1399,59 @@ async def _ask_forge(
     )
     decided = await _chosen_by_forge(db, request, name, decided, body.automatic, scope.confidential)
     message = ForgeMessage(body.knowledge_base_ids, scope.confidential)
-    return Asked(decided, question, body.thread_id, scope, forge=message, tried=instructions)
+    return Asked(decided, question, body.thread_id, scope, forge=message)
+
+
+async def _try_card(
+    question: str,
+    revision: UUID,
+    body: RunRequest,
+    ctx: OrgContext,
+    db: RequestDb,
+    clock: Clock,
+    request: Request,
+) -> Asked:
+    """A question to the assistant that the person is making (spec 049, FR-7), as to a shared agent
+    in the discussion (`_prepare_shared_agent`): the bases of its card and the files of the
+    discussion, which keeps its own bases. Nothing is made."""
+    guide = await agent_guides.shown(db, revision)
+    if guide.draft is None:
+        raise agent_guides.guide_changed()
+    agent, bases = RunAgent(RAG_NAME, forge=True), guide.draft.knowledge_base_ids
+    held = await forge_scope(db, ctx, clock, request, body.thread_id, None)
+    readable = await knowledge_bases.readable_now(db, ctx, bases)
+    refusal = agent_scope_refusal(
+        readable,
+        request.app.state.settings,
+        new_conversation=True,
+        has_bases=bool(bases),
+        with_file=held.files.total > 0,
+    )
+    if refusal is not None:
+        catalog: Catalog = request.app.state.catalog
+        await _refuse_run(db, refusal, body.model_id, catalog, clock, agent, "stream")
+    scope = _readable_scope(readable, len(bases), held.files)
+    # What the card was made from counts too: its instructions may tell it.
+    confidential = scope.confidential or held.confidential or guide.confidential
+    scope = replace(scope, confidential=confidential)
+    decided = await _decided(
+        db,
+        clock,
+        request,
+        "stream",
+        agent,
+        requested_model_id=body.model_id,
+        conversation_model_id=None,
+        confidential=confidential,
+    )
+    return Asked(
+        decided,
+        question,
+        body.thread_id,
+        scope,
+        forge=ForgeMessage(None, confidential, used=bases),
+        tried=guide.draft.instructions,
+    )
 
 
 async def _tool_selection(

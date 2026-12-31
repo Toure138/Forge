@@ -129,6 +129,8 @@ export interface ConversationStart {
   automatic?: boolean
   /** The shared agent that this message goes to, in a discussion with « Forge » (spec 040). */
   target?: AgentTarget
+  /** The card tried on this question (spec 049). */
+  guideRevision?: string
 }
 
 /** What goes with a message; what a conversation starts with is read for its first one only. */
@@ -319,7 +321,7 @@ export function useChat(
   )
 
   const runMessage = useCallback(
-    async (text: string, { modelId, knowledgeBaseIds, asTable, toolServerId, automatic, target = ofConversation }: SendOptions = {},
+    async (text: string, { modelId, knowledgeBaseIds, asTable, toolServerId, automatic, guideRevision, target = ofConversation }: SendOptions = {},
       continuation?: { pending: Pending; decision: ConfirmationDecision }): Promise<boolean> => {
       if (running.current !== null) return false
       setPending(null)
@@ -364,7 +366,7 @@ export function useChat(
       const threadId = current()
       const old: StreamOptions = { threadId, stoppedAnswerIds: stoppedIds.current, asTable }
       const options: StreamOptions = inForge
-        ? { ...old, modelId, knowledgeBaseIds, automatic, forge: true }
+        ? { ...old, modelId, knowledgeBaseIds, automatic, guideRevision, forge: true }
         : threadId === undefined
           ? { modelId, knowledgeBaseIds, asTable, toolServerId, automatic }
           : old

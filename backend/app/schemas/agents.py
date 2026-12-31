@@ -147,6 +147,8 @@ class RunRequest(BaseModel):
             raise ValueError("the message is too long, or has a NUL character")
         if self.guide_revision is not None and not self.forge:
             raise ValueError("guide_revision needs a discussion with Forge")
+        if self.guide_revision is not None and self.knowledge_base_ids is not None:
+            raise ValueError("a trial has the knowledge bases of its card")
         return self
 
 

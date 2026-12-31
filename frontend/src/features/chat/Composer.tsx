@@ -37,6 +37,10 @@ export interface ComposerProps {
   perMessage?: boolean
   /** A message that was sent from elsewhere and comes back (spec 040): what is typed stays. */
   givenBack?: { text: string } | null
+  /** What the field expects, when it is not a message as usual. */
+  placeholder?: string
+  /** Another number: the field takes the focus. */
+  focusAsked?: number
   /** « Répondre avec un tableau » (spec 027, FR-14): for the agents that take it. */
   offersTable?: boolean
   /**
@@ -71,6 +75,8 @@ export function Composer({
   suggestions = [],
   perMessage = false,
   givenBack = null,
+  placeholder = 'Votre message…',
+  focusAsked = 0,
   offersTable = false,
   onSend,
   isBusy,
@@ -119,6 +125,10 @@ export function Composer({
     const target = button ?? field.current
     target?.focus()
   }, [memory])
+
+  useEffect(() => {
+    if (focusAsked > 0) field.current?.focus()
+  }, [focusAsked])
 
   // What had the focus may have gone with the refused exchange.
   useEffect(() => {
@@ -235,7 +245,7 @@ export function Composer({
           onChange={(e) => onWrite(e.target.value, e.target.selectionStart)}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onKeyDown={onKeyDown}
-          placeholder="Votre message…"
+          placeholder={placeholder}
           aria-label="Message"
           role={found.length > 0 ? 'combobox' : undefined}
           aria-autocomplete={found.length > 0 ? 'list' : undefined}

@@ -248,6 +248,18 @@ describe('discussion avec un agent configuré', () => {
     expect(callsTo(spy, MODELS)).toHaveLength(0)
   })
 
+  it('un agent sans aucune base demande un fichier avant tout message (spec 049)', async () => {
+    backend([agent({ readable_knowledge_bases: 0, total_knowledge_bases: 0 })], {
+      [MODELS]: json(USABLE_DEFAULT_ONLY),
+    })
+    await openAgent()
+
+    expect(screen.queryByRole('heading', { name: NO_BASE })).not.toBeInTheDocument()
+    expect(screen.getByText('Joindre un fichier')).toBeInTheDocument()
+    await userEvent.type(screen.getByPlaceholderText('Joignez votre fichier…'), 'Combien ?')
+    expect(screen.getByRole('button', { name: 'Envoyer' })).toBeDisabled()
+  })
+
   it('accès perdu depuis la liste : même explication, avant ou pendant la conversation', async () => {
     const refused = apiError(409, 'no_readable_agent_knowledge_base')
     backend([agent()], { [MODELS]: [refused, json(USABLE_DEFAULT_ONLY)], [STREAM]: refused })

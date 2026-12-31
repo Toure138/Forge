@@ -6,6 +6,7 @@ import {
 import { Answer } from '../answer/Answer'
 import { Gallery } from '../answer/Gallery'
 import { AnswerCopy } from '../answer/AnswerCopy'
+import { MakeAssistantButton } from './MakeAssistantButton'
 import { CalculatedNumbers } from '../answer/calculated'
 import { ResultFiles } from '../files/ResultFiles'
 import { ResultExportAllowed } from '../files/allowed'
@@ -85,7 +86,7 @@ export function PastExchanges({
           <PastAnswerView orgId={orgId} conversationId={conversationId} answer={exchange.answer} missionId={exchange.mission?.mission_id}
             slides={exchange.mission?.slides} deposit={exchange.mission?.deposit} emails={exchange.mission?.emails} canDownload={canDownload}
             givesResults={givesResults || exchange.mode === 'analysis' || exchange.mode === 'mission'}
-            promisesSources={exchange.mode !== 'direct'} />}
+            promisesSources={exchange.mode !== 'direct'} makesAssistant={exchange.mode === 'question'} />}
       </section>)}
     </div>
   </div>
@@ -104,13 +105,15 @@ function treatedAs({ mode, model, agent, action }: HistoryExchange): string {
   return model == null ? label : `${label} · ${modelRefLabel(model)}`
 }
 
-function PastAnswerView({ orgId, conversationId, answer, missionId, slides, deposit, emails, canDownload, givesResults, promisesSources }: {
+function PastAnswerView({ orgId, conversationId, answer, missionId, slides, deposit, emails, canDownload, givesResults, promisesSources, makesAssistant }: {
   orgId: string; conversationId: string; answer: PastAnswer; missionId?: string; slides?: boolean
   deposit?: ResultExportKind | null
   emails?: boolean
   canDownload: boolean; givesResults: boolean
   /** Not a direct answer, which reads nothing. */
   promisesSources: boolean
+  /** « Fais-en un assistant » (spec 049), where the discussion offers it. */
+  makesAssistant: boolean
 }) {
   const shown = answer.status === 'shown' ? answer : null
   const mayExport = useContext(ResultExportAllowed)
@@ -145,7 +148,10 @@ function PastAnswerView({ orgId, conversationId, answer, missionId, slides, depo
       onCite={onCite} />
     <Gallery orgId={orgId} blocks={shown.blocks} sources={shown.citations}
       openNumber={viewer.opened?.n} onCite={onCite} />
-    <AnswerCopy text={shown.text} citationNumbers={[...numbers, ...calculated, ...shown.page_sources]} />
+    <div className="flex flex-wrap gap-x-3 gap-y-2">
+      <AnswerCopy text={shown.text} citationNumbers={[...numbers, ...calculated, ...shown.page_sources]} />
+      {makesAssistant && messageId !== null && <MakeAssistantButton messageId={messageId} />}
+    </div>
     {of !== null && <Calculations orgId={orgId} of={of} calculations={calculations} />}
     {givesResults && shown.outcome === 'answered' && shown.message_id !== null && <ResultFiles
       check={() => checkResultFile(orgId, conversationId, shown.message_id ?? '')}

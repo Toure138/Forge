@@ -163,6 +163,12 @@ def test_a_trial_uses_the_card_and_makes_nothing(world: World) -> None:
     instructions = str(CARD["instructions"])
     assert instructions in received_text(models) and mine(carole) == []
 
+    # Without the file, it asks for it, and no model is called.
+    alone = {k: v for k, v in run.items() if k != "thread_id"}
+    calls = len(models.calls)
+    needs = carole.post(path, json=alone | {"guide_revision": guide["revision"]})
+    assert code(needs) == (409, "agent_needs_file") and len(models.calls) == calls
+
     other = answering()
     assert person(world, other).post(path, json=run).status_code == 200
     assert instructions not in received_text(other)

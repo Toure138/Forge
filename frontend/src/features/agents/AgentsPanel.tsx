@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { NO_READABLE_BASE_TITLE, accessLabel, agentContactMessage } from '../../lib/agents'
+import { NO_READABLE_BASE_TITLE, agentAccessLabel, agentContactMessage, worksOnFiles } from '../../lib/agents'
 import type {
   ActiveOrganization,
   ConfiguredAgentSummary,
@@ -463,8 +463,12 @@ function MyAgents({
               name={item.name}
               tag={item.agent.has_draft ? 'Brouillon' : undefined}
               detail={item.agent.description}
-              side={accessLabel(item.agent)}
-              warn={item.agent.readable_knowledge_bases === 0 ? 'side' : undefined}
+              side={agentAccessLabel(item.agent)}
+              warn={
+                item.agent.readable_knowledge_bases === 0 && !worksOnFiles(item.agent)
+                  ? 'side'
+                  : undefined
+              }
               current={item === shown}
               onOpen={() => view.onSelect(item.id)}
             />
@@ -522,6 +526,7 @@ function AgentSheet({
 }) {
   const readable = agent.readable_knowledge_bases
   const total = agent.total_knowledge_bases
+  const canAsk = readable > 0 || worksOnFiles(agent)
   return (
     <div className="space-y-6">
       <div>
@@ -532,9 +537,9 @@ function AgentSheet({
           </p>
         )}
       </div>
-      {(readable > 0 || agent.is_owner) && (
+      {(canAsk || agent.is_owner) && (
         <div className="flex flex-wrap gap-2">
-          {readable > 0 && (
+          {canAsk && (
             <button type="button" onClick={onChat} className={MAIN_BUTTON}>
               Discuter
             </button>
@@ -560,7 +565,7 @@ function AgentSheet({
             value: agent.is_owner ? 'Vous' : (agent.owner_name ?? 'Sans propriétaire'),
             warn: !agent.is_owner && agent.owner_name === null,
           },
-          { term: 'Vos accès', value: accessLabel(agent), warn: readable === 0 },
+          { term: 'Vos accès', value: agentAccessLabel(agent), warn: !canAsk },
         ]}
       />
     </div>

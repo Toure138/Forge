@@ -22,6 +22,7 @@ export const USAGE_LABELS: Readonly<Record<UsageMode, string>> = {
   configured: 'Agents partagés',
   choice: 'Choix du mode',
   photo: 'Lecture de photos',
+  guide: "Création d'assistants",
 }
 
 export const STRENGTH_LABELS: Readonly<Record<Strength, string>> = {

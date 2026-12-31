@@ -454,6 +454,8 @@ export interface RunRequest {
    * and model, and may change the bases.
    */
   forge?: boolean
+  /** Spec 049: the card of the assistant being made, tried on this question. */
+  guide_revision?: string
 }
 /** `app/schemas/choices.py` (spec 038) */
 export type ChoiceMode = 'direct' | 'question' | 'analysis' | 'mission'
@@ -1226,7 +1228,7 @@ export interface ConfiguredRunRequest {
 }
 
 /** `app/schemas/usage.py` (spec 038). `choice`: the calls that read what a request asks for. */
-export type UsageMode = ChoiceMode | 'configured' | 'choice' | 'photo'
+export type UsageMode = ChoiceMode | 'configured' | 'choice' | 'photo' | 'guide'
 export interface ModeUse {
   mode: UsageMode
   runs: number
@@ -4450,6 +4452,8 @@ export interface StreamOptions {
   automatic?: boolean
   /** Spec 040: a message of a discussion with « Forge ». Sent only when true. */
   forge?: boolean
+  /** Spec 049: a trial of the card shown; its bases are those of the card. */
+  guideRevision?: string
 }
 
 /** Mirror of `MAX_STOPPED_ANSWERS` (`app/schemas/agents.py`): beyond, a 422. */
@@ -4457,7 +4461,7 @@ const MAX_STOPPED_ANSWERS = 50
 
 function runRequest(
   message: string,
-  { threadId, modelId, knowledgeBaseIds, toolServerId, stoppedAnswerIds = [], asTable = false, automatic = false, forge = false }: StreamOptions,
+  { threadId, modelId, knowledgeBaseIds, toolServerId, stoppedAnswerIds = [], asTable = false, automatic = false, forge = false, guideRevision }: StreamOptions,
 ): RunRequest {
   const body: RunRequest = { message }
   if (threadId !== undefined) body.thread_id = threadId
@@ -4470,6 +4474,7 @@ function runRequest(
   if (asTable) body.as_table = true
   if (automatic) body.automatic = true
   if (forge) body.forge = true
+  if (guideRevision !== undefined) body.guide_revision = guideRevision
   return body
 }
 
@@ -6369,6 +6374,82 @@ export function getPhotoOffer(orgId: string, level: AttachmentLevel): Promise<Ph
 export function readPhoto(orgId: string, file: File, level: AttachmentLevel, signal?: AbortSignal): Promise<PhotoTable> {
   return requestJson('/photo-readings', { method: 'POST', orgId, file, signal,
     headers: { 'X-File-Name': encodeURIComponent(file.name), 'X-Attachment-Level': level } })
+}
+
+/** `app/schemas/agent_guides.py` (spec 049): the assistant that I am making; nobody else sees it. */
+export interface GuideQuestion {
+  /** Written by a model: plain text. */
+  text: string
+  choices: string[]
+  /** What an answer to it gives. */
+  gives: 'nothing' | 'file' | 'photo'
+}
+export interface GuideTurn {
+  /** Null: the request that I started with. */
+  question: GuideQuestion | null
+  answer: string | null
+}
+export interface AssistantDraft {
+  name: string
+  description: string
+  instructions: string
+  source: 'file' | 'knowledge_bases'
+  knowledge_base_ids: string[]
+  suggested_questions: string[]
+}
+export interface AssistantGuideView {
+  id: string
+  /** Sent back with each action: another one since -> 409 `guide_changed`. */
+  revision: string
+  turns: GuideTurn[]
+  can_go_back: boolean
+  draft: AssistantDraft | null
+  /** The assistant made from it: the guide is over. */
+  agent_id: string | null
+}
+/** Nothing: the first question, without any model. `message_id`: the request of that answer. */
+export interface GuideStart {
+  request?: string
+  conversation_id?: string
+  message_id?: string
+  /** Absent: 409 `guide_exists` when another one is not over. */
+  replace?: boolean
+}
+
+export function getAssistantGuide(orgId: string): Promise<{ guide: AssistantGuideView | null }> {
+  return requestJson('/agent-guide', { orgId })
+}
+export function startAssistantGuide(orgId: string, start: GuideStart): Promise<AssistantGuideView> {
+  return requestJson('/agent-guide', { method: 'POST', orgId, body: start })
+}
+/** `conversationId`: whether a file is attached there counts, never its name nor its contents. */
+export function answerAssistantGuide(
+  orgId: string,
+  revision: string,
+  answer: string,
+  conversationId: string | null,
+): Promise<AssistantGuideView> {
+  const place = conversationId === null ? {} : { conversation_id: conversationId }
+  const body = { revision, answer, ...place }
+  return requestJson('/agent-guide/answers', { method: 'POST', orgId, body })
+}
+/** The question before; no model. */
+export function goBackInAssistantGuide(orgId: string, revision: string): Promise<AssistantGuideView> {
+  return requestJson('/agent-guide/back', { method: 'POST', orgId, body: { revision } })
+}
+export function saveAssistantDraft(
+  orgId: string,
+  revision: string,
+  draft: AssistantDraft,
+): Promise<AssistantGuideView> {
+  return requestJson('/agent-guide/draft', { method: 'PUT', orgId, body: { revision, draft } })
+}
+/** Private, and made once, however many times it is asked. */
+export function makeAssistant(orgId: string, revision: string): Promise<AssistantGuideView> {
+  return requestJson('/agent-guide/agent', { method: 'POST', orgId, body: { revision } })
+}
+export function cancelAssistantGuide(orgId: string): Promise<void> {
+  return requestVoid('/agent-guide', { orgId, method: 'DELETE' })
 }
 
 /** `kb:write` on the base: the copy of a file of my own conversation, then indexed (spec 047). */

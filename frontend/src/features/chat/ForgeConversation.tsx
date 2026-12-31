@@ -20,18 +20,21 @@ import { ConfirmBox } from '../agents/ConfirmBox'
 import { BUTTON } from '../agents/styles'
 import { ActionCard } from './ActionCard'
 import { AnalysisExchange } from './AnalystConversation'
+import { AssistantGuide } from './AssistantGuide'
 import { AttachFile, Attachments } from './Attachments'
 import { NoSharedAgent } from './ChatFrame'
 import { ConversationChangedContext } from './chatDraft'
 import { ChoiceLine } from './ChoiceLine'
 import { ConversationFrame, RequestTitle } from './ConversationFrame'
 import { Message } from './ConversationLayout'
+import { MakeAssistantContext, nameOf } from './makeAssistant'
 import { KnowledgeBasePicker } from './KnowledgeBasePicker'
 import { MissionExchange } from './MissionConversation'
 import { ModeAndModel } from './ModeAndModel'
 import { type Refusal, refusalOf, useRefusalMessage } from './refusal'
 import { useAnalysis } from './useAnalysis'
 import { useAnnouncement } from './useAnnouncement'
+import { useAssistantGuide } from './useAssistantGuide'
 import { useAttachments } from './useAttachments'
 import { type ChatMessage, RAG_AGENT, useChat } from './useChat'
 import { OpenedAnswerContext } from './useCitationViewer'
@@ -52,6 +55,8 @@ const LOST = 'network_error'
 type Treated =
   | { by: 'mode'; choice: ChoiceView; bases: readonly string[]; names: readonly string[] }
   | { by: 'agent'; name: string }
+  /** The assistant being made (spec 049). */
+  | { by: 'trial'; name: string }
 
 /** What may be opened instead of an answer, until the person says so. */
 interface Proposal {
@@ -77,6 +82,8 @@ interface Props {
   agents: readonly string[]
   /** `attachments:add`. */
   canAttach: boolean
+  /** `configured_agents:create`. */
+  canMakeAgent?: boolean
   /** Opened again from the history, with its exchanges; `waiting`: its Mission that still waits. */
   initial?: { view: ConversationView; waiting: MissionStart['waiting'] }
   past?: ReactNode
@@ -93,6 +100,7 @@ export function ForgeConversation({
   orgId,
   agents,
   canAttach,
+  canMakeAgent = false,
   initial,
   past,
   onNewConversation,
@@ -139,6 +147,11 @@ export function ForgeConversation({
   const abort = useRef<AbortController | null>(null)
   useEffect(() => () => abort.current?.abort(), [])
 
+  // Making an assistant (spec 049): `tried` holds the id of the guide whose card was tried.
+  const guide = useAssistantGuide(orgId, canMakeAgent && agents.includes(RAG_AGENT))
+  const [tried, setTried] = useState<string | null>(null)
+  const [writing, setWriting] = useState(0)
+
   const navigation = useForgeNavigation()
   const onChanged = useContext(ConversationChangedContext)
   const refusalMessage = useRefusalMessage()
@@ -172,7 +185,9 @@ export function ForgeConversation({
   if (chat.forbidden || analysis.forbidden || mission.forbidden) return <NoSharedAgent />
 
   const isAnswering = chat.isStreaming || analysis.isBusy || mission.isBusy
-  const isBusy = choosing !== null || opening || isAnswering
+  const isBusy = choosing !== null || opening || isAnswering || guide.isBusy
+  const canMake = canMakeAgent && readsBases
+  const making = guide.isOpen && guide.waiting === null ? guide.guide : null
   const over = refusal?.code === 'conversation_not_found' || refusal?.code === 'conversation_deleted'
   const readsConfidential =
     bases.confidential || files.list?.attachments.some((one) => one.level === 'confidential')
@@ -260,6 +275,11 @@ export function ForgeConversation({
     if (run.signal.aborted) return false
     setChoosing(null)
     const action = choice.action ?? null
+    if (action?.kind === 'make_agent' && action.allowed && canMake) {
+      setSaid('')
+      setTried(null)
+      return guide.start({ request, ...placeOf(discussion.id) })
+    }
     if (action !== null) {
       const [only] = action.candidates
       // Accepted once, it is asked again without a word (plan P5).
@@ -279,6 +299,24 @@ export function ForgeConversation({
     if (await answer(request, choice, ids, names, asTable)) return true
     setWanted(asked)
     return false
+  }
+
+  /** A question to the card on the screen, on its own bases and the files of the discussion. */
+  const tryCard = async (question: string): Promise<boolean> => {
+    if (making === null || making.draft === null) return false
+    setRefused(null)
+    treat({ by: 'trial', name: making.draft.name })
+    setSaid(`Essai de ${making.draft.name}`)
+    setLast('chat')
+    sent.current = null
+    setTried(making.id)
+    return chat.send(question, { target: DOCUMENTS, guideRevision: making.revision })
+  }
+
+  /** While an assistant is being made, the field answers its question, or tries its card. */
+  const onSend = (text: string, asTable: boolean): Promise<boolean> => {
+    if (making === null) return go(text, wanted, asTable)
+    return making.draft === null ? guide.answer(text, discussion.id) : tryCard(text)
   }
 
   /** From a button: the field takes the request if it was not sent. */
@@ -336,6 +374,8 @@ export function ForgeConversation({
     mission.reset()
     files.reset()
     bases.reset()
+    guide.close()
+    setTried(null)
     setTreated({})
     setProposals([])
     setChoosing(null)
@@ -346,12 +386,22 @@ export function ForgeConversation({
     setSaid('')
   }
 
+  const makeOne =
+    canMake && !isBusy && making === null
+      ? (messageId: string) => {
+          setTried(null)
+          void guide.start({ message_id: messageId, ...placeOf(discussion.id) })
+        }
+      : null
+
   const lineOf = (id: number, request: string): ReactNode => {
     const one = treated[id]
     if (one === undefined) return null
     return (
       <div className="mb-3 text-sm text-muted">
-        {one.by === 'agent' ? (
+        {one.by === 'trial' ? (
+          <p className="wrap-anywhere">Essai : {one.name}</p>
+        ) : one.by === 'agent' ? (
           <p className="wrap-anywhere">
             {MESSAGE_MODE_LABELS.agent} : {one.name}
           </p>
@@ -432,10 +482,14 @@ export function ForgeConversation({
           ...(wanted.mode === null ? [] : [`Mode : ${MODE_LABELS[wanted.mode]}`]),
           ...(readsConfidential ? ['Discussion confidentielle'] : []),
         ]}
-        offersTable={readsBases}
+        offersTable={readsBases && making === null}
+        placeholder={
+          making === null ? undefined : making.draft === null ? 'Votre réponse…' : 'Essayez une question…'
+        }
+        focusAsked={writing}
         givenBack={givenBack}
         canSend={bases.ready && !over && !files.hasWaiting}
-        onSend={(text, { asTable }) => go(text, wanted, asTable)}
+        onSend={(text, { asTable }) => onSend(text, asTable)}
         onStop={
           choosing !== null
             ? () => {
@@ -448,12 +502,13 @@ export function ForgeConversation({
               : undefined
         }
         onNew={startAgain}
-        isEmpty={entries.length === 0 && past === undefined}
+        isEmpty={entries.length === 0 && past === undefined && !guide.isOpen}
         isBusy={isBusy}
         announcement={announcement}
         model={chat.model ?? analysis.model ?? mission.model}
         follow={follow}
       >
+        <MakeAssistantContext value={makeOne}>
         <OpenedAnswerContext value={openedAnswer}>
           {past}
           {entries.map((entry) => {
@@ -558,6 +613,40 @@ export function ForgeConversation({
             }
           })}
         </OpenedAnswerContext>
+        </MakeAssistantContext>
+        {guide.isOpen ? (
+          <AssistantGuide
+            orgId={orgId}
+            guide={guide}
+            files={{
+              hasAny: files.list?.attachments.some((one) => one.status === 'indexed') ?? false,
+              canAdd: canAttach && !over,
+              choose: files.choose,
+              chooseExample: files.chooseExample,
+            }}
+            conversationId={discussion.id}
+            isBusy={isAnswering || files.hasWaiting}
+            wasTried={making !== null && tried === making.id}
+            onWrite={() => setWriting((n) => n + 1)}
+            onTry={(question) => void tryCard(question)}
+            onMade={(id) => navigation?.open({ to: 'assistant', id })}
+          />
+        ) : (
+          canMake &&
+          entries.length === 0 &&
+          past === undefined && (
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              {guide.guide !== null && (
+                <button type="button" onClick={guide.resume} className={`${BUTTON} max-w-full whitespace-normal wrap-anywhere`}>
+                  Reprendre « {nameOf(guide.guide)} »
+                </button>
+              )}
+              <button type="button" onClick={() => void guide.start()} className={BUTTON}>
+                Créer mon assistant
+              </button>
+            </div>
+          )
+        )}
         {missing !== null && (
           <p className="mt-4 text-pretty text-warn">{basesNeeded(missing)}</p>
         )}
@@ -570,6 +659,8 @@ export function ForgeConversation({
     </>
   )
 }
+
+const placeOf = (id: string | null) => (id === null ? {} : { conversation_id: id })
 
 /** Each question with its answer, which has the number that follows. */
 function exchangesOf(messages: readonly ChatMessage[]): Entry[] {

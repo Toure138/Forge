@@ -147,7 +147,8 @@ export function useAttachments(
     [],
   )
 
-  const choose = useCallback((files: readonly File[]) => {
+  /** `level`: given for an example of Forge only; the person chooses that of their files. */
+  const add = useCallback((files: readonly File[], level: AttachmentLevel | null) => {
     setChosen((before) => [
       ...before,
       ...files.map((file): ChosenFile => {
@@ -157,7 +158,7 @@ export function useAttachments(
         return {
           key: lastKey.current,
           file,
-          level: null,
+          level,
           reading: 'immediate',
           status: isAccepted ? 'waiting' : 'refused',
           refusal: isAccepted ? null : { code, message: messageFor(code) },
@@ -165,6 +166,9 @@ export function useAttachments(
       }),
     ])
   }, [])
+
+  const choose = useCallback((files: readonly File[]) => add(files, null), [add])
+  const chooseExample = useCallback((file: File) => add([file], 'standard'), [add])
 
   const setLevel = useCallback(
     (key: number, level: AttachmentLevel) => update(key, { level }),
@@ -286,6 +290,7 @@ export function useAttachments(
     /** For the models of a new conversation: undefined without any file (FR-19). */
     confidential: waiting.length === 0 ? undefined : waiting.some((f) => f.level === 'confidential'),
     choose,
+    chooseExample,
     setLevel,
     readLong,
     replaceWithTable,

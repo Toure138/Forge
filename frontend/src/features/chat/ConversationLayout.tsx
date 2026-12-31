@@ -26,6 +26,7 @@ import { useRefusalMessage } from './refusal'
 import { useAnnouncement } from './useAnnouncement'
 import { useCalculations } from './useCalculations'
 import type { AnswerNotice, ChatMessage, RagAnswer, useChat } from './useChat'
+import { MakeAssistantButton } from './MakeAssistantButton'
 import { OpenedAnswerContext, useCitationViewer } from './useCitationViewer'
 import { useFollowEnd } from './useFollowEnd'
 
@@ -324,8 +325,9 @@ function DocumentAnswer({
         openNumber={viewer.opened?.n}
         onCite={onCite}
       />
-      <div className="mt-3">
+      <div className="mt-3 flex flex-wrap gap-x-3 gap-y-2">
         <AnswerCopy text={final.text} citationNumbers={numbers} />
+        <MakeAssistantButton messageId={final.message_id} />
       </div>
       <Sources
         orgId={orgId}

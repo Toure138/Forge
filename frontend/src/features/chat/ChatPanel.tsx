@@ -56,6 +56,7 @@ export function ChatPanel(props: Props) {
     orgId={props.orgId} conversationId={props.initialConversationId}
     canDownload={permissions.includes('knowledge_bases:use')}
     canAttach={permissions.includes('attachments:add')}
+    canMakeAgent={permissions.includes('configured_agents:create')}
     onNew={props.onNewConversation ?? (() => {})} />
   if (!permissions.includes('agents:use') && !permissions.includes('configured_agents:use')) {
     return (
@@ -210,6 +211,7 @@ function AgentChat({ orgId, permissions, initialAgent = null, forgeHome = false 
           orgId={orgId}
           agents={offered.map((agent) => agent.name)}
           canAttach={canAttach}
+          canMakeAgent={permissions.includes('configured_agents:create')}
         />
       ) : (
         <BuiltinConversation

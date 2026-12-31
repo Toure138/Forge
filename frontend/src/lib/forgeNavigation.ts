@@ -8,6 +8,8 @@ export type Destination =
   | { to: 'launch'; workflowId: string; answers: readonly (string | null)[] }
   | { to: 'describe'; need: string }
   | { to: 'new_agent'; instructions: string }
+  /** A conversation with an assistant (spec 049). */
+  | { to: 'assistant'; id: string }
   | { to: 'item'; kind: FoundKind; id: string; knowledgeBaseId: string | null }
 
 export interface ForgeNavigation {

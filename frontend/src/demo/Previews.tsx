@@ -34,6 +34,7 @@ const FILES: AttachmentsOf = {
   deleteError: null,
   hasWaiting: false,
   confidential: undefined,
+  chooseExample: nothing,
   choose: nothing,
   setLevel: nothing,
   readLong: nothing,

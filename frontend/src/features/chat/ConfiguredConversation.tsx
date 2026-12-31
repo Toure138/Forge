@@ -3,6 +3,7 @@ import {
   NO_READABLE_BASE_TITLE,
   agentContactMessage,
   agentConversationTitle,
+  worksOnFiles,
 } from '../../lib/agents'
 import { agentPartialAccessMessage } from '../../lib/errors'
 import { AttachFile, Attachments } from './Attachments'
@@ -34,7 +35,7 @@ interface Props {
  */
 export function ConfiguredConversation(props: Props) {
   const { agent } = props
-  if (agent.readable_knowledge_bases === 0) {
+  if (agent.readable_knowledge_bases === 0 && !worksOnFiles(agent)) {
     return <NoReadableBase agent={agent} />
   }
   return <OpenConversation {...props} />
@@ -61,6 +62,11 @@ function OpenConversation({ orgId, agent, canDownload, canAttach, onReload }: Pr
     total: agent.total_knowledge_bases,
   }
 
+  // Without any base, nothing can be asked before a file is given (spec 049, FR-9).
+  const needsFile =
+    worksOnFiles(agent) &&
+    files.chosen.length === 0 &&
+    (files.list === null ? !started : files.list.attachments.length === 0)
   const hasModel = canStartConversation(usable.state, usable.selected)
   const onNew = () => {
     chat.reset()
@@ -94,8 +100,15 @@ function OpenConversation({ orgId, agent, canDownload, canAttach, onReload }: Pr
           : null
       }
       describePartialAccess={agentPartialAccessMessage}
-      canSend={!gone && !files.hasWaiting && (started || hasModel)}
+      canSend={!gone && !files.hasWaiting && !needsFile && (started || hasModel)}
+      placeholder={needsFile ? 'Joignez votre fichier…' : undefined}
       attachments={
+        <>
+        {needsFile && canAttach && !gone && (
+          <div className="mb-3 flex justify-center">
+            <AttachFile onChoose={files.choose} />
+          </div>
+        )}
         <Attachments
           files={files}
           canAdd={canAttach && !gone}
@@ -109,8 +122,9 @@ function OpenConversation({ orgId, agent, canDownload, canAttach, onReload }: Pr
           isAnswering={chat.isStreaming}
           onNew={onNew}
         />
+        </>
       }
-      attach={canAttach && !gone && <AttachFile onChoose={files.choose} />}
+      attach={canAttach && !gone && !needsFile && <AttachFile onChoose={files.choose} />}
       onDropFiles={canAttach && !gone ? files.choose : undefined}
       canDownload={canDownload}
       offersTable

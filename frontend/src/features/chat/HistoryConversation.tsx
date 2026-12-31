@@ -15,8 +15,8 @@ import { useAgents } from './useAgents'
 import { useAttachments } from './useAttachments'
 import { useConversationHistory } from './useConversationHistory'
 
-export function HistoryConversation({ orgId, conversationId, canDownload, canAttach = false, onNew }: {
-  orgId: string; conversationId: string; canDownload: boolean; canAttach?: boolean; onNew: () => void
+export function HistoryConversation({ orgId, conversationId, canDownload, canAttach = false, canMakeAgent = false, onNew }: {
+  orgId: string; conversationId: string; canDownload: boolean; canAttach?: boolean; canMakeAgent?: boolean; onNew: () => void
 }) {
   const history = useConversationHistory(orgId, conversationId)
   const view = history.view
@@ -42,7 +42,7 @@ export function HistoryConversation({ orgId, conversationId, canDownload, canAtt
     </div></div>
     {view && (canContinue
       ? view.agent.kind === 'forge'
-        ? <ResumeForge orgId={orgId} view={view} canUseBases={canDownload} canAttach={canAttach} onNew={onNew}
+        ? <ResumeForge orgId={orgId} view={view} canUseBases={canDownload} canAttach={canAttach} canMakeAgent={canMakeAgent} onNew={onNew}
             past={(exchanges) => <PastExchanges embedded orgId={orgId} conversationId={conversationId}
               exchanges={exchanges} hasOlder={view.has_older} olderLoading={history.olderLoading}
               olderError={history.olderError} onOlder={history.older} canDownload={canDownload} />} />
@@ -104,16 +104,16 @@ function waitingIn(view: ConversationView): { missionId: string; request: string
 }
 
 /** A discussion with « Forge » (spec 040): its next message may go to any agent offered now. */
-function ResumeForge({ orgId, view, past, canUseBases, canAttach, onNew }: {
+function ResumeForge({ orgId, view, past, canUseBases, canAttach, canMakeAgent, onNew }: {
   orgId: string; view: ConversationView; past: (exchanges: HistoryExchange[]) => ReactNode
-  canUseBases: boolean; canAttach: boolean; onNew: () => void
+  canUseBases: boolean; canAttach: boolean; canMakeAgent: boolean; onNew: () => void
 }) {
   const { state } = useAgents(orgId, { configured: false, builtin: true })
   // Only that of the opening: the older pages come before it.
   const [waiting] = useState(() => waitingIn(view))
   if (state.status === 'loading') return <p role="status" className="px-4 split:px-7">Chargement...</p>
   const agents = state.status === 'ready' ? (state.builtin ?? []).map((agent) => agent.name) : []
-  return <ForgeConversation orgId={orgId} canAttach={canAttach} onNewConversation={onNew}
+  return <ForgeConversation orgId={orgId} canAttach={canAttach} canMakeAgent={canMakeAgent} onNewConversation={onNew}
     // A permission, never a role: as in the list of the chat.
     agents={canUseBases ? agents : agents.filter((name) => name === 'assistant')}
     initial={{ view, waiting }}

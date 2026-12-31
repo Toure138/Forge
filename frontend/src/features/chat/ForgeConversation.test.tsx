@@ -106,6 +106,7 @@ async function open(routes: Routes, permissions: Permission[] = MEMBER_PERMISSIO
     'GET /api/agents/mission/models': json(USABLE),
     'GET /api/knowledge-bases': json([KB_CONTRATS, SECRET]),
     [START]: json({ knowledge_bases: [] }),
+    'GET /api/agent-guide': json({ guide: null }),
     ...routes,
   })
   render(
@@ -437,13 +438,13 @@ describe('la carte d’action (AC-4)', () => {
 
   it('un refus reste sur la carte', async () => {
     const { goTo } = await open({
-      [CHOOSE]: json(proposing({ kind: 'make_agent' })),
+      [CHOOSE]: json(proposing({ kind: 'make_workflow' })),
       [OPENED]: apiError(403, 'permission_denied'),
     })
-    await send('Fais-moi un agent')
-    await userEvent.click(await screen.findByRole('button', { name: "Ouvrir l'éditeur" }))
+    await send('Fais-moi un workflow')
+    await userEvent.click(await screen.findByRole('button', { name: 'Décrire le besoin' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(messageFor('permission_denied'))
-    expect(screen.getByRole('button', { name: "Ouvrir l'éditeur" })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Décrire le besoin' })).toBeInTheDocument()
     expect(goTo).not.toHaveBeenCalled()
   })
 })

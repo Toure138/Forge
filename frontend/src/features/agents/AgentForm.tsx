@@ -181,9 +181,6 @@ export function AgentForm({
     if (new Set(questions).size < questions.length) {
       return { field: 'questions', message: 'Deux questions sont identiques.' }
     }
-    if (draft.knowledgeBaseIds.length === 0) {
-      return { field: 'bases', message: 'Choisissez au moins une base.' }
-    }
     return null
   }
 
@@ -324,7 +321,8 @@ export function AgentForm({
     >
       {(choose) => (
         <>
-          {(hasDraft || dirty) && (
+          {/* Without a base, it works on files, that a trial does not take. */}
+          {(hasDraft || dirty) && draft.knowledgeBaseIds.length > 0 && (
             <button
               type="button"
               onClick={choose(() =>

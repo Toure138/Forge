@@ -240,7 +240,7 @@ describe('création', () => {
     expect(callsTo(fetch, LIST)).toHaveLength(2)
   })
 
-  it('sans nom ni base : ramène à l’étape du champ, rien n’est envoyé (AC-2)', async () => {
+  it('sans nom : ramène à l’étape du champ, rien n’est envoyé (AC-2)', async () => {
     const { fetch } = show()
     await createAgent()
     await userEvent.click(button('3. Instructions'))
@@ -248,11 +248,6 @@ describe('création', () => {
     await userEvent.click(button('Créer'))
     expect(screen.getByRole('alert')).toHaveTextContent('Donnez un nom à cet agent.')
     expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveFocus()
-
-    await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
-    await userEvent.click(button('Créer'))
-    expect(screen.getByRole('alert')).toHaveTextContent('Choisissez au moins une base.')
-    expect(button('2. Bases et modèle')).toHaveAttribute('aria-pressed', 'true')
     expect(callsTo(fetch, CREATE)).toHaveLength(0)
   })
 
