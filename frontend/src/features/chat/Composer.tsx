@@ -303,7 +303,15 @@ export function Composer({
             className="max-h-[40dvh] space-y-4 overflow-y-auto border-t border-line p-3"
           >
             {(attach || offersTable) && (
-              <div className="flex flex-wrap gap-2">
+              <div
+                onChange={(e) => {
+                  // A file chosen for « Forge » is dealt with above the field: the panel makes room.
+                  if (!perMessage || (e.target as Element).getAttribute('type') !== 'file') return
+                  toggle(false)
+                  addButton.current?.focus()
+                }}
+                className="flex flex-wrap gap-2"
+              >
                 {attach}
                 {offersTable && (
                   <button

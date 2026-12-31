@@ -17,6 +17,8 @@ export const attachment = (changes: Partial<Attachment> = {}): Attachment => ({
   error_reason: null,
   page_count: 3,
   created_at: '2026-12-29T10:00:00Z',
+  reading: 'indexed',
+  expires_at: null,
   ...changes,
 })
 

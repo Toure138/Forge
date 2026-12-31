@@ -210,7 +210,8 @@ it('asks for the models of a conversation started by a file (spec 017)', async (
 it('uploads, lists, deletes and downloads conversation attachments', async () => {
   const path = '/api/conversations/thread/attachments'
   const item = { id: 'file', name: 'Report.pdf', media_type: 'pdf', size_bytes: 3,
-    level: 'standard', status: 'pending', error_reason: null, page_count: null, created_at: '2026-12-29' }
+    level: 'standard', status: 'pending', error_reason: null, page_count: null, created_at: '2026-12-29',
+    reading: 'immediate', expires_at: '2027-01-05' }
   const added = { conversation: { id: 'thread', model: { id: 'test', display_name: 'Test', provider: 'anthropic' } }, attachment: item }
   const spy = mockFetch({
     [`POST ${path}`]: json(added, 201),
@@ -219,7 +220,8 @@ it('uploads, lists, deletes and downloads conversation attachments', async () =>
     [`GET ${path}/file/original`]: () => new Response('PDF'),
   })
   expect(await uploadAttachment('org', { kind: 'conversation', conversationId: 'thread' },
-    new File(['PDF'], 'Report.pdf'), 'standard')).toEqual(added)
+    new File(['PDF'], 'Report.pdf'), 'standard', 'immediate')).toEqual(added)
+  expect(callsTo(spy, `POST ${path}`)[0].headers.get('X-Attachment-Reading')).toBe('immediate')
   expect(callsTo(spy, `POST ${path}`)[0].headers.get('X-Attachment-Level')).toBe('standard')
   expect((await listAttachments('org', 'thread')).attachments).toEqual([item])
   expect((await downloadAttachment('org', 'thread', 'file')).size).toBe(3)

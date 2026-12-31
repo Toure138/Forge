@@ -1,16 +1,20 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import type { Attachment, AttachmentTarget } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
-import { formatBytes } from '../../lib/format'
+import { formatBytes, formatDate } from '../../lib/format'
 import { ACCEPT_ATTRIBUTE, LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { useLeaveGuard } from '../../lib/leaveGuard'
-import { BUTTON, DANGER_BUTTON, DARK_BUTTON } from '../agents/styles'
+import { BUTTON, DANGER_BUTTON } from '../agents/styles'
 import { EnlargeButton } from '../previews/PreviewDialog'
 import { PreviewImage } from '../previews/PreviewImage'
 import { sourceLabel } from '../previews/previewLabel'
 import { AttachmentLevel } from './AttachmentLevel'
 import { attachmentState } from './attachmentWords'
-import { type AttachmentsOf, type ChosenFile, NOT_CONFIDENTIAL } from './useAttachments'
+import { KeepAttachment } from './KeepAttachment'
+import { type AttachmentsOf, type ChosenFile, NOT_CONFIDENTIAL, NO_TEXT } from './useAttachments'
+
+/** Spec 047: the room taken is told only when it soon runs out. */
+const NEARLY_FULL = 0.8
 
 const CONFIRM = 'Supprimer définitivement ce fichier ? Il ne pourra pas être récupéré.'
 
@@ -53,14 +57,20 @@ export function Attachments({
     if (hasFocus.current && document.activeElement === document.body) zone.current?.focus()
   }, [shown])
 
-  if (!canAdd && attached.length === 0 && files.error === null) return null
-
-  const waiting = chosen.filter((f) => f.status !== 'refused')
+  // Spec 047 (FR-12): its level chosen, a file leaves by itself, as soon as a model may read it.
   const isReady =
+    canAdd &&
     !isSending &&
     !isBusy &&
-    waiting.every((f) => f.level !== null) &&
-    (hasStarted || start !== null)
+    (hasStarted || start !== null) &&
+    chosen.some((f) => f.status === 'waiting' && f.level !== null)
+  const send = useEffectEvent(() => void files.send(start))
+  useEffect(() => {
+    if (isReady) send()
+  }, [isReady])
+
+  if (!canAdd && attached.length === 0 && files.error === null) return null
+
   const isBare = chosen.length === 0 && attached.length === 0 && files.error === null
   const restart = ({ file }: ChosenFile) => {
     onNew()
@@ -96,21 +106,7 @@ export function Attachments({
               />
             ))}
           </ul>
-          {waiting.length > 0 && (
-            <button
-              type="button"
-              // Not `disabled` while it sends: the focus would be lost.
-              aria-disabled={!isReady}
-              onClick={() => isReady && void files.send(start)}
-              className={`${DARK_BUTTON} aria-disabled:cursor-default aria-disabled:bg-control aria-disabled:text-muted`}
-            >
-              {isSending
-                ? 'Envoi en cours…'
-                : waiting.length === 1
-                  ? 'Joindre ce fichier'
-                  : `Joindre ces ${waiting.length} fichiers`}
-            </button>
-          )}
+          {isSending && <p className="text-sm text-muted">Lecture en cours…</p>}
         </div>
       )}
       {files.error !== null && (
@@ -132,9 +128,11 @@ export function Attachments({
               <AttachedRow key={file.id} file={file} files={files} />
             ))}
           </ul>
-          <p className="border-t border-line py-2 text-sm text-muted">
-            {`Vos fichiers joints : ${formatBytes(list.volume.used_bytes)} utilisés sur ${formatBytes(list.volume.limit_bytes)}.`}
-          </p>
+          {list.volume.used_bytes >= list.volume.limit_bytes * NEARLY_FULL && (
+            <p className="border-t border-line py-2 text-sm text-warn">
+              {`Vos fichiers joints : ${formatBytes(list.volume.used_bytes)} utilisés sur ${formatBytes(list.volume.limit_bytes)}.`}
+            </p>
+          )}
         </div>
       )}
       {attached.length > 0 && (
@@ -207,7 +205,7 @@ function ChosenRow({
         <AttachmentLevel
           name={file.name}
           level={level}
-          onChange={(value) => files.setLevel(key, value)}
+          onChoose={(value) => files.setLevel(key, value)}
           disabled={status === 'sending'}
         />
       ) : (
@@ -215,6 +213,11 @@ function ChosenRow({
           <p role="alert" className="text-sm text-pretty text-danger">
             {`${file.name} : ${refusal.message}`}
           </p>
+          {refusal.code === NO_TEXT && (
+            <button type="button" onClick={() => files.readLong(key)} className={BUTTON}>
+              Lancer la lecture longue
+            </button>
+          )}
           {refusal.code === NOT_CONFIDENTIAL && canRestart && (
             <button type="button" onClick={onRestart} className={BUTTON}>
               Nouvelle conversation
@@ -228,6 +231,8 @@ function ChosenRow({
 
 function AttachedRow({ file, files }: { file: Attachment; files: AttachmentsOf }) {
   const [isAsking, setIsAsking] = useState(false)
+  const [isKeeping, setIsKeeping] = useState(false)
+  const keepButton = useRef<HTMLButtonElement>(null)
   const deleteButton = useRef<HTMLButtonElement>(null)
   const textId = useId()
   const isDeleting = files.deleting === file.id
@@ -240,9 +245,15 @@ function AttachedRow({ file, files }: { file: Attachment; files: AttachmentsOf }
     requestAnimationFrame(() => deleteButton.current?.focus())
   }
 
+  const closeKeep = () => {
+    setIsKeeping(false)
+    requestAnimationFrame(() => keepButton.current?.focus())
+  }
+  const ends = file.expires_at === null ? '' : ` · Effacé le ${formatDate(file.expires_at)}`
+
   return (
     <li className="py-2">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         {preview != null && (
           <EnlargeButton
             orgId={files.orgId}
@@ -259,24 +270,49 @@ function AttachedRow({ file, files }: { file: Attachment; files: AttachmentsOf }
             />
           </EnlargeButton>
         )}
-        <div className="min-w-0 flex-1 leading-snug wrap-anywhere">
+        <div className="min-w-56 flex-1 leading-snug wrap-anywhere">
           <p className="font-semibold">{file.name}</p>
           <p className={`text-sm ${file.status === 'error' ? 'text-warn' : 'text-muted'}`}>
-            {`${formatBytes(file.size_bytes)} · ${LEVEL_LABELS[file.level]} · ${attachmentState(file)}`}
+            {`${formatBytes(file.size_bytes)} · ${LEVEL_LABELS[file.level]} · ${attachmentState(file)}${ends}`}
           </p>
         </div>
-        {!isAsking && (
-          <button
-            ref={deleteButton}
-            type="button"
-            aria-label={`Supprimer ${file.name}`}
-            onClick={() => setIsAsking(true)}
-            className={DANGER_BUTTON}
-          >
-            Supprimer
-          </button>
-        )}
+        <div className="flex gap-2 empty:hidden">
+          {file.reading === 'immediate' && files.conversationId !== null && !isAsking && !isKeeping && (
+            <button
+              ref={keepButton}
+              type="button"
+              aria-label={`Garder ${file.name}`}
+              onClick={() => setIsKeeping(true)}
+              className={BUTTON}
+            >
+              Garder
+            </button>
+          )}
+          {!isAsking && !isKeeping && (
+            <button
+              ref={deleteButton}
+              type="button"
+              aria-label={`Supprimer ${file.name}`}
+              onClick={() => setIsAsking(true)}
+              className={DANGER_BUTTON}
+            >
+              Supprimer
+            </button>
+          )}
+        </div>
       </div>
+      {isKeeping && files.conversationId !== null && (
+        <KeepAttachment
+          orgId={files.orgId}
+          conversationId={files.conversationId}
+          file={file}
+          onClose={closeKeep}
+          onKept={(base) => {
+            files.announceKept(file.name, base)
+            closeKeep()
+          }}
+        />
+      )}
       {isAsking && (
         <div
           role="alertdialog"

@@ -133,6 +133,8 @@ export async function readPreviewSource(n: number): Promise<CitationView> {
 
 const attached = (id: string, changes: Partial<Attachment>): Attachment => ({
   id,
+  reading: 'indexed',
+  expires_at: null,
   name: 'Croquis.jpg',
   media_type: 'jpeg',
   size_bytes: 1_240_000,

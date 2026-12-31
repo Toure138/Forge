@@ -4,7 +4,7 @@ import { setCsrfToken } from '../../lib/api'
 import { CITATION, MESSAGE, PLAN, THREAD, controlledStream, ev } from '../../test/analysis'
 import { type Handler, apiError, callsTo, mockFetch, sse } from '../../test/fetch'
 import { MY_LIMIT_REACHED } from '../../test/fixtures'
-import { filesNotReadyMessage } from './attachmentWords'
+import { filesNotReadyMessage, partlyReadMessage } from './attachmentWords'
 import { type AgentTarget, useChat } from './useChat'
 
 const ORG = 'org-acme'
@@ -436,6 +436,14 @@ describe('fichiers joints (spec 017)', () => {
     await act(async () => void (await result.current.send('Quelle remise ?')))
     expect(last()).toMatchObject({ filesNotReady: count, answer: { status: 'verified' } })
     expect(filesNotReadyMessage(count)).toBe(words)
+  })
+
+  it('un fichier lu en partie : la part lue, avec la réponse (spec 047, AC-3)', async () => {
+    const notice = ev('notice', { code: 'attachments_partly_read', read: 34, total: 210 })
+    const { result, last } = chat(RAG, sse(metadata() + notice + FINAL + DONE))
+    await act(async () => void (await result.current.send('Quel total ?')))
+    expect(last()).toMatchObject({ partlyRead: { read: 34, total: 210 } })
+    expect(partlyReadMessage(34, 210)).toBe('Fichier lu en partie : 34 extraits sur 210.')
   })
 
   it('un premier fichier commence la conversation : la question y va, sans modèle ni base', async () => {

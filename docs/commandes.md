@@ -80,6 +80,8 @@ Après une nouvelle construction, cliquer la flèche de rechargement de l'extens
 
 Spec 017. Le worker et le service d'embeddings doivent tourner : sinon un fichier joint reste « En attente ». Limites, à régler dans `.env` (voir `.env.example`), sans dépasser celles de la plateforme : `ATTACHMENT_MAX_FILE_BYTES` (20 Mo), `ATTACHMENT_MAX_PER_CONVERSATION` (10), `ATTACHMENT_PERSONAL_QUOTA_BYTES` (1 Go), `ATTACHMENT_READ_MAX_PAGES` (200), `ATTACHMENT_READ_TIMEOUT_SECONDS` (600).
 
+Spec 047 : un fichier avec du texte est lu pendant son dépôt, sans worker ni service d'embeddings (`ATTACHMENT_IMMEDIATE_SECONDS`, `ATTACHMENT_KEPT_DAYS`). Le worker ne sert plus qu'aux images et aux scans, et à effacer ce qui est échu.
+
 ## Aperçus des images et des PDF
 
 Spec 028. Le worker les fait après chaque lecture. Pour les documents lus avant la 028, une fois par organisation, le worker démarré :

@@ -24,6 +24,7 @@ const nothing = () => {}
 /** Three files, that nothing changes here. */
 const FILES: AttachmentsOf = {
   orgId: ORG,
+  conversationId: null,
   chosen: [],
   list: { attachments: PREVIEW_FILES, volume: { used_bytes: 3_000_000, limit_bytes: 1024 ** 3 } },
   error: null,
@@ -35,9 +36,11 @@ const FILES: AttachmentsOf = {
   confidential: undefined,
   choose: nothing,
   setLevel: nothing,
+  readLong: nothing,
   drop: nothing,
   send: async () => {},
   remove: async () => {},
+  announceKept: nothing,
   reset: nothing,
 }
 

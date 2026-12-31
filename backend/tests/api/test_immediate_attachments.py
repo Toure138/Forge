@@ -199,3 +199,25 @@ def test_an_unknown_reading_is_refused(world: World) -> None:
         RAG, content=SALES, headers=headers("ventes.csv", len(SALES), reading="later")
     )
     assert (refused.status_code, refused.json()["code"]) == (422, "attachment_reading_unknown")
+
+
+def test_beside_a_base_each_passage_is_given_once(kb_world: World) -> None:
+    """FR-4 with a base: the file first, then the base; no passage twice, both cited."""
+    world = kb_world
+    base = world.kb("Tarifs", world.acme, members={world.carole: "reader"})
+    world.indexed_document(base, ["Le riz est vendu 500 francs."], name="Tarifs.pdf")
+    client = world.client_as(world.carole, world.acme)
+    path = f"{RAG}?knowledge_base_ids={base.id}"
+    head = headers("ventes.csv", len(SALES), reading=None)
+    body = client.post(path, content=SALES, headers=head).json()
+    thread, document = body["conversation"]["id"], UUID(body["attachment"]["id"])
+    [other] = world.worker_query(
+        world.acme, "SELECT id FROM chunks WHERE knowledge_base_id = %s", base.id
+    )
+    answer = f"12 500 {short(world, document)}, 500 [{other['id'].hex[:8]}]."
+    models = FakeModels(by_model={CLAUDE: [answer]})
+    asking = world.client_as(world.carole, world.acme, models=models)
+    final = events(asking, thread)["final"]
+    sent = received_text(models)
+    assert sent.count("Koffi") == 1 and sent.count("Le riz est vendu") == 1
+    assert [c["document_name"] for c in final["citations"]] == ["ventes.csv", "Tarifs.pdf"]

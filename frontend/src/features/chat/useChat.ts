@@ -85,6 +85,8 @@ export type ChatMessage =
       driveNotice: DriveNotice | null
       /** Spec 017 (FR-13): how many attached files were not read yet for this question. */
       filesNotReady?: number
+      /** Spec 047 (FR-4): the files did not fit whole beside the question. */
+      partlyRead?: { read: number; total: number }
       answer: RagAnswer
     }
 
@@ -152,6 +154,9 @@ function applyRagEvent(m: RagMessage, ev: StreamEvent, conversationId: string | 
     case 'notice':
       if (ev.code === 'drive_excluded') return { ...m, driveNotice: ev.reason }
       if (ev.code === 'attachments_not_ready') return { ...m, filesNotReady: ev.count }
+      if (ev.code === 'attachments_partly_read') {
+        return { ...m, partlyRead: { read: ev.read, total: ev.total } }
+      }
       return ev.code === 'partial_access'
         ? { ...m, partialAccess: { readable: ev.readable, total: ev.total } }
         : m

@@ -40,8 +40,8 @@ async function choose(...files: File[]) {
 }
 
 async function level(file: string, name: 'Standard' | 'Confidentiel') {
-  const group = screen.getByRole('group', { name: `Niveau de ${file}` })
-  await userEvent.click(within(group).getByRole('radio', { name }))
+  const group = screen.getByRole('group', { name: `Joindre ${file} comme` })
+  await userEvent.click(within(group).getByRole('button', { name }))
 }
 
 beforeEach(() => {
@@ -74,7 +74,13 @@ describe('Attachments (spec 017)', () => {
     ])
     expect(within(list).getByText(HOSTILE_NAME)).toBeInTheDocument()
     expect(list.querySelector('img, script, a')).toBeNull()
-    expect(screen.getByText('Vos fichiers joints : 3 Mo utilisés sur 1 Go.')).toBeInTheDocument()
+    expect(screen.queryByText(/^Vos fichiers joints :/)).toBeNull()
+  })
+
+  it('le volume se dit quand la place va manquer (spec 047)', async () => {
+    const volume = { used_bytes: 900 * 1024 ** 2, limit_bytes: 1024 ** 3 }
+    show({ [LIST]: json({ ...listed(attachment()), volume }) })
+    expect(await screen.findByText(/^Vos fichiers joints : 900 Mo utilisés sur 1 Go\.$/)).toBeVisible()
   })
 
   it('image prête : sa vignette s’agrandit au clavier ; PDF : aucune (spec 028, FR-15)', async () => {
@@ -132,30 +138,29 @@ describe('Attachments (spec 017)', () => {
     expect(screen.getByRole('group', { name: 'Fichiers de la conversation' })).toHaveFocus()
   })
 
-  it('deux fichiers, chacun son niveau, au clavier seul ; impossible sans choix (FR-9)', async () => {
+  it('deux fichiers, chacun son niveau, au clavier seul ; rien ne part sans choix (FR-9 ; spec 047, AC-8)', async () => {
     const spy = show({
       [ADD]: [json(added(), 201), json(added({ id: 'file-2', name: 'Deux.txt' }), 201)],
     })
     await choose(pdf(), new File(['deux'], 'Deux.txt', { type: 'text/plain' }))
-    const send = button('Joindre ces 2 fichiers')
-    expect(send).toHaveAttribute('aria-disabled', 'true')
-    await userEvent.click(send)
     expect(callsTo(spy, ADD)).toHaveLength(0)
 
     screen.getByRole('button', { name: 'Retirer Offre.pdf' }).focus()
     await userEvent.tab()
     await userEvent.keyboard(' ') // Standard
-    await userEvent.tab() // Retirer Deux.txt
+    await waitFor(() => expect(announced()).toBe('Offre.pdf : fichier joint'))
+    screen.getByRole('button', { name: 'Retirer Deux.txt' }).focus()
     await userEvent.tab()
-    await userEvent.keyboard('{ArrowRight}') // Confidentiel
     await userEvent.tab()
-    expect(send).toHaveFocus()
-    await userEvent.keyboard('{Enter}')
-
+    await userEvent.keyboard('{Enter}') // Confidentiel
     await waitFor(() => expect(callsTo(spy, ADD)).toHaveLength(2))
     expect(callsTo(spy, ADD).map((c) => c.headers.get('X-Attachment-Level'))).toEqual([
       'standard',
       'confidential',
+    ])
+    expect(callsTo(spy, ADD).map((c) => c.headers.get('X-Attachment-Reading'))).toEqual([
+      'immediate',
+      'immediate',
     ])
     await waitFor(() => expect(announced()).toBe('Deux.txt : fichier joint'))
     expect(screen.queryByRole('list', { name: 'Fichiers à joindre' })).toBeNull()
@@ -175,7 +180,6 @@ describe('Attachments (spec 017)', () => {
     })
     await choose(pdf())
     await level('Offre.pdf', 'Standard')
-    await userEvent.click(button('Joindre ce fichier'))
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(/^Offre\.pdf : .*« Déjà là\.pdf »/)
     expect(alert).not.toHaveTextContent(/base|Raw/)
@@ -193,7 +197,6 @@ describe('Attachments (spec 017)', () => {
     })
     await choose(pdf())
     await level('Offre.pdf', 'Standard')
-    await userEvent.click(button('Joindre ce fichier'))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       `${messageFor('attachment_quota_full')} 1 023 Mo utilisés sur 1 Go.`.replace(' ', ' '),
     )
@@ -203,7 +206,6 @@ describe('Attachments (spec 017)', () => {
     show({ [ADD]: apiError(409, 'conversation_model_not_confidential') })
     await choose(pdf())
     await level('Offre.pdf', 'Confidentiel')
-    await userEvent.click(button('Joindre ce fichier'))
     await userEvent.click(await screen.findByRole('button', { name: 'Nouvelle conversation' }))
     expect(onNew).toHaveBeenCalledOnce()
   })
@@ -211,5 +213,96 @@ describe('Attachments (spec 017)', () => {
   it('Invité, ou conversation close : la liste et « Supprimer » (FR-26)', async () => {
     show({ [LIST]: json(listed(attachment())) }, false)
     expect(await screen.findByRole('button', { name: 'Supprimer Offre.pdf' })).toBeInTheDocument()
+  })
+
+  it('une photo ne part pas sans un geste de plus : la lecture longue (spec 047, AC-5)', async () => {
+    const spy = show({ [ADD]: json(added({ name: 'Cahier.jpg' }), 201) })
+    await choose(new File(['x'], 'Cahier.jpg', { type: 'image/jpeg' }))
+    await level('Cahier.jpg', 'Standard')
+    expect(await screen.findByRole('alert')).toHaveTextContent(/pas de texte à lire/)
+    expect(callsTo(spy, ADD)).toHaveLength(0)
+    await userEvent.click(button('Lancer la lecture longue'))
+    await waitFor(() => expect(callsTo(spy, ADD)).toHaveLength(1))
+    expect(callsTo(spy, ADD)[0].headers.get('X-Attachment-Reading')).toBe('indexed')
+  })
+
+  it('un document scanné : la raison, puis la lecture longue', async () => {
+    const refused = { code: 'attachment_not_read', message: 'x', reason: 'no_text' }
+    const spy = show({ [ADD]: [() => jsonResponse(refused, 422), json(added(), 201)] })
+    await choose(pdf())
+    await level('Offre.pdf', 'Standard')
+    await userEvent.click(await screen.findByRole('button', { name: 'Lancer la lecture longue' }))
+    await waitFor(() => expect(callsTo(spy, ADD)).toHaveLength(2))
+    expect(callsTo(spy, ADD)[1].headers.get('X-Attachment-Reading')).toBe('indexed')
+  })
+})
+
+describe('« Garder » (spec 047, FR-10, FR-11, AC-7)', () => {
+  const KEEP = 'POST /api/knowledge-bases/kb-ventes/documents/from-attachment'
+  const base = (id: string, name: string, my_role: string, level = 'standard') => ({
+    id, name, my_role, level, document_count: 0,
+  })
+  const BASES = [
+    base('kb-ventes', 'Ventes', 'owner'),
+    base('kb-lue', 'Lue', 'reader'),
+    base('kb-paie', 'Paie', 'editor', 'confidential'),
+  ]
+  const temporary = (changes = {}) =>
+    attachment({ reading: 'immediate', expires_at: '2027-01-07T10:00:00Z', ...changes })
+  const routes = (file = temporary()) => ({
+    [LIST]: json(listed(file)),
+    'GET /api/knowledge-bases': json(BASES),
+    'GET /api/knowledge-bases/kb-ventes/members': json([
+      { user_id: 'u1', name: 'Awa', email: 'a@x', role: 'owner', added_as_admin_at: null },
+      { user_id: 'u2', name: 'Koffi', email: 'k@x', role: 'reader', added_as_admin_at: null },
+    ]),
+  })
+  const offered = () =>
+    within(screen.getByRole('combobox', { name: 'Base' }))
+      .getAllByRole('option')
+      .slice(1)
+      .map((o) => o.textContent)
+
+  it('la date d’effacement, les bases où déposer, leurs lecteurs, puis la confirmation', async () => {
+    const spy = show({ ...routes(), [KEEP]: json({}, 201) })
+    expect(await screen.findByText(/Effacé le 7 janv(ier|\.) 2027/)).toBeInTheDocument()
+    await userEvent.click(button('Garder Offre.pdf'))
+    await waitFor(() => expect(offered()).toEqual(['Ventes', 'Paie']))
+    const confirm = button('Garder')
+    expect(confirm).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(confirm)
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Base' }), 'Ventes')
+    expect(await screen.findByText('Lisible par Awa, Koffi, jusqu’à sa suppression.')).toBeVisible()
+    expect(callsTo(spy, KEEP)).toHaveLength(0)
+    await userEvent.click(confirm)
+    await waitFor(() => expect(announced()).toBe('Offre.pdf : gardé dans Ventes'))
+    expect(callsTo(spy, KEEP)[0].body).toEqual({
+      conversation_id: THREAD,
+      attachment_id: 'file-offre',
+    })
+  })
+
+  it('un fichier confidentiel : les bases confidentielles seulement ; Échap ferme', async () => {
+    show(routes(temporary({ level: 'confidential' })))
+    await userEvent.click(await screen.findByRole('button', { name: 'Garder Offre.pdf' }))
+    await waitFor(() => expect(offered()).toEqual(['Paie']))
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(button('Garder Offre.pdf')).toHaveFocus())
+  })
+
+  it('un refus du serveur est dit ; un fichier indexé n’a pas « Garder »', async () => {
+    show({
+      ...routes(),
+      [LIST]: json(listed(temporary(), attachment({ id: '2', name: 'Long.pdf' }))),
+      [KEEP]: apiError(409, 'duplicate_name'),
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Garder Offre.pdf' }))
+    expect(screen.queryByRole('button', { name: 'Garder Long.pdf' })).toBeNull()
+    await waitFor(() => expect(offered()).toHaveLength(2))
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Base' }), 'Ventes')
+    await screen.findByText(/^Lisible par/)
+    await userEvent.click(button('Garder'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(messageFor('duplicate_name'))
   })
 })

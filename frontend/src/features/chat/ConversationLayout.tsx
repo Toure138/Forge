@@ -16,7 +16,7 @@ import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
 import { ConfirmationCard } from './ConfirmationCard'
 import { ExternalCall } from './ExternalCall'
 import { AnswerSteps } from './AnswerSteps'
-import { filesNotReadyMessage } from './attachmentWords'
+import { filesNotReadyMessage, partlyReadMessage } from './attachmentWords'
 import { ConversationFrame, type FrameProps, RequestTitle } from './ConversationFrame'
 import { Sources } from './Sources'
 import { useRefusalMessage } from './refusal'
@@ -173,6 +173,11 @@ export const Message = memo(function Message({
           {message.filesNotReady !== undefined && (
             <p role="status" className="text-sm text-warn">
               {filesNotReadyMessage(message.filesNotReady)}
+            </p>
+          )}
+          {message.partlyRead !== undefined && (
+            <p role="status" className="text-sm text-warn">
+              {partlyReadMessage(message.partlyRead.read, message.partlyRead.total)}
             </p>
           )}
           {message.driveNotice !== null && <DriveNoticeBanner notice={message.driveNotice} />}

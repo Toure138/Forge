@@ -59,6 +59,7 @@ par pages et vérifiera leurs droits actuels ; la recherche en corps JSON porte 
 ## Fichiers joints (017)
 
 - **Panneau** (`Attachments`) au-dessus du champ de message, pour `rag` et les agents configurés ; dépôt par glisser sur toute la discussion. `useAttachments` garde les fichiers choisis et ceux de la conversation, relus toutes les 3 s tant qu'un n'est pas lu.
+- **Un seul geste** (047) : `AttachmentLevel` est fait de deux boutons ; choisir le niveau suffit, et `Attachments` envoie dès qu'un modèle permis est connu. `KeepAttachment` copie un fichier dans une base. `NO_TEXT` propose « Lancer la lecture longue ».
 - **Rien ne part avant « Joindre »**, et le niveau n'est jamais présélectionné. Tant qu'un fichier choisi attend, « Envoyer » est fermé : la question partirait sans lui.
 - **Nouvelle conversation** : les modèles proposés suivent le niveau (`confidential_attachment`) ; `useChat.begin` prend la conversation créée par le premier fichier.
 - **Aucune requête inutile** : la liste n'est lue qu'après un premier fichier, ou pour une conversation rouverte.

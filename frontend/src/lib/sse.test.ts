@@ -78,6 +78,12 @@ describe('RAG stream events', () => {
       ev('notice', { code: 'attachments_not_ready', count: 0 }) + ev('done', {})))
       .toEqual([{ type: 'notice', code: 'attachments_not_ready', count: 2 }, { type: 'done' }])
   })
+  it('spec 047: how much of the files was read, only when it is not all', async () => {
+    const code = 'attachments_partly_read'
+    expect(await ragEvents(ev('notice', { code, read: 34, total: 210 }) +
+      ev('notice', { code, read: 3, total: 3 }) + ev('notice', { code, total: 3 })))
+      .toEqual([{ type: 'notice', code, read: 34, total: 210 }])
+  })
   it('spec 009: the notice of a role without Drive is read', async () => {
     const reason = 'drive_not_permitted'
     expect(await ragEvents(ev('notice', { code: 'drive_excluded', reason }))).toEqual([

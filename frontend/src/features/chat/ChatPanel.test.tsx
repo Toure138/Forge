@@ -30,7 +30,7 @@ import {
 } from '../../test/answer'
 import { ADD_RAG, added, attachment, listed, pdf } from '../../test/attachments'
 import { openAdd } from '../../test/composer'
-import { type Handler, apiError, calls, callsTo, json, mockFetch, sse } from '../../test/fetch'
+import { type Handler, apiError, calls, callsTo, json, jsonResponse, mockFetch, sse } from '../../test/fetch'
 import {
   AGENT_JURIDIQUE,
   GEMINI_MODEL,
@@ -1587,13 +1587,14 @@ describe('ChatPanel — fichiers joints (spec 017)', () => {
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'rag')
     await screen.findByRole('group', { name: 'Bases de la conversation' })
     await userEvent.upload(screen.getByLabelText('Joindre un fichier'), pdf())
-    await userEvent.click(screen.getByRole('radio', { name: level }))
+    await userEvent.click(screen.getByRole('button', { name: level }))
     return spy
   }
 
   it('sans base : le fichier crée la conversation, puis la question y va (FR-3, AC-2)', async () => {
+    let answerFile: (response: Response) => void = () => {}
     const spy = await openWithFile({
-      [ADD_RAG]: json({ ...added(), conversation: { id: THREAD, model: MODEL } }, 201),
+      [ADD_RAG]: () => new Promise((resolve) => (answerFile = resolve)),
       [LIST_FILES]: json(listed(attachment())),
       [RAG_STREAM]: ANSWERED,
     })
@@ -1601,9 +1602,8 @@ describe('ChatPanel — fichiers joints (spec 017)', () => {
     // A question sent now would go without the file.
     await userEvent.type(screen.getByLabelText('Message'), 'Quel préavis ?')
     expect(sendButton()).toBeDisabled()
-    const join = screen.getByRole('button', { name: 'Joindre ce fichier' })
-    await vi.waitFor(() => expect(join).toHaveAttribute('aria-disabled', 'false'))
-    await userEvent.click(join)
+    await vi.waitFor(() => expect(callsTo(spy, ADD_RAG)).toHaveLength(1))
+    answerFile(jsonResponse({ ...added(), conversation: { id: THREAD, model: MODEL } }, 201))
 
     expect(await screen.findByRole('list', { name: 'Fichiers joints' })).toHaveTextContent('Prêt')
     expect(screen.getByText('Aucune base : seuls vos fichiers joints sont lus.')).toBeInTheDocument()
@@ -1621,6 +1621,7 @@ describe('ChatPanel — fichiers joints (spec 017)', () => {
       {
         [RAG_MODELS]: (call) =>
           json(call.query.get('confidential_attachment') === 'true' ? CONFIDENTIAL : STANDARD)(call),
+        [ADD_RAG]: () => new Promise(() => {}), // on its way
       },
       'Confidentiel',
     )
@@ -1630,6 +1631,9 @@ describe('ChatPanel — fichiers joints (spec 017)', () => {
       'false',
       'true',
     ])
+    // Spec 047: it left only once a permitted model was known, and with it.
+    await vi.waitFor(() => expect(callsTo(spy, ADD_RAG)).toHaveLength(1))
+    expect(callsTo(spy, ADD_RAG)[0].query.get('model_id')).toBe(QWEN_MODEL.id)
   })
 
   it('refus confidentiel : « Nouvelle conversation » repart avec le fichier', async () => {
@@ -1641,14 +1645,10 @@ describe('ChatPanel — fichiers joints (spec 017)', () => {
         'conversation_model_not_confidential',
       ),
     })
-    const join = screen.getByRole('button', { name: 'Joindre ce fichier' })
-    await vi.waitFor(() => expect(join).toHaveAttribute('aria-disabled', 'false'))
-    await userEvent.click(join)
     await screen.findByRole('list', { name: 'Fichiers joints' })
     await openAdd()
     await userEvent.upload(screen.getByLabelText('Joindre un fichier'), pdf('Secret.pdf'))
-    await userEvent.click(screen.getByRole('radio', { name: 'Confidentiel' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Joindre ce fichier' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confidentiel' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Nouvelle conversation' }))
 
     expect(await screen.findByRole('group', { name: 'Bases de la conversation' })).toBeVisible()
@@ -1730,7 +1730,7 @@ describe('une question, et le reste à la demande (spec 016)', () => {
     await openAdd()
     await userEvent.upload(screen.getByLabelText('Joindre un fichier'), pdf())
     expect(agentShown()).toHaveValue('rag')
-    expect(screen.getByRole('group', { name: 'Niveau de Offre.pdf' })).toBeVisible()
+    expect(screen.getByRole('group', { name: 'Joindre Offre.pdf comme' })).toBeVisible()
     expect(screen.getAllByRole('list', { name: 'Fichiers à joindre' })).toHaveLength(1)
   })
 

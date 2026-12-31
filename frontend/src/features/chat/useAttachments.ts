@@ -3,6 +3,7 @@ import {
   ApiError,
   type Attachment,
   type AttachmentLevel,
+  type AttachmentReading,
   type AttachmentList,
   type AttachmentTarget,
   type ModelRef,
@@ -21,12 +22,19 @@ export const REFRESH_INTERVAL_MS = 3_000
 /** The model of the conversation may not read a confidential file (FR-19): start another one. */
 export const NOT_CONFIDENTIAL = 'conversation_model_not_confidential'
 
+/** Nothing to read at once (spec 047, FR-6): an image, or a scanned document. */
+export const NO_TEXT = 'attachment_no_text'
+
+const IMAGE = /\.(png|jpe?g|tiff?)$/i
+
 /** A file chosen on this computer: nothing has left it before `send`. */
 export interface ChosenFile {
   key: number
   file: File
   /** FR-9: never chosen in the person's place. */
   level: AttachmentLevel | null
+  /** Spec 047: the long reading, with an index, only when the person asked for it. */
+  reading: AttachmentReading
   status: 'waiting' | 'sending' | 'refused'
   /** Why it was refused: its code, and its words (never the server's text). */
   refusal: { code: string; message: string } | null
@@ -40,7 +48,10 @@ interface Known {
   error: string | null
 }
 
-const codeOf = (error: unknown) => (error instanceof ApiError ? error.code : 'unknown')
+function codeOf(error: unknown): string {
+  if (!(error instanceof ApiError)) return 'unknown'
+  return error.code === 'attachment_not_read' && error.reason === 'no_text' ? NO_TEXT : error.code
+}
 const inProgress = ({ status }: Attachment) => status === 'pending' || status === 'processing'
 
 function refusalOf(error: unknown): ChosenFile['refusal'] {
@@ -144,6 +155,7 @@ export function useAttachments(
           key: lastKey.current,
           file,
           level: null,
+          reading: 'immediate',
           status: isAccepted ? 'waiting' : 'refused',
           refusal: isAccepted ? null : { code, message: messageFor(code) },
         }
@@ -153,6 +165,12 @@ export function useAttachments(
 
   const setLevel = useCallback(
     (key: number, level: AttachmentLevel) => update(key, { level }),
+    [update],
+  )
+
+  /** The person asks for the long reading of a file that has no text. */
+  const readLong = useCallback(
+    (key: number) => update(key, { reading: 'indexed', status: 'waiting', refusal: null }),
     [update],
   )
 
@@ -171,14 +189,20 @@ export function useAttachments(
     running.current = abort
     setIsSending(true)
     let conversation = conversationId
-    for (const { key, file, level, status } of chosen) {
+    for (const { key, file, level, reading, status } of chosen) {
       if (status !== 'waiting' || level === null) continue
+      if (reading === 'immediate' && IMAGE.test(file.name)) {
+        // Known before it leaves: a photo is not sent twice.
+        const message = messageFor('attachment_not_read', { reason: 'no_text' })
+        update(key, { status: 'refused', refusal: { code: NO_TEXT, message } })
+        continue
+      }
       const target: AttachmentTarget | null =
         conversation === null ? start : { kind: 'conversation', conversationId: conversation }
       if (target === null) break
       update(key, { status: 'sending' })
       try {
-        const added = await uploadAttachment(orgId, target, file, level, abort.signal)
+        const added = await uploadAttachment(orgId, target, file, level, reading, abort.signal)
         if (abort.signal.aborted) return
         const { id } = added.conversation
         if (conversation === null) onStarted(added.conversation)
@@ -219,6 +243,10 @@ export function useAttachments(
     setAsked((now) => ({ ...now, version: now.version + 1 }))
   }
 
+  /** Told by the panel once a file is kept in a base (its name: untrusted, plain text). */
+  const announceKept = (name: string, base: string) =>
+    setAnnouncement(`${name} : gardé dans ${base}`)
+
   /** Another conversation: what was chosen for this one goes away. */
   const reset = () => {
     running.current?.abort()
@@ -235,6 +263,7 @@ export function useAttachments(
   const waiting = chosen.filter((f) => f.status !== 'refused')
   return {
     orgId,
+    conversationId,
     chosen,
     list: current?.list ?? null,
     error: current?.error ?? null,
@@ -248,9 +277,11 @@ export function useAttachments(
     confidential: waiting.length === 0 ? undefined : waiting.some((f) => f.level === 'confidential'),
     choose,
     setLevel,
+    readLong,
     drop,
     send,
     remove,
+    announceKept,
     reset,
   }
 }

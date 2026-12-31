@@ -1393,6 +1393,8 @@ export type StreamEvent =
   /** RAG agent only (FR-47): `readable` of the `total` bases of the conversation are searched. */
   | { type: 'notice'; code: 'partial_access'; readable: number; total: number }
   | { type: 'notice'; code: 'attachments_not_ready'; count: number }
+  /** Spec 047: `read` of the `total` passages of the files read at once were given. */
+  | { type: 'notice'; code: 'attachments_partly_read'; read: number; total: number }
   /** RAG agent only (spec 006, FR-43): the Drive documents are left out, and why; at most once. */
   | { type: 'notice'; code: 'drive_excluded'; reason: DriveNotice }
   /** `assistant` only (spec 013): stopped between two calls; the text already sent stays. */
@@ -3528,6 +3530,11 @@ function toNotice(payload: Record<string, unknown>): NoticeEvent | null {
   const { code, readable, total, reason } = payload
   if (code === 'attachments_not_ready') {
     return isCount(payload.count, 1) ? { type: 'notice', code, count: payload.count } : null
+  }
+  if (code === 'attachments_partly_read') {
+    const { read } = payload
+    return isCount(read) && isCount(total, 1) && read < total
+      ? { type: 'notice', code, read, total } : null
   }
   if (code === 'external_tools_unavailable') {
     return reason === 'removed' || reason === 'not_allowed' || reason === 'unreachable'
@@ -6240,6 +6247,8 @@ export function listHistory(orgId: string, words = '', after: HistoryCursor | nu
 }
 
 export type AttachmentLevel = 'standard' | 'confidential'
+/** Spec 047: read during its upload and forgotten at `expires_at`, or indexed by the worker. */
+export type AttachmentReading = 'immediate' | 'indexed'
 export interface Attachment {
   id: string
   name: string
@@ -6250,6 +6259,9 @@ export interface Attachment {
   error_reason: DocumentErrorReason | null
   page_count: number | null
   created_at: string
+  reading: AttachmentReading
+  /** Exactly for an immediate one. */
+  expires_at: string | null
   /** Spec 028: a ready image. */
   preview?: AttachmentPreview | null
 }
@@ -6266,7 +6278,7 @@ export type AttachmentTarget =
   | { kind: 'configured'; agentId: string; modelId?: string }
 
 export function uploadAttachment(orgId: string, target: AttachmentTarget, file: File,
-  level: AttachmentLevel, signal?: AbortSignal): Promise<AttachmentAdded> {
+  level: AttachmentLevel, reading: AttachmentReading, signal?: AbortSignal): Promise<AttachmentAdded> {
   const path = target.kind === 'conversation'
     ? `/conversations/${id(target.conversationId)}/attachments`
     : target.kind === 'rag' ? '/agents/rag/attachments'
@@ -6277,7 +6289,14 @@ export function uploadAttachment(orgId: string, target: AttachmentTarget, file: 
     forge: target.kind === 'rag' ? queryFlag(target.forge) : undefined,
   }
   return requestJson(path, { method: 'POST', orgId, file, query, signal,
-    headers: { 'X-File-Name': encodeURIComponent(file.name), 'X-Attachment-Level': level } })
+    headers: { 'X-File-Name': encodeURIComponent(file.name), 'X-Attachment-Level': level,
+      'X-Attachment-Reading': reading } })
+}
+
+/** `kb:write` on the base: the copy of a file of my own conversation, then indexed (spec 047). */
+export function keepAttachment(orgId: string, kbId: string, conversationId: string, attachmentId: string): Promise<Document> {
+  return requestJson(`/knowledge-bases/${id(kbId)}/documents/from-attachment`, {
+    method: 'POST', orgId, body: { conversation_id: conversationId, attachment_id: attachmentId } })
 }
 
 export function listAttachments(orgId: string, conversationId: string): Promise<AttachmentList> {

@@ -1,5 +1,6 @@
 """The reader of a file read at once (spec 047, T002; AC-1, AC-2, AC-4)."""
 
+import asyncio
 import io
 from collections.abc import Callable
 from pathlib import Path
@@ -13,8 +14,10 @@ from pptx.util import Inches
 from app.ingestion.light_reader import LightReader
 from app.ingestion.reader import ParsedDocument, ReadError, ReadLimits
 from app.schemas.documents import MediaType
-from app.services.immediate_reading import InPlace
+from app.services.immediate_reading import ImmediateReading, InPlace, ReadNow, child
+from tests.conftest import settings_for_tests
 from tests.fakes import files
+from tests.fakes.clock import FakeClock
 from tests.fakes.encrypted_pdf import encrypted_pdf
 
 LIMITS = ReadLimits(max_pages=50, max_uncompressed_bytes=1 << 28, max_archive_entries=1_000)
@@ -162,3 +165,27 @@ def test_deep_page_does_not_overflow(read: Read) -> None:
         assert "fond" in words(read(deep.encode(), "html"))
     except ReadError as refused:  # what the parser gives up on is a refusal, never a crash
         assert refused.reason in ("no_text", "unreadable")
+
+
+def test_in_its_real_child_process(tmp_path: Path) -> None:
+    """As the installation does: the isolated child, its time limit, its refusals; then no process
+    is left."""
+    settings = settings_for_tests()
+    reader = child(settings, FakeClock())
+    path = tmp_path / "ventes.csv"
+    path.write_bytes(b"Client;Montant\nAwa;12500\n")
+    broken = tmp_path / "broken.pdf"
+    broken.write_bytes(b"%PDF-1.7 broken")
+
+    async def both() -> ReadNow:
+        reading = ImmediateReading(reader, settings)
+        try:
+            with pytest.raises(ReadError) as refused:
+                await reading.read(broken, "pdf")
+            assert refused.value.reason == "unreadable"
+            return await reading.read(path, "csv")
+        finally:
+            await reading.close()
+
+    found = asyncio.run(both())
+    assert "12500" in found.passages[0].text

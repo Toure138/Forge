@@ -67,6 +67,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   attachment_quota_full: 'Votre espace de stockage de fichiers joints est plein.',
   conversation_closed: 'Cette conversation ne peut plus recevoir de fichiers.',
   attachment_not_found: 'Ce fichier joint est introuvable.',
+  attachment_not_read: "Ce fichier n'a pas pu être lu.",
+  attachment_confidential: 'Un fichier confidentiel ne peut aller que dans une base confidentielle.',
   preview_not_found: "Cette image n'est pas disponible.",
   conversation_not_found: 'Cette conversation est introuvable. Commencez-en une nouvelle.',
   // Also an agent deleted, no longer shared, or of another organization: never which (spec 009).
@@ -714,6 +716,15 @@ export interface MessageContext {
   platformCapUsd?: number
 }
 
+/** Why a file could not be read during its upload (spec 047, FR-3). */
+const NOT_READ: Readonly<Record<string, string>> = {
+  no_text: "Il n'y a pas de texte à lire\u00a0: c'est une image ou un document scanné.",
+  password_protected: 'Ce fichier est protégé par un mot de passe.',
+  too_long: 'Ce fichier est trop long.',
+  timeout: 'La lecture a pris trop de temps.',
+  dangerous_content: 'Ce fichier contient un élément dangereux.',
+}
+
 function isSuspensionReason(reason: string): reason is DriveSuspensionReason {
   return Object.hasOwn(SUSPENSION_MESSAGES, reason)
 }
@@ -786,6 +797,9 @@ export function messageFor(code: string, context: MessageContext = {}): string {
     return WORKFLOW_RULE_MESSAGES[rule]
   }
   const { reason, retryAfterSeconds } = context
+  if (code === 'attachment_not_read' && reason !== undefined && Object.hasOwn(NOT_READ, reason)) {
+    return NOT_READ[reason]
+  }
   if (code === 'drive_mount_suspended' && reason !== undefined && isSuspensionReason(reason)) {
     return SUSPENSION_MESSAGES[reason]
   }

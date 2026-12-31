@@ -64,6 +64,7 @@ pour calculer un titre ou relire la mémoire.
 ## Fichiers joints (017, ADR-0022)
 
 - **Lire `documents` ou `chunks` hors d'une base** : la requête verrait aussi les fichiers joints de la personne courante. Elle joint donc une base, ou dit dans un commentaire pourquoi elle peut les voir. Le worker, lui, voit ceux de toute l'organisation.
+- **Un passage peut ne pas avoir de vecteur** (047, ADR-0037) : c'est celui d'un fichier `reading = 'immediate'`. Une tâche de fond qui refait des vecteurs ou des aperçus filtre `reading = 'indexed'`. Dans un test, l'horloge de l'application doit être à l'heure de la base, sinon le fichier est déjà échu.
 - **Chercher** : seulement par `search.AttachedTo`, avec la conversation en cours. La recherche directe, l'Analyste et les workflows ne la donnent jamais.
 - **Administration** : aucun nom, nombre, taille ni date d'un fichier joint dans un écran, un journal d'audit ou une entrée d'usage. Seul le volume total de l'organisation en tient compte.
 - **Modèle** : le niveau est choisi par la personne, jamais proposé. Un fichier confidentiel que le modèle de la conversation ne peut pas lire est refusé avant d'être gardé.

@@ -15,6 +15,11 @@ export function attachmentState({ status, error_reason }: Attachment): string {
   }
 }
 
+/** Spec 047 (FR-4): what the answer did not see. */
+export function partlyReadMessage(read: number, total: number): string {
+  return `Fichier lu en partie : ${read} ${read > 1 ? 'extraits' : 'extrait'} sur ${total}.`
+}
+
 /** FR-13: told before the answer, whatever the question. */
 export function filesNotReadyMessage(count: number): string {
   return count === 1
