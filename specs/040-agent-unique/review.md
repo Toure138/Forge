@@ -1,6 +1,6 @@
 # Revue de la spec 040 : Un seul agent pour piloter Forge
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-30 : chaque critère face à ses tests, et un parcours dans le navigateur (au clavier à 360 px clair, puis en grand écran sombre) avec des modèles factices.
+**Verdict : prête**. Relecture du 2026-12-30 : chaque critère face à ses tests, et un parcours dans le navigateur (au clavier à 360 px clair, puis en grand écran sombre) avec des modèles factices.
 
 Chemins : `A` = `backend/tests/api/`, `G` = `backend/tests/agents/`, `F` = `frontend/src/`.
 
@@ -37,3 +37,7 @@ Chemins : `A` = `backend/tests/api/`, `G` = `backend/tests/agents/`, `F` = `fron
 - La carte de l'extension copie la demande et ouvre Forge ; la personne la colle. La mettre dans l'adresse l'aurait laissée dans l'historique du navigateur.
 - Un document trouvé ouvre sa base, pas le document lui-même.
 - `ActionCard` est prouvée par les tests de la discussion, sans fichier de test à part.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

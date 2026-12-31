@@ -1,6 +1,6 @@
 # Revue de la spec 031 : accès de support de l'opérateur
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-29 : chaque critère face à ses tests, puis un parcours dans un vrai Chrome avec trois personnes.
+**Verdict : prête**. Relecture du 2026-12-29 : chaque critère face à ses tests, puis un parcours dans un vrai Chrome avec trois personnes.
 
 | Critère | Preuve | État |
 | --- | --- | --- |
@@ -32,3 +32,7 @@
 ## Écarts acceptés
 
 - Un Propriétaire dont l'écran est déjà ouvert voit le bandeau d'un accès accepté par un autre au plus une minute après, ou dès qu'il revient sur la page.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

@@ -1,6 +1,6 @@
 # Revue de la spec 039 : Enregistrer une mission réussie comme méthode
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-30 : chaque critère face à ses tests, et un parcours au clavier dans le navigateur (360 px clair pour l'auteur, grand écran sombre pour qui reçoit) avec des modèles factices.
+**Verdict : prête**. Relecture du 2026-12-30 : chaque critère face à ses tests, et un parcours au clavier dans le navigateur (360 px clair pour l'auteur, grand écran sombre pour qui reçoit) avec des modèles factices.
 
 Chemins : `G` = `backend/tests/agents/`, `A` = `backend/tests/api/`, `S` = `backend/tests/services/`, `F` = `frontend/src/features/`.
 
@@ -31,3 +31,7 @@ Chemins : `G` = `backend/tests/agents/`, `A` = `backend/tests/api/`, `S` = `back
 
 - Les cinq écarts du plan : base manquante, consignes cachées, montant de la demande gardé, mots d'une recherche web montrés, repli sur le plan approuvé.
 - Le nettoyage ne reconnaît que des formes. Un nom de personne ou un détail raconté en toutes lettres reste, d'où la relecture confirmée.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

@@ -1,6 +1,6 @@
 # Revue de la spec 032 : banc d'essai des missions
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-29 : chaque critère face à ses tests, puis une campagne gratuite lancée depuis la ligne de commande.
+**Verdict : prête**. Relecture du 2026-12-29 : chaque critère face à ses tests, puis une campagne gratuite lancée depuis la ligne de commande.
 
 | Critère | Preuve (`backend/tests/missions/`) | État |
 | --- | --- | --- |
@@ -32,3 +32,7 @@ L'assemblage d'une campagne réelle est joué avec des pièces factices par `tes
 - Une limite de passage est tenue à l'erreur d'estimation d'un appel près, comme le plafond de la 005 : le coût d'un appel n'est connu qu'après.
 - Un appel déjà parti n'est pas coupé quand le temps du passage se termine ; le suivant ne part pas.
 - Dans une mission d'information manquante, une réponse que Forge vide faute de source vérifiable compte comme réussie : la personne lit alors qu'aucune source n'a été trouvée.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

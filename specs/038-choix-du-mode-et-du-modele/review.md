@@ -1,6 +1,6 @@
 # Revue de la spec 038 : Choix automatique du mode et du modèle
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-30 : chaque critère face à ses tests, et un parcours au clavier dans le navigateur (360 px, puis grand écran clair et sombre) avec des modèles factices.
+**Verdict : prête**. Relecture du 2026-12-30 : chaque critère face à ses tests, et un parcours au clavier dans le navigateur (360 px, puis grand écran clair et sombre) avec des modèles factices.
 
 Chemins : `G` = `backend/tests/agents/`, `A` = `backend/tests/api/`, `M` = `backend/tests/missions/`, `F` = `frontend/src/features/`.
 
@@ -34,3 +34,7 @@ Chemins : `G` = `backend/tests/agents/`, `A` = `backend/tests/api/`, `M` = `back
 - « Automatique » ne prend ni fichier joint ni serveur externe : ces demandes passent par « Documents » ou « Assistant ». La 040 les réunit.
 - Le choix vaut pour une conversation, pas pour chaque message. La 040 le refait à chaque message.
 - Les lectures en cache de Google et d'OpenAI sont comptées au prix plein : le coût affiché est un maximum.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

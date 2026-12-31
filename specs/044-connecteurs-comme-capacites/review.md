@@ -1,6 +1,6 @@
 # Revue de la spec 044 : Gmail, Agenda, Google Docs et outils externes dans l'agent unique
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-30 : chaque critère face à ses tests, une relecture de sécurité à part du code côté serveur, et un parcours au clavier dans le navigateur avec un faux Google, un faux serveur MCP et un modèle factice.
+**Verdict : prête**. Relecture du 2026-12-30 : chaque critère face à ses tests, une relecture de sécurité à part du code côté serveur, et un parcours au clavier dans le navigateur avec un faux Google, un faux serveur MCP et un modèle factice.
 
 Chemins : `G` = `backend/tests/agents/`, `A` = `backend/tests/api/`, `F` = `frontend/src/features/`.
 
@@ -40,3 +40,7 @@ Chemins : `G` = `backend/tests/agents/`, `A` = `backend/tests/api/`, `F` = `fron
 - Si une base du plan change de niveau pendant la mission, tout envoi écrit après une lecture privée est refusé, même s'il ne vient pas de cette base. C'est rare, et le doute refuse.
 - Quand un plan demande un service fermé, le refus dit « Le plan demandait une action que Forge ne sait pas faire ».
 - Un calcul fait sur un tableau d'outil ne se rouvre pas une fois la page fermée (Q9).
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

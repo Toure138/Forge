@@ -1,6 +1,6 @@
 # Revue de la spec 041 : envoyer un courriel
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-30 : chaque critère face à ses tests, une relecture de sécurité à part du code côté serveur, et deux parcours dans le navigateur, au clavier, avec un faux Gmail et un modèle factice. **Aucun vrai courriel n'est parti.**
+**Verdict : prête**. Relecture du 2026-12-30 : chaque critère face à ses tests, une relecture de sécurité à part du code côté serveur, et deux parcours dans le navigateur, au clavier, avec un faux Gmail et un modèle factice. **Aucun vrai courriel n'est parti.**
 
 Chemins : `A` = `backend/tests/api/`, `G` = `backend/tests/agents/`, `O` = `backend/tests/outgoing/`, `F` = `frontend/src/features/`.
 
@@ -41,3 +41,7 @@ Chemins : `A` = `backend/tests/api/`, `G` = `backend/tests/agents/`, `O` = `back
 - La page doit rester ouverte pendant l'envoi. Fermée plus de 10 minutes, le worker arrête la suite.
 - Entre deux messages, Forge relit les droits sur les bases, pas chaque droit Drive en direct : celui-ci est relu à l'ouverture et au clic, donc au plus quelques minutes avant.
 - Une personne qui quitte l'organisation pendant un envoi : rien d'autre ne part, mais le journal ne reçoit pas de ligne pour ce lot.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

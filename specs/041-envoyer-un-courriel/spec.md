@@ -1,7 +1,7 @@
 ---
 id: "041"
 title: Envoyer des courriels depuis son Gmail, avec accord
-status: review  # draft → planned → ready → in-progress → review → done
+status: done  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---

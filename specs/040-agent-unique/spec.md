@@ -1,7 +1,7 @@
 ---
 id: "040"
 title: Un seul agent pour piloter Forge
-status: review
+status: done
 created: 2026-12-29
 owner: utilisateur
 ---

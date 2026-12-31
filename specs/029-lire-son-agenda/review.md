@@ -1,6 +1,6 @@
 # Revue de la spec 029 : Lire l'agenda de la personne qui lance
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-30 : chaque critère face à ses tests, et un parcours dans le navigateur (au clavier à 360 px clair, puis en grand écran sombre) avec un faux Google et des modèles factices.
+**Verdict : prête**. Relecture du 2026-12-30 : chaque critère face à ses tests, et un parcours dans le navigateur (au clavier à 360 px clair, puis en grand écran sombre) avec un faux Google et des modèles factices.
 
 Chemins : `A` = `backend/tests/api/`, `F` = `frontend/src/features/`.
 
@@ -32,3 +32,7 @@ Chemins : `A` = `backend/tests/api/`, `F` = `frontend/src/features/`.
 - Pendant la lecture, l'avancement dit « 1 document lu sur 3 » pour des événements, comme pour les courriels.
 - Dans le code, un événement voyage sous les noms de la 023 (plan, P8).
 - Au-delà de 2 000 événements sur une période passée, les plus récents peuvent manquer.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

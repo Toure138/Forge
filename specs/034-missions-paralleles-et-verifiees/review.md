@@ -1,6 +1,6 @@
 # Revue de la spec 034 : Missions en parallèle, vérifiées et révisées
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-30 : chaque critère face à ses tests, puis un parcours dans le navigateur avec un modèle factice.
+**Verdict : prête**. Relecture du 2026-12-30 : chaque critère face à ses tests, puis un parcours dans le navigateur avec un modèle factice.
 
 **La décision de FR-17 n'est pas prise** : elle demande une campagne réelle, avec l'accord et le code de l'utilisateur.
 
@@ -32,3 +32,7 @@ Migration 0029 : aller et retour, contraintes et droits des rôles (`tests/db/te
 - Les noms des tâches ajoutées ne sont pas montrés : ils peuvent venir d'un document. L'écran dit « Tâche ajoutée » et sa capacité.
 - Un droit perdu pendant la Mission dit « non trouvé », comme ce qui n'existe pas.
 - Avec `MISSIONS_VERIFY=false`, un résultat est dit « complet » dès que toutes ses tâches sont finies : ce réglage sert au banc.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

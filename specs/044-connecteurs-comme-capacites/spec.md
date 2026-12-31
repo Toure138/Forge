@@ -1,7 +1,7 @@
 ---
 id: "044"
 title: Gmail, Agenda, Google Docs et outils externes dans l'agent unique
-status: review  # draft → planned → ready → in-progress → review → done
+status: done  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---

@@ -1,6 +1,6 @@
 # Revue de la spec 033 : Missions, un plan en graphe approuvé puis exécuté
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-29 : chaque critère face à ses tests, puis un parcours complet dans le navigateur avec un modèle factice.
+**Verdict : prête**. Relecture du 2026-12-29 : chaque critère face à ses tests, puis un parcours complet dans le navigateur avec un modèle factice.
 
 Chemins : `A` = `backend/tests/api/`, `G` = `backend/tests/agents/`, `F` = `frontend/src/features/chat/MissionConversation.test.tsx`.
 
@@ -35,3 +35,7 @@ FR-25 : `A/test_mission_history.py` et `F` (plan en attente repris, Mission fini
 - Un plan que le modèle n'a pas su faire n'est pas gardé dans l'historique : l'écran dit pourquoi, et le plan qui attendait attend toujours.
 - L'Analyste, les workflows et les Missions partagent leur règle « une seule exécution au travail » : le message d'attente nomme maintenant les trois.
 - Le coût maximal d'une préparation est élevé avec un modèle cher (1,26 $ avec Claude Opus 5.5) : il prévoit deux essais au plus long. La dépense réelle est bien plus basse, et le montant est affiché avant l'envoi.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

@@ -1,6 +1,6 @@
 # Revue de la spec 036 : Rapports Word et présentations PowerPoint
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-30 : chaque critère face à ses tests, un parcours dans le navigateur avec un modèle factice, et les fichiers ouverts dans les vrais Word et PowerPoint.
+**Verdict : prête**. Relecture du 2026-12-30 : chaque critère face à ses tests, un parcours dans le navigateur avec un modèle factice, et les fichiers ouverts dans les vrais Word et PowerPoint.
 
 Chemins : `P` = `backend/tests/result_files/`, `A` = `backend/tests/api/`, `F` = `frontend/src/features/files/ResultFiles.test.tsx`.
 
@@ -34,3 +34,7 @@ Migration 0031 : aller et retour, droits des rôles (`tests/db`).
 - Le jeu du banc d'essai (032) n'a pas de mission de plus : sa FR-1 en fixe 30, et chacune renchérit la campagne. Un test prouve que la note est la même pour un texte en diapositives.
 - Le titre proposé pour un workflow vient de son nom et de la date : Forge n'a pas gardé le résultat, donc pas de titre à y lire.
 - Un graphique occupe sa diapositive, et son tableau la suivante : la règle « rien ne déborde » passe avant la compacité.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

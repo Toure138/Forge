@@ -1,6 +1,6 @@
 # Revue de la spec 042 : copilote dans le navigateur, lecture seule
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-29 : chaque critère face à ses tests, puis un parcours dans un vrai Chrome.
+**Verdict : prête**. Relecture du 2026-12-29 : chaque critère face à ses tests, puis un parcours dans un vrai Chrome.
 
 | Critère | Preuve | État |
 | --- | --- | --- |
@@ -30,3 +30,7 @@
 
 - Une page qui bloque son onglet par une boîte de dialogue n'est pas lisible ; le panneau le dit.
 - Une personne devenue invitée ne voit plus « Mes navigateurs » ; elle coupe depuis l'extension, ou son lien meurt après 30 jours sans usage.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

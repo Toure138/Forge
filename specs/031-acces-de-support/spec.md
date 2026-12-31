@@ -1,7 +1,7 @@
 ---
 id: "031"
 title: Accès de support de l'opérateur
-status: review  # draft → planned → ready → in-progress → review → done
+status: done  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---

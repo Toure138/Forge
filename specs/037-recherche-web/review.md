@@ -1,6 +1,6 @@
 # Revue de la spec 037 : Recherche web sans fuite de données privées
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-30 : chaque critère face à ses tests, et un parcours au clavier dans le navigateur avec un modèle, un moteur et des sites factices.
+**Verdict : prête**. Relecture du 2026-12-30 : chaque critère face à ses tests, et un parcours au clavier dans le navigateur avec un modèle, un moteur et des sites factices.
 
 Chemins : `W` = `backend/tests/web/`, `G` = `backend/tests/agents/`, `A` = `backend/tests/api/`, `F` = `frontend/src/features/`.
 
@@ -35,3 +35,7 @@ Chemins : `W` = `backend/tests/web/`, `G` = `backend/tests/agents/`, `A` = `back
 
 - Une mission arrêtée ou en échec ne montre pas ce qui était déjà parti : la liste vient avec un résultat (FR-9).
 - L'écran demande toujours de choisir une base avant une mission, même pour une demande qui n'utilisera que le web.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

@@ -1,6 +1,6 @@
 # Revue de la spec 035 : Calculs exacts sur des tableaux et fichier Excel
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-30 : chaque critère face à ses tests, puis un parcours dans le navigateur avec un modèle factice et le vrai processus de calcul.
+**Verdict : prête**. Relecture du 2026-12-30 : chaque critère face à ses tests, puis un parcours dans le navigateur avec un modèle factice et le vrai processus de calcul.
 
 Chemins : `C` = `backend/tests/calculation/`, `G` = `backend/tests/agents/test_mission_calculate.py`, `A` = `backend/tests/api/`, `F` = `frontend/src/features/chat/Calculations.test.tsx`.
 
@@ -30,3 +30,7 @@ Rapidité : `C/test_process.py::test_fifty_thousand_rows_and_a_join_take_less_th
 
 - Ouvrir un calcul prend 1 à 3 secondes, même petit : le processus isolé démarre à chaque fois. C'est le prix de « rien n'est gardé » et d'un calcul qui ne peut pas prendre la mémoire de l'API.
 - Un document modifié ferme les calculs déjà faits sur lui : le nombre affiché ne pourrait plus être expliqué.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

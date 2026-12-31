@@ -1,6 +1,6 @@
 # Revue de la spec 030 : suppression d'une organisation
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-29 : chaque critère face à ses tests, puis un parcours dans un vrai Chrome.
+**Verdict : prête**. Relecture du 2026-12-29 : chaque critère face à ses tests, puis un parcours dans un vrai Chrome.
 
 | Critère | Preuve | État |
 | --- | --- | --- |
@@ -28,3 +28,7 @@
 - Ceux du journal de `tasks.md` : la tâche du worker est rendue au lieu de porter une issue `suspended` ; l'effacement rend aussi le code d'erreur d'un lot.
 - Un membre dont l'écran reste ouvert sur l'organisation suspendue ne voit pas l'annulation avant de recharger la page.
 - Une personne sans autre organisation utilisable peut encore couper sa connexion Drive depuis cet écran (006, FR-9), ce que le plan ne disait pas.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

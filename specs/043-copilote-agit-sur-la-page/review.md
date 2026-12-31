@@ -1,6 +1,6 @@
 # Revue de la spec 043 : le copilote agit sur la page
 
-**Verdict : prête**, sous réserve du `check.ps1` complet, fait une seule fois avant la fusion dans `main`. Relecture du 2026-12-30 : chaque critère face à ses tests, un parcours avec l'extension construite dans un vrai Chromium, puis une relecture de sécurité à part.
+**Verdict : prête**. Relecture du 2026-12-30 : chaque critère face à ses tests, un parcours avec l'extension construite dans un vrai Chromium, puis une relecture de sécurité à part.
 
 | Critère | Preuve | État |
 | --- | --- | --- |
@@ -39,3 +39,7 @@
 - Une image posée devant un bouton sans recevoir les clics n'est pas détectée.
 - Une page peut faire autre chose que ce que son bouton dit, ou enregistrer dès qu'un champ change sans que rien ne l'annonce. La liste de sites tenue par l'administrateur en répond.
 - Une touche ou un clic dans la page pendant une confirmation arrête la suite : il faut refaire la demande.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `cf7d26a`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 678 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 448 tests de l'interface. Les passages précédents avaient montré 24 attentes de tests en retard, deux gestes d'administrateur absents de la liste que l'agent ne peut jamais recevoir (aucun ne l'utilisait), deux tests qui dépendaient de la vitesse de l'ordinateur, et un test qui choisissait au hasard entre deux demandes de la même seconde : ni fuite, ni droit en trop.

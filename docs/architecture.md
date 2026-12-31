@@ -736,7 +736,7 @@ Le schéma complet et les flux « question » et « ingestion » sont dans la [s
 | Envoyer des courriels depuis son Gmail, chaque lot confirmé ([ADR-0034](adr/0034-envoyer-des-courriels-un-lot-prepare-puis-confirme.md)) | D13 | 041 | **fait (041)**, dans les Missions, coupé par défaut ; jamais essayé avec le vrai Gmail ni un vrai modèle |
 | Le copilote agit sur la page, chaque action qui engage confirmée ([ADR-0036](adr/0036-le-copilote-agit-sur-la-page.md)) | D13 | 043 | **fait (043)**, coupé par défaut ; jamais essayé avec un vrai modèle |
 | Gmail, Agenda, Google Docs et outils externes dans l'agent unique ([ADR-0033](adr/0033-sources-personnelles-et-outils-externes-dans-les-missions.md)) | D13 | 044 | **fait (044)**, dans les Missions, coupées par défaut ; jamais essayé avec le vrai Google, un vrai serveur ni un vrai modèle |
-| Envois automatiques selon une règle approuvée d'avance | D13 | 045 | spec écrite ; amende la constitution : accord explicite de l'utilisateur |
+| Envois automatiques selon une règle approuvée d'avance | D13 | 045 | plan écrit ; [ADR-0035](adr/0035-envois-selon-une-regle-approuvee.md) proposé, amende la constitution : accord explicite de l'utilisateur |
 | Déploiement GCP | D14 | 010 | à faire |
 
 « fait (004) » et « fait (005) » : le code, ses tests, les vérifications avec les vrais modèles et la revue de la spec sont faits ; les deux specs attendent leur fusion dans `main` (branches `feat/004-bases-de-connaissances` et `feat/005-evaluations-rag`).

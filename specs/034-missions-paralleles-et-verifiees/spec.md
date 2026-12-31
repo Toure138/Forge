@@ -1,7 +1,7 @@
 ---
 id: "034"
 title: Missions, tâches en parallèle, vérification et révision
-status: review
+status: done
 created: 2026-12-29
 owner: utilisateur
 ---
