@@ -6,7 +6,7 @@
 
 ```powershell
 .\scripts\demo.ps1          # joue les quatre parcours, sur téléphone et ordinateur
-.\scripts\demo.ps1 -Open    # puis laisse Forge ouvert, avec des données fictives
+.\scripts\demo.ps1 -Open    # ouvre Forge dans une fenêtre, en propriétaire, avec des données fictives
 ```
 
 Il faut Docker, un `.env` avec les variables `TEST_*`, et Edge ou Chrome. Rien n'est téléchargé, sauf `playwright-core` par `pnpm install`. La base `forge_tmp_demo` est créée puis détruite ; `forge` n'est jamais ouverte. Les images sont dans `frontend/demo/results`. La commande échoue si un parcours n'aboutit pas, si une page déborde ou si une erreur survient dans le navigateur.

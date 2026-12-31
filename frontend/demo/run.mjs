@@ -1,7 +1,7 @@
 // Plays the journeys in the browser already installed (Edge or Chrome: nothing is downloaded), on a
 // phone and on a computer, against the real application with fake services. Started by
 // `scripts/demo.ps1`. Exit code: 0 if every journey ended.
-//   --open  then leaves Forge open, signed in, until Enter.
+//   --open  instead, opens Forge in a window, signed in as an owner, until it is closed or Enter.
 
 import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -112,10 +112,13 @@ async function played(app, origin, world, journey, device) {
   return { parcours: journey.title, appareil: device, actions: done.actions, seconds, problems }
 }
 
+const isOpen = process.argv.includes('--open')
 const folder = await mkdtemp(join(tmpdir(), 'forge-demo-'))
 const worldFile = join(folder, 'world.json')
-await rm(out, { recursive: true, force: true })
-await mkdir(out, { recursive: true })
+if (!isOpen) {
+  await rm(out, { recursive: true, force: true })
+  await mkdir(out, { recursive: true })
+}
 const [apiPort, webPort] = [await freePort(), await freePort()]
 const origin = `http://localhost:${webPort}`
 const server = spawn(
@@ -146,8 +149,8 @@ try {
   await web.listen()
   await until(`http://127.0.0.1:${apiPort}/api/auth/session`, () => isOver)
   const world = JSON.parse(await readFile(worldFile, 'utf8'))
-  app = await browser(true)
-  for (const journey of journeys)
+  app = await browser(!isOpen)
+  for (const journey of isOpen ? [] : journeys)
     for (const device of Object.keys(DEVICES)) {
       const result = await played(app, origin, world, journey, device)
       results.push(result)
@@ -156,15 +159,19 @@ try {
         `${result.parcours}, ${device} : ${said}, ${result.actions} actions, ${result.seconds} s`,
       )
     }
-  await writeFile(join(out, 'results.json'), JSON.stringify(results, null, 2))
-  console.log(`Images : ${out}`)
-  if (process.argv.includes('--open')) {
-    const shown = await browser(false)
-    const context = await signedIn(shown, world, 'member', { viewport: null })
-    await (await context.newPage()).goto(origin)
-    console.log('Forge est ouvert avec des données fictives. Entrée pour finir.')
-    await new Promise((resolve) => process.stdin.once('data', resolve))
-    await shown.close()
+  if (isOpen) {
+    const context = await signedIn(app, world, 'admin', { viewport: null })
+    const page = await context.newPage()
+    await page.goto(origin)
+    console.log('Forge est ouvert avec des données fictives. Fermez la fenêtre, ou Entrée, pour finir.')
+    await new Promise((resolve) => {
+      process.stdin.once('data', resolve)
+      page.once('close', resolve)
+      app.once('disconnected', resolve)
+    })
+  } else {
+    await writeFile(join(out, 'results.json'), JSON.stringify(results, null, 2))
+    console.log(`Images : ${out}`)
   }
 } finally {
   await app?.close()
@@ -174,4 +181,4 @@ try {
   await ended
   await rm(folder, { recursive: true, force: true })
 }
-process.exit(results.length > 0 && results.every((one) => one.problems.length === 0) ? 0 : 1)
+process.exit((isOpen || results.length > 0) && results.every((one) => one.problems.length === 0) ? 0 : 1)
