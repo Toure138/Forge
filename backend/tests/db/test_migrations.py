@@ -2481,7 +2481,7 @@ def test_0012_downgrade_and_upgrade(
             # `result_export_enabled`: migration 0018, `mail_access`: 0019,
             # `copilot_access`: 0025, the deletion: 0026, `result_files_enabled`: 0031, the web:
             # 0032, the ranks: 0033, `calendar_access`: 0036, the sending of emails: 0038,
-            # `copilot_acts`: 0039, `mail_rules`: 0040, on the way down to 0011.
+            # `copilot_acts`: 0039, `mail_rules`: 0040, `public_data`: 0045.
             "organizations": {
                 *LIMIT_COLUMNS,
                 "result_export_enabled",
@@ -2494,6 +2494,7 @@ def test_0012_downgrade_and_upgrade(
                 "web_enabled",
                 "web_only_listed",
                 "web_sites",
+                "public_data",
                 "fast_model_id",
                 "balanced_model_id",
                 "strong_model_id",
@@ -4660,4 +4661,32 @@ def test_0044_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
         alembic_command.upgrade(migrated_db, "head")
     set_context(pg_app, user=two_orgs.alice, org=two_orgs.acme)
     assert pg_app.execute("SELECT id FROM configured_agents ORDER BY id").fetchall() == before
+    pg_app.rollback()
+
+
+def test_0045_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """Going back takes the setting and the origins away, and no document; an origin is an object,
+    never on a Drive document (spec 051)."""
+    set_context(pg_app, user=two_orgs.alice, org=two_orgs.acme)
+    assert pg_app.execute("SELECT public_data FROM organizations").fetchall() == [(True,)]
+    pg_app.execute("UPDATE organizations SET public_data = false")
+    before = pg_app.execute("SELECT id FROM documents ORDER BY id").fetchall()
+    pg_app.rollback()
+    rule = pg_owner.execute(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'ck_documents_origin'"
+    ).fetchone()
+    assert "drive_item_id IS NULL" in rule[0] and "'object'" in rule[0]
+    pg_owner.rollback()
+    alembic_command.downgrade(migrated_db, "0044")
+    try:
+        columns = pg_owner.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE column_name IN ('public_data', 'origin') AND table_schema = 'public'"
+        ).fetchall()
+        assert columns == []
+        pg_owner.rollback()
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, user=two_orgs.alice, org=two_orgs.acme)
+    assert pg_app.execute("SELECT id FROM documents ORDER BY id").fetchall() == before
     pg_app.rollback()

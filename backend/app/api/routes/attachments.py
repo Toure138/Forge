@@ -3,6 +3,7 @@
 POST /conversations/{conversation_id}/attachments        -> a file for an existing conversation
 POST /agents/rag/attachments                             -> a file that starts one with `rag`
 POST /configured-agents/{agent_id}/attachments           -> the same with a configured agent
+POST (each of the three)/public                          -> a public file, by its identifiers
 GET  /conversations/{conversation_id}/attachments        -> its files and the person's volume
 GET  /conversations/{conversation_id}/attachments/{attachment_id}/original -> the file, a download
 DELETE /conversations/{conversation_id}/attachments/{attachment_id}        -> deleted for good
@@ -34,10 +35,13 @@ from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db.context import RequestDb, RequestDbDep
 from app.ingestion.reader import ReadError
+from app.public_data.client import PublicData
 from app.schemas.attachments import AttachmentAdded, AttachmentLevel, AttachmentList
 from app.schemas.models import ModelId
-from app.services import attachments, documents
+from app.schemas.public_data import PublicFileChoice
+from app.services import attachments, documents, public_data
 from app.services.attachments import Target
+from app.services.file_checks import FileCheckError, media_type_for
 from app.services.immediate_reading import ImmediateReading, ReadNow
 from app.services.storage import OriginalStore
 
@@ -183,6 +187,150 @@ async def upload_first_agent_attachment(
         )
 
     return await _receive(request, ctx, db, clock, settings, store, find)
+
+
+async def _take_public(
+    choice: PublicFileChoice,
+    request: Request,
+    ctx: OrgContext,
+    db: RequestDb,
+    clock: Clock,
+    settings: Settings,
+    store: OriginalStore,
+    find: Callable[[RequestDb, AttachmentLevel], Awaitable[Target]],
+) -> AttachmentAdded:
+    """A public file (spec 051, FR-7): Forge reads its sheet itself, takes it whole, then it is a
+    file like any other, read at once and forgotten at its end. Nothing comes from the interface
+    but two identifiers."""
+    public_data.require_enabled(ctx, settings)
+    source: PublicData = request.app.state.public_data
+    begun = clock.now()
+    try:
+        target = await find(db, "standard")
+        await attachments.check_room(db, target.conversation_id, 0, settings)
+        await db.release()  # nothing is held while the service answers
+        with public_data.refusals():
+            about, files = await source.dataset(choice.dataset_id)
+            file = next((one for one in files if one.id == choice.file_id), None)
+            if file is None:
+                raise public_data.file_not_found()
+            name = public_data.file_name(file)
+            if name is None:
+                raise documents.check_error(FileCheckError("unsupported_format"))
+            upload = attachments.AttachmentUpload(
+                documents.Upload(name, media_type_for(name), settings.attachment_max_file_bytes),
+                "standard",
+                "immediate",
+            )
+            async with source.file(file.address) as chunks:
+                staged = await attachments.receive_checked(
+                    chunks, upload, store, settings, exact=False
+                )
+        read = await _read_now(request, staged, upload)
+
+        async def again(tx: RequestDb) -> Target:
+            return await find(tx, "standard")
+
+        added = await attachments.add(
+            staged,
+            upload,
+            ctx,
+            again,
+            engine=request.app.state.engine,
+            store=store,
+            settings=settings,
+            clock=clock,
+            read=read,
+            origin=public_data.origin(about, clock.now()),
+        )
+    except ApiError as refused:
+        attachments.log_event("attachment_refused", ctx, code=refused.code)
+        raise
+    attachments.log_event(
+        "attachment_added",
+        ctx,
+        document_id=added.attachment.id,
+        media_type=added.attachment.media_type,
+        size_bytes=added.attachment.size_bytes,
+        duration_ms=round((clock.now() - begun).total_seconds() * 1000),
+    )
+    return added
+
+
+@router.post(
+    "/conversations/{conversation_id}/attachments/public",
+    name="take_public_file",
+    response_model=AttachmentAdded,
+    status_code=201,
+)
+async def take_public_file(
+    conversation_id: UUID,
+    body: PublicFileChoice,
+    request: Request,
+    ctx: MayAttach,
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    store: StoreDep,
+    model_id: RequestedModel = None,
+) -> AttachmentAdded:
+    async def find(tx: RequestDb, level: AttachmentLevel) -> Target:
+        return await attachment_targets.existing(
+            tx, ctx, clock, request, conversation_id, model_id, level
+        )
+
+    return await _take_public(body, request, ctx, db, clock, settings, store, find)
+
+
+@router.post(
+    "/agents/rag/attachments/public",
+    name="take_first_public_file",
+    response_model=AttachmentAdded,
+    status_code=201,
+)
+async def take_first_public_file(
+    body: PublicFileChoice,
+    request: Request,
+    ctx: MayAttach,
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    store: StoreDep,
+    knowledge_base_ids: Annotated[list[UUID] | None, Query()] = None,
+    model_id: RequestedModel = None,
+    forge: Annotated[bool, Query()] = False,
+) -> AttachmentAdded:
+    async def find(tx: RequestDb, level: AttachmentLevel) -> Target:
+        return await attachment_targets.new_rag(
+            tx, ctx, clock, request, knowledge_base_ids or [], model_id, level, forge=forge
+        )
+
+    return await _take_public(body, request, ctx, db, clock, settings, store, find)
+
+
+@router.post(
+    "/configured-agents/{agent_id}/attachments/public",
+    name="take_first_agent_public_file",
+    response_model=AttachmentAdded,
+    status_code=201,
+)
+async def take_first_agent_public_file(
+    body: PublicFileChoice,
+    request: Request,
+    ctx: MayAttach,
+    agent: Annotated[AgentContext, require_agent("agent:run")],
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    store: StoreDep,
+    model_id: RequestedModel = None,
+) -> AttachmentAdded:
+    async def find(tx: RequestDb, level: AttachmentLevel) -> Target:
+        return await attachment_targets.new_configured(
+            tx, ctx, clock, request, agent.agent_id, model_id, level
+        )
+
+    return await _take_public(body, request, ctx, db, clock, settings, store, find)
 
 
 @router.get(

@@ -132,6 +132,7 @@ def test_get_active_organization_returns_role_and_permissions(world: World) -> N
         "support_available": False,  # spec 031: the platform has no operator
         "forge_home": False,  # spec 040
         "result_files_enabled": True,  # spec 036 (FR-15): too
+        "public_data": True,  # spec 051 (FR-10): on by default
         "result_export_enabled": True,  # spec 022 (FR-14): allowed by default
     }
 
@@ -330,6 +331,7 @@ def test_owner_renames_organization(world: World) -> None:
         "support_available": False,  # spec 031: the platform has no operator
         "forge_home": False,  # spec 040
         "result_files_enabled": True,  # spec 036 (FR-15): too
+        "public_data": True,  # spec 051 (FR-10): on by default
         "result_export_enabled": True,  # spec 022 (FR-14): allowed by default
     }
     for person in (world.bob, world.carole, world.dave):

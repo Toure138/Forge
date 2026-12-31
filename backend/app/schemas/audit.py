@@ -122,6 +122,7 @@ AuditAction = Literal[
     # followed: numbers and a closed ending, never a page, a value nor a site
     "organization.copilot_actions_changed",
     "copilot.acted",
+    "organization.public_data_changed",  # spec 051 (FR-10)
     "organization.web_changed",  # spec 037 (FR-18): how many sites, never which ones
     "tool_server.created",
     "tool_server.updated",

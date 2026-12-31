@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Uuid, and_, cast, column, null, or_, select, values
@@ -10,6 +11,7 @@ from sqlalchemy import Uuid, and_, cast, column, null, or_, select, values
 from app.core.authz import KnowledgeBaseRole, OrgContext, kb_permissions_for
 from app.db import tables
 from app.db.context import RequestDb
+from app.schemas.public_data import PublicOrigin
 from app.schemas.search import Citation, PassageAddress
 from app.services.drive_access import CheckBounds, CheckBudget, FileAccess, LiveChecks, Reader
 
@@ -51,6 +53,7 @@ class CurrentSource:
     drive_path: list[str] | None
     acl_emails: tuple[str, ...]
     acl_uncertain: bool
+    origin: dict[str, Any] | None = None  # a public file (spec 051)
 
 
 async def _attached_sources(
@@ -73,6 +76,7 @@ async def _attached_sources(
             d.c.id.label("document_id"),
             d.c.conversation_id,
             d.c.name,
+            d.c.origin,
         )
         .select_from(
             c.join(d, and_(d.c.organization_id == c.c.organization_id, d.c.id == c.c.document_id))
@@ -104,6 +108,7 @@ async def _attached_sources(
             drive_path=None,
             acl_emails=(),
             acl_uncertain=False,
+            origin=row.origin,
         )
     return result
 
@@ -274,6 +279,7 @@ def _citation(ref: CitationRef, row: CurrentSource) -> Citation:
         address=row.address,
         text=row.text,
         drive_path=row.drive_path,
+        origin=None if row.origin is None else PublicOrigin.model_validate(row.origin),
     )
 
 

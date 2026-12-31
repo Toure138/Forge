@@ -671,6 +671,7 @@ class OrgContext:
     mail_sending: MailSendingMode = "off"  # spec 041 (FR-18)
     copilot_access: CopilotAccess = "off"  # spec 042 (FR-20)
     result_files_enabled: bool = True  # spec 036 (FR-15)
+    public_data: bool = True  # spec 051 (FR-10)
     # Spec 031: whether the person may learn of the support accesses, on a platform that has
     # operators.
     support_available: bool = False
@@ -699,6 +700,7 @@ async def _membership(db: RequestDb, organization_id: UUID, user_id: UUID) -> An
             o.c.mail_sending,
             o.c.copilot_access,
             o.c.result_files_enabled,
+            o.c.public_data,
             o.c.deletion_due_at,
         )
         .join(o, o.c.id == m.c.organization_id)
@@ -767,6 +769,7 @@ async def _organization_context(
         membership.mail_sending,
         membership.copilot_access,
         membership.result_files_enabled,
+        membership.public_data,
         "support:read" in permissions and bool(request.app.state.settings.support_operators),
     )
 

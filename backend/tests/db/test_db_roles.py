@@ -55,6 +55,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_048,
     ROUTES_ADDED_BY_049,
     ROUTES_ADDED_BY_050,
+    ROUTES_ADDED_BY_051,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -384,6 +385,7 @@ ORGANIZATION_WRITES = (
     "web_enabled",  # spec 037 (migration 0032)
     "web_only_listed",
     "web_sites",
+    "public_data",  # spec 051 (migration 0045)
     "fast_model_id",  # spec 038 (migration 0033)
     "balanced_model_id",
     "strong_model_id",
@@ -1364,6 +1366,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_048
         | ROUTES_ADDED_BY_049
         | ROUTES_ADDED_BY_050
+        | ROUTES_ADDED_BY_051
     )
     api_sources = [
         path

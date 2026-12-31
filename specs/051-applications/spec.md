@@ -16,7 +16,7 @@ Forge sait déjà lire Google Drive, Gmail et l'agenda, chercher sur le web, app
 
 ## Utilisateurs concernés
 
-Tous les rôles voient « Applications ». Prendre un fichier public demande le droit de joindre un fichier : un invité ne l'a pas.
+Tous les rôles, sauf les invités : ils n'utilisent que les assistants partagés avec eux, et rien de cet écran ne leur est permis.
 
 ## Exigences
 

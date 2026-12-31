@@ -433,6 +433,8 @@ organizations = Table(
     Column("web_enabled", Boolean, nullable=False, server_default=text("false")),
     Column("web_only_listed", Boolean, nullable=False, server_default=text("false")),
     Column("web_sites", ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")),
+    # The public data of data.gouv.fr (spec 051, migration 0045): on by default.
+    Column("public_data", Boolean, nullable=False, server_default=text("true")),
     CheckConstraint(
         "cardinality(web_sites) <= 200 AND array_position(web_sites, NULL) IS NULL "
         "AND array_to_string(web_sites, ' ') !~ '[^a-z0-9. -]'",
@@ -798,6 +800,13 @@ documents = Table(
     # Spec 047 (migration 0041): a file read at once, without a job nor a vector, and its end.
     Column("reading", Text, nullable=False, server_default=text("'indexed'")),
     _ts("expires_at", nullable=True),
+    # Spec 051 (migration 0045): `schemas.public_data.PublicOrigin`, for a public file only.
+    Column("origin", JSONB(none_as_null=True)),
+    CheckConstraint(
+        "origin IS NULL OR (drive_item_id IS NULL AND jsonb_typeof(origin) = 'object' "
+        "AND pg_column_size(origin) <= 8000)",
+        name="origin",
+    ),
     CheckConstraint(
         "reading IN ('immediate', 'indexed') "
         "AND (reading = 'immediate') = (expires_at IS NOT NULL) "

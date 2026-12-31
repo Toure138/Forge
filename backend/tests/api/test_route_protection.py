@@ -502,6 +502,11 @@ CONFIGURED_AGENT_ROUTES: dict[str, tuple[str, str, set[str]]] = {
         "/api/configured-agents/{agent_id}/attachments",
         {"attachments:add", "configured_agents:use", "agent:run"},
     ),
+    "take_first_agent_public_file": (  # spec 051
+        "POST",
+        "/api/configured-agents/{agent_id}/attachments/public",
+        {"attachments:add", "configured_agents:use", "agent:run"},
+    ),
     # Spec 015: the draft, its trial, the versions and the copy, for the owner of the agent alone.
     "save_configured_agent_draft": (
         "PUT",
@@ -880,6 +885,31 @@ def test_web_settings_declare_expected_permission() -> None:
         assert declared_permissions(routes[name].dependant) == {"web:manage"}, name
 
 
+# Spec 051: the applications, and the public data that a person adds to a discussion.
+PUBLIC_DATA_ROUTES: dict[str, tuple[str, str, str]] = {
+    "list_applications": ("GET", "/api/applications", "agents:use"),
+    "get_public_data_status": ("GET", "/api/public-data/status", "attachments:add"),
+    "search_public_data": ("POST", "/api/public-data/search", "attachments:add"),
+    "get_public_dataset": ("GET", "/api/public-data/datasets/{dataset_id}", "attachments:add"),
+    "preview_public_file": ("GET", "/api/public-data/files/{file_id}/preview", "attachments:add"),
+    "get_public_data_setting": ("GET", "/api/organization/public-data", "web:manage"),
+    "set_public_data_setting": ("PUT", "/api/organization/public-data", "web:manage"),
+    "take_public_file": (
+        "POST",
+        "/api/conversations/{conversation_id}/attachments/public",
+        "attachments:add",
+    ),
+    "take_first_public_file": ("POST", "/api/agents/rag/attachments/public", "attachments:add"),
+}
+
+
+def test_public_data_routes_declare_expected_permission() -> None:
+    routes = {route.name: route for route in iter_route_contexts(real_app().routes)}
+    for name, (method, path, permission) in PUBLIC_DATA_ROUTES.items():
+        assert (set(routes[name].methods), routes[name].path) == ({method}, path), name
+        assert declared_permissions(routes[name].dependant) == {permission}, name
+
+
 # Spec 031: the side of the organization, then the side of the operator, whom no role makes.
 SUPPORT_ROUTES: dict[str, tuple[str, str, str]] = {
     "list_open_support": ("GET", "/api/organization/support", "support:read"),
@@ -947,6 +977,12 @@ def test_knowledge_base_routes_declare_expected_permissions() -> None:
             for name in ("check_mission_export", "export_mission_result")
         }
         | {
+            "take_public_file": (  # spec 051
+                "POST",
+                "/api/conversations/{conversation_id}/attachments/public",
+                {"attachments:add"},
+                False,
+            ),
             "upload_attachment": (
                 "POST",
                 "/api/conversations/{conversation_id}/attachments",
@@ -1176,6 +1212,11 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/copilot/actions/done"),
         ("PUT", "/api/organization/copilot"),
         ("PUT", "/api/organization/web"),  # spec 037
+        ("PUT", "/api/organization/public-data"),  # spec 051
+        ("POST", "/api/public-data/search"),
+        ("POST", "/api/conversations/{conversation_id}/attachments/public"),
+        ("POST", "/api/agents/rag/attachments/public"),
+        ("POST", "/api/configured-agents/{agent_id}/attachments/public"),
         ("PUT", "/api/organization/copilot/sites"),
         ("PUT", "/api/organization/copilot/actions"),  # spec 043
         # Spec 024: organization tool servers and a personal confirmation, never the model catalog.

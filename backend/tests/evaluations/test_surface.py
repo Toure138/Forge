@@ -510,6 +510,21 @@ ROUTES_ADDED_BY_049: frozenset[tuple[str, str]] = frozenset(
 ROUTES_ADDED_BY_050: frozenset[tuple[str, str]] = frozenset(
     (method, "/api/configured-agents/{agent_id}/favorite") for method in ("PUT", "DELETE")
 )
+# Spec 051: the applications and the public data, without a table nor a package of their own.
+ROUTES_ADDED_BY_051: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/applications"),
+        ("GET", "/api/public-data/status"),
+        ("POST", "/api/public-data/search"),
+        ("GET", "/api/public-data/datasets/{dataset_id}"),
+        ("GET", "/api/public-data/files/{file_id}/preview"),
+        ("POST", "/api/conversations/{conversation_id}/attachments/public"),
+        ("POST", "/api/agents/rag/attachments/public"),
+        ("POST", "/api/configured-agents/{agent_id}/attachments/public"),
+        ("GET", "/api/organization/public-data"),
+        ("PUT", "/api/organization/public-data"),
+    }
+)
 
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
@@ -633,6 +648,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_048
         | ROUTES_ADDED_BY_049
         | ROUTES_ADDED_BY_050
+        | ROUTES_ADDED_BY_051
         | ROUTES_ADDED_BY_043
         | ROUTES_ADDED_BY_040
     )

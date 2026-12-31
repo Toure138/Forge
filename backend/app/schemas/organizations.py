@@ -69,6 +69,7 @@ class ActiveOrganization(_Organization):
 
     permissions: list[Permission]
     result_export_enabled: bool
+    public_data: bool  # spec 051 (FR-10): both the operator and the organization allow it
     result_files_enabled: bool  # spec 036 (FR-15): may its results be downloaded as files
     mail_access: MailAccessMode
     calendar_access: CalendarAccessMode  # spec 029

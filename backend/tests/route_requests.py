@@ -128,6 +128,8 @@ def _valid_sample(annotation: Any) -> Any:
 # `DriveId` (spec 006): the identifier of no folder. Then a fingerprint (spec 018): of no launch.
 # The last one is a challenge, or a code, of the browser copilot (spec 042).
 _STRING_CANDIDATES = (
+    "0123456789abcdef01234567",  # a dataset of data.gouv.fr (spec 051)
+    "01234567-89ab-4def-8123-456789abcdef",
     "x",
     "acme.example",
     "user@example.com",

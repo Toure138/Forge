@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.schemas.documents import DocumentErrorReason, DocumentStatus, MediaType
 from app.schemas.models import ModelRef
 from app.schemas.previews import AttachmentPreview
+from app.schemas.public_data import PublicOrigin
 
 AttachmentLevel = Literal["standard", "confidential"]
 # Spec 047. `immediate`: read during its upload, without any index, and forgotten at `expires_at`.
@@ -28,6 +29,7 @@ class Attachment(BaseModel):
     reading: AttachmentReading = "indexed"
     expires_at: datetime | None = None  # exactly for an immediate one
     preview: AttachmentPreview | None = None  # a ready image (spec 028, FR-15)
+    origin: PublicOrigin | None = None  # a public file (spec 051, FR-8)
 
     @model_validator(mode="after")
     def _reason_only_in_error(self) -> Self:

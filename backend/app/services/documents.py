@@ -262,9 +262,12 @@ async def _discard(path: Path) -> None:
         await anyio.to_thread.run_sync(partial(path.unlink, missing_ok=True))
 
 
-async def receive_body(chunks: AsyncIterator[bytes], store: OriginalStore, size: int) -> Staged:
+async def receive_body(
+    chunks: AsyncIterator[bytes], store: OriginalStore, size: int, *, exact: bool = True
+) -> Staged:
     """Stream the body to a new staging file, hashing it; never more than `size` bytes are
-    written: one byte more and the reading stops (413). Deleted on any failure."""
+    written: one byte more and the reading stops (413). Deleted on any failure. Not `exact`: `size`
+    is only the most, for a file whose size nobody announced (spec 051)."""
     path = await anyio.to_thread.run_sync(store.new_staging_path)
     digest = hashlib.sha256()
     received = 0
@@ -276,7 +279,7 @@ async def receive_body(chunks: AsyncIterator[bytes], store: OriginalStore, size:
                     raise file_too_large()
                 digest.update(chunk)
                 await staging.write(chunk)
-        if received != size:
+        if received != size and exact:
             raise length_required()
     except BaseException:
         await _discard(path)

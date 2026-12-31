@@ -85,6 +85,7 @@ def active_organization(
         mail_sending=ctx.mail_sending,
         copilot_access=ctx.copilot_access,
         result_files_enabled=ctx.result_files_enabled,
+        public_data=ctx.public_data and settings.public_data_enabled,
         support_available=ctx.support_available,
         forge_home=settings.forge_home,
     )

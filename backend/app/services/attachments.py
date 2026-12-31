@@ -41,6 +41,7 @@ from app.schemas.documents import DocumentStatus, MediaType
 from app.schemas.errors import ExistingDocument
 from app.schemas.models import ModelRef
 from app.schemas.previews import IMAGES, AttachmentPreview
+from app.schemas.public_data import PublicOrigin
 from app.services import conversations, documents, previews, storage
 from app.services.file_checks import FileCheckError, check_content, name_key
 from app.services.immediate_reading import ReadNow
@@ -139,10 +140,12 @@ async def receive_checked(
     upload: AttachmentUpload,
     store: OriginalStore,
     settings: Settings,
+    *,
+    exact: bool = True,
 ) -> documents.Staged:
     """Keep a checked staging file for the caller; remove it on any failed check or cancellation."""
     try:
-        staged = await documents.receive_body(chunks, store, upload.file.size)
+        staged = await documents.receive_body(chunks, store, upload.file.size, exact=exact)
     except ClientDisconnect:
         raise documents.length_required() from None
     try:
@@ -248,6 +251,7 @@ async def add(
     settings: Settings,
     clock: Clock,
     read: ReadNow | None = None,
+    origin: PublicOrigin | None = None,
 ) -> AttachmentAdded:
     """One transaction (plan P4, step 5): the rights again (`prepare`), the organization locked,
     the room, then the conversation when it is new, the document, and its job or, for a file already
@@ -324,6 +328,7 @@ async def add(
                     updated_at=now,
                     reading=upload.reading,
                     expires_at=expires_at,
+                    origin=None if origin is None else origin.model_dump(mode="json"),
                     page_count=page_count,
                     indexed_at=None if read is None else now,
                 )
@@ -376,6 +381,7 @@ async def add(
                 created_at=now,
                 reading=upload.reading,
                 expires_at=expires_at,
+                origin=origin,
             ),
         )
     except BaseException:
@@ -448,6 +454,7 @@ async def list_attachments(
                 reading=row.reading,
                 expires_at=row.expires_at,
                 preview=images.get(row.id),
+                origin=row.origin,
             )
             for row in rows
         ],

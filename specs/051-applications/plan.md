@@ -16,7 +16,7 @@
 
 | Méthode | Chemin | Permission | Rôle |
 |---|---|---|---|
-| GET | `/applications` | `agents:use` ou `configured_agents:use` | fiches et états ; `planned` seulement avec `tool_servers:manage` |
+| GET | `/applications` | `agents:use` | fiches et états ; `planned` seulement avec `tool_servers:manage` |
 | GET | `/public-data/status` | `attachments:add` | le service répond-il ; gardé 60 s en mémoire |
 | POST | `/public-data/search` | `attachments:add` | `{query, page}` ; un corps, pour que les mots n'aillent pas dans le journal d'accès |
 | GET | `/public-data/datasets/{id}` | `attachments:add` | producteur, dates, licence, lien, fichiers |
@@ -36,7 +36,7 @@ Refus : 403 `public_data_disabled`, 502 `public_data_unreachable`, 504 `public_d
 
 ## P5. Interface
 
-`features/applications/` : `ApplicationsPanel` (recherche, fiches), `PublicData` (les trois pas, dans la discussion). Le geste de l'accueil et « Outils » ouvrent l'écran ; « Utiliser » ouvre la discussion, avec la recherche publique à la place des gestes de l'accueil. `useAttachments` ajoute le fichier public comme un autre.
+`features/applications/` : `ApplicationsPanel` (recherche, fiches), `PublicData` (les trois pas, dans une fenêtre par-dessus la discussion : elle marche partout où l'on joint un fichier, et le texte tapé reste). Le geste de l'accueil et « Outils » ouvrent l'écran ; « Outils » ouvre aussi la recherche publique ; « Chercher des données » ouvre une discussion avec cette fenêtre. `useAttachments` ajoute le fichier public comme un autre.
 
 ## Conformité constitution
 

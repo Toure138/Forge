@@ -15,6 +15,7 @@ from app.api.routes import (
     agent_guide,
     agents,
     analyses,
+    applications,
     attachments,
     audit,
     auth,
@@ -38,6 +39,7 @@ from app.api.routes import (
     organizations,
     photo_readings,
     previews,
+    public_data,
     search,
     spending,
     support,
@@ -71,6 +73,7 @@ from app.drive.transport import GoogleOnlyTransport
 from app.ingestion.embedder import Embedder
 from app.ingestion.embedding_service import EmbeddingClient
 from app.ingestion.rerank_service import RerankClient
+from app.public_data.client import PublicData
 from app.services.calculations import Calculations
 from app.services.calendar_connections import CalendarConnections
 from app.services.drive_connections import DriveConnections
@@ -131,12 +134,14 @@ def create_app(
     immediate_reader: Reads | None = None,
     web_engine: Engine | None = None,
     web_fetcher: Callable[[], Fetcher] | None = None,
+    public_data_source: PublicData | None = None,
 ) -> FastAPI:
     """App factory. Tests pass fake `models` (a factory `ModelEntry -> BaseChatModel`), a test
     `catalog`, test `settings`, a fake `clock`, an `http_transport` that simulates Google, a
     `store` of the originals in a temporary directory, a fake `embedder`, a `reranker`, a
     `calculator` and an `immediate_reader` that work in this process (specs 035 and 047), and a
-    `web_engine` and a `web_fetcher` for sites that do not exist (spec 037).
+    `web_engine` and a `web_fetcher` for sites that do not exist (spec 037), and a
+    `public_data_source` that is not the real one (spec 051).
     Production builds
     everything from the environment (`get_chat_model`, `PLATFORM_CATALOG`, `ORIGINALS_DIR` and
     `STAGING_DIR`, and `EmbeddingClient`: the client of the embedding service, which loads no
@@ -247,6 +252,7 @@ def create_app(
     key = settings.web_search_api_key
     app.state.web_engine = web_engine or (BraveEngine(key) if key is not None else None)
     app.state.web_fetcher = web_fetcher or Fetcher
+    app.state.public_data = public_data_source or PublicData(app.state.clock)  # spec 051
     app.state.reranker = reranker
     if reranker is None and settings.rerank_enabled:
         app.state.reranker = RerankClient(settings)
@@ -286,6 +292,8 @@ def create_app(
     app.include_router(copilot_actions.router, prefix="/api")
     app.include_router(attachments.router, prefix="/api")
     app.include_router(photo_readings.router, prefix="/api")
+    app.include_router(public_data.router, prefix="/api")
+    app.include_router(applications.router, prefix="/api")
     app.include_router(agent_guide.router, prefix="/api")
     app.include_router(previews.router, prefix="/api")
     # `/knowledge-bases/search` before `/knowledge-bases/{kb_id}` (plan « Contrat API », RP20).

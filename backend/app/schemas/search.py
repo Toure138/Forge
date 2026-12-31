@@ -23,6 +23,7 @@ from pydantic import (
 
 from app.schemas.drive import DriveNotice
 from app.schemas.previews import SourcePreview
+from app.schemas.public_data import PublicOrigin
 
 # Where a passage is: a page (PDF, images), a slide (PPTX), a sheet (XLSX), or nothing (DOCX,
 # text formats, HTML: no pages).
@@ -116,6 +117,8 @@ class CitedSource(BaseModel):
     knowledge_base_name: str | None = None
     address: PassageAddress
     drive_path: list[str] | None  # as in `SearchHit`
+    # A public file of the discussion (spec 051, FR-8), read by `services/shown_sources.py` too.
+    origin: PublicOrigin | None = None
 
     @model_validator(mode="after")
     def _attachment_scope(self) -> Self:

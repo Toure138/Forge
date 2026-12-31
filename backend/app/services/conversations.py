@@ -1018,7 +1018,13 @@ async def open_citation(
         page = await previews.of_source(
             db, ctx, UUID(reference["document_id"]), attached.page_start
         )
-        return _opened(n, reference, attached, None, None, page)
+        opened = _opened(n, reference, attached, None, None, page)
+        origin = await shown_sources.origin_of(db, UUID(reference["document_id"]))
+        if opened.citation is None or origin is None:
+            return opened
+        return opened.model_copy(
+            update={"citation": opened.citation.model_copy(update={"origin": origin})}
+        )
     knowledge_base_id = UUID(reference["knowledge_base_id"])
     if not await knowledge_bases.readable_now(db, ctx, [knowledge_base_id]):
         await knowledge_bases.refuse_known_non_member(db, ctx, knowledge_base_id, now=now)

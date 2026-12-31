@@ -60,6 +60,7 @@ from tests.fakes.drive import FakeDrive
 from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.google import CLIENT_ID, CLIENT_SECRET, GMAIL_ACCOUNT, FakeGoogle, GoogleAccount
 from tests.fakes.models import FakeModels, fake_models
+from tests.fakes.public_data import FakePublicData, source_of
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = BACKEND_DIR.parent
@@ -516,6 +517,7 @@ def create_test_app(
         reranker=reranker,
         calculator=InPlace(),
         immediate_reader=immediate_reading.InPlace(),
+        public_data_source=source_of(FakePublicData(), clock),  # never the real data.gouv.fr
     )
 
 
