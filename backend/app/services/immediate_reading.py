@@ -14,7 +14,6 @@ import anyio
 from app.core.clock import Clock
 from app.core.config import Settings
 from app.ingestion import previews
-from app.ingestion.archive_limits import precheck
 from app.ingestion.chunker import ChunkDraft, chunk
 from app.ingestion.light_reader import LightReader
 from app.ingestion.previews import InvalidPreviews, PreviewLimits, PreviewManifest
@@ -24,6 +23,7 @@ from app.ingestion.reader_process import (
     ReaderFactory,
     ReaderFailed,
     ReaderProcess,
+    checked_read,
 )
 from app.schemas.documents import MediaType
 
@@ -42,7 +42,14 @@ def about_tokens(text: str) -> int:
 
 
 class Reads(Protocol):
-    def read(self, path: Path, media_type: MediaType, limits: ReadLimits) -> ParsedDocument: ...
+    def read(
+        self,
+        path: Path,
+        media_type: MediaType,
+        limits: ReadLimits,
+        *,
+        strip_annotations: bool = False,
+    ) -> ParsedDocument: ...
 
     def previews(
         self,
@@ -62,9 +69,17 @@ class Reads(Protocol):
 class InPlace:
     """The same reading in this process, for the tests of the API."""
 
-    def read(self, path: Path, media_type: MediaType, limits: ReadLimits) -> ParsedDocument:
-        precheck(path, media_type, limits)
-        return LightReader().read(path, media_type, limits)
+    def read(
+        self,
+        path: Path,
+        media_type: MediaType,
+        limits: ReadLimits,
+        *,
+        strip_annotations: bool = False,
+    ) -> ParsedDocument:
+        return checked_read(
+            LightReader(), path, media_type, limits, strip_annotations=strip_annotations
+        )
 
     def previews(
         self,
@@ -119,11 +134,14 @@ class ImmediateReading:
             timeout_seconds=settings.attachment_immediate_seconds,
         )
 
-    async def read(self, path: Path, media_type: MediaType) -> ReadNow:
-        """`ReadError`, with its closed reason: nothing of the file is kept."""
+    async def read(
+        self, path: Path, media_type: MediaType, *, strip_annotations: bool = False
+    ) -> ReadNow:
+        """`ReadError`, with its closed reason: nothing of the file is kept. `strip_annotations`:
+        the comments and suggestions of an export of Google leave the file at `path` first."""
         if media_type in IMAGES:
             raise ReadError("no_text")
-        return await self._alone(partial(self._read, path, media_type))
+        return await self._alone(partial(self._read, path, media_type, strip_annotations))
 
     async def photo(self, path: Path, media_type: MediaType, out_dir: Path) -> bytes:
         """The image at `path` made again in the child (spec 048, FR-10): a JPEG of `PHOTO_SIDE`
@@ -158,10 +176,17 @@ class ImmediateReading:
             logger.warning("photo_reduction_failed error_class=%s", type(error).__name__)
             raise ReadError("unreadable") from None
 
-    async def _read(self, path: Path, media_type: MediaType) -> ReadNow:
+    async def _read(self, path: Path, media_type: MediaType, strip_annotations: bool) -> ReadNow:
         try:
             parsed = await anyio.to_thread.run_sync(
-                partial(self._reader.read, path, media_type, self._limits), abandon_on_cancel=True
+                partial(
+                    self._reader.read,
+                    path,
+                    media_type,
+                    self._limits,
+                    strip_annotations=strip_annotations,
+                ),
+                abandon_on_cancel=True,
             )
         except (ReaderCrashed, ReaderFailed) as error:
             # The class only: the text of an error may quote the file.

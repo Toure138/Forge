@@ -3405,7 +3405,22 @@ function toCitedSource(value: unknown): CitedSource | null {
 function toOrigin(value: unknown): Origin | null | undefined {
   if (value === undefined || value === null) return null
   if (!isObject(value)) return undefined
-  return value.source === 'database' ? toDataOrigin(value) : toPublicOrigin(value)
+  if (value.source === 'database') return toDataOrigin(value)
+  return value.source === 'google_drive' ? toDriveOrigin(value) : toPublicOrigin(value)
+}
+
+function toDriveOrigin(value: Record<string, unknown>): DriveOrigin | undefined {
+  const { file_id, name, version, modified_at, taken_at } = value
+  if (
+    typeof file_id !== 'string' ||
+    typeof name !== 'string' ||
+    typeof taken_at !== 'string' ||
+    (version !== null && typeof version !== 'string') ||
+    (modified_at !== null && typeof modified_at !== 'string')
+  ) {
+    return undefined
+  }
+  return { source: 'google_drive', file_id, name, version, modified_at, taken_at }
 }
 
 function toDataOrigin(value: Record<string, unknown>): DataOrigin | undefined {
@@ -3430,6 +3445,7 @@ function toDataOrigin(value: Record<string, unknown>): DataOrigin | undefined {
 
 function toPublicOrigin(value: Record<string, unknown>): PublicOrigin | undefined {
   const { source, publisher, dataset, address, updated_at, license, taken_at } = value
+  const { dataset_id = null, file_id = null } = value
   const isText = (one: unknown): one is string | null => one === null || typeof one === 'string'
   if (
     source !== 'data.gouv.fr' ||
@@ -3439,11 +3455,13 @@ function toPublicOrigin(value: Record<string, unknown>): PublicOrigin | undefine
     !isText(address) ||
     !isText(updated_at) ||
     !isText(license) ||
+    !isText(dataset_id) ||
+    !isText(file_id) ||
     (address !== null && !address.startsWith(PUBLIC_DATA_SITE))
   ) {
     return undefined
   }
-  return { source, publisher, dataset, address, updated_at, license, taken_at }
+  return { source, publisher, dataset, address, updated_at, license, taken_at, dataset_id, file_id }
 }
 
 /** A Drive path, null (or absent) for an uploaded document; undefined when malformed. */
@@ -6033,6 +6051,50 @@ export function listDriveFolders(
   return requestJson('/drive/folders', { query: { location, id: folderId }, signal })
 }
 
+// --- A file of my Drive in a discussion (spec 053) ---
+
+export type DriveFileLocation = 'recent' | DriveFolderLocation | 'search'
+export interface DriveFileView {
+  id: DriveId
+  name: string
+  /** What it is read as; null: Forge does not read it. */
+  media_type: MediaType | null
+  size_bytes: number | null
+  modified_at: string | null
+  problem: 'format' | 'too_large' | null
+}
+export interface DriveFiles {
+  folders: DriveFolder[]
+  files: DriveFileView[]
+  /** There are others, not listed. */
+  more: boolean
+}
+export interface DriveFileChoice {
+  file_id: DriveId
+  level: AttachmentLevel
+}
+export interface DriveOrigin {
+  source: 'google_drive'
+  file_id: string
+  name: string
+  version: string | null
+  modified_at: string | null
+  taken_at: string
+}
+
+export function browseDriveFiles(
+  location: DriveFileLocation,
+  place: { id?: DriveId; name?: string } = {},
+  signal?: AbortSignal,
+): Promise<DriveFiles> {
+  return requestJson('/drive/files', { query: { location, ...place }, signal })
+}
+export function takeDriveFile(orgId: string, target: AttachmentTarget, choice: DriveFileChoice,
+  signal?: AbortSignal): Promise<AttachmentAdded> {
+  const { path, query } = attachmentsOf(target)
+  return requestJson(`${path}/drive`, { method: 'POST', orgId, body: choice, query, signal })
+}
+
 // --- Drive folders mounted on a base (spec 006) --------------------------------------------------
 
 const mountsPath = (kbId: string) => `/knowledge-bases/${id(kbId)}/drive-mounts`
@@ -6126,8 +6188,14 @@ export interface ToolServerInput {
   url: string
   level: ToolServerLevel
   secret?: string | null
+  /** Found in the registry (spec 054): the server checks it against its entry. */
+  registry_name?: string | null
 }
-export type ToolServerUpdate = Partial<Omit<ToolServerInput, 'secret'>>
+export type ToolServerUpdate = Partial<Omit<ToolServerInput, 'secret' | 'registry_name'>> & {
+  disabled?: boolean
+}
+/** Spec 054 (FR-10): computed by the server from its last real test. */
+export type ToolServerState = 'configured' | 'connected' | 'expired' | 'disabled'
 export interface ToolSetting {
   open: boolean
   kind: ToolKind
@@ -6160,6 +6228,65 @@ export interface ToolServerAdmin extends Omit<ToolServerChoice, 'tools'> {
   secret_set: boolean
   host_allowed: boolean
   tools: ToolView[]
+  state: ToolServerState
+  disabled: boolean
+  tested_at: string | null
+  test: 'connected' | 'unauthorized' | 'unreachable' | 'incompatible' | null
+  /** What it also declares, that Forge does not use; null: none, or not known. */
+  resource_count: number | null
+  prompt_count: number | null
+  registry: {
+    name: string
+    version_added: string | null
+    version: string | null
+    withdrawn: boolean
+  } | null
+}
+
+// --- The official MCP registry, copied (spec 054) ---
+
+export type RegistryServerState = 'discovered' | 'verified' | ToolServerState
+/** Its texts come from whoever published it: text only. */
+export interface RegistryServer {
+  name: string
+  title: string
+  description: string
+  version: string
+  url: string
+  host: string
+  needs_secret: boolean
+  deprecated: boolean
+  published_at: string
+  state: RegistryServerState
+  server_id: string | null
+  same_address: string[]
+}
+export interface RegistryServers {
+  available: boolean
+  update: {
+    /** The last update that worked. */
+    updated_at: string | null
+    running: boolean
+    problem: 'unreachable' | 'unreadable' | 'too_large' | null
+    servers: number
+    left_out: number
+  }
+  servers: RegistryServer[]
+  total: number
+  page: number
+  has_more: boolean
+}
+/** The local copy: nothing that is typed leaves Forge. */
+export function searchRegistry(
+  orgId: string,
+  q: string,
+  page = 1,
+  signal?: AbortSignal,
+): Promise<RegistryServers> {
+  return requestJson('/tool-servers/registry', { orgId, query: { q, page }, signal })
+}
+export function updateRegistry(orgId: string): Promise<RegistryServers> {
+  return requestJson('/tool-servers/registry/update', { method: 'POST', orgId })
 }
 export interface ToolServersAdmin {
   available: boolean
@@ -6400,6 +6527,10 @@ export interface AttachmentAdded {
   conversation: { id: string; model: ModelRef }
   attachment: Attachment
 }
+export interface AttachmentRefreshed {
+  changed: boolean
+  attachment: Attachment
+}
 export type AttachmentTarget =
   | { kind: 'conversation'; conversationId: string }
   /** `forge` (spec 040): a discussion with « Forge » instead of a conversation with `rag`. */
@@ -6442,6 +6573,9 @@ export interface PublicOrigin {
   updated_at: string | null
   license: string | null
   taken_at: string
+  /** What takes it again; absent from what was taken before the spec 053. */
+  dataset_id?: string | null
+  file_id?: string | null
 }
 export interface PublicDatasetHit {
   id: string
@@ -6555,7 +6689,7 @@ export interface DataOrigin {
   taken_at: string
 }
 /** Where a file that Forge took itself comes from. */
-export type Origin = PublicOrigin | DataOrigin
+export type Origin = PublicOrigin | DataOrigin | DriveOrigin
 export interface DataColumn {
   name: string
   kind: DataColumnKind
@@ -6639,6 +6773,12 @@ export function takeData(orgId: string, target: AttachmentTarget, choice: DataCh
   signal?: AbortSignal): Promise<AttachmentAdded> {
   const { path, query } = attachmentsOf(target)
   return requestJson(`${path}/data`, { method: 'POST', orgId, body: choice, query, signal })
+}
+/** Its source read again, with my rights of now: the same file, or the one that takes its place. */
+export function refreshAttachment(orgId: string, conversationId: string, attachmentId: string,
+  signal?: AbortSignal): Promise<AttachmentRefreshed> {
+  const path = `/conversations/${id(conversationId)}/attachments/${id(attachmentId)}/refresh`
+  return requestJson(path, { method: 'POST', orgId, signal })
 }
 export function listDataSourcesAdmin(orgId: string): Promise<DataSourcesAdmin> {
   return requestJson('/data-sources/manage', { orgId })

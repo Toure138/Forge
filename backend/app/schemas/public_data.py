@@ -100,3 +100,6 @@ class PublicOrigin(BaseModel):
     updated_at: datetime | None
     license: str | None
     taken_at: datetime
+    # What takes it again (spec 053); absent from what was taken before.
+    dataset_id: str | None = None
+    file_id: str | None = None

@@ -293,6 +293,7 @@ _CLAUSES: Final = (
     ("trashed", re.compile(r"^trashed\s*=\s*(true|false)$")),
     ("mime", re.compile(rf"^mimeType\s*(=|!=)\s*{_QUOTED}$")),
     ("shared", re.compile(r"^sharedWithMe(?:\s*=\s*true)?$")),
+    ("name", re.compile(rf"^name\s+contains\s+{_QUOTED}$")),
 )
 
 
@@ -302,7 +303,12 @@ def _unescape(text: str) -> str:
 
 def parse_query(q: str) -> list[tuple[str, tuple[str, ...]]] | None:
     clauses: list[tuple[str, tuple[str, ...]]] = []
-    for part in (p.strip() for p in q.split(" and ")) if q.strip() else ():
+    # « and » between quotes belongs to the value.
+    parts = re.findall(r"(?:'(?:[^'\\]|\\.)*'|(?! and )[^'])+", q)
+    found = [p.strip().removeprefix("and ") for p in parts if p.strip()]
+    if "and".join(found).replace(" ", "") != q.replace(" ", ""):
+        return None  # a quote that nothing closes
+    for part in found:
         for name, pattern in _CLAUSES:
             match = pattern.match(part)
             if match:
@@ -311,6 +317,12 @@ def parse_query(q: str) -> list[tuple[str, tuple[str, ...]]] | None:
         else:
             return None
     return clauses
+
+
+def _words(name: str) -> list[str]:
+    """The name from the beginning of each of its words."""
+    text = name.casefold()
+    return [text[at.start() :] for at in re.finditer(r"\w+", text)] + [text]
 
 
 def _page(token: str | None) -> int | None:
@@ -871,7 +883,9 @@ class FakeDrive:
                 continue
             if all(self._satisfies(item, account, name, args) for name, args in clauses):
                 found.append(item)
-        if params.get("orderBy", "").startswith("folder"):
+        if params.get("orderBy") == "recency desc":
+            found.sort(key=lambda i: (i.modified_time, i.id), reverse=True)
+        elif params.get("orderBy", "").startswith("folder"):
             found.sort(key=lambda i: (not i.is_folder, i.name, i.id))
         else:
             found.sort(key=lambda i: (i.name, i.id))
@@ -894,6 +908,8 @@ class FakeDrive:
             return item.trashed == (args[0] == "true")
         if name == "mime":
             return (item.mime_type == args[1]) == (args[0] == "=")
+        if name == "name":  # the words that begin so
+            return any(word.startswith(args[0].casefold()) for word in _words(item.name))
         # sharedWithMe: shared directly with the account by someone else, outside shared drives.
         return (
             item.drive_id is None

@@ -14,6 +14,8 @@ GET    /drive/folders         -> DriveFolderList, my own folders (`drive:connect
                                  `drive_folder_not_found`, 503 `drive_unavailable`,
                                  `drive_unreachable`
 
+GET    /drive/files           -> DriveFiles, my own folders and files (spec 053), like the folders
+
 A browser cannot send the CSRF header when it navigates: the interface first POSTs (CSRF), then
 navigates to the fixed address `/api/drive/authorize`, which redirects; it never navigates to an
 address given by an answer. The browser never receives a Google token nor the code's exchange
@@ -72,9 +74,12 @@ from app.schemas.drive import (
     DriveCallbackResult,
     DriveConnection,
     DriveExportConnection,
+    DriveFileLocation,
+    DriveFiles,
     DriveFolderList,
     DriveFolderLocation,
     DriveId,
+    DriveSearchedName,
 )
 from app.schemas.emails import MailSendingConnection
 from app.schemas.mail import MailConnection
@@ -82,6 +87,7 @@ from app.services import (
     calendar_connections,
     drive_connections,
     drive_export_connections,
+    drive_files,
     email_rules,
     mail_connections,
     mail_sending_connections,
@@ -341,6 +347,37 @@ async def list_drive_folders(
     await db.release()
     folders = await drive.list_folders(principal, connection, location, folder_id)
     return DriveFolderList(folders=folders)
+
+
+@router.get("/files", name="browse_drive_files", response_model=DriveFiles)
+async def browse_drive_files(
+    principal: Annotated[SessionPrincipal, require_somewhere("drive:connect")],
+    db: RequestDbDep,
+    drive: DriveDep,
+    settings: SettingsDep,
+    location: DriveFileLocation,
+    folder_id: Annotated[DriveId | None, Query(alias="id")] = None,
+    name: Annotated[DriveSearchedName | None, Query()] = None,
+) -> DriveFiles:
+    """What I can open there, to take a file into a discussion (spec 053, FR-2). `id` goes with
+    « folder », `name` with « search »; any other location ignores them."""
+    missing = {"folder": folder_id is None and "id", "search": name is None and "name"}
+    if field := missing.get(location):
+        raise RequestValidationError(
+            [{"type": "missing", "loc": ("query", field), "msg": "Field required", "input": None}]
+        )
+    drive.require_available()
+    connection = await drive_connections.read_mine(db)
+    await db.release()
+    return await drive_files.browse(
+        drive,
+        principal,
+        connection,
+        location,
+        folder_id=folder_id,
+        name=name,
+        max_file_bytes=settings.attachment_max_file_bytes,
+    )
 
 
 # --- the authorization to send a result to Google (spec 022) ---

@@ -4,11 +4,12 @@ import { messageFor } from '../../lib/errors'
 import { formatBytes, formatDate } from '../../lib/format'
 import { ACCEPT_ATTRIBUTE, LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { useLeaveGuard } from '../../lib/leaveGuard'
-import { CompanyDataAllowed, PublicDataAllowed } from '../applications/allowed'
+import { CompanyDataAllowed, DriveFilesAllowed, PublicDataAllowed } from '../applications/allowed'
 import { OriginLink } from '../applications/Origin'
-import { originLines, producerLine } from '../applications/originWords'
+import { isReadable, originLines, producerLine } from '../applications/originWords'
 import { PublicData } from '../applications/PublicData'
 import { CompanyData } from '../data-sources/CompanyData'
+import { DriveFiles } from '../drive/DriveFiles'
 import { BAR_BUTTON, BAR_ICON, BUTTON, DANGER_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import { MoreAbout } from '../layout/MoreAbout'
@@ -65,6 +66,7 @@ export function Attachments({
   const listId = useId()
   const mayPickPublic = useContext(PublicDataAllowed) && canAdd
   const mayPickCompany = useContext(CompanyDataAllowed) && canAdd
+  const mayPickDrive = useContext(DriveFilesAllowed) && canAdd
   const opener = useRef<Element | null>(null)
   const attached = list?.attachments ?? []
   useLeaveGuard(isSending)
@@ -72,6 +74,15 @@ export function Attachments({
     setWasAnswering(isAnswering)
     if (isAnswering) setIsOpen(false)
   }
+
+  // The answer, or its refusal, may have shown that Drive no longer opens one of them.
+  const reload = useEffectEvent(() => {
+    const isFromDrive = attached.some(({ origin }) => origin?.source === 'google_drive')
+    if (isFromDrive || files.refreshed !== null) files.reload()
+  })
+  useEffect(() => {
+    if (!isAnswering) reload()
+  }, [isAnswering])
 
   // What had the focus is gone: a file sent, removed or deleted.
   const shown = `${chosen.map((f) => f.key).join()} ${attached.map((f) => f.id).join()}`
@@ -111,7 +122,15 @@ export function Attachments({
 
   if (!canAdd && attached.length === 0 && files.error === null) return null
 
-  const isBare = chosen.length === 0 && attached.length === 0 && files.error === null
+  // Read again and refused, its line is gone with its file: said here (spec 053, FR-9).
+  const gone =
+    files.refreshed?.isRefusal === true &&
+    files.refreshing === null &&
+    !attached.some(({ id }) => id === files.refreshed?.id)
+      ? files.refreshed.message
+      : null
+  const isBare =
+    chosen.length === 0 && attached.length === 0 && files.error === null && gone === null
   const restart = ({ file }: ChosenFile) => {
     onNew()
     files.choose([file])
@@ -150,6 +169,13 @@ export function Attachments({
           onTaken={onPicked}
         />
       )}
+      {mayPickDrive && files.picking?.what === 'drive' && (
+        <DriveFiles
+          onTake={(choice) => files.takeDrive(start, choice)}
+          onClose={closePick}
+          onTaken={onPicked}
+        />
+      )}
       {chosen.length > 0 && (
         <div className="space-y-3 rounded-lg border border-line p-3">
           <ul aria-label="Fichiers à joindre" className="space-y-3">
@@ -173,6 +199,11 @@ export function Attachments({
             : "L'état des fichiers ne peut pas être mis à jour pour le moment."}
         </p>
       )}
+      {gone !== null && (
+        <p role="alert" className="text-sm text-pretty text-danger">
+          {gone}
+        </p>
+      )}
       {files.deleteError !== null && (
         <p role="alert" className="text-sm text-danger">
           {files.deleteError}
@@ -182,7 +213,7 @@ export function Attachments({
         <div id={listId} className="rounded-lg border border-line px-3 py-1">
           <ul aria-label="Fichiers joints" className="divide-y divide-line">
             {attached.map((file) => (
-              <AttachedRow key={file.id} file={file} files={files} />
+              <AttachedRow key={file.id} file={file} files={files} canAdd={canAdd && !isAnswering} />
             ))}
           </ul>
           {list.volume.used_bytes >= list.volume.limit_bytes * NEARLY_FULL && (
@@ -308,13 +339,24 @@ function ChosenRow({
   )
 }
 
-function AttachedRow({ file, files }: { file: Attachment; files: AttachmentsOf }) {
+function AttachedRow({
+  file,
+  files,
+  canAdd,
+}: {
+  file: Attachment
+  files: AttachmentsOf
+  canAdd: boolean
+}) {
   const [isAsking, setIsAsking] = useState(false)
   const [isKeeping, setIsKeeping] = useState(false)
   const keepButton = useRef<HTMLButtonElement>(null)
   const deleteButton = useRef<HTMLButtonElement>(null)
   const textId = useId()
   const isDeleting = files.deleting === file.id
+  const isRefreshing = files.refreshing === file.id
+  const isFromDrive = file.origin?.source === 'google_drive'
+  const said = files.refreshed?.id === file.id ? files.refreshed : null
   const { preview } = file
   const label = sourceLabel('image', 1, file.name)
 
@@ -366,8 +408,19 @@ function AttachedRow({ file, files }: { file: Attachment; files: AttachmentsOf }
             </div>
           )}
         </div>
-        <div className="flex gap-2 empty:hidden">
-          {file.reading === 'immediate' && files.conversationId !== null && !isAsking && !isKeeping && (
+        <div className="flex flex-wrap gap-2 empty:hidden">
+          {canAdd && file.origin != null && isReadable(file.origin) && !isAsking && !isKeeping && (
+            <button
+              type="button"
+              aria-label={`Relire la source de ${file.name}`}
+              aria-disabled={files.isSending}
+              onClick={() => !files.isSending && void files.refresh(file)}
+              className={`${BUTTON} aria-disabled:cursor-default aria-disabled:opacity-60`}
+            >
+              {isRefreshing ? 'Lecture…' : 'Relire la source'}
+            </button>
+          )}
+          {!isFromDrive && file.reading === 'immediate' && files.conversationId !== null && !isAsking && !isKeeping && (
             <button
               ref={keepButton}
               type="button"
@@ -391,6 +444,14 @@ function AttachedRow({ file, files }: { file: Attachment; files: AttachmentsOf }
           )}
         </div>
       </div>
+      {said !== null && (
+        <p
+          role={said.isRefusal ? 'alert' : undefined}
+          className={`mt-1 text-sm text-pretty ${said.isRefusal ? 'text-danger' : 'text-ok'}`}
+        >
+          {said.message}
+        </p>
+      )}
       {isKeeping && files.conversationId !== null && (
         <KeepAttachment
           orgId={files.orgId}

@@ -33,7 +33,7 @@ from app.services import configured_agents, conversations, knowledge_bases
 from app.services.attachments import Target
 
 
-async def _permitted(db: RequestDb, ctx: OrgContext, *needed: OrganizationPermission) -> OrgContext:
+async def permitted(db: RequestDb, ctx: OrgContext, *needed: OrganizationPermission) -> OrgContext:
     """`ctx` with the permissions held now: the role may have changed since the route's gate."""
     held = await permissions_now(db, ctx.organization_id, ctx.principal.user_id)
     if not held.issuperset(needed):
@@ -56,7 +56,7 @@ async def existing(
     whose messages each have their own (spec 040); the file is refused if it could not read it."""
     settings: Settings = request.app.state.settings
     now = clock.now()
-    ctx = await _permitted(db, ctx, "attachments:add")
+    ctx = await permitted(db, ctx, "attachments:add")
     c = tables.conversations
     row = (
         await db.connection.execute(
@@ -132,7 +132,7 @@ async def new_rag(
 ) -> Target:
     """A new conversation with `rag`, or with « Forge » (spec 040): 0 to 10 distinct bases, each
     readable, as for a first message (FR-3)."""
-    ctx = await _permitted(db, ctx, "attachments:add", "agents:use")
+    ctx = await permitted(db, ctx, "attachments:add", "agents:use")
     check_knowledge_base_ids(list(knowledge_base_ids), request.app.state.settings, with_file=True)
     bases = await knowledge_bases.require_readable(db, ctx, knowledge_base_ids, now=clock.now())
     model = await attachment_model(
@@ -164,7 +164,7 @@ async def new_configured(
 ) -> Target:
     """A new conversation with a configured agent, on ALL its bases as for a first message; none
     readable is no refusal, since there is a file (FR-3)."""
-    ctx = await _permitted(db, ctx, "attachments:add", "configured_agents:use")
+    ctx = await permitted(db, ctx, "attachments:add", "configured_agents:use")
     await configured_agents.authorize(db, ctx, agent_id, "agent:run", now=clock.now())
     config = await configured_agents.run_configuration(db, ctx, agent_id)
     readable = await knowledge_bases.readable_now(db, ctx, config.knowledge_base_ids)

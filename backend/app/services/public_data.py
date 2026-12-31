@@ -22,6 +22,7 @@ from app.schemas.public_data import (
     PublicDatasetHit,
     PublicDatasets,
     PublicDatasetView,
+    PublicFileChoice,
     PublicFileProblem,
     PublicFileView,
     PublicOrigin,
@@ -139,7 +140,7 @@ def problem(file: PublicFile, settings: Settings) -> PublicFileProblem | None:
     return None
 
 
-def origin(about: Dataset, now: datetime) -> PublicOrigin:
+def origin(about: Dataset, choice: PublicFileChoice, now: datetime) -> PublicOrigin:
     return PublicOrigin(
         publisher=about.publisher,
         dataset=about.title,
@@ -147,6 +148,8 @@ def origin(about: Dataset, now: datetime) -> PublicOrigin:
         updated_at=about.updated_at,
         license=about.license,
         taken_at=now,
+        dataset_id=choice.dataset_id,
+        file_id=choice.file_id,
     )
 
 

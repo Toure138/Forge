@@ -29,7 +29,7 @@ class Attachment(BaseModel):
     reading: AttachmentReading = "indexed"
     expires_at: datetime | None = None  # exactly for an immediate one
     preview: AttachmentPreview | None = None  # a ready image (spec 028, FR-15)
-    origin: Origin | None = None  # specs 051 and 052
+    origin: Origin | None = None  # specs 051 to 053
 
     @model_validator(mode="after")
     def _reason_only_in_error(self) -> Self:
@@ -57,4 +57,12 @@ class AttachmentConversation(BaseModel):
 
 class AttachmentAdded(BaseModel):
     conversation: AttachmentConversation
+    attachment: Attachment
+
+
+class AttachmentRefreshed(BaseModel):
+    """Its source read again (spec 053): the same file when nothing changed, or the one that took
+    its place."""
+
+    changed: bool
     attachment: Attachment

@@ -7,6 +7,9 @@ export const PublicDataAllowed = createContext(false)
 /** Spec 052 (FR-8): is a database of the organization open to me. */
 export const CompanyDataAllowed = createContext(false)
 
+/** Spec 053 (FR-1): may I take a file of my Drive into a discussion, once connected. */
+export const DriveFilesAllowed = createContext(false)
+
 export function mayUsePublicData(
   organization: Pick<ActiveOrganization, 'permissions' | 'public_data'>,
 ): boolean {

@@ -8,16 +8,19 @@ import {
   type AttachmentAdded,
   type AttachmentTarget,
   type DataChoice,
+  type DriveFileChoice,
   type ModelRef,
   type PublicFileChoice,
   deleteAttachment,
   listAttachments,
+  refreshAttachment,
   takeData,
+  takeDriveFile,
   takePublicFile,
   uploadAttachment,
 } from '../../lib/api'
 import { errorMessage, messageFor } from '../../lib/errors'
-import { formatBytes } from '../../lib/format'
+import { formatBytes, formatTime } from '../../lib/format'
 import { isAcceptedFileName } from '../../lib/knowledgeBases'
 import { attachmentState } from './attachmentWords'
 
@@ -27,8 +30,15 @@ export const REFRESH_INTERVAL_MS = 3_000
 /** The model of the conversation may not read a confidential file (FR-19): start another one. */
 export const NOT_CONFIDENTIAL = 'conversation_model_not_confidential'
 
-/** The public data, or those of the organization: from one of its databases, or any. */
-export type Picking = { what: 'public' } | { what: 'company'; sourceId?: string }
+/** The public data, my Drive, or the data of the organization: from one of its databases, or any. */
+export type Picking = { what: 'public' } | { what: 'drive' } | { what: 'company'; sourceId?: string }
+
+/** What reading a source again said (spec 053), under its file. */
+export interface Refreshed {
+  id: string
+  message: string
+  isRefusal: boolean
+}
 
 /** Nothing to read at once (spec 047, FR-6): an image, or a scanned document. */
 export const NO_TEXT = 'attachment_no_text'
@@ -110,6 +120,8 @@ export function useAttachments(
   const [deleteError, setDeleteError] = useState<string | null>(null)
   /** What is being chosen outside (specs 051 and 052). */
   const [picking, setPicking] = useState<Picking | null>(null)
+  const [refreshing, setRefreshing] = useState<string | null>(null)
+  const [refreshed, setRefreshed] = useState<Refreshed | null>(null)
   const lastKey = useRef(0)
   const running = useRef<AbortController | null>(null)
   /** What the last reading said, to tell what has changed since. */
@@ -291,6 +303,51 @@ export function useAttachments(
   const takeCompany = (start: AttachmentTarget | null, choice: DataChoice) =>
     take(start, (target, signal) => takeData(orgId, target, choice, signal))
 
+  const takeDrive = (start: AttachmentTarget | null, choice: DriveFileChoice) =>
+    take(start, (target, signal) => takeDriveFile(orgId, target, choice, signal))
+
+  /** Its source, as it is now (spec 053): a new version takes the place of this one. */
+  const refresh = async ({ id, name }: Attachment) => {
+    if (conversationId === null || running.current !== null) return
+    const abort = new AbortController()
+    running.current = abort
+    setIsSending(true)
+    setRefreshing(id)
+    setRefreshed(null)
+    try {
+      const { changed, attachment } = await refreshAttachment(orgId, conversationId, id, abort.signal)
+      if (abort.signal.aborted) return
+      const at = `à ${formatTime(attachment.origin?.taken_at ?? attachment.created_at)}`
+      const message = changed ? `Nouvelle version, consultée ${at}` : `Rien n'a changé, vérifié ${at}`
+      setKnown((prev) =>
+        prev === null || prev.list === null
+          ? prev
+          : {
+              ...prev,
+              list: {
+                ...prev.list,
+                attachments: prev.list.attachments.map((f) => (f.id === id ? attachment : f)),
+              },
+            },
+      )
+      setRefreshed({ id: attachment.id, message, isRefusal: false })
+      setAnnouncement(`${name} : ${message}`)
+    } catch (error) {
+      if (abort.signal.aborted) return
+      setRefreshed({ id, message: refusalOf(error)?.message ?? messageFor('unknown'), isRefusal: true })
+    }
+    running.current = null
+    setIsSending(false)
+    setRefreshing(null)
+    setAsked((now) => ({ ...now, version: now.version + 1 }))
+  }
+
+  /** The list once more: a question may have shown that Drive refuses a file. */
+  const reload = useCallback(() => {
+    setRefreshed(null)
+    setAsked((now) => ({ ...now, version: now.version + 1 }))
+  }, [])
+
   /** FR-20: the caller asked for a confirmation. */
   const remove = async ({ id, name }: Attachment) => {
     if (conversationId === null || deleting !== null) return
@@ -331,6 +388,8 @@ export function useAttachments(
     setAnnouncement('')
     setDeleteError(null)
     setPicking(null)
+    setRefreshing(null)
+    setRefreshed(null)
   }
 
   const pick = useCallback((wanted: Picking | null) => setPicking(wanted), [])
@@ -360,6 +419,11 @@ export function useAttachments(
     send,
     takePublic,
     takeCompany,
+    takeDrive,
+    refresh,
+    refreshing,
+    refreshed,
+    reload,
     picking,
     pick,
     remove,

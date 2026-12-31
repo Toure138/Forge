@@ -167,6 +167,7 @@ OPEN_TO_GUESTS = {
 ABOUT_THEMSELVES = {
     "start_drive_authorization",
     "list_drive_folders",
+    "browse_drive_files",
     "start_mail_authorization",
     "start_calendar_authorization",
     "start_mail_sending_authorization",

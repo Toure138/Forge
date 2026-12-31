@@ -63,6 +63,7 @@ from app.schemas.search import CitationView
 from app.services import (
     conversation_reading,
     conversations,
+    drive_files,
     email_batches,
     mission_exports,
     result_files,
@@ -147,6 +148,7 @@ async def _calculation_of_answer(
     clock: ClockDep,
     settings: SettingsDep,
     store: StoreDep,
+    files: FileAccessDep,
     request: Request,
 ) -> CalculationOfAnswer:
     kept = await conversations.calculations_of(
@@ -161,10 +163,10 @@ async def _calculation_of_answer(
     one = next((one for one in kept if one.n == n), None)
     if one is None:
         raise calculation_unavailable()
+    await drive_files.require_open(files, ctx, conversation_id, store)
     state = request.app.state
-    access = AttachedOriginals(
-        state.engine, ctx.principal, ctx.organization_id, AttachedTo(conversation_id), store
-    )
+    attached = AttachedTo(conversation_id, drive_checked=True)
+    access = AttachedOriginals(state.engine, ctx.principal, ctx.organization_id, attached, store)
     return CalculationOfAnswer(n, one.calculation, access, state.calculations)
 
 

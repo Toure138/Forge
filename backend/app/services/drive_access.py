@@ -290,6 +290,7 @@ class LiveChecks:
         self._max_time = timedelta(seconds=bounds.seconds)
         self._budget = CheckBudget() if budget is None else budget
         self._decided: dict[str, bool] = {}
+        self._refused: set[str] = set()
         self._asked_at: dict[str, datetime] = {}  # when the question about a file left
         self.checks = 0  # files asked to Google by this search
         self.duration_ms = 0  # their time and that of `test_token`, on the injected clock
@@ -307,6 +308,11 @@ class LiveChecks:
             return set()
         return {file_id for file_id, allowed in self._decided.items() if allowed}
 
+    @property
+    def refused(self) -> set[str]:
+        """The files that Google frankly refuses to the reader; a doubt is in neither set."""
+        return set() if self._reader.token.lost is not None else set(self._refused)
+
     async def check(self, file_ids: Sequence[str]) -> dict[str, bool]:
         """Whether the reader may read each of `file_ids` now (True only on a frank yes)."""
         wanted = list(dict.fromkeys(file_ids))
@@ -315,6 +321,8 @@ class LiveChecks:
             known = await self._cached(new)
             self._decided |= known
             answers = await self._ask([file_id for file_id in new if file_id not in known])
+            self._refused |= {f for f, allowed in known.items() if not allowed}
+            self._refused |= {f for f, answer in answers.items() if answer == "denied"}
             for file_id in new:
                 self._decided.setdefault(file_id, answers.get(file_id) == "allowed")
             if self._reader.token.lost is None:

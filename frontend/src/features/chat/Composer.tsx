@@ -83,7 +83,7 @@ export function Composer({
   placeholder = 'Votre message…',
   focusAsked = 0,
   offersTable = false,
-  pickers: { onPublicData, onCompanyData } = {},
+  pickers: { onDrive, onPublicData, onCompanyData } = {},
   onSend,
   isBusy,
   onStop,
@@ -125,6 +125,7 @@ export function Composer({
     offersTable ||
     Boolean(extra) ||
     onPublicData !== undefined ||
+    onDrive !== undefined ||
     onCompanyData !== undefined ||
     openApplications !== undefined
 
@@ -360,6 +361,12 @@ export function Composer({
                 >
                   {asTable && <Icon name="check" />}
                   Répondre avec un tableau
+                </button>
+              )}
+              {onDrive !== undefined && (
+                <button type="button" onClick={onDrive} className={BUTTON}>
+                  <Icon name="drive" />
+                  Google Drive
                 </button>
               )}
               {onCompanyData !== undefined && (

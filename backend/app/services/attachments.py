@@ -4,12 +4,12 @@ and the transaction that adds a file. The rights and the model come from
 
 import logging
 import shutil
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 from uuid import UUID, uuid4
 
 import anyio
@@ -26,6 +26,7 @@ from app.core.errors import ApiError
 from app.core.llm.catalog import ModelEntry
 from app.db import tables
 from app.db.context import RequestDb, organization_transaction
+from app.ingestion.drive_fetch import package_fingerprint
 from app.ingestion.jobs import insert_passages
 from app.ingestion.reader import ReadError
 from app.schemas.attachments import (
@@ -40,14 +41,16 @@ from app.schemas.attachments import (
 from app.schemas.documents import DocumentStatus, MediaType
 from app.schemas.errors import ExistingDocument
 from app.schemas.models import ModelRef
-from app.schemas.origins import Origin
+from app.schemas.origins import ORIGIN, Origin
 from app.schemas.previews import IMAGES, AttachmentPreview
 from app.services import conversations, documents, previews, storage
 from app.services.file_checks import FileCheckError, check_content, name_key
 from app.services.immediate_reading import ReadNow
+from app.services.search import not_from_drive
 from app.services.storage import OriginalStore
 
 logger = logging.getLogger("forge.attachments")
+OFFICE: Final[frozenset[MediaType]] = frozenset({"docx", "pptx", "xlsx"})
 
 AttachmentEvent = Literal[
     "attachment_added", "attachment_refused", "attachment_deleted", "attachment_kept"
@@ -462,6 +465,152 @@ async def list_attachments(
     )
 
 
+@dataclass(frozen=True)
+class Taken:
+    """A file of a conversation that Forge took itself, whose source may be read again (spec
+    053)."""
+
+    id: UUID
+    conversation_id: UUID
+    name: str
+    media_type: MediaType
+    level: AttachmentLevel
+    sha256: str
+    origin: Origin
+
+
+async def taken(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    attachment_id: UUID,
+    settings: Settings,
+    *,
+    now: datetime,
+) -> Taken:
+    d = tables.documents
+    row = (
+        await db.connection.execute(
+            select(d).where(
+                _of_visible(ctx, conversation_id, now, settings.conversation_retention_days),
+                d.c.id == attachment_id,
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise attachment_not_found()
+    if row.origin is None or row.reading != "immediate":
+        raise not_refreshable()
+    return Taken(
+        row.id,
+        conversation_id,
+        row.name,
+        row.media_type,
+        row.attachment_level,
+        row.sha256,
+        ORIGIN.validate_python(row.origin),
+    )
+
+
+def not_refreshable() -> ApiError:
+    return ApiError(409, "attachment_not_refreshable", "This file has no source to read again.")
+
+
+async def same_content(
+    old: Taken, ctx: OrgContext, staged: documents.Staged, store: OriginalStore, settings: Settings
+) -> bool:
+    """Whether the source still says what `old` holds. An Office package made again has other
+    dates: what it contains is compared."""
+    if staged.sha256 == old.sha256:
+        return True
+    if old.media_type not in OFFICE:
+        return False
+    limit = settings.read_max_archive_entries
+
+    def compared() -> bool:
+        kept = store.path_for(ctx.organization_id, old.id)
+        try:
+            return package_fingerprint(kept, max_entries=limit) == package_fingerprint(
+                staged.path, max_entries=limit
+            )
+        except ReadError:
+            return False
+
+    return await anyio.to_thread.run_sync(compared)
+
+
+async def consulted(
+    db: RequestDb, ctx: OrgContext, old: Taken, origin: Origin, settings: Settings, *, now: datetime
+) -> Attachment:
+    """Nothing changed at the source: the file stays, with the time of this reading and its own
+    end."""
+    d = tables.documents
+    changed = await db.connection.scalar(
+        update(d)
+        .where(
+            _of_visible(ctx, old.conversation_id, now, settings.conversation_retention_days),
+            d.c.id == old.id,
+        )
+        .values(origin=origin.model_dump(mode="json"), updated_at=now)
+        .returning(d.c.id)
+    )
+    if changed is None:
+        raise attachment_not_found()
+    files = await list_attachments(db, ctx, old.conversation_id, settings, now=now)
+    return next(one for one in files.attachments if one.id == old.id)
+
+
+async def replacing(db: RequestDb, ctx: OrgContext, old: Taken) -> None:
+    """In the transaction that adds its new version (`add`): two never stay side by side. Its
+    original goes once that is done (`storage.delete_originals`)."""
+    if not await _delete(db, ctx, old.conversation_id, [old.id]):
+        raise attachment_not_found()
+
+
+async def _delete(
+    db: RequestDb, ctx: OrgContext, conversation_id: UUID, attachment_ids: Collection[UUID]
+) -> list[UUID]:
+    d = tables.documents
+    rows = await db.connection.execute(
+        delete(d)
+        .where(
+            d.c.organization_id == ctx.organization_id,
+            d.c.uploaded_by == ctx.principal.user_id,
+            d.c.conversation_id == conversation_id,
+            d.c.id.in_(attachment_ids),
+        )
+        .returning(d.c.id)
+    )
+    return list(rows.scalars())
+
+
+async def from_drive(
+    db: RequestDb, ctx: OrgContext, conversation_id: UUID
+) -> list[tuple[UUID, str]]:
+    """The files of a conversation that its author took from their Drive, with those of Drive."""
+    d = tables.documents
+    rows = await db.connection.execute(
+        select(d.c.id, d.c.origin["file_id"].astext).where(
+            d.c.organization_id == ctx.organization_id,
+            d.c.uploaded_by == ctx.principal.user_id,
+            d.c.conversation_id == conversation_id,
+            ~not_from_drive(),
+        )
+    )
+    return [(row[0], row[1]) for row in rows]
+
+
+async def forget(
+    db: RequestDb, ctx: OrgContext, conversation_id: UUID, attachment_ids: Collection[UUID]
+) -> list[UUID]:
+    """Drive no longer lets the person open these (spec 053, FR-7): their rows and passages; the
+    caller deletes the originals."""
+    gone = await _delete(db, ctx, conversation_id, attachment_ids)
+    for attachment_id in gone:
+        log_event("attachment_deleted", ctx, document_id=attachment_id, code="drive_file_removed")
+    return gone
+
+
 async def _image_previews(
     db: RequestDb, ctx: OrgContext, attachment_ids: Sequence[UUID]
 ) -> dict[UUID, AttachmentPreview]:
@@ -506,6 +655,13 @@ async def download(
     return response
 
 
+def attachment_from_drive() -> ApiError:
+    """A base would forget who may open it in Drive (spec 053, FR-8)."""
+    return ApiError(
+        409, "attachment_from_drive", "A file taken from Drive is not kept in a knowledge base."
+    )
+
+
 def confidential_attachment() -> ApiError:
     return ApiError(
         409, "attachment_confidential", "A confidential file goes to a confidential base only."
@@ -529,7 +685,12 @@ async def copy_to_keep(
     row = (
         await db.connection.execute(
             select(
-                d.c.name, d.c.media_type, d.c.size_bytes, d.c.sha256, d.c.attachment_level
+                d.c.name,
+                d.c.media_type,
+                d.c.size_bytes,
+                d.c.sha256,
+                d.c.attachment_level,
+                (~not_from_drive()).label("from_drive"),
             ).where(
                 _of_visible(ctx.org, conversation_id, now, settings.conversation_retention_days),
                 d.c.id == attachment_id,
@@ -539,6 +700,8 @@ async def copy_to_keep(
     ).one_or_none()
     if row is None:
         raise attachment_not_found()
+    if row.from_drive:
+        raise attachment_from_drive()
     if row.attachment_level == "confidential" and ctx.level != "confidential":
         raise confidential_attachment()
     await db.release()

@@ -48,6 +48,7 @@ async def viewable(
             .where(_d.c.id.in_(document_ids))
             .where(_d.c.status == "indexed")
             .where(_d.c.drive_item_id.is_(None))
+            .where(_d.c.origin["source"].astext.is_distinct_from("google_drive"))  # spec 053
             .where(_d.c.media_type.in_(ILLUSTRATED))
         )
     ).all()

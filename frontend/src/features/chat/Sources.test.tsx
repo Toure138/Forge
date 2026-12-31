@@ -415,7 +415,7 @@ it('un fichier public dit son producteur, sa date et son lien ; un fichier à mo
     .getAllByText(/\.csv$/)
     .map((name) => name.closest('li')!)
   expect(first).toHaveTextContent('Donnée publique : INSEE')
-  expect(first).toHaveTextContent('Mis à jour le 5 octobre 2026, pris le 31 décembre 2026')
+  expect(first).toHaveTextContent('Mis à jour le 5 octobre 2026, consulté le 31/12/2026')
   expect(within(first).getByRole('link')).toHaveAttribute('href', origin.address)
   expect(second).toHaveTextContent('Fichier joint')
   expect(second).not.toHaveTextContent('Donnée publique')

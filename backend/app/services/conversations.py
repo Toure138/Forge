@@ -67,6 +67,8 @@ from app.schemas.conversations import (
     HistoryCursor,
 )
 from app.schemas.copilot import PageExcerpt, PageLevel
+from app.schemas.drive import DriveOrigin
+from app.schemas.origins import ORIGIN
 from app.schemas.previews import SourcePreview
 from app.schemas.search import Citation, CitationView, PassageAddress
 from app.services import (
@@ -369,6 +371,7 @@ class ConversationFiles:
     confidential: bool = False
     pages: bool = False
     immediate: int = 0  # read during their upload (spec 047): no vector ever finds them
+    from_drive: int = 0  # taken from the person's Drive (spec 053): Google is asked again
     tables: int = 0  # those that Forge can calculate on (spec 048), once they are read
 
     @property
@@ -391,6 +394,7 @@ async def files_of(db: RequestDb, conversation_id: UUID) -> ConversationFiles:
             func.count().filter(waiting).label("not_ready"),
             func.count().filter(d.c.attachment_level == "confidential").label("confidential"),
             func.count().filter(d.c.reading == "immediate").label("immediate"),
+            func.count().filter(~search.not_from_drive()).label("from_drive"),
             func.count()
             .filter(d.c.status == "indexed", d.c.media_type.in_(search.TABLE_MEDIA))
             .label("tables"),
@@ -415,6 +419,7 @@ async def files_of(db: RequestDb, conversation_id: UUID) -> ConversationFiles:
         row.confidential > 0 or "confidential" in pages,
         bool(pages),
         row.immediate,
+        row.from_drive,
         row.tables,
     )
 
@@ -945,6 +950,7 @@ async def _attachment_passage_now(
             c.c.page_end,
             c.c.location_kind,
             d.c.name,
+            d.c.origin,
         )
         .select_from(
             c.join(d, and_(d.c.organization_id == c.c.organization_id, d.c.id == c.c.document_id))
@@ -1019,9 +1025,13 @@ async def open_citation(
             db, ctx, UUID(reference["document_id"]), attached.page_start
         )
         opened = _opened(n, reference, attached, None, None, page)
-        origin = await shown_sources.origin_of(db, UUID(reference["document_id"]))
-        if opened.citation is None or origin is None:
+        if opened.citation is None or attached.origin is None:
             return opened
+        origin = ORIGIN.validate_python(attached.origin)
+        if isinstance(origin, DriveOrigin):  # spec 053: read with the person's own rights, now
+            await db.release()
+            if drive_check is None or not await drive_check(origin.file_id, (), True):
+                return CitationView(status="access_removed", citation=None)
         return opened.model_copy(
             update={"citation": opened.citation.model_copy(update={"origin": origin})}
         )

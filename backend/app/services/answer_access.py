@@ -53,7 +53,7 @@ class CurrentSource:
     drive_path: list[str] | None
     acl_emails: tuple[str, ...]
     acl_uncertain: bool
-    origin: dict[str, Any] | None = None  # a public file (spec 051)
+    origin: dict[str, Any] | None = None  # of a file that Forge took itself (specs 051 to 053)
 
 
 async def _attached_sources(
@@ -104,10 +104,13 @@ async def _attached_sources(
                 page_end=row.page_end,
                 heading_path=list(row.heading_path),
             ),
-            file_id=None,
+            # Taken from a Drive (spec 053): asked to Google like a document of a mounted folder.
+            file_id=row.origin["file_id"]
+            if row.origin is not None and row.origin["source"] == "google_drive"
+            else None,
             drive_path=None,
             acl_emails=(),
-            acl_uncertain=False,
+            acl_uncertain=True,
             origin=row.origin,
         )
     return result

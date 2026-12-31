@@ -15,7 +15,12 @@ import { DataSourcesPanel } from './features/data-sources/DataSourcesPanel'
 import { useCompanyData } from './features/data-sources/useCompanyData'
 import { ToolServersPanel } from './features/tool-servers/ToolServersPanel'
 import { ApplicationsPanel, type Wish } from './features/applications/ApplicationsPanel'
-import { CompanyDataAllowed, PublicDataAllowed, mayUsePublicData } from './features/applications/allowed'
+import {
+  CompanyDataAllowed,
+  DriveFilesAllowed,
+  PublicDataAllowed,
+  mayUsePublicData,
+} from './features/applications/allowed'
 import { AuditLogPanel } from './features/audit/AuditLogPanel'
 import { AuthProvider } from './features/auth/AuthProvider'
 import { LoginPage } from './features/auth/LoginPage'
@@ -65,6 +70,7 @@ import { OpenMyDriveProvider } from './lib/driveNavigation'
 import { type Destination, ForgeNavigationProvider } from './lib/forgeNavigation'
 import { SaveAsMethodProvider } from './lib/methodNavigation'
 import { errorMessage, messageFor } from './lib/errors'
+import { AUTHORIZATION_WINDOW } from './features/workflows/useGoogleAuthorization'
 import type { PersonalAuthorization } from './lib/personalSources'
 import {
   ResultExportAllowed,
@@ -91,11 +97,12 @@ export default function App() {
   )
 }
 
-type ReturnParam = 'drive_export' | PersonalAuthorization
+type ReturnParam = 'drive_export' | 'drive' | PersonalAuthorization
 const RETURN_PARAMS: readonly ReturnParam[] = ['drive_export', 'mail', 'calendar', 'mail_sending']
 const GIVEN: Readonly<Record<ReturnParam, string>> = {
   drive_export:
     "L'autorisation est donnée : l'envoi reprend dans Forge. Vous pouvez fermer cette fenêtre.",
+  drive: 'Votre Drive est connecté. Vous pouvez fermer cette fenêtre.',
   mail: 'La lecture de vos courriels est autorisée. Vous pouvez fermer cette fenêtre.',
   calendar: 'La lecture de votre agenda est autorisée. Vous pouvez fermer cette fenêtre.',
   mail_sending: "L'envoi depuis votre Gmail est autorisé. Vous pouvez fermer cette fenêtre.",
@@ -110,7 +117,9 @@ const GIVEN: Readonly<Record<ReturnParam, string>> = {
  */
 function readExportReturn(): { result: 'connected' | 'failed'; param: ReturnParam } | null {
   const params = new URLSearchParams(window.location.search)
-  const param = RETURN_PARAMS.findLast((name) => params.has(name))
+  // `drive` also comes back to « Mon Drive », in the page itself: only the name of the window tells.
+  const names = window.name === AUTHORIZATION_WINDOW ? [...RETURN_PARAMS, 'drive' as const] : RETURN_PARAMS
+  const param = names.findLast((name) => params.has(name))
   if (param === undefined || !window.opener) return null
   return { result: params.get(param) === 'connected' ? 'connected' : 'failed', param }
 }
@@ -287,6 +296,19 @@ function hasDrive({ state, hasPersonal }: MyDrive): boolean {
   if (hasPersonal) return true
   if (state.status !== 'ready') return false
   return state.connection.can_connect || state.connection.state !== 'not_connected'
+}
+
+/** Spec 053: connected or not, for the choice of a file proposes to connect. */
+function mayUseDrive(
+  { permissions }: Pick<ActiveOrganization, 'permissions'>,
+  { state }: MyDrive,
+): boolean {
+  return (
+    permissions.includes('attachments:add') &&
+    permissions.includes('drive:connect') &&
+    state.status === 'ready' &&
+    state.connection.drive_available
+  )
 }
 
 /** Without any organization, a Drive connection can still be disconnected (spec 006, FR-9). */
@@ -724,6 +746,7 @@ function OrganizationShell({
         <ResultFilesAllowed value={mayDownloadFiles(organization)}>
         <ResultExportAllowed value={mayExportResults(organization)}>
         <PublicDataAllowed value={mayUsePublicData(organization)}>
+        <DriveFilesAllowed value={mayUseDrive(organization, drive)}>
         <CompanyDataAllowed value={hasCompanyData}>
         <LeaveGuardProvider value={guard.report}>
           <OpenMyDriveProvider value={() => select('drive')}>
@@ -830,6 +853,7 @@ function OrganizationShell({
           )}
         </LeaveGuardProvider>
         </CompanyDataAllowed>
+        </DriveFilesAllowed>
         </PublicDataAllowed>
         </ResultExportAllowed>
         </ResultFilesAllowed>

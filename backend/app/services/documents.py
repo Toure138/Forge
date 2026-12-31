@@ -287,6 +287,20 @@ async def receive_body(
     return Staged(path=path, size=received, sha256=digest.hexdigest())
 
 
+async def measured(staged: Staged) -> Staged:
+    """`staged` once its file was written again."""
+
+    def measure() -> Staged:
+        content = staged.path.read_bytes()
+        return Staged(staged.path, len(content), hashlib.sha256(content).hexdigest())
+
+    try:
+        return await anyio.to_thread.run_sync(measure)
+    except BaseException:
+        await _discard(staged.path)
+        raise
+
+
 # --- 5. the real type -----------------------------------------------------------------------------
 
 

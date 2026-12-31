@@ -91,6 +91,7 @@ def test_from_the_words_to_the_file(world: World) -> None:
         "updated_at": "2026-08-11T12:37:53.751000Z",
         "license": "lov2",
         "taken_at": file["origin"]["taken_at"],
+        **TAKEN,
     }
     jobs = world.worker_query(world.acme, "SELECT count(*) AS n FROM ingestion_jobs")
     assert jobs[0]["n"] == 0  # never indexed

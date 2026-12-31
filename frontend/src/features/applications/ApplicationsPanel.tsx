@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import {
+  DRIVE_AUTHORIZE_URL,
   DRIVE_EXPORT_AUTHORIZE_URL,
   type Application,
   type ApplicationKey,
@@ -12,11 +13,11 @@ import {
 } from '../../lib/api'
 import { errorMessage, messageFor } from '../../lib/errors'
 import { ACCEPT_ATTRIBUTE } from '../../lib/knowledgeBases'
-import { AUTHORIZATIONS, type PersonalAuthorization } from '../../lib/personalSources'
+import { AUTHORIZATIONS } from '../../lib/personalSources'
 import { BADGE, BUTTON, FIELD, QUIET_BUTTON, SMALL_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import type { Picking } from '../chat/useAttachments'
-import { useGoogleAuthorization } from '../workflows/useGoogleAuthorization'
+import { type GoogleAuthorization, useGoogleAuthorization } from '../workflows/useGoogleAuthorization'
 import { FAMILY_LABELS, REASON_LABELS, isAbout, wordsOf } from './words'
 
 /** What a discussion opens with. */
@@ -250,7 +251,7 @@ const USES: Readonly<
   result_files: { label: 'Demander un document', go: {} },
   public_data: { label: 'Chercher des données', go: { picking: { what: 'public' } } },
   web: { label: 'Poser une question', go: {} },
-  google_drive: { label: 'Choisir un dossier', go: 'knowledge_bases' },
+  google_drive: { label: 'Choisir un fichier', go: { picking: { what: 'drive' } } },
   google_docs: { label: 'Demander un document', go: {} },
   gmail: { label: 'Poser une question', go: {} },
   google_calendar: { label: 'Poser une question', go: {} },
@@ -306,8 +307,9 @@ function UseIt({
 }
 
 const AUTHORIZED: Readonly<
-  Partial<Record<ApplicationKey, { kind: 'export' | PersonalAuthorization; url: string }>>
+  Partial<Record<ApplicationKey, { kind: GoogleAuthorization; url: string }>>
 > = {
+  google_drive: { kind: 'drive', url: DRIVE_AUTHORIZE_URL },
   google_docs: { kind: 'export', url: DRIVE_EXPORT_AUTHORIZE_URL },
   gmail: { kind: 'mail', url: AUTHORIZATIONS.mail.authorizeUrl },
   google_calendar: { kind: 'calendar', url: AUTHORIZATIONS.calendar.authorizeUrl },
@@ -322,7 +324,7 @@ interface ConnectProps {
   onScreen: Props['onScreen']
 }
 
-/** At Google, in a window apart; Drive itself is connected from its own screen. */
+/** At Google, in a window apart. */
 function Connect(props: ConnectProps) {
   const authorized = AUTHORIZED[props.application]
   if (authorized !== undefined) return <Authorize {...props} {...authorized} />
@@ -345,12 +347,15 @@ function ConnectButton({
   )
 }
 
-function Authorize({
+export function Authorize({
   kind,
   url,
   onReload,
   ...button
-}: ConnectProps & { kind: 'export' | PersonalAuthorization; url: string }) {
+}: Pick<ConnectProps, 'name' | 'state' | 'onReload'> & {
+  kind: GoogleAuthorization
+  url: string
+}) {
   const { state, start, cancel } = useGoogleAuthorization(kind, onReload)
   const isWaiting = state.status === 'waiting' || state.status === 'starting'
   return (

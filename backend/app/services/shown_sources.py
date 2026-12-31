@@ -85,11 +85,6 @@ async def _names(db: RequestDb, knowledge_base_ids: Collection[UUID]) -> dict[UU
     return {row.id: row.name for row in await db.connection.execute(statement)}
 
 
-async def origin_of(db: RequestDb, document_id: UUID) -> Origin | None:
-    """Where the file of a passage that its person opens comes from (specs 051 and 052)."""
-    return (await _origins(db, {document_id})).get(document_id)
-
-
 async def _origins(db: RequestDb, document_ids: Collection[UUID]) -> dict[UUID, Origin]:
     """Only among the files of the person of `db`: nobody else sees them."""
     if not document_ids:

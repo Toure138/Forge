@@ -19,14 +19,25 @@ export function licenseName(license: string): string {
 export const SOURCE_NAMES = { postgresql: 'PostgreSQL', supabase: 'Supabase' } as const
 
 export function producerLine(origin: Origin): string {
-  return origin.source === 'database'
-    ? `Base ${SOURCE_NAMES[origin.kind]} : ${origin.name}`
-    : `Donnée publique : ${origin.publisher ?? 'producteur non précisé'}`
+  switch (origin.source) {
+    case 'database':
+      return `Base ${SOURCE_NAMES[origin.kind]} : ${origin.name}`
+    case 'google_drive':
+      return 'Google Drive'
+    default:
+      return `Donnée publique : ${origin.publisher ?? 'producteur non précisé'}`
+  }
 }
 
 const COUNT = new Intl.NumberFormat('fr-FR')
 
-/** Where a taken file comes from, besides its first line (specs 051 and 052): untrusted text. */
+/** May Forge read its source again (spec 053): not a public file taken before its identifiers were
+ * kept. */
+export function isReadable(origin: Origin): boolean {
+  return origin.source !== 'data.gouv.fr' || (origin.dataset_id != null && origin.file_id != null)
+}
+
+/** Where a taken file comes from, besides its first line (specs 051 to 053): untrusted text. */
 export function originLines(origin: Origin): string[] {
   if (origin.source === 'database') {
     const { table, request, rows, taken_at } = origin
@@ -36,12 +47,20 @@ export function originLines(origin: Origin): string[] {
       `${COUNT.format(rows)} ${rows > 1 ? 'lignes' : 'ligne'}, le ${formatDateTime(taken_at)}`,
     ]
   }
+  if (origin.source === 'google_drive') {
+    const { name, modified_at, taken_at } = origin
+    return [
+      name,
+      ...(modified_at === null ? [] : [`Modifié le ${formatDateTime(modified_at)}`]),
+      `Consulté le ${formatDateTime(taken_at)}`,
+    ]
+  }
   const { dataset, updated_at, license, taken_at } = origin
   return [
     dataset,
     [
       updated_at === null ? null : `Mis à jour le ${formatDate(updated_at)}`,
-      `pris le ${formatDate(taken_at)}`,
+      `consulté le ${formatDateTime(taken_at)}`,
     ]
       .filter((one) => one !== null)
       .join(', '),

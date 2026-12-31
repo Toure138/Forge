@@ -6,6 +6,8 @@ GET    /api/drive/authorize                                   -> 302 to Google
 GET    /api/drive/callback                                    -> 302 to the app, `?drive=<result>`
 DELETE /api/drive/connection                                  -> 204
 GET    /api/drive/folders?location=&id=                       -> DriveFolderList (mine)
+GET    /api/drive/files?location=&id=&name=                   -> DriveFiles (mine, spec 053)
+POST   …/attachments/drive                                    -> `DriveFileChoice`
 GET    /api/knowledge-bases/{kb_id}/drive-mounts              -> DriveMountList
 POST   /api/knowledge-bases/{kb_id}/drive-mounts              -> body `DriveMountRequest`, 201
 DELETE /api/knowledge-bases/{kb_id}/drive-mounts/{mount_id}   -> 204
@@ -34,7 +36,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from app.schemas.documents import DocumentErrorReason, DocumentStatus
+from app.schemas.documents import DocumentErrorReason, DocumentStatus, MediaType
 
 # An identifier of Drive: the only variable part of the « open in Drive » link (P13, ADR-0007),
 # checked before it enters a URL, a `q=` or an answer. Mirror of `tables.DRIVE_ID_PATTERN`.
@@ -103,6 +105,57 @@ class DriveFolderList(BaseModel):
     """My own folders, read with my own token, sorted by name."""
 
     folders: Annotated[list[DriveFolder], Field(max_length=MAX_FOLDERS)]
+
+
+# --- a file taken into a discussion (spec 053) ---
+
+MAX_FILES = 200
+DriveFileLocation = Literal[
+    "recent", "my_drive", "shared_with_me", "shared_drives", "folder", "search"
+]
+DriveSearchedName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+]
+# Why a file cannot be chosen.
+DriveFileProblem = Literal["format", "too_large"]
+
+
+class DriveFileView(BaseModel):
+    """`media_type`: what it is read as, a native one once exported. `size_bytes`: unknown of a
+    native file."""
+
+    id: DriveId
+    name: str
+    media_type: MediaType | None
+    size_bytes: int | None = Field(ge=0)
+    modified_at: datetime | None
+    problem: DriveFileProblem | None
+
+
+class DriveFiles(BaseModel):
+    """What I can open there, read with my own token. `more`: there are others, not listed."""
+
+    folders: Annotated[list[DriveFolder], Field(max_length=MAX_FOLDERS)]
+    files: Annotated[list[DriveFileView], Field(max_length=MAX_FILES)]
+    more: bool
+
+
+class DriveFileChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    file_id: DriveId
+    level: Literal["standard", "confidential"]
+
+
+class DriveOrigin(BaseModel):
+    """Where a taken file comes from. `version` tells whether its content changed since."""
+
+    source: Literal["google_drive"] = "google_drive"
+    file_id: DriveId
+    name: str
+    version: str | None
+    modified_at: datetime | None
+    taken_at: datetime
 
 
 # --- mounts of a base ---

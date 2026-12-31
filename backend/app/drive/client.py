@@ -51,6 +51,10 @@ FILE_FIELDS: Final = (
     "id,name,mimeType,parents,trashed,driveId,size,md5Checksum,modifiedTime,version,"
     "shortcutDetails(targetId,targetMimeType),permissions(type,emailAddress,domain,role)"
 )
+# Of a file that a person may choose (spec 053): never who else reads it.
+PICKED_FIELDS: Final = (
+    "id,name,mimeType,trashed,size,md5Checksum,modifiedTime,shortcutDetails(targetId)"
+)
 ACCESS_FIELDS: Final = "id,trashed"
 FOLDER_TYPE: Final = "application/vnd.google-apps.folder"
 FOLDER_FIELDS: Final = "id,mimeType,trashed,driveId"
@@ -148,6 +152,11 @@ def _checked_id(value: str) -> str:
     if not is_drive_id(value):
         raise InvalidDriveId()
     return value
+
+
+def _quoted(value: str) -> str:
+    """`value` inside the quotes of a `q=`: it never closes them."""
+    return value.replace("\\", "\\\\").replace("'", "\\'")
 
 
 def _error_reason(payload: Any) -> str | None:
@@ -400,6 +409,43 @@ class DriveClient:
                 break
             params["pageToken"] = page_token
         return found[:limit]
+
+    async def list_files(
+        self,
+        *,
+        parent_id: str | None = None,
+        shared: bool = False,
+        name: str | None = None,
+        limit: int,
+        drive_id: str | None = None,
+    ) -> FilePage:
+        """What a person chooses a file from (spec 053), at most `limit`, not in the trash: inside
+        `parent_id`, `shared` with them, whose `name` has words that begin so, or else their recent
+        files. One question to Google; a next page token only says that there is more."""
+        clauses = ["trashed = false"]
+        order = "folder,name_natural"
+        if parent_id is not None:
+            clauses.append(f"'{_checked_id(parent_id)}' in parents")
+        elif shared:
+            clauses.append("sharedWithMe = true")
+        elif name is not None:
+            clauses.append(f"name contains '{_quoted(name)}'")
+        else:
+            clauses.append(f"mimeType != '{FOLDER_TYPE}'")
+            order = "recency desc"
+        params = {
+            "q": " and ".join(clauses),
+            "fields": f"nextPageToken,files({PICKED_FIELDS})",
+            "pageSize": str(limit),
+            "orderBy": order,
+            "supportsAllDrives": "true",
+            "includeItemsFromAllDrives": "true",
+        }
+        if drive_id is not None:
+            params |= {"corpora": "drive", "driveId": _checked_id(drive_id)}
+        body = await self._get_json("files.list", "/files", params)
+        files = self._expect_files("files.list", body.get("files"))
+        return FilePage(files[:limit], self._expect_token("files.list", body.get("nextPageToken")))
 
     async def list_shared_drives(self, *, limit: int) -> list[dict[str, Any]]:
         """The shared drives the caller belongs to: `id` and `name`, at most `limit`."""

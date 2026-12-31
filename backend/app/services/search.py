@@ -191,10 +191,13 @@ class Passage:
 class AttachedTo:
     """The conversation whose files are searched with the bases (spec 017, FR-14): only the
     person's own, by the search's own filter. `standard_only`: the confidential ones left out, for a
-    model that may not receive them (FR-19). Without it, no search sees an attached file (FR-15)."""
+    model that may not receive them (FR-19). Without it, no search sees an attached file (FR-15).
+    `drive_checked`: Google has just said that the person may open the files taken from their Drive
+    (`drive_files.require_open`, spec 053); otherwise nothing of those is ever read."""
 
     conversation_id: UUID
     standard_only: bool = False
+    drive_checked: bool = False
 
 
 @dataclass(frozen=True)
@@ -278,6 +281,11 @@ def _of_document() -> ColumnElement[bool]:
     return and_(d.c.organization_id == c.c.organization_id, d.c.id == c.c.document_id)
 
 
+def not_from_drive() -> ColumnElement[bool]:
+    """The document was not taken from a Drive into a discussion (spec 053)."""
+    return tables.documents.c.origin["source"].astext.is_distinct_from("google_drive")
+
+
 def _readable_passages(
     organization_id: UUID,
     user_id: UUID,
@@ -299,6 +307,8 @@ def _readable_passages(
     )
     if attached.standard_only:
         of_files = and_(of_files, d.c.attachment_level == "standard")
+    if not attached.drive_checked:
+        of_files = and_(of_files, not_from_drive())
     return or_(of_bases, of_files)
 
 

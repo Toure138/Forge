@@ -77,8 +77,8 @@ describe('Applications (spec 051)', () => {
 
     const drive = await card('Google Drive')
     expect(drive.getByText('Compte : carole@acme.test')).toBeVisible()
-    await userEvent.click(drive.getByRole('button', { name: /Choisir un dossier/ }))
-    expect(onScreen).toHaveBeenLastCalledWith('knowledge_bases')
+    await userEvent.click(drive.getByRole('button', { name: /Choisir un fichier/ }))
+    expect(onChat).toHaveBeenLastCalledWith({ picking: { what: 'drive' } })
     await userEvent.click(drive.getByRole('button', { name: /Gérer/ }))
     expect(onScreen).toHaveBeenLastCalledWith('drive')
 

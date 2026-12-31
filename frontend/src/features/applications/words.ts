@@ -52,7 +52,7 @@ const WORDS: Readonly<Record<ApplicationKey, Words>> = {
     name: 'Google Drive',
     publisher: 'Google',
     icon: 'drive',
-    use: 'Interroger les documents d’un dossier de votre Drive.',
+    use: 'Prendre un Doc, un Sheet ou un fichier de votre Drive, et poser une question.',
     rights: 'Lecture seule, avec vos propres droits, vérifiés à chaque question.',
     goals: ['documents', 'dossier', 'facture', 'contrat', 'stockage', 'google docs'],
   },

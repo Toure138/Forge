@@ -149,7 +149,7 @@ describe('prendre un fichier public (spec 051)', () => {
     const [theirs, mine] = within(list).getAllByRole('listitem')
     expect(theirs).toHaveTextContent('Donnée publique : INSEE')
     await userEvent.click(within(theirs).getByText('Provenance'))
-    expect(theirs).toHaveTextContent('Mis à jour le 5 octobre 2026, pris le 31 décembre 2026')
+    expect(theirs).toHaveTextContent('Mis à jour le 5 octobre 2026, consulté le 31/12/2026')
     expect(theirs).toHaveTextContent('Licence : Licence Ouverte 2.0')
     expect(within(theirs).getByRole('link')).toHaveAttribute('href', VIEW.address)
     expect(mine).not.toHaveTextContent('Donnée publique')

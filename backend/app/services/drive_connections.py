@@ -352,6 +352,11 @@ def _folders(
     return sorted(folders, key=lambda f: (f.name.casefold(), f.id))
 
 
+def folders_shown(entries: list[dict[str, Any]]) -> list[DriveFolder]:
+    """Folders that Google listed with other things (spec 053)."""
+    return _folders(entries, "folder")
+
+
 async def open_folder(
     drive: DriveClient, folder_id: str, *, fields: str = FOLDER_FIELDS
 ) -> dict[str, Any]:

@@ -1,11 +1,42 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ApiError,
+  DRIVE_AUTHORIZE_URL,
   DRIVE_EXPORT_AUTHORIZE_URL,
+  getDriveConnection,
   getDriveExportConnection,
+  startDriveAuthorization,
   startDriveExportAuthorization,
 } from '../../lib/api'
 import { AUTHORIZATIONS, type PersonalAuthorization } from '../../lib/personalSources'
+
+/** To send to Google, to read my Drive (spec 053), or one of those that are given apart. */
+export type GoogleAuthorization = 'export' | 'drive' | PersonalAuthorization
+
+interface Calls {
+  authorizeUrl: string
+  start: () => Promise<void>
+  isGiven: () => Promise<boolean>
+}
+
+function callsOf(kind: GoogleAuthorization): Calls {
+  if (kind === 'export') {
+    return {
+      authorizeUrl: DRIVE_EXPORT_AUTHORIZE_URL,
+      start: startDriveExportAuthorization,
+      isGiven: async () => (await getDriveExportConnection()).status === 'active',
+    }
+  }
+  if (kind === 'drive') {
+    return {
+      authorizeUrl: DRIVE_AUTHORIZE_URL,
+      start: startDriveAuthorization,
+      isGiven: async () => (await getDriveConnection()).state === 'connected',
+    }
+  }
+  const { authorizeUrl, start, read } = AUTHORIZATIONS[kind]
+  return { authorizeUrl, start, isGiven: async () => (await read()).status === 'active' }
+}
 
 export type GoogleAuthorizationState =
   | { status: 'idle' }
@@ -16,6 +47,8 @@ export type GoogleAuthorizationState =
   | { status: 'expired' }
   | { status: 'failed'; code: string }
 
+/** The name of the window opened at Google. */
+export const AUTHORIZATION_WINDOW = 'forge-google-authorization'
 const EVERY_MS = 2_000
 const AT_MOST_MS = 5 * 60_000
 
@@ -25,7 +58,7 @@ const AT_MOST_MS = 5 * 60_000
  * goes to the FIXED address of Forge that redirects to Google. My authorization is read again every
  * 2 seconds, 5 minutes at most; once given, `onAuthorized` is called once. Leaving stops it.
  */
-export function useGoogleAuthorization(kind: 'export' | PersonalAuthorization, onAuthorized: () => void) {
+export function useGoogleAuthorization(kind: GoogleAuthorization, onAuthorized: () => void) {
   const [state, setState] = useState<GoogleAuthorizationState>({ status: 'idle' })
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** Each start, cancel or departure makes the previous reading obsolete. */
@@ -47,8 +80,9 @@ export function useGoogleAuthorization(kind: 'export' | PersonalAuthorization, o
     stop()
     const mine = round.current
     setState({ status: 'starting' })
+    const { authorizeUrl, start: prepare, isGiven } = callsOf(kind)
     try {
-      await (kind === 'export' ? startDriveExportAuthorization() : AUTHORIZATIONS[kind].start())
+      await prepare()
     } catch (error) {
       if (round.current === mine) {
         setState({ status: 'failed', code: error instanceof ApiError ? error.code : 'unknown' })
@@ -56,14 +90,13 @@ export function useGoogleAuthorization(kind: 'export' | PersonalAuthorization, o
       return
     }
     if (round.current !== mine) return
-    const opened = window.open(kind === 'export' ? DRIVE_EXPORT_AUTHORIZE_URL : AUTHORIZATIONS[kind].authorizeUrl, 'forge-google-authorization', 'popup')
+    const opened = window.open(authorizeUrl, AUTHORIZATION_WINDOW, 'popup')
     setState({ status: 'waiting', blocked: opened === null })
     const deadline = Date.now() + AT_MOST_MS
 
     const poll = () => {
       timer.current = setTimeout(() => {
-        void (kind === 'export' ? getDriveExportConnection() : AUTHORIZATIONS[kind].read())
-          .then((connection) => connection.status === 'active')
+        void isGiven()
           // A reading that fails is tried again at the next turn.
           .catch(() => false)
           .then((given) => {

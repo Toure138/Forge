@@ -250,6 +250,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   confirmation_expired: 'La demande de confirmation a expiré. Rien n’est parti.',
   confirmation_withdrawn: 'Cette demande n’est plus possible. Rien n’est parti.',
   tool_servers_unavailable: 'Les serveurs MCP sont indisponibles.',
+  registry_changed: 'La fiche du registre a changé. Cherchez ce serveur de nouveau.',
+  registry_disabled: "Le registre MCP est coupé dans la configuration de l'installation.",
   tool_server_limit_reached: 'Le nombre maximal de serveurs MCP est atteint.',
   tool_server_url_invalid: 'Saisissez une adresse HTTPS valide.',
   tool_server_host_not_allowed: 'Cet hôte n’est pas autorisé.',
@@ -372,6 +374,16 @@ const MESSAGES: Readonly<Record<string, string>> = {
   drive_not_connected: "Votre Drive n'est pas connecté. Connectez-le depuis l'onglet Mon Drive.",
   drive_reconnect_required:
     "La connexion de votre Drive n'est plus valable. Renouvelez-la depuis l'onglet Mon Drive.",
+  drive_file_not_found: 'Fichier introuvable ou inaccessible dans votre Drive.',
+  drive_file_removed:
+    "Un fichier n'est plus accessible dans votre Drive. Forge l'a retiré de la discussion.",
+  drive_not_permitted:
+    'Votre rôle ne permet plus de lire les fichiers venus de Drive.',
+  drive_export_refused:
+    "Google n'a pas pu convertir ce fichier. Téléchargez-le depuis Drive, puis joignez-le.",
+  attachment_not_refreshable: 'Cette source ne peut pas être relue. Reprenez le fichier.',
+  attachment_from_drive:
+    'Un fichier pris dans Drive ne se garde pas dans une base. Branchez plutôt son dossier Drive sur la base.',
   // One answer for a folder that does not exist, is not mine, is in the trash or is a file (FR-11).
   drive_folder_not_found: 'Dossier introuvable ou inaccessible.',
   drive_root_not_allowed:
