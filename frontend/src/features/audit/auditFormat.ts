@@ -258,6 +258,13 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'tool_server.tool_closed': 'Outil externe fermé',
   'tool_server.tool_kind_changed': 'Classement de l’outil modifié',
   'tool_server.tool_changed': 'Outil externe modifié, à revoir',
+  // Spec 052.
+  'data_source.created': 'Base de données ajoutée',
+  'data_source.updated': 'Base de données modifiée',
+  'data_source.reconnected': 'Connexion à une base remplacée',
+  'data_source.deleted': 'Base de données retirée',
+  'data_source.tables_changed': "Tables ouvertes d'une base modifiées",
+  'data_source.taken': "Données d'une base jointes à une discussion",
 }
 
 /** FR-12, AC-17: an administrator who gave themselves access to a base's content. */
@@ -288,6 +295,7 @@ const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
   // Spec 018: by id only (never its name).
   workflow: 'Workflow',
   tool_server: 'Serveur MCP',
+  data_source: 'Base de données',
 }
 
 const PERMISSION_LABELS: Readonly<
@@ -330,6 +338,7 @@ const PERMISSION_LABELS: Readonly<
   'conversations:manage_own': 'gérer ses conversations',
   'attachments:add': 'joindre des fichiers',
   'tool_servers:manage': 'gérer les serveurs MCP',
+  'data_sources:manage': 'gérer les bases de données',
   'mail:manage': 'gérer la lecture des courriels dans l’organisation',
   'mail:send': 'envoyer des courriels',
   'mail:manage_sending': "gérer l'envoi de courriels dans l’organisation",
@@ -1002,6 +1011,7 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (action === 'organization.deletion_scheduled') return new Set(['due_at', 'invitations'])
   if (action === 'organization.deletion_cancelled') return new Set()
   if (action.startsWith('support.')) return new Set(['hours', 'part', 'reason', 'user_id'])
+  if (action.startsWith('data_source.')) return new Set(['kind', 'level', 'audience', 'renamed', 'people', 'other_database', 'opened', 'closed', 'tables', 'table_id', 'rows', 'summary'])
   if (action.startsWith('tool_server.')) return new Set(['name', 'host', 'level', 'name_before', 'name_after', 'host_before', 'host_after', 'level_before', 'level_after', 'address_changed', 'tool', 'kind_before', 'kind_after'])
   return isDriveAction(action) ? DRIVE_KEYS : null
 }
@@ -1190,6 +1200,28 @@ export function detailLines(event: AuditEntry): string[] {
       lines.push(`Effacement prévu le ${formatDate(dueAt)}`)
     }
     if (typeof invitations === 'number') lines.push(`Invitations annulées : ${invitations}`)
+    return lines
+  }
+  if (event.action.startsWith('data_source.')) {
+    const said = (key: string, label: string, words: Readonly<Record<string, string>>) => {
+      const value = take(key)
+      if (typeof value === 'string' && Object.hasOwn(words, value)) lines.push(`${label} : ${words[value]}`)
+    }
+    const counted = (key: string, label: string) => {
+      const value = take(key)
+      if (typeof value === 'number') lines.push(`${label} : ${value}`)
+    }
+    said('kind', 'Genre', { postgresql: 'PostgreSQL', supabase: 'Supabase' })
+    said('level', 'Niveau', LEVEL_LABELS)
+    said('audience', 'Ouverte', { admins: 'aux administrateurs', members: 'à tous les membres', chosen: 'à des personnes choisies' })
+    if (take('renamed') === true) lines.push('Nom modifié')
+    if (event.details.audience === 'chosen') counted('people', 'Personnes')
+    if (take('other_database') === true) lines.push('Autre base : tables fermées')
+    counted('opened', 'Tables ouvertes')
+    counted('closed', 'Tables fermées')
+    counted('tables', 'Tables au total')
+    counted('rows', 'Lignes')
+    if (event.action === 'data_source.taken') lines.push(take('summary') === true ? 'Résumé' : 'Détail')
     return lines
   }
   if (event.action.startsWith('support.')) {

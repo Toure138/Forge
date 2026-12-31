@@ -17,7 +17,6 @@ import { MODE_LABELS, choiceSentence } from '../../lib/choice'
 import { MESSAGE_MODE_LABELS } from '../../lib/forge'
 import { type Destination, useForgeNavigation } from '../../lib/forgeNavigation'
 import { ConfirmBox } from '../agents/ConfirmBox'
-import { PublicDataAllowed } from '../applications/allowed'
 import { BUTTON } from '../agents/styles'
 import { ActionCard } from './ActionCard'
 import { AnalysisExchange } from './AnalystConversation'
@@ -44,6 +43,7 @@ import { useDiscussion } from './useDiscussion'
 import { useFollowEnd } from './useFollowEnd'
 import { useForgeBases } from './useForgeBases'
 import { type MissionStart, useMission } from './useMission'
+import { usePickers } from './usePickers'
 
 /** Its key in the list of the agents; the server calls so the discussions, not an agent. */
 export const FORGE_AGENT = 'forge'
@@ -138,16 +138,17 @@ export function ForgeConversation({
   )
   const files = useAttachments(orgId, discussion.id, chat.begin, view !== undefined)
 
-  const mayPickPublic = useContext(PublicDataAllowed) && canAttach && readsBases
+  const pickers = usePickers(files, canAttach && readsBases)
 
-  // From « Applications » (spec 051): the files chosen there, or the public data to search.
+  // From « Applications » (spec 051): the files chosen there, or the data to choose.
   const memory = useContext(DraftMemoryContext)
-  const { choose: chooseFiles, pickPublic } = files
+  const { choose: chooseFiles, pick } = files
   useEffect(() => {
     const given = memory?.takeFiles() ?? []
     if (given.length > 0) chooseFiles(given)
-    if (memory?.takePublicData() === true) pickPublic(true)
-  }, [memory, chooseFiles, pickPublic])
+    const picking = memory?.takePicking() ?? null
+    if (picking !== null) pick(picking)
+  }, [memory, chooseFiles, pick])
 
   const [treated, setTreated] = useState<Readonly<Record<number, Treated>>>({})
   const [proposals, setProposals] = useState<readonly Proposal[]>([])
@@ -504,7 +505,7 @@ export function ForgeConversation({
           ...(readsConfidential ? ['Discussion confidentielle'] : []),
         ]}
         offersTable={readsBases && making === null}
-        onPublicData={mayPickPublic && !over ? () => files.pickPublic(true) : undefined}
+        pickers={over ? undefined : pickers}
         placeholder={
           making === null
             ? isHome

@@ -5,11 +5,14 @@ import {
   type AttachmentLevel,
   type AttachmentReading,
   type AttachmentList,
+  type AttachmentAdded,
   type AttachmentTarget,
+  type DataChoice,
   type ModelRef,
   type PublicFileChoice,
   deleteAttachment,
   listAttachments,
+  takeData,
   takePublicFile,
   uploadAttachment,
 } from '../../lib/api'
@@ -23,6 +26,9 @@ export const REFRESH_INTERVAL_MS = 3_000
 
 /** The model of the conversation may not read a confidential file (FR-19): start another one. */
 export const NOT_CONFIDENTIAL = 'conversation_model_not_confidential'
+
+/** The public data, or those of the organization: from one of its databases, or any. */
+export type Picking = { what: 'public' } | { what: 'company'; sourceId?: string }
 
 /** Nothing to read at once (spec 047, FR-6): an image, or a scanned document. */
 export const NO_TEXT = 'attachment_no_text'
@@ -102,8 +108,8 @@ export function useAttachments(
   const [isSending, setIsSending] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
-  /** The public data are being searched (spec 051). */
-  const [picksPublic, setPicksPublic] = useState(false)
+  /** What is being chosen outside (specs 051 and 052). */
+  const [picking, setPicking] = useState<Picking | null>(null)
   const lastKey = useRef(0)
   const running = useRef<AbortController | null>(null)
   /** What the last reading said, to tell what has changed since. */
@@ -249,12 +255,12 @@ export function useAttachments(
   }
 
   /**
-   * Spec 051 (FR-7): a public file, that Forge takes itself; attached like any other. Its refusal
-   * in words, or null once it is there.
+   * A file that Forge takes itself (specs 051 and 052), attached like any other. Its refusal in
+   * words, or null once it is there.
    */
-  const takePublic = async (
+  const take = async (
     start: AttachmentTarget | null,
-    choice: PublicFileChoice,
+    send: (target: AttachmentTarget, signal: AbortSignal) => Promise<AttachmentAdded>,
   ): Promise<string | null> => {
     const target: AttachmentTarget | null =
       conversationId === null ? start : { kind: 'conversation', conversationId }
@@ -265,7 +271,7 @@ export function useAttachments(
     setIsSending(true)
     let refusal: string | null = null
     try {
-      const added = await takePublicFile(orgId, target, choice, abort.signal)
+      const added = await send(target, abort.signal)
       if (abort.signal.aborted) return null
       const { id } = added.conversation
       if (conversationId === null) onStarted(added.conversation)
@@ -279,6 +285,11 @@ export function useAttachments(
     setIsSending(false)
     return refusal
   }
+
+  const takePublic = (start: AttachmentTarget | null, choice: PublicFileChoice) =>
+    take(start, (target, signal) => takePublicFile(orgId, target, choice, signal))
+  const takeCompany = (start: AttachmentTarget | null, choice: DataChoice) =>
+    take(start, (target, signal) => takeData(orgId, target, choice, signal))
 
   /** FR-20: the caller asked for a confirmation. */
   const remove = async ({ id, name }: Attachment) => {
@@ -319,10 +330,10 @@ export function useAttachments(
     setAsked({ id: null, version: 0 })
     setAnnouncement('')
     setDeleteError(null)
-    setPicksPublic(false)
+    setPicking(null)
   }
 
-  const pickPublic = useCallback((wanted: boolean) => setPicksPublic(wanted), [])
+  const pick = useCallback((wanted: Picking | null) => setPicking(wanted), [])
 
   const waiting = chosen.filter((f) => f.status !== 'refused')
   return {
@@ -348,8 +359,9 @@ export function useAttachments(
     drop,
     send,
     takePublic,
-    picksPublic,
-    pickPublic,
+    takeCompany,
+    picking,
+    pick,
     remove,
     announceKept,
     reset,

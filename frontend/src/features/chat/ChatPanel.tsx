@@ -10,7 +10,6 @@ import {
 import { messageFor } from '../../lib/errors'
 import { FacedSelect } from '../layout/FacedSelect'
 import { BUTTON } from '../agents/styles'
-import { PublicDataAllowed } from '../applications/allowed'
 import { Icon } from '../layout/Icon'
 import { AnalystConversation } from './AnalystConversation'
 import { AttachFile, Attachments } from './Attachments'
@@ -31,6 +30,7 @@ import { useAttachments } from './useAttachments'
 import { useBasesAndModel } from './useBasesAndModel'
 import { RAG_AGENT, useChat } from './useChat'
 import { canStartConversation, useUsableModels } from './useUsableModels'
+import { usePickers } from './usePickers'
 
 interface Props {
   orgId: string
@@ -397,7 +397,7 @@ function RagConversation({
   const files = useAttachments(orgId, chat.conversationId, chat.begin)
   const choice = useBasesAndModel(orgId, agent, files.confidential)
   const memory = useContext(ChatDraftContext)?.memory
-  const mayPickPublic = useContext(PublicDataAllowed) && canAttach
+  const pickers = usePickers(files, canAttach)
   const { choose } = files
 
   // Those chosen from the assistant: they wait for their level here.
@@ -458,7 +458,7 @@ function RagConversation({
       onDropFiles={canAttach ? files.choose : undefined}
       canDownload // this agent is offered only with `knowledge_bases:use`
       offersTable
-      onPublicData={mayPickPublic ? () => files.pickPublic(true) : undefined}
+      pickers={pickers}
       onSend={(text, { asTable }) => chat.send(text, { ...(started ? {} : choice.start), asTable })}
       onNew={onNew}
     />

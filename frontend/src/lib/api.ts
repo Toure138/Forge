@@ -59,6 +59,8 @@ export type Permission =
   | 'calendar:connect'
   | 'calendar:manage'
   | 'tool_servers:manage'
+  // Spec 052: connect the databases of the organization.
+  | 'data_sources:manage'
   | 'conversations:manage_own'
   | 'attachments:add'
   // Spec 042: use the browser copilot; decide what the organization allows of it.
@@ -287,6 +289,13 @@ export type AuditAction =
   | 'tool_server.tool_closed'
   | 'tool_server.tool_kind_changed'
   | 'tool_server.tool_changed'
+  // Spec 052.
+  | 'data_source.created'
+  | 'data_source.updated'
+  | 'data_source.reconnected'
+  | 'data_source.deleted'
+  | 'data_source.tables_changed'
+  | 'data_source.taken'
   // Spec 031 (FR-13): never the text of a request.
   | 'support.requested'
   | 'support.accepted'
@@ -306,6 +315,7 @@ export type AuditTargetType =
   // Spec 018: a workflow by its id, never by its name.
   | 'workflow'
   | 'tool_server'
+  | 'data_source'
 export type AuditOutcome = 'success' | 'denied' | 'error'
 export type AuditDetailValue = string | number | boolean | null
 /**
@@ -524,6 +534,7 @@ export type ForgeScreen =
   | 'spending'
   | 'members'
   | 'tool_servers'
+  | 'data_sources'
   | 'audit'
   | 'models'
   | 'organization'
@@ -843,7 +854,7 @@ export interface CitedSource {
    * plain text only. Null for an uploaded document. */
   drive_path: string[] | null
   /** Spec 051 (FR-8): of a public file. */
-  origin?: PublicOrigin | null
+  origin?: Origin | null
 }
 /** The same once opened, with its passage. */
 export interface Citation extends CitedSource {
@@ -3373,7 +3384,7 @@ function toCitedSource(value: unknown): CitedSource | null {
     return null
   }
   const drivePath = toDrivePath(value.drive_path)
-  const origin = toPublicOrigin(value.origin)
+  const origin = toOrigin(value.origin)
   if (drivePath === undefined || origin === undefined) return null
   return {
     n,
@@ -3390,10 +3401,34 @@ function toCitedSource(value: unknown): CitedSource | null {
   }
 }
 
-/** Null for a file that is not public; undefined when malformed. */
-function toPublicOrigin(value: unknown): PublicOrigin | null | undefined {
+/** Null for a file that somebody attached; undefined when malformed. */
+function toOrigin(value: unknown): Origin | null | undefined {
   if (value === undefined || value === null) return null
   if (!isObject(value)) return undefined
+  return value.source === 'database' ? toDataOrigin(value) : toPublicOrigin(value)
+}
+
+function toDataOrigin(value: Record<string, unknown>): DataOrigin | undefined {
+  const { kind, source_id, name, table, request, rows, taken_at } = value
+  if (
+    (kind !== 'postgresql' && kind !== 'supabase') ||
+    typeof source_id !== 'string' ||
+    typeof name !== 'string' ||
+    typeof table !== 'string' ||
+    typeof taken_at !== 'string' ||
+    !isCount(rows) ||
+    !isObject(request) ||
+    typeof request.table_id !== 'string' ||
+    !Array.isArray(request.filters) ||
+    (request.summary !== null && !isObject(request.summary))
+  ) {
+    return undefined
+  }
+  // Written by Forge, as its own schema has it; only sent back, never interpreted here.
+  return { source: 'database', kind, source_id, name, table, request: request as unknown as DataRequest, rows, taken_at }
+}
+
+function toPublicOrigin(value: Record<string, unknown>): PublicOrigin | undefined {
   const { source, publisher, dataset, address, updated_at, license, taken_at } = value
   const isText = (one: unknown): one is string | null => one === null || typeof one === 'string'
   if (
@@ -6357,7 +6392,7 @@ export interface Attachment {
   /** Spec 028: a ready image. */
   preview?: AttachmentPreview | null
   /** Spec 051 (FR-8): a public file. */
-  origin?: PublicOrigin | null
+  origin?: Origin | null
 }
 export interface AttachmentVolume { used_bytes: number; limit_bytes: number }
 export interface AttachmentList { attachments: Attachment[]; volume: AttachmentVolume }
@@ -6472,6 +6507,161 @@ export function setPublicData(orgId: string, enabled: boolean): Promise<{ enable
   return requestJson('/organization/public-data', { method: 'PUT', orgId, body: { enabled } })
 }
 
+// --- Databases (spec 052): `app/schemas/data_sources.py` ---------------------------------------
+//
+// Names, columns and values come from the database: untrusted, React text only.
+
+export type DataSourceKind = 'postgresql' | 'supabase'
+export type DataAudience = 'admins' | 'members' | 'chosen'
+export type DataColumnKind = 'number' | 'date' | 'text' | 'boolean'
+export type DataTest = 'equal' | 'different' | 'contains' | 'at_least' | 'at_most' | 'empty'
+/** `values`: a number or a day (`2026-12-31`) is written as a text. */
+export interface DataFilter {
+  column: string
+  test: DataTest
+  values: string[]
+}
+export type DataEach = 'value' | 'day' | 'week' | 'month' | 'year'
+export type DataMeasureKind = 'sum' | 'average' | 'min' | 'max'
+export interface DataSummary {
+  by: { column: string; each: DataEach }[]
+  measures: { does: DataMeasureKind; column: string }[]
+}
+/** At most 5 filters. Without a summary: the rows themselves. */
+export interface DataRequest {
+  table_id: string
+  filters: DataFilter[]
+  summary: DataSummary | null
+  timezone: string
+}
+export interface DataChoice extends DataRequest {
+  source_id: string
+}
+/** `total_rows`: null beyond `max_rows`, which is the most that can be taken. */
+export interface DataPreview {
+  columns: string[]
+  rows: string[][]
+  total_rows: number | null
+  max_rows: number
+}
+export interface DataOrigin {
+  source: 'database'
+  kind: DataSourceKind
+  source_id: string
+  name: string
+  table: string
+  request: DataRequest
+  rows: number
+  taken_at: string
+}
+/** Where a file that Forge took itself comes from. */
+export type Origin = PublicOrigin | DataOrigin
+export interface DataColumn {
+  name: string
+  kind: DataColumnKind
+}
+export interface DataTable {
+  id: string
+  label: string
+  columns: DataColumn[]
+}
+export interface DataSourceView {
+  id: string
+  name: string
+  kind: DataSourceKind
+  level: AttachmentLevel
+  tables: DataTable[]
+}
+/** The password goes with the address, always. */
+export interface DataConnection {
+  kind: DataSourceKind
+  host: string
+  port: number
+  database: string
+  username: string
+  password: string
+  certificate: string | null
+}
+export interface DataSourceUpdate {
+  name: string
+  level: AttachmentLevel
+  audience: DataAudience
+  /** For `chosen` only. */
+  people: string[]
+}
+export interface DataSourceInput extends DataSourceUpdate {
+  connection: DataConnection
+}
+export interface FoundDataTable {
+  schema_name: string
+  name: string
+  view: boolean
+  /** The database itself chooses the rows, for the person who asks. */
+  filtered: boolean
+  columns: DataColumn[]
+}
+export interface OpenedDataTable {
+  schema_name: string
+  name: string
+  label: string
+  columns: string[]
+}
+export interface DataTableAdmin extends DataTable {
+  schema_name: string
+  name: string
+}
+export interface DataSourceAdmin extends DataSourceUpdate {
+  id: string
+  kind: DataSourceKind
+  host: string
+  port: number
+  database: string
+  username: string
+  host_allowed: boolean
+  has_certificate: boolean
+  tables: DataTableAdmin[]
+}
+/** `hosts`: `host:port`, as the operator allows them. */
+export interface DataSourcesAdmin {
+  available: boolean
+  hosts: string[]
+  max_sources: number
+  sources: DataSourceAdmin[]
+}
+
+export async function listDataSources(orgId: string): Promise<DataSourceView[]> {
+  return (await requestJson<{ sources: DataSourceView[] }>('/data-sources', { orgId })).sources
+}
+export function previewData(orgId: string, { source_id, ...body }: DataChoice): Promise<DataPreview> {
+  return requestJson(`/data-sources/${id(source_id)}/preview`, { method: 'POST', orgId, body })
+}
+export function takeData(orgId: string, target: AttachmentTarget, choice: DataChoice,
+  signal?: AbortSignal): Promise<AttachmentAdded> {
+  const { path, query } = attachmentsOf(target)
+  return requestJson(`${path}/data`, { method: 'POST', orgId, body: choice, query, signal })
+}
+export function listDataSourcesAdmin(orgId: string): Promise<DataSourcesAdmin> {
+  return requestJson('/data-sources/manage', { orgId })
+}
+export function createDataSource(orgId: string, body: DataSourceInput): Promise<DataSourceAdmin> {
+  return requestJson('/data-sources', { method: 'POST', orgId, body })
+}
+export function updateDataSource(orgId: string, sourceId: string, body: DataSourceUpdate): Promise<DataSourceAdmin> {
+  return requestJson(`/data-sources/${id(sourceId)}`, { method: 'PATCH', orgId, body })
+}
+export function reconnectDataSource(orgId: string, sourceId: string, body: DataConnection): Promise<DataSourceAdmin> {
+  return requestJson(`/data-sources/${id(sourceId)}/connection`, { method: 'PUT', orgId, body })
+}
+export function deleteDataSource(orgId: string, sourceId: string): Promise<void> {
+  return requestVoid(`/data-sources/${id(sourceId)}`, { method: 'DELETE', orgId })
+}
+export function findDataTables(orgId: string, sourceId: string): Promise<{ tables: FoundDataTable[]; more: boolean }> {
+  return requestJson(`/data-sources/${id(sourceId)}/tables`, { orgId })
+}
+export function openDataTables(orgId: string, sourceId: string, tables: OpenedDataTable[]): Promise<DataSourceAdmin> {
+  return requestJson(`/data-sources/${id(sourceId)}/tables`, { method: 'PUT', orgId, body: { tables } })
+}
+
 // --- Applications (spec 051): `app/schemas/applications.py` ------------------------------------
 
 export type ApplicationKey =
@@ -6485,6 +6675,8 @@ export type ApplicationKey =
   | 'google_calendar'
   | 'gmail_send'
   | 'browser'
+  | 'postgresql'
+  | 'supabase'
   | 'tool_server'
 export type ApplicationState = 'ready' | 'to_connect' | 'reconnect' | 'ask_admin'
 export type PlannedFamily =
@@ -6500,11 +6692,14 @@ export interface Application {
   state: ApplicationState
   account: string | null
   /** Where what is missing is settled, for whoever may do it. */
-  fix: 'organization' | 'operator' | null
+  fix: 'organization' | 'operator' | 'databases' | null
   /** Of a `tool_server`; its name and its host are untrusted. */
   server_id: string | null
   server_name: string | null
   server_host: string | null
+  /** Of a database (spec 052): one card for each that is open to me; its name is untrusted. */
+  source_id: string | null
+  source_name: string | null
 }
 export interface PlannedApplication {
   name: string

@@ -15,13 +15,14 @@ import { ACCEPT_ATTRIBUTE } from '../../lib/knowledgeBases'
 import { AUTHORIZATIONS, type PersonalAuthorization } from '../../lib/personalSources'
 import { BADGE, BUTTON, FIELD, QUIET_BUTTON, SMALL_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
+import type { Picking } from '../chat/useAttachments'
 import { useGoogleAuthorization } from '../workflows/useGoogleAuthorization'
 import { FAMILY_LABELS, REASON_LABELS, isAbout, wordsOf } from './words'
 
 /** What a discussion opens with. */
 export interface Wish {
   files?: readonly File[]
-  publicData?: boolean
+  picking?: Picking
   /** The external servers are chosen with the assistant. */
   servers?: boolean
 }
@@ -122,7 +123,7 @@ export function ApplicationsPanel({ orgId, onChat, onScreen }: Props) {
         <ul aria-label="Applications" className="grid gap-3 split:grid-cols-2">
           {shown.map((one) => (
             <Card
-              key={one.server_id ?? one.key}
+              key={one.server_id ?? one.source_id ?? one.key}
               application={one}
               answers={one.key === 'public_data' ? answers : 'yes'}
               onReload={reload}
@@ -186,7 +187,7 @@ function Card({
           </button>
         )}
         {isReady && answers !== 'no' && (
-          <UseIt application={key} name={name} onChat={onChat} onScreen={onScreen} />
+          <UseIt application={application} name={name} onChat={onChat} onScreen={onScreen} />
         )}
         {(state === 'to_connect' || state === 'reconnect') && (
           <Connect application={key} name={name} state={state} onReload={onReload} onScreen={onScreen} />
@@ -200,6 +201,12 @@ function Card({
         {fix === 'organization' && (
           <button type="button" onClick={() => onScreen('organization')} className={SMALL_BUTTON}>
             Activer dans Organisation
+            <span className="sr-only"> : {name}</span>
+          </button>
+        )}
+        {fix === 'databases' && (
+          <button type="button" onClick={() => onScreen('data_sources')} className={SMALL_BUTTON}>
+            Ajouter une base
             <span className="sr-only"> : {name}</span>
           </button>
         )}
@@ -241,7 +248,7 @@ const USES: Readonly<
   Record<Exclude<ApplicationKey, 'files'>, { label: string; go: Wish | ForgeScreen }>
 > = {
   result_files: { label: 'Demander un document', go: {} },
-  public_data: { label: 'Chercher des données', go: { publicData: true } },
+  public_data: { label: 'Chercher des données', go: { picking: { what: 'public' } } },
   web: { label: 'Poser une question', go: {} },
   google_drive: { label: 'Choisir un dossier', go: 'knowledge_bases' },
   google_docs: { label: 'Demander un document', go: {} },
@@ -249,21 +256,23 @@ const USES: Readonly<
   google_calendar: { label: 'Poser une question', go: {} },
   gmail_send: { label: 'Préparer un courriel', go: {} },
   browser: { label: 'Relier un navigateur', go: 'browsers' },
+  postgresql: { label: 'Choisir des données', go: { picking: { what: 'company' } } },
+  supabase: { label: 'Choisir des données', go: { picking: { what: 'company' } } },
   tool_server: { label: 'Utiliser', go: { servers: true } },
 }
 
 function UseIt({
-  application,
+  application: { key, source_id },
   name,
   onChat,
   onScreen,
 }: {
-  application: ApplicationKey
+  application: Application
   name: string
   onChat: Props['onChat']
   onScreen: Props['onScreen']
 }) {
-  if (application === 'files') {
+  if (key === 'files') {
     return (
       <label
         className={`${SMALL_BUTTON} relative has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink`}
@@ -282,7 +291,8 @@ function UseIt({
       </label>
     )
   }
-  const { label, go } = USES[application]
+  const { label } = USES[key]
+  const go = source_id === null ? USES[key].go : { picking: { what: 'company', sourceId: source_id } as const }
   return (
     <button
       type="button"

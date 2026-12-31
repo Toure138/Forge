@@ -1,8 +1,8 @@
-import type { PublicOrigin } from '../../lib/api'
+import type { Origin } from '../../lib/api'
 
 /** Its page on data.gouv.fr: the address was checked by Forge. */
-export function OriginLink({ origin }: { origin: PublicOrigin }) {
-  if (origin.address === null) return null
+export function OriginLink({ origin }: { origin: Origin }) {
+  if (origin.source === 'database' || origin.address === null) return null
   return (
     <a
       href={origin.address}

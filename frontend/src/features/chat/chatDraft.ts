@@ -1,4 +1,5 @@
 import { createContext } from 'react'
+import type { Picking } from './useAttachments'
 
 /** An agent of the list, for « @ »: its name is untrusted, React text only. */
 export interface AgentChoice {
@@ -22,7 +23,7 @@ export function createDraftMemory() {
   let text = ''
   let files: readonly File[] = []
   let arrival: Arrival | null = null
-  let publicData = false
+  let picking: Picking | null = null
   return {
     text: () => text,
     keepText: (value: string) => {
@@ -45,13 +46,13 @@ export function createDraftMemory() {
       arrival = null
       return asked
     },
-    /** The next discussion opens with the public data (spec 051): once. */
-    askPublicData: () => {
-      publicData = true
+    /** The next discussion opens with data to choose (specs 051 and 052): once. */
+    askPicking: (value: Picking) => {
+      picking = value
     },
-    takePublicData: () => {
-      const asked = publicData
-      publicData = false
+    takePicking: () => {
+      const asked = picking
+      picking = null
       return asked
     },
   }

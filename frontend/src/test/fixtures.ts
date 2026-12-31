@@ -102,6 +102,7 @@ export const ADMIN_PERMISSIONS: Permission[] = [
   'spending:manage',
   'support:read',
   'tool_servers:manage',
+  'data_sources:manage',
   'web:manage',
   'workflows:administer',
 ]

@@ -95,6 +95,8 @@ function backend(
     'POST /api/conversations/list': json({ entries: [], next: null, retention_days: 365, deletable_count: 0 }),
     'GET /api/tool-servers/manage': json({ available: false, allowed_hosts: [], max_servers: 10, servers: [] }),
     'GET /api/tool-servers': json({ available: false, servers: [] }),
+    'GET /api/data-sources': json({ sources: [] }),
+    'GET /api/data-sources/manage': json({ available: false, hosts: [], max_sources: 10, sources: [] }),
     'GET /api/agents/assistant/models': json(USABLE_DEFAULT_ONLY),
     'GET /api/organization/models': json(ORGANIZATION_MODELS),
     'GET /api/organization/spending/me': json(MY_SPENDING),
@@ -200,6 +202,7 @@ describe('App', () => {
       'Dépenses',
       'Membres',
       'Serveurs MCP',
+      'Bases de données',
       'Journal',
       'Modèles',
       'Organisation',
@@ -238,6 +241,7 @@ describe('App', () => {
     'Dépenses',
     'Membres',
     'Serveurs MCP',
+    'Bases de données',
     'Journal',
     'Modèles',
     'Organisation',
@@ -831,7 +835,7 @@ describe('App', () => {
     expect(settingsTab('Membres')).toHaveFocus()
     expect(await screen.findByRole('tabpanel', { name: 'Membres' })).toBeInTheDocument()
 
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}')
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}')
     expect(settingsTab('Modèles')).toHaveFocus()
     expect(await screen.findByRole('tabpanel', { name: 'Modèles' })).toBeInTheDocument()
     await userEvent.keyboard('{ArrowUp}')
@@ -966,7 +970,7 @@ describe('App', () => {
 
     await openMenu()
     settingsTab('Membres').focus()
-    await userEvent.keyboard('{ArrowDown}{ArrowDown}')
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}')
     expect(settingsTab('Journal')).toHaveFocus()
     expect(screen.getByRole('button', { name: 'Fermer le menu' })).toBeInTheDocument()
     await userEvent.keyboard('{Enter}')

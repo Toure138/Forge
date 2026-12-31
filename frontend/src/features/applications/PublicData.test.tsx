@@ -82,7 +82,7 @@ async function open({
     ...routes,
   })
   const memory = createDraftMemory()
-  if (fromApplications) memory.askPublicData()
+  if (fromApplications) memory.askPicking({ what: 'public' })
   render(
     <PublicDataAllowed value={allowed}>
       <DraftMemoryContext value={memory}>

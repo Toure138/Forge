@@ -1,13 +1,4 @@
-import {
-  type FormEvent,
-  type KeyboardEvent,
-  type ReactNode,
-  type Ref,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
-import { createPortal } from 'react-dom'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import {
   type PublicDataset,
   type PublicDatasetHit,
@@ -26,6 +17,7 @@ import { BUTTON, FIELD, MAIN_BUTTON, QUIET_BUTTON, SMALL_BUTTON } from '../agent
 import { Icon } from '../layout/Icon'
 import { MoreAbout } from '../layout/MoreAbout'
 import { licenseName } from './originWords'
+import { type Asked, FirstRows, PickDialog, Shown, StepTitle } from './PickDialog'
 
 interface Props {
   orgId: string
@@ -36,7 +28,7 @@ interface Props {
   onTaken: () => void
 }
 
-const STOPS = 'button:not(:disabled), input, summary, a[href], [tabindex="0"]'
+const WAITING = 'data.gouv.fr cherche…'
 const COUNT = new Intl.NumberFormat('fr-FR')
 
 const PROBLEMS: Readonly<Record<PublicFileProblem, string>> = {
@@ -45,12 +37,6 @@ const PROBLEMS: Readonly<Record<PublicFileProblem, string>> = {
   too_large: 'Trop volumineux',
 }
 
-/** Something asked to the service: on its way, refused, or there. */
-type Asked<Found> =
-  | { status: 'asking' }
-  | { status: 'refused'; message: string }
-  | { status: 'found'; found: Found }
-
 /**
  * A public file, from words to the discussion (spec 051, FR-6): the datasets, the files of one,
  * the first lines of a file, then « Utiliser ce fichier ». Over the discussion, which keeps what is
@@ -58,7 +44,6 @@ type Asked<Found> =
  * Everything the service says is untrusted: React text only.
  */
 export function PublicData({ orgId, onTake, onClose, onTaken }: Props) {
-  const box = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
   const isOpen = useRef(true)
@@ -169,146 +154,14 @@ export function PublicData({ orgId, onTake, onClose, onTaken }: Props) {
     else setRefusal(why)
   }
 
-  const onKeyDown = (e: KeyboardEvent) => {
-    // The screen behind has its own keys.
-    e.stopPropagation()
-    if (e.key === 'Escape') onClose()
-    if (e.key !== 'Tab') return
-    const stops = [...(box.current?.querySelectorAll<HTMLElement>(STOPS) ?? [])]
-    const at = stops.findIndex((stop) => stop === document.activeElement)
-    const isLast = e.shiftKey ? at <= 0 : at === stops.length - 1
-    if (!isLast) return
-    e.preventDefault()
-    stops.at(e.shiftKey ? -1 : 0)?.focus()
-  }
-
   const address = dataset?.status === 'found' ? dataset.found.address : null
-  return createPortal(
-    <div
-      className="fixed inset-0 z-40 grid place-items-center bg-black/55 split:p-6"
-      onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
-    >
-      <div
-        ref={box}
-        role="dialog"
-        aria-modal
-        aria-label="Données publiques"
-        tabIndex={-1}
-        onKeyDown={onKeyDown}
-        className="flex h-full max-h-full w-full min-w-0 flex-col overflow-hidden bg-page text-base leading-normal text-ink outline-none split:h-[80dvh] split:max-w-3xl split:rounded-lg split:border split:border-line"
-      >
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line px-4 py-2">
-          <h2 className="font-semibold">Données publiques</h2>
-          <button type="button" onClick={onClose} className={BUTTON}>
-            Fermer
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
-          {hit === null ? (
-            <div className="space-y-4">
-              <form onSubmit={onSearch} className="space-y-2">
-                <div className="flex gap-2">
-                  <input
-                    ref={field}
-                    type="search"
-                    autoComplete="off"
-                    maxLength={200}
-                    aria-label="Mots à chercher"
-                    placeholder="population des communes"
-                    value={words}
-                    onChange={(e) => setWords(e.target.value)}
-                    className={FIELD}
-                  />
-                  <button type="submit" disabled={words.trim() === ''} className={MAIN_BUTTON}>
-                    Chercher
-                  </button>
-                </div>
-                <p className="text-sm text-muted">Seuls ces mots sont envoyés à data.gouv.fr.</p>
-              </form>
-              {results !== null && (
-                <Shown asked={results} onRetry={() => search(searched)}>
-                  {(found) => (
-                    <>
-                      <p role="status" className="text-sm text-muted">
-                        {found.datasets.length === 0
-                          ? 'Aucun résultat. Essayez moins de mots, ou des mots plus courants.'
-                          : `${COUNT.format(found.total)} ${found.total > 1 ? 'résultats' : 'résultat'}`}
-                      </p>
-                      <ul aria-label="Résultats" className="divide-y divide-line empty:hidden">
-                        {found.datasets.map((one) => (
-                          <li key={one.id}>
-                            <button
-                              type="button"
-                              onClick={() => openDataset(one)}
-                              className="flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-control"
-                            >
-                              <span className="min-w-0 flex-1 leading-snug wrap-anywhere">
-                                <span className="block font-medium">{one.title}</span>
-                                {one.publisher !== null && (
-                                  <span className="block text-sm text-muted">{one.publisher}</span>
-                                )}
-                              </span>
-                              <Icon name="down" className="size-4 -rotate-90 text-muted" />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                      {addingError !== null && (
-                        <p role="alert" className="text-sm text-danger">
-                          {addingError}
-                        </p>
-                      )}
-                      {found.has_more && (
-                        <button
-                          type="button"
-                          aria-disabled={isAdding}
-                          onClick={() => void more(found)}
-                          className={BUTTON}
-                        >
-                          {isAdding ? 'Recherche…' : 'Plus de résultats'}
-                        </button>
-                      )}
-                    </>
-                  )}
-                </Shown>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <button type="button" onClick={back} className={`${QUIET_BUTTON} -ml-2`}>
-                <Icon name="back" />
-                {file === null ? 'Résultats' : 'Fichiers'}
-              </button>
-              {file === null ? (
-                <>
-                  <StepTitle titleRef={title} text={hit.title} detail={hit.publisher} />
-                  {dataset !== null && (
-                    <Shown asked={dataset} onRetry={() => openDataset(hit)}>
-                      {(found) => <Dataset dataset={found} onOpen={openFile} />}
-                    </Shown>
-                  )}
-                </>
-              ) : (
-                <>
-                  <StepTitle titleRef={title} text={file.title} detail={sizeOf(file)} />
-                  {preview?.status === 'refused' ? (
-                    <p role="alert" className="text-warn">
-                      Aperçu indisponible. Le fichier peut quand même être utilisé.
-                    </p>
-                  ) : (
-                    preview !== null && (
-                      <Shown asked={preview} onRetry={() => openFile(file)}>
-                        {(found) => <Preview preview={found} />}
-                      </Shown>
-                    )
-                  )}
-                </>
-              )}
-            </div>
-          )}
-        </div>
-        {file !== null && (
-          <div className="shrink-0 space-y-2 border-t border-line px-4 py-3">
+  return (
+    <PickDialog
+      label="Données publiques"
+      onClose={onClose}
+      footer={
+        file !== null && (
+          <>
             {refusal !== null && (
               <p role="alert" className="text-sm text-pretty text-danger">
                 {refusal}
@@ -328,64 +181,114 @@ export function PublicData({ orgId, onTake, onClose, onTaken }: Props) {
                 {refusal === null ? 'Utiliser ce fichier' : 'Réessayer'}
               </button>
             </div>
-          </div>
-        )}
-      </div>
-    </div>,
-    document.body,
-  )
-}
-
-function StepTitle({
-  titleRef,
-  text,
-  detail,
-}: {
-  titleRef: Ref<HTMLHeadingElement>
-  text: string
-  detail: string | null
-}) {
-  return (
-    <div className="leading-snug wrap-anywhere">
-      <h3 ref={titleRef} tabIndex={-1} className="text-lg font-semibold outline-none">
-        {text}
-      </h3>
-      {detail !== null && <p className="text-sm text-muted">{detail}</p>}
-    </div>
-  )
-}
-
-/** On its way, refused with « Réessayer », or there. */
-function Shown<Found>({
-  asked,
-  onRetry,
-  children,
-}: {
-  asked: Asked<Found>
-  onRetry: () => void
-  children: (found: Found) => ReactNode
-}) {
-  switch (asked.status) {
-    case 'asking':
-      return (
-        <p role="status" className="text-muted">
-          data.gouv.fr cherche…
-        </p>
-      )
-    case 'refused':
-      return (
-        <div className="space-y-3">
-          <p role="alert" className="text-danger">
-            {asked.message}
-          </p>
-          <button type="button" onClick={onRetry} className={BUTTON}>
-            Réessayer
-          </button>
+          </>
+        )
+      }
+    >
+      {hit === null ? (
+        <div className="space-y-4">
+          <form onSubmit={onSearch} className="space-y-2">
+            <div className="flex gap-2">
+              <input
+                ref={field}
+                type="search"
+                autoComplete="off"
+                maxLength={200}
+                aria-label="Mots à chercher"
+                placeholder="population des communes"
+                value={words}
+                onChange={(e) => setWords(e.target.value)}
+                className={FIELD}
+              />
+              <button type="submit" disabled={words.trim() === ''} className={MAIN_BUTTON}>
+                Chercher
+              </button>
+            </div>
+            <p className="text-sm text-muted">Seuls ces mots sont envoyés à data.gouv.fr.</p>
+          </form>
+          {results !== null && (
+            <Shown waiting={WAITING} asked={results} onRetry={() => search(searched)}>
+              {(found) => (
+                <>
+                  <p role="status" className="text-sm text-muted">
+                    {found.datasets.length === 0
+                      ? 'Aucun résultat. Essayez moins de mots, ou des mots plus courants.'
+                      : `${COUNT.format(found.total)} ${found.total > 1 ? 'résultats' : 'résultat'}`}
+                  </p>
+                  <ul aria-label="Résultats" className="divide-y divide-line empty:hidden">
+                    {found.datasets.map((one) => (
+                      <li key={one.id}>
+                        <button
+                          type="button"
+                          onClick={() => openDataset(one)}
+                          className="flex min-h-14 w-full cursor-pointer items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-control"
+                        >
+                          <span className="min-w-0 flex-1 leading-snug wrap-anywhere">
+                            <span className="block font-medium">{one.title}</span>
+                            {one.publisher !== null && (
+                              <span className="block text-sm text-muted">{one.publisher}</span>
+                            )}
+                          </span>
+                          <Icon name="down" className="size-4 -rotate-90 text-muted" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {addingError !== null && (
+                    <p role="alert" className="text-sm text-danger">
+                      {addingError}
+                    </p>
+                  )}
+                  {found.has_more && (
+                    <button
+                      type="button"
+                      aria-disabled={isAdding}
+                      onClick={() => void more(found)}
+                      className={BUTTON}
+                    >
+                      {isAdding ? 'Recherche…' : 'Plus de résultats'}
+                    </button>
+                  )}
+                </>
+              )}
+            </Shown>
+          )}
         </div>
-      )
-    case 'found':
-      return children(asked.found)
-  }
+      ) : (
+        <div className="space-y-4">
+          <button type="button" onClick={back} className={`${QUIET_BUTTON} -ml-2`}>
+            <Icon name="back" />
+            {file === null ? 'Résultats' : 'Fichiers'}
+          </button>
+          {file === null ? (
+            <>
+              <StepTitle titleRef={title} text={hit.title} detail={hit.publisher} />
+              {dataset !== null && (
+                <Shown waiting={WAITING} asked={dataset} onRetry={() => openDataset(hit)}>
+                  {(found) => <Dataset dataset={found} onOpen={openFile} />}
+                </Shown>
+              )}
+            </>
+          ) : (
+            <>
+              <StepTitle titleRef={title} text={file.title} detail={sizeOf(file)} />
+              {preview?.status === 'refused' ? (
+                <p role="alert" className="text-warn">
+                  Aperçu indisponible. Le fichier peut quand même être utilisé.
+                </p>
+              ) : (
+                preview !== null && (
+                  <Shown waiting={WAITING} asked={preview} onRetry={() => openFile(file)}>
+                    {(found) => <Preview preview={found} />}
+                  </Shown>
+                )
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </PickDialog>
+  )
 }
 
 function Original({ address }: { address: string | null }) {
@@ -472,35 +375,7 @@ function Preview({ preview: { columns, rows, total_rows } }: { preview: PublicPr
           {`${COUNT.format(total_rows)} ${total_rows > 1 ? 'lignes' : 'ligne'}, ${COUNT.format(columns.length)} ${columns.length > 1 ? 'colonnes' : 'colonne'}`}
         </p>
       )}
-      <div
-        role="region"
-        aria-label="Premières lignes"
-        tabIndex={0}
-        className="overflow-x-auto rounded-lg border border-line"
-      >
-        <table className="w-full text-left text-sm">
-          <thead>
-            <tr className="border-b border-line">
-              {columns.map((column, at) => (
-                <th key={at} scope="col" className="px-3 py-2 font-semibold whitespace-nowrap">
-                  {column}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {rows.map((row, line) => (
-              <tr key={line}>
-                {row.map((cell, at) => (
-                  <td key={at} className="max-w-72 min-w-24 px-3 py-2 align-top wrap-break-word">
-                    {cell}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <FirstRows columns={columns} rows={rows} />
     </>
   )
 }

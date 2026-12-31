@@ -29,6 +29,7 @@ export const SCREEN_LABELS: Readonly<Record<ForgeScreen, string>> = {
   spending: 'Dépenses',
   members: 'Membres',
   tool_servers: 'Serveurs MCP',
+  data_sources: 'Bases de données',
   audit: 'Journal',
   models: 'Modèles',
   organization: 'Organisation',

@@ -11,9 +11,11 @@ import {
 import { createPortal, flushSync } from 'react-dom'
 import { AgentsPanel, type AgentsStart } from './features/agents/AgentsPanel'
 import { UnsavedAgentBox } from './features/agents/UnsavedAgentBox'
+import { DataSourcesPanel } from './features/data-sources/DataSourcesPanel'
+import { useCompanyData } from './features/data-sources/useCompanyData'
 import { ToolServersPanel } from './features/tool-servers/ToolServersPanel'
 import { ApplicationsPanel, type Wish } from './features/applications/ApplicationsPanel'
-import { PublicDataAllowed, mayUsePublicData } from './features/applications/allowed'
+import { CompanyDataAllowed, PublicDataAllowed, mayUsePublicData } from './features/applications/allowed'
 import { AuditLogPanel } from './features/audit/AuditLogPanel'
 import { AuthProvider } from './features/auth/AuthProvider'
 import { LoginPage } from './features/auth/LoginPage'
@@ -363,6 +365,7 @@ type TabId =
   | 'members'
   | 'audit'
   | 'tool-servers'
+  | 'data-sources'
   | 'models'
   | 'organization'
 
@@ -404,6 +407,7 @@ const SETTINGS_TABS: readonly Tab[] = [
   { id: 'spending', label: SCREEN_LABELS.spending, icon: 'spending', permission: 'spending:read_own' },
   { id: 'members', label: SCREEN_LABELS.members, icon: 'members', permission: 'members:read' },
   { id: 'tool-servers', label: SCREEN_LABELS.tool_servers, icon: 'servers', permission: 'tool_servers:manage' },
+  { id: 'data-sources', label: SCREEN_LABELS.data_sources, icon: 'data', permission: 'data_sources:manage' },
   { id: 'audit', label: SCREEN_LABELS.audit, icon: 'journal', permission: 'audit:read' },
   // FR-31: the Models screen, for whoever may manage the organization's models.
   { id: 'models', label: SCREEN_LABELS.models, icon: 'models', permission: 'models:manage' },
@@ -435,6 +439,7 @@ const TAB_OF: Readonly<Record<ForgeScreen, TabId>> = {
   spending: 'spending',
   members: 'members',
   tool_servers: 'tool-servers',
+  data_sources: 'data-sources',
   audit: 'audit',
   models: 'models',
   organization: 'organization',
@@ -492,6 +497,7 @@ function OrganizationShell({
   const current = tabs.some((t) => t.id === selected) ? selected : 'chat'
   const isSetting = (id: TabId) => settingsTabs.some((t) => t.id === id)
   /** « Réglages »; open on arrival when the screen shown is one of them. */
+  const hasCompanyData = useCompanyData(organization, current === 'chat')
   const [settingsOpen, setSettingsOpen] = useState(driveResult !== null)
   const settingsButton = useRef<HTMLButtonElement>(null)
   const [draftMemory] = useState(createDraftMemory)
@@ -561,9 +567,9 @@ function OrganizationShell({
     menu?.close()
   }
   /** From « Applications »: a new discussion, on what was chosen there (spec 051). */
-  const startChat = ({ files = [], publicData = false, servers = false }: Wish) => {
+  const startChat = ({ files = [], picking, servers = false }: Wish) => {
     draftMemory.giveFiles(files)
-    if (publicData) draftMemory.askPublicData()
+    if (picking !== undefined) draftMemory.askPicking(picking)
     draftMemory.arriveAt(servers ? 'add' : 'field')
     show({
       tab: 'chat',
@@ -718,6 +724,7 @@ function OrganizationShell({
         <ResultFilesAllowed value={mayDownloadFiles(organization)}>
         <ResultExportAllowed value={mayExportResults(organization)}>
         <PublicDataAllowed value={mayUsePublicData(organization)}>
+        <CompanyDataAllowed value={hasCompanyData}>
         <LeaveGuardProvider value={guard.report}>
           <OpenMyDriveProvider value={() => select('drive')}>
             {current === 'chat' && (
@@ -808,6 +815,9 @@ function OrganizationShell({
             />
           )}
           {current === 'tool-servers' && <ToolServersPanel orgId={organization.id} />}
+          {current === 'data-sources' && (
+            <DataSourcesPanel organization={organization} />
+          )}
           {current === 'audit' && <AuditLogPanel orgId={organization.id} />}
           {current === 'models' && <ModelsPanel orgId={organization.id} />}
           {current === 'organization' && (
@@ -819,6 +829,7 @@ function OrganizationShell({
             />
           )}
         </LeaveGuardProvider>
+        </CompanyDataAllowed>
         </PublicDataAllowed>
         </ResultExportAllowed>
         </ResultFilesAllowed>

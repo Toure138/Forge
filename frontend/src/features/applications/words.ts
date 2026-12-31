@@ -96,6 +96,22 @@ const WORDS: Readonly<Record<ApplicationKey, Words>> = {
     rights: 'La page est lue quand vous le demandez, jamais autrement.',
     goals: ['chrome', 'extension', 'page', 'formulaire', 'site'],
   },
+  postgresql: {
+    name: 'PostgreSQL',
+    publisher: "Base de l'organisation",
+    icon: 'data',
+    use: 'Interroger les données de votre entreprise, à jour.',
+    rights: 'Lecture seule, sur les tables ouvertes par un administrateur. La base reçoit votre adresse.',
+    goals: ['base de données', 'sql', 'ventes', 'commandes', 'clients', 'stock', 'total', 'entreprise'],
+  },
+  supabase: {
+    name: 'Supabase',
+    publisher: "Base de l'organisation",
+    icon: 'data',
+    use: 'Interroger les données de votre projet Supabase, à jour.',
+    rights: 'Lecture seule, sur les tables ouvertes par un administrateur. La base reçoit votre adresse.',
+    goals: ['base de données', 'sql', 'postgres', 'ventes', 'commandes', 'clients', 'stock', 'total'],
+  },
   tool_server: {
     name: 'Serveur MCP',
     publisher: '',
@@ -106,9 +122,12 @@ const WORDS: Readonly<Record<ApplicationKey, Words>> = {
   },
 }
 
-/** Its words; the name and the host of a server are untrusted: React text only. */
-export function wordsOf({ key, server_name, server_host }: Application): Words {
+/** Its words; the names of a server or of a base, and a host, are untrusted: React text only. */
+export function wordsOf({ key, server_name, server_host, source_name }: Application): Words {
   const words = WORDS[key]
+  if (source_name !== null) {
+    return { ...words, name: source_name, publisher: words.name, goals: [...words.goals, words.publisher] }
+  }
   return key === 'tool_server'
     ? { ...words, name: server_name ?? words.name, publisher: server_host ?? '' }
     : words

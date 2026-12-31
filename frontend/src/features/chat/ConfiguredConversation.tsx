@@ -1,4 +1,3 @@
-import { useContext } from 'react'
 import type { ConfiguredAgentSummary, PartialAccess } from '../../lib/api'
 import {
   NO_READABLE_BASE_TITLE,
@@ -7,7 +6,6 @@ import {
   worksOnFiles,
 } from '../../lib/agents'
 import { agentPartialAccessMessage } from '../../lib/errors'
-import { PublicDataAllowed } from '../applications/allowed'
 import { AttachFile, Attachments } from './Attachments'
 import { NoSharedAgent, Notice } from './ChatFrame'
 import { ConversationLayout } from './ConversationLayout'
@@ -15,6 +13,7 @@ import { ModelPicker } from './ModelPicker'
 import { useAttachments } from './useAttachments'
 import { useChat } from './useChat'
 import { canStartConversation, useUsableModels } from './useUsableModels'
+import { usePickers } from './usePickers'
 
 const NO_READABLE_BASE = 'no_readable_agent_knowledge_base'
 
@@ -48,7 +47,7 @@ function OpenConversation({ orgId, agent, canDownload, canAttach, onReload }: Pr
   const chat = useChat(orgId, target)
   const files = useAttachments(orgId, chat.conversationId, chat.begin)
   const usable = useUsableModels(orgId, target, undefined, undefined, files.confidential)
-  const mayPickPublic = useContext(PublicDataAllowed) && canAttach
+  const pickers = usePickers(files, canAttach)
 
   if (chat.forbidden) return <NoSharedAgent />
 
@@ -131,7 +130,7 @@ function OpenConversation({ orgId, agent, canDownload, canAttach, onReload }: Pr
       onDropFiles={canAttach && !gone ? files.choose : undefined}
       canDownload={canDownload}
       offersTable
-      onPublicData={mayPickPublic && !gone ? () => files.pickPublic(true) : undefined}
+      pickers={gone ? undefined : pickers}
       onSend={(text, { asTable }) =>
         chat.send(text, { modelId: started ? undefined : (usable.selected ?? undefined), asTable })
       }

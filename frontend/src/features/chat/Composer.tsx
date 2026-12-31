@@ -18,6 +18,7 @@ import { SuggestedQuestions } from './SuggestedQuestions'
 import { type AgentChoice, ChatDraftContext, DraftMemoryContext } from './chatDraft'
 import { useDictation } from './useDictation'
 import { matching, mentionAt, mentionId, withoutMention } from './mention'
+import type { Pickers } from './usePickers'
 
 /** What the screen of an agent gives to its message field. */
 export interface ComposerProps {
@@ -45,8 +46,8 @@ export interface ComposerProps {
   focusAsked?: number
   /** « Répondre avec un tableau » (spec 027, FR-14): for the agents that take it. */
   offersTable?: boolean
-  /** Opens the public data (spec 051), before and after the start. */
-  onPublicData?: () => void
+  /** Opens the data that may be taken (specs 051 and 052), before and after the start. */
+  pickers?: Pickers
   /**
    * False when a spending limit refused the message: it goes back to the field (spec 013).
    * `asTable`: a table was asked for this question.
@@ -82,7 +83,7 @@ export function Composer({
   placeholder = 'Votre message…',
   focusAsked = 0,
   offersTable = false,
-  onPublicData,
+  pickers: { onPublicData, onCompanyData } = {},
   onSend,
   isBusy,
   onStop,
@@ -121,7 +122,11 @@ export function Composer({
   const toggle = (open: boolean) => setToggled({ moment, open })
   const extra = started ? null : add
   const hasPanel =
-    offersTable || Boolean(extra) || onPublicData !== undefined || openApplications !== undefined
+    offersTable ||
+    Boolean(extra) ||
+    onPublicData !== undefined ||
+    onCompanyData !== undefined ||
+    openApplications !== undefined
 
   useEffect(() => memory?.keepText(input), [memory, input])
 
@@ -357,9 +362,15 @@ export function Composer({
                   Répondre avec un tableau
                 </button>
               )}
+              {onCompanyData !== undefined && (
+                <button type="button" onClick={onCompanyData} className={BUTTON}>
+                  <Icon name="data" />
+                  Données de l'entreprise
+                </button>
+              )}
               {onPublicData !== undefined && (
                 <button type="button" onClick={onPublicData} className={BUTTON}>
-                  <Icon name="data" />
+                  <Icon name="web" />
                   Données publiques
                 </button>
               )}

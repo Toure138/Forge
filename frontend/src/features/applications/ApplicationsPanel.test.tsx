@@ -16,6 +16,8 @@ const one = (key: Application['key'], changes: Partial<Application> = {}): Appli
   server_id: null,
   server_name: null,
   server_host: null,
+  source_id: null,
+  source_name: null,
   ...changes,
 })
 const ALL = [
@@ -67,7 +69,7 @@ describe('Applications (spec 051)', () => {
     const data = await card('Données publiques')
     expect(await data.findByText('Prêt')).toBeVisible()
     await userEvent.click(data.getByRole('button', { name: /Chercher des données/ }))
-    expect(onChat).toHaveBeenLastCalledWith({ publicData: true })
+    expect(onChat).toHaveBeenLastCalledWith({ picking: { what: 'public' } })
 
     const web = await card('Recherche sur le web')
     expect(web.getByText('À activer par un administrateur')).toBeVisible()
@@ -171,6 +173,21 @@ describe('Applications (spec 051)', () => {
     expect(popup).toHaveBeenCalledOnce()
     await vi.advanceTimersByTimeAsync(2_100)
     expect(await (await card('Gmail')).findByText('Prêt')).toBeVisible()
+  })
+
+  it('une base ouverte a sa fiche ; à qui la gère, « Ajouter une base » (spec 052)', async () => {
+    const { onChat, onScreen } = open({
+      applications: [
+        one('postgresql', { source_id: 'shop', source_name: 'Boutique' }),
+        one('supabase', { state: 'ask_admin', fix: 'databases' }),
+      ],
+    })
+    const shop = await card('Boutique')
+    expect(shop.getByText('PostgreSQL')).toBeVisible()
+    await userEvent.click(shop.getByRole('button', { name: /Choisir des données/ }))
+    expect(onChat).toHaveBeenCalledWith({ picking: { what: 'company', sourceId: 'shop' } })
+    await userEvent.click((await card('Supabase')).getByRole('button', { name: /Ajouter une base/ }))
+    expect(onScreen).toHaveBeenCalledWith('data_sources')
   })
 
   it('un nom de serveur externe reste un texte', async () => {

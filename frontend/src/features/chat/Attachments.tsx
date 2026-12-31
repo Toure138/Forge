@@ -4,10 +4,11 @@ import { messageFor } from '../../lib/errors'
 import { formatBytes, formatDate } from '../../lib/format'
 import { ACCEPT_ATTRIBUTE, LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { useLeaveGuard } from '../../lib/leaveGuard'
-import { PublicDataAllowed } from '../applications/allowed'
+import { CompanyDataAllowed, PublicDataAllowed } from '../applications/allowed'
 import { OriginLink } from '../applications/Origin'
 import { originLines, producerLine } from '../applications/originWords'
 import { PublicData } from '../applications/PublicData'
+import { CompanyData } from '../data-sources/CompanyData'
 import { BAR_BUTTON, BAR_ICON, BUTTON, DANGER_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import { MoreAbout } from '../layout/MoreAbout'
@@ -62,7 +63,8 @@ export function Attachments({
   const [isOpen, setIsOpen] = useState(true)
   const [wasAnswering, setWasAnswering] = useState(isAnswering)
   const listId = useId()
-  const mayPick = useContext(PublicDataAllowed) && canAdd
+  const mayPickPublic = useContext(PublicDataAllowed) && canAdd
+  const mayPickCompany = useContext(CompanyDataAllowed) && canAdd
   const opener = useRef<Element | null>(null)
   const attached = list?.attachments ?? []
   useLeaveGuard(isSending)
@@ -89,16 +91,22 @@ export function Attachments({
     if (isReady) send()
   }, [isReady])
 
-  // What opened the public data takes the focus back; read before its field takes it.
+  // What opened the choice takes the focus back; read before the window takes it.
   useLayoutEffect(() => {
-    if (files.picksPublic) opener.current = document.activeElement
-  }, [files.picksPublic])
-  const closePublic = () => {
-    files.pickPublic(false)
+    if (files.picking !== null) opener.current = document.activeElement
+  }, [files.picking])
+  const closePick = () => {
+    files.pick(null)
     const before = opener.current
     if (before instanceof HTMLElement) before.focus()
     // Gone, or in a closed menu.
     if (before === null || document.activeElement !== before) zone.current?.focus()
+  }
+
+  const onPicked = () => {
+    closePick()
+    setIsOpen(true)
+    onTaken?.()
   }
 
   if (!canAdd && attached.length === 0 && files.error === null) return null
@@ -125,16 +133,21 @@ export function Attachments({
       <p role="status" className="sr-only">
         {files.announcement}
       </p>
-      {mayPick && files.picksPublic && (
+      {mayPickPublic && files.picking?.what === 'public' && (
         <PublicData
           orgId={files.orgId}
           onTake={(choice) => files.takePublic(start, choice)}
-          onClose={closePublic}
-          onTaken={() => {
-            closePublic()
-            setIsOpen(true)
-            onTaken?.()
-          }}
+          onClose={closePick}
+          onTaken={onPicked}
+        />
+      )}
+      {mayPickCompany && files.picking?.what === 'company' && (
+        <CompanyData
+          orgId={files.orgId}
+          sourceId={files.picking.sourceId}
+          onTake={(choice) => files.takeCompany(start, choice)}
+          onClose={closePick}
+          onTaken={onPicked}
         />
       )}
       {chosen.length > 0 && (
