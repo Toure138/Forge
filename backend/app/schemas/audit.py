@@ -110,6 +110,12 @@ AuditAction = Literal[
     # spec 041 (FR-22): one per batch of emails; a closed reason and numbers, never an address, a
     # subject nor a text
     "mail.batch_ended",
+    # spec 045 (FR-13): a rule that sends without a click; its limits, numbers and closed reasons,
+    # never an address, a text nor the name of a method
+    "mail.rule_activated",
+    "mail.rule_suspended",
+    "mail.rule_ended",
+    "organization.mail_rules_changed",
     "organization.copilot_access_changed",  # spec 042 (FR-20)
     "organization.copilot_sites_changed",  # spec 042 (FR-21): how many, never which ones
     # spec 043 (FR-21): on or off, and how many sites, never which ones; one per proposal that was

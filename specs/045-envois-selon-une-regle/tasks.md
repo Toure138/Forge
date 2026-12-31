@@ -7,11 +7,11 @@ created: 2026-12-31
 
 ## Phase 1 — La règle, sans envoi
 
-- [ ] **T001** `backend` — Migration 0040, tables, droits de chaque rôle, inventaires de fuite et d'effacement. **AC-2, AC-8.**
-- [ ] **T002** `backend` — `app/outgoing/rule.py` : genres, jugement de chaque message. **AC-3.**
-- [ ] **T003** `backend` — `Batch.basis` : ce qu'un lot d'une méthode retient, chiffré. **AC-1.**
-- [ ] **T004** `backend` — Schémas et réglage de l'organisation ; journal. **AC-8.**
-- [ ] **T005** `backend` — Brouillon, essai, activation, session récente, deux lots confirmés. **AC-1.**
+- [x] **T001** `backend` — Migration 0040, tables, droits de chaque rôle, inventaires de fuite et d'effacement. **AC-2, AC-8.**
+- [x] **T002** `backend` — `app/outgoing/rule.py` : genres, jugement de chaque message. **AC-3.**
+- [x] **T003** `backend` — `Batch.basis` : ce qu'un lot d'une méthode retient, chiffré. **AC-1.**
+- [x] **T004** `backend` — Schémas et réglage de l'organisation ; journal. **AC-8.**
+- [x] **T005** `backend` — Brouillon, essai, activation, session récente, deux lots confirmés. **AC-1.**
 
 ## Phase 2 — Envoyer selon la règle
 

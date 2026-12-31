@@ -131,6 +131,8 @@ SECURITY: Final = (
     "api/test_mail_google_calls.py",
     "api/test_mail_logs.py",
     "api/test_calendar_connection.py",
+    "outgoing",  # spec 045
+    "api/test_email_rules.py",
     "api/test_mail_sending_connection.py",  # spec 041
     "api/test_mail_sending_setting.py",
     "services/test_gmail_send.py",

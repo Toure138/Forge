@@ -23,6 +23,7 @@ from app.agents.mission.offered import NOTHING, Offered
 from app.agents.rag.citations import VerifiedAnswer
 from app.core.authz import OrganizationPermission
 from app.outgoing.batch import Batch
+from app.outgoing.rule import ApprovedRule
 from app.schemas.analyses import DocumentReading
 from app.schemas.calendar import ApprovalEvent
 from app.schemas.emails import NoEmails
@@ -169,7 +170,8 @@ class Executing:
     `outside`: what this run takes from the mail, the calendar and a tool (spec 044), that
     `open_access` serves; `approve`: shows a list to the person, and gives the positions that they
     keep, None when they refuse or do not answer. `emails`: how many emails a batch may have
-    now, for a plan that wants some; None once it may not (spec 041)."""
+    now, for a plan that wants some; None once it may not (spec 041). `rule`: the one by which these
+    emails may leave (spec 045): its calculation and its text take the place of the model's."""
 
     meter: Meter
     plan: MissionPlan
@@ -191,6 +193,7 @@ class Executing:
     outside: Outside | None = field(default=None, repr=False, compare=False)
     approve: Callable[[Listed], Awaitable[frozenset[int] | None]] = _nobody_keeps
     emails: Callable[[], Awaitable[int | None]] = _no_email
+    rule: ApprovedRule | None = field(default=None, repr=False, compare=False)
     kept: Kept = field(default_factory=Kept, repr=False, compare=False)
     team: Team | None = field(default=None, repr=False, compare=False)
     redone: Callable[[int], Awaitable[None]] = _untold

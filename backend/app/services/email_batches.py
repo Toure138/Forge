@@ -13,14 +13,14 @@ any more (`ingestion/email_expiry.py`); whoever reads one before it sees the sam
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, Literal, cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import func, insert, not_, select, update
 from starlette.datastructures import State
 
 from app.core.authz import OrgContext, permissions_now
@@ -28,9 +28,11 @@ from app.core.email_seal import EmailSeal
 from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb, organization_transaction
+from app.outgoing.addresses import same
 from app.outgoing.batch import (
     BLOCKING,
     Aside,
+    Basis,
     Batch,
     Email,
     NotAnAddress,
@@ -48,8 +50,9 @@ from app.schemas.emails import (
     EmailState,
     MailSendingSetting,
     PreparedEmail,
+    RuleHold,
 )
-from app.schemas.missions import MissionPlan
+from app.schemas.missions import MissionOrigin, MissionPlan
 from app.schemas.outside import KeptOutside
 from app.services import (
     audit,
@@ -72,6 +75,7 @@ ABANDONED: Final = timedelta(minutes=10)  # without any news, while it leaves
 DAY: Final = timedelta(hours=24)
 REMEMBERED: Final = timedelta(days=7)  # an email like this one (FR-15)
 MAX_CONTENT: Final = 990_000  # bytes, before the encryption
+BATCHES_BEFORE: Final = 2  # sent by hand, before a rule (spec 045, FR-1)
 
 _b, _s = tables.email_batches, tables.email_sendings
 _m, _c = tables.missions, tables.conversations
@@ -114,12 +118,25 @@ def refusal(code: EmailsErrorCode) -> ApiError:
 
 @dataclass(frozen=True)
 class Content:
+    """`basis`: what a rule could be made of; `held`: why the emails of a rule wait here."""
+
     emails: tuple[Email, ...] = field(repr=False)
     aside: tuple[Aside, ...] = field(repr=False)
     personal: bool
+    basis: Basis | None = field(default=None, repr=False)
+    held: RuleHold | None = None
 
     def encoded(self) -> bytes:
-        return json.dumps(asdict(self), ensure_ascii=False, default=str).encode()
+        basis = None if self.basis is None else self.basis.model_dump(mode="json")
+        kept = asdict(replace(self, basis=None)) | {"basis": basis}
+        return json.dumps(kept, ensure_ascii=False, default=str).encode()
+
+    def that_fits(self) -> bytes | None:
+        """Without its basis when it is too large, None when that is not enough."""
+        for one in (self, replace(self, basis=None)):
+            if len(encoded := one.encoded()) <= MAX_CONTENT:
+                return encoded
+        return None
 
     @classmethod
     def decoded(cls, data: bytes) -> "Content":
@@ -134,7 +151,14 @@ class Content:
             )
             for one in kept["emails"]
         ]
-        return cls(tuple(emails), tuple(Aside(**one) for one in kept["aside"]), kept["personal"])
+        basis = kept.get("basis")
+        return cls(
+            tuple(emails),
+            tuple(Aside(**one) for one in kept["aside"]),
+            kept["personal"],
+            None if basis is None else Basis.model_validate(basis),
+            kept.get("held"),
+        )
 
 
 @dataclass(frozen=True)
@@ -161,6 +185,9 @@ class Kept:
     label: str
     plan: MissionPlan = field(repr=False)
     outside: KeptOutside | None = field(repr=False)
+    rule_id: UUID | None = None  # these leave by a rule (spec 045)
+    method_id: UUID | None = None
+    from_method: MissionOrigin | None = None
 
     @property
     def waiting(self) -> tuple[int, ...]:
@@ -175,12 +202,23 @@ def _seal(state: State) -> EmailSeal:
     return seal
 
 
-async def keep(db: RequestDb, state: State, mission_id: UUID, batch: Batch, now: datetime) -> bool:
+async def keep(
+    db: RequestDb,
+    state: State,
+    mission_id: UUID,
+    batch: Batch,
+    now: datetime,
+    *,
+    by_rule: UUID | None = None,
+    held: RuleHold | None = None,
+) -> bool:
     """Set aside what a Mission just prepared, in the transaction that records its result. False,
-    with nothing written, for a batch too large to be kept."""
-    content = Content(batch.emails, batch.aside, batch.personal).encoded()
+    with nothing written, for a batch too large to be kept. `by_rule`: the click was given in
+    advance, for this rule (`email_rules.settle`, the only one that says so)."""
+    basis = None if by_rule is not None else batch.basis
+    content = Content(batch.emails, batch.aside, batch.personal, basis, held).that_fits()
     seal = EmailSeal.from_settings(state.settings)
-    if seal is None or len(content) > MAX_CONTENT:
+    if seal is None or content is None:
         return False
     assert db.user_id is not None and db.organization_id is not None
     batch_id = uuid4()
@@ -190,7 +228,9 @@ async def keep(db: RequestDb, state: State, mission_id: UUID, batch: Batch, now:
             organization_id=db.organization_id,
             user_id=db.user_id,
             mission_id=mission_id,
-            status="draft",
+            rule_id=by_rule,
+            status="draft" if by_rule is None else "sending",
+            confirmed_at=None if by_rule is None else now,
             version=1,
             content=seal.close(db.user_id, batch_id, content),
             states=["ready" for _ in batch.emails],
@@ -206,11 +246,17 @@ async def keep(db: RequestDb, state: State, mission_id: UUID, batch: Batch, now:
 
 
 async def find(
-    db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID, *, lock: bool = False
+    db: RequestDb,
+    ctx: OrgContext,
+    state: State,
+    mission_id: UUID,
+    *,
+    lock: bool = False,
+    by_rule: bool = False,
 ) -> Kept:
-    """That of the current person's Mission, as long as they can read it in their history; 404
-    `conversation_not_found` for any other, and for a Mission without emails. One whose time is over
-    is told so, even if nothing wrote it yet."""
+    """That of the current person's Mission, or the one that leaves `by_rule`, as long as they can
+    read it in their history; 404 `conversation_not_found` for any other, and for a Mission without
+    emails. One whose time is over is told so, even if nothing wrote it yet."""
     now, days = state.clock.now(), state.settings.conversation_retention_days
     answer = tables.conversation_messages
     statement = (
@@ -221,6 +267,8 @@ async def find(
             _m.c.label,
             _m.c.plan,
             _m.c.outside,
+            _m.c.method_id,
+            _m.c.from_method,
             answer.c.outcome,
         )
         .select_from(
@@ -232,6 +280,7 @@ async def find(
             _b.c.organization_id == ctx.organization_id,
             _b.c.user_id == ctx.principal.user_id,
             _b.c.mission_id == mission_id,
+            _b.c.rule_id.is_not(None) if by_rule else _b.c.rule_id.is_(None),
             answer.c.discarded.is_(False),
             conversations.visible(ctx, now, days),
         )
@@ -273,6 +322,9 @@ async def find(
         label=row.label,
         plan=MissionPlan.model_validate(row.plan),
         outside=missions.read_outside(row.outside),
+        rule_id=row.rule_id,
+        method_id=row.method_id,
+        from_method=row.from_method,
     )
 
 
@@ -316,7 +368,7 @@ async def end(
         now=now,
         target_type="agent",
         target_id=missions.AGENT_NAME,
-        details=details_of(left, kept.set_aside, reason),
+        details=details_of(left, kept.set_aside, reason, by_rule=kept.rule_id is not None),
     )
 
 
@@ -379,6 +431,64 @@ async def held_back(
 
 def trace_of(state: State, user_id: UUID, email: Email) -> bytes:
     return _seal(state).trace(user_id, email.to.casefold(), email.subject, email.text)
+
+
+def recipient_of(state: State, user_id: UUID, method_id: UUID, address: str) -> bytes:
+    """Whom a method wrote to, for how often its rule may (spec 045, FR-6)."""
+    return _seal(state).trace(user_id, "recipient", str(method_id), same(address))
+
+
+async def written_since(
+    db: RequestDb,
+    ctx: OrgContext,
+    state: State,
+    method_id: UUID,
+    addresses: Iterable[str],
+    since: datetime,
+) -> frozenset[str]:
+    """Those of these addresses, as `same` gives them, that the person wrote to with this method."""
+    user_id = ctx.principal.user_id
+    traces = {recipient_of(state, user_id, method_id, one): same(one) for one in addresses}
+    statement = select(_s.c.recipient).where(
+        _s.c.organization_id == ctx.organization_id,
+        _s.c.user_id == user_id,
+        _s.c.sent_at > since,
+        _s.c.recipient.in_(list(traces)),
+    )
+    found = (await db.connection.execute(statement)).scalars()
+    return frozenset(traces[bytes(one)] for one in found)
+
+
+async def sent_by_hand(db: RequestDb, ctx: OrgContext, method_id: UUID) -> list[int]:
+    """How many emails left in each of the last batches of this method that the person confirmed
+    themselves and that ended without incident (spec 045, FR-1), the last one first."""
+    statement = (
+        select(_b.c.states)
+        .join(_m, _m.c.id == _b.c.mission_id)
+        .where(
+            _b.c.organization_id == ctx.organization_id,
+            _b.c.user_id == ctx.principal.user_id,
+            _b.c.rule_id.is_(None),
+            _b.c.status == "finished",
+            _m.c.method_id == method_id,
+            _b.c.states.contains(["sent"]),
+            not_(_b.c.states.overlap(["refused", "uncertain"])),
+        )
+        .order_by(_b.c.ended_at.desc())
+        .limit(BATCHES_BEFORE)
+    )
+    return [states.count("sent") for states in (await db.connection.execute(statement)).scalars()]
+
+
+async def _can_automate(db: RequestDb, ctx: OrgContext, kept: Kept) -> bool:
+    if kept.content is None or kept.content.basis is None or kept.status != "draft":
+        return False
+    if kept.method_id is None or kept.from_method != "own":
+        return False
+    return (
+        await mail_sending.rules_allowed(db)
+        and len(await sent_by_hand(db, ctx, kept.method_id)) == BATCHES_BEFORE
+    )
 
 
 async def flags_of(
@@ -455,23 +565,34 @@ async def view(db: RequestDb, ctx: OrgContext, state: State, kept: Kept) -> Emai
         batch_limit=0 if setting is None else setting.batch_limit,
         left=0 if setting is None else await left_today(db, ctx, setting, now),
         expires_at=kept.expires_at,
+        by_rule=kept.rule_id is not None,
+        held=None if kept.content is None else kept.content.held,
+        can_automate=setting is not None
+        and mine is not None
+        and await _can_automate(db, ctx, kept),
     )
 
 
 async def shown(
-    db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID, files: FileAccess
+    db: RequestDb,
+    ctx: OrgContext,
+    state: State,
+    mission_id: UUID,
+    files: FileAccess,
+    *,
+    by_rule: bool = False,
 ) -> EmailBatchView:
     """What the person opens: as `view`, once each source of the result was read again, live."""
-    kept = await find(db, ctx, state, mission_id)
+    kept = await find(db, ctx, state, mission_id, by_rule=by_rule)
     if kept.content is None:
         return await view(db, ctx, state, kept)
-    lost = await _lost(db, ctx, state, kept, files)
+    lost = await is_lost(db, ctx, state, kept, files)
     async with organization_transaction(state.engine, ctx.principal, ctx.organization_id) as tx:
-        kept = await find(tx, ctx, state, mission_id)
+        kept = await find(tx, ctx, state, mission_id, by_rule=by_rule)
         return await view(tx, ctx, state, replace(kept, content=None) if lost else kept)
 
 
-async def _lost(
+async def is_lost(
     db: RequestDb, ctx: OrgContext, state: State, kept: Kept, files: FileAccess
 ) -> bool:
     """Whether a source of the result can no longer be read, Drive included, live. The connection
@@ -491,7 +612,7 @@ async def _lost(
 # --- what the person changes ---
 
 
-async def _draft(
+async def draft_on_screen(
     db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID, version: int
 ) -> tuple[Kept, Content]:
     """The batch, locked, that is on the screen of the person, and that they may still read."""
@@ -514,7 +635,7 @@ async def correct(
     db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID, n: int, body: CorrectEmail
 ) -> EmailBatchView:
     """FR-10: an address that the person changes is theirs."""
-    kept, content = await _draft(db, ctx, state, mission_id, body.version)
+    kept, content = await draft_on_screen(db, ctx, state, mission_id, body.version)
     if n - 1 not in kept.waiting:
         raise refusal("emails_changed")
     try:
@@ -534,7 +655,7 @@ async def correct(
 async def remove(
     db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID, n: int, version: int
 ) -> EmailBatchView:
-    kept, _ = await _draft(db, ctx, state, mission_id, version)
+    kept, _ = await draft_on_screen(db, ctx, state, mission_id, version)
     if n - 1 not in kept.waiting:
         raise refusal("emails_changed")
     states = list(kept.states)
@@ -556,7 +677,7 @@ async def confirm(
     leaves here: the browser asks for each email in turn (`email_sending.send_next`)."""
     kept = await find(db, ctx, state, mission_id)
     _on_screen(kept, body.version)
-    if await _lost(db, ctx, state, kept, files):
+    if await is_lost(db, ctx, state, kept, files):
         raise refusal("emails_access_lost")
     async with organization_transaction(state.engine, ctx.principal, ctx.organization_id) as tx:
         return await _confirm(tx, ctx, state, mission_id, body)
@@ -566,7 +687,7 @@ async def _confirm(
     db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID, body: ConfirmEmails
 ) -> EmailBatchView:
     now = state.clock.now()
-    kept, _ = await _draft(db, ctx, state, mission_id, body.version)
+    kept, _ = await draft_on_screen(db, ctx, state, mission_id, body.version)
     setting = await setting_now(db, ctx, state)
     if setting is None:
         raise refusal("emails_disabled")
@@ -594,15 +715,18 @@ async def _confirm(
     return await view(db, ctx, state, replace(kept, **cast(Any, values)))
 
 
-async def stop(db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID) -> EmailBatchView:
+async def stop(
+    db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID, *, by_rule: bool = False
+) -> EmailBatchView:
     """« Arrêter »: the one that is leaving, if any, ends its call; no other follows (FR-13)."""
-    kept, now = await find(db, ctx, state, mission_id, lock=True), state.clock.now()
+    kept = await find(db, ctx, state, mission_id, lock=True, by_rule=by_rule)
+    now = state.clock.now()
     if kept.status == "sending":
         if kept.current is None:
             await end(db, kept, "stopped", "person", now)
         else:
             await change(db, kept, stop_requested=True)
-        kept = await find(db, ctx, state, mission_id)
+        kept = await find(db, ctx, state, mission_id, by_rule=by_rule)
     return await view(db, ctx, state, kept)
 
 
@@ -612,7 +736,7 @@ async def end_with_conversations(
     """Before the person deletes this conversation, or all of theirs: a batch that is leaving stops
     there, and the journal keeps its numbers."""
     statement = (
-        select(_b.c.mission_id)
+        select(_b.c.mission_id, _b.c.rule_id)
         .join(_m, _m.c.id == _b.c.mission_id)
         .where(
             _b.c.organization_id == ctx.organization_id,
@@ -622,7 +746,7 @@ async def end_with_conversations(
     )
     if conversation_id is not None:
         statement = statement.where(_m.c.conversation_id == conversation_id)
-    for mission_id in (await db.connection.execute(statement)).scalars().all():
-        kept = await find(db, ctx, state, mission_id, lock=True)
+    for mission_id, rule_id in (await db.connection.execute(statement)).all():
+        kept = await find(db, ctx, state, mission_id, lock=True, by_rule=rule_id is not None)
         if kept.status == "sending":
             await end(db, kept, "stopped", "person", state.clock.now())

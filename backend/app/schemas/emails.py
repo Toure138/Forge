@@ -22,6 +22,11 @@ MAX_BATCH: Final = 30
 MAX_PERSON_DAY: Final = 50
 MAX_ORGANIZATION_DAY: Final = 200
 
+# Spec 045: why a rule stopped by itself, and why the emails of a launch all wait for the person:
+# the first two of `RuleHold` are nothing unusual.
+SuspendedReason = Literal["numbers", "refused", "uncertain", "table", "method", "authorization"]
+RuleHold = Literal["other_answers", "over_limit"] | SuspendedReason
+
 DOMAIN_PATTERN: Final = r"([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]"
 
 
@@ -69,13 +74,28 @@ AsideReason = Literal[
     "unknown_address",  # neither written by the person nor in a source
     "ambiguous",  # two people of the same name
     "unsafe_value",  # a link, several lines or hidden characters in a cell
+    "too_soon",  # a rule wrote to this address too recently (spec 045)
 ]
 # What is told of an email before it leaves (FR-9, FR-15). The first two prevent the sending.
 EmailFlag = Literal[
-    "forbidden", "missing", "outside", "twice", "number", "identical", "sent_recently"
+    "forbidden",
+    "missing",
+    "outside",
+    "twice",
+    "number",
+    "identical",
+    "sent_recently",
+    "odd",  # a value is not of the kind that the rule expects (spec 045)
 ]
 # Why a Mission that had to prepare emails prepared none.
-NoEmails = Literal["confidential", "closed", "too_many", "no_recipient", "not_written"]
+NoEmails = Literal[
+    "confidential",
+    "closed",
+    "too_many",
+    "no_recipient",
+    "not_written",
+    "too_soon",  # a rule already wrote to everybody (spec 045)
+]
 # Why the text of a model gives no email. The model is told, once.
 BatchProblem = Literal[
     "unreadable",
@@ -102,6 +122,8 @@ EmailBatchReason = Literal[
     "access_lost",
     "unreachable",
     "abandoned",
+    "rule_off",  # the rule it left by is over (spec 045)
+    "rule_suspended",
 ]
 
 
@@ -127,7 +149,8 @@ class EmailBatchView(BaseModel):
     """GET /api/missions/{id}/emails, and the answer of every change. `version`: what the person has
     on screen, which each change and the confirmation name. `sender`: the address that sends, once
     the authorization is given; `allowed`: the organization and the role still allow it. `left`: how
-    many emails may still leave today."""
+    many emails may still leave today. Spec 045: `by_rule`: these leave by a rule, without a click;
+    `held`: why those of a rule all wait for one; `can_automate`: a rule can be made of them."""
 
     version: int
     status: EmailBatchStatus
@@ -141,6 +164,9 @@ class EmailBatchView(BaseModel):
     batch_limit: int
     left: int
     expires_at: datetime
+    by_rule: bool = False
+    held: RuleHold | None = None
+    can_automate: bool = False
 
 
 class CorrectEmail(BaseModel):

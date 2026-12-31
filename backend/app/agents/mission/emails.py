@@ -8,7 +8,7 @@ the Mission, whose result is there; it says why.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
 from uuid import UUID
 
@@ -23,7 +23,19 @@ from app.agents.mission.crew import Team
 from app.agents.mission.prompts import emails_messages
 from app.agents.mission.tasks import Outcome
 from app.outgoing.addresses import written_in
-from app.outgoing.batch import MOST_SUBJECT, MOST_TEXT, Batch, Known, Rows, Template, filled
+from app.outgoing.batch import (
+    MOST_SUBJECT,
+    MOST_TEXT,
+    Basis,
+    Batch,
+    FixedCalculation,
+    FixedTable,
+    Known,
+    Rows,
+    Template,
+    filled,
+)
+from app.outgoing.rule import ApprovedRule, rows_of, same_calculation, written
 from app.schemas.emails import BatchProblem, NoEmails
 
 ATTEMPTS: Final = 2
@@ -78,11 +90,77 @@ async def prepared(
         facts="\n".join([result.text, *map(as_passage, calculations), *passages.values()]),
         most=most,
     )
-    found = await _written(team, context, known, result.text, calculations)
+    found = None if context.rule is None else _by_rule(context.rule, calculations, most)
+    if found is None:
+        found = await _written(team, context, known, result.text, calculations)
     # The rights again: the model took its time, and this is about to be shown.
     if await _readable(context, tuple(passages)) is None or await context.emails() is None:
         return "closed"
     return found
+
+
+def _by_rule(
+    rule: ApprovedRule, calculations: Sequence[NamedCalculation], most: int
+) -> Batch | NoEmails | None:
+    """The text that the person approved, for the rows of now: no model writes nor chooses
+    anything of it (spec 045, FR-4). None: the calculation is not the one that was approved."""
+    content, one = rule.content, None
+    if content.calculation is not None:
+        place = content.calculation.place
+        one = next((one for one in calculations if one.place == place), None)
+        if one is None:
+            return None
+        if one.made.result.result.total > len(one.made.result.result.rows):
+            return "too_many"
+    template = Template(
+        content.subject, content.text, content.recipients, address_column=content.address_column
+    )
+    basis = _basis(template, one, calculations)
+    if basis is None or not same_calculation(content, basis):
+        return None
+    found = written(content, rows_of(basis), most)
+    if isinstance(found, Batch):
+        return replace(found, basis=basis, rule_id=rule.id) if found.emails else "no_recipient"
+    return "too_many" if found == "too_many" else None
+
+
+def _basis(
+    template: Template,
+    one: NamedCalculation | None,
+    calculations: Sequence[NamedCalculation],
+) -> Basis | None:
+    """What a rule could be made of (spec 045, plan P2); None: a table without a base of its own,
+    or too many rows."""
+    if one is None:
+        return Basis(subject=template.subject, text=template.text, recipients=template.recipients)
+    made, rows = one.made, Rows.of(one.made.result)
+    names = {source.document_id: source.document_name for source in made.sources}
+    bases = {source.knowledge_base_id for source in made.sources}
+    if None in bases or rows.total > len(rows.rows):
+        return None
+    return Basis(
+        subject=template.subject,
+        text=template.text,
+        address_column=template.address_column,
+        rows=rows.rows,
+        ambiguous=tuple(sorted(rows.ambiguous)),
+        calculation=FixedCalculation(
+            place=one.place,
+            recipes={each.place: each.made.calculation.asked[-1].recipe for each in calculations},
+            asked=made.calculation.asked,
+            tables=tuple(
+                FixedTable(
+                    knowledge_base_id=table.knowledge_base_id,
+                    name=names[table.document_id],
+                    sheet=table.sheet,
+                )
+                for table in made.calculation.tables
+            ),
+            columns=rows.columns,
+            units=rows.units,
+            steps=tuple(step.sentence for each in calculations for step in each.made.result.steps),
+        ),
+    )
 
 
 async def _written(
@@ -120,24 +198,30 @@ async def _written(
 def _filled(
     answer: WriteEmails, known: Known, calculations: Sequence[NamedCalculation]
 ) -> Batch | BatchProblem:
-    rows = None
+    rows = one = None
     name = (answer.table or "").strip().strip("[]").upper()
     if name:
         one = by_id(calculations).get(name)
         if one is None:
             return "unknown_table"
         rows = Rows.of(one.made.result)
-    found = filled(
-        Template(
-            subject=answer.subject,
-            text=answer.text,
-            recipients=tuple(answer.recipients or ()),
-            rows=rows,
-            address_column=answer.address_column or "",
-        ),
-        known,
+    template = Template(
+        subject=answer.subject,
+        text=answer.text,
+        recipients=tuple(answer.recipients or ()),
+        rows=rows,
+        address_column=answer.address_column or "",
     )
-    return "no_recipient" if isinstance(found, Batch) and not found.emails else found
+    found = filled(template, known)
+    if not isinstance(found, Batch):
+        return found
+    if not found.emails:
+        return "no_recipient"
+    if one is None:  # only a list that the person wrote whole
+        if found.aside or any(email.origin != "person" for email in found.emails):
+            return found
+        template = replace(template, recipients=tuple(email.to for email in found.emails))
+    return replace(found, basis=_basis(template, one, calculations))
 
 
 def _calculations(outcomes: Mapping[int, Outcome]) -> list[NamedCalculation]:

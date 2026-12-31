@@ -461,6 +461,20 @@ ROUTES_ADDED_BY_041: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/missions/{mission_id}/emails/stop"),
     }
 )
+# Spec 045 (plan, « Contrat »): the rules by which emails leave without a click.
+ROUTES_ADDED_BY_045: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/email-rules"),
+        ("GET", "/api/email-rules/draft"),
+        ("POST", "/api/email-rules/trial"),
+        ("POST", "/api/email-rules"),
+        ("POST", "/api/email-rules/stop-all"),
+        ("DELETE", "/api/email-rules/{rule_id}"),
+        ("GET", "/api/organization/mail-rules"),
+        ("PUT", "/api/organization/mail-rules"),
+        ("POST", "/api/organization/mail-rules/stop-all"),
+    }
+)
 
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
@@ -579,6 +593,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_039
         | ROUTES_ADDED_BY_044
         | ROUTES_ADDED_BY_041
+        | ROUTES_ADDED_BY_045
         | ROUTES_ADDED_BY_043
         | ROUTES_ADDED_BY_040
     )

@@ -791,6 +791,35 @@ def test_mission_email_routes_declare_expected_permissions() -> None:
         assert declared_permissions(route.dependant) == permissions, name
 
 
+# Spec 045 (ADR-0035): a rule needs the permission to send; ending those of others, to manage it.
+EMAIL_RULE_ROUTES: dict[str, tuple[str, str, str]] = {
+    "list_email_rules": ("GET", "/api/email-rules", "mail:send"),
+    "get_email_rule_draft": ("GET", "/api/email-rules/draft", "mail:send"),
+    "try_email_rule": ("POST", "/api/email-rules/trial", "mail:send"),
+    "activate_email_rule": ("POST", "/api/email-rules", "mail:send"),
+    "stop_email_rules": ("POST", "/api/email-rules/stop-all", "mail:send"),
+    "stop_email_rule": ("DELETE", "/api/email-rules/{rule_id}", "mail:send"),
+    "list_organization_rules": ("GET", "/api/organization/mail-rules", "mail:manage_sending"),
+    "set_mail_rules": ("PUT", "/api/organization/mail-rules", "mail:manage_sending"),
+    "stop_organization_rules": (
+        "POST",
+        "/api/organization/mail-rules/stop-all",
+        "mail:manage_sending",
+    ),
+}
+
+
+def test_email_rule_routes_declare_expected_permissions() -> None:
+    routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
+    found = {
+        n for n, r in routes.items() if n and ("email-rules" in r.path or "mail-rules" in r.path)
+    }
+    assert found == set(EMAIL_RULE_ROUTES)
+    for name, (method, path, permission) in EMAIL_RULE_ROUTES.items():
+        assert (set(routes[name].methods), routes[name].path) == ({method}, path), name
+        assert declared_permissions(routes[name].dependant) == {permission}, name
+
+
 # Spec 042 (ADR-0027): the setting and the sites are those of the organization, with the session.
 COPILOT_SETTING_ROUTES: dict[str, tuple[str, str]] = {
     "set_copilot_access": ("PUT", "/api/organization/copilot"),
@@ -1049,6 +1078,13 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/missions/{mission_id}/emails/send"),
         ("POST", "/api/missions/{mission_id}/emails/next"),
         ("POST", "/api/missions/{mission_id}/emails/stop"),
+        # Spec 045: a rule reads neither the catalog nor a model.
+        ("POST", "/api/email-rules/trial"),
+        ("POST", "/api/email-rules"),
+        ("POST", "/api/email-rules/stop-all"),
+        ("DELETE", "/api/email-rules/{rule_id}"),
+        ("PUT", "/api/organization/mail-rules"),
+        ("POST", "/api/organization/mail-rules/stop-all"),
         # spec 013: amounts only, never the catalog nor its prices
         ("PUT", "/api/organization/spending/limits"),
         ("PUT", "/api/organization/members/{user_id}/spending-limit"),

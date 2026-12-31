@@ -1,6 +1,6 @@
-"""The emails that wait for their person, encrypted, and the traces of those that left (spec 041,
-plan P7 and P13; ADR-0034, points 2 and 6). Both keys are derived from that of the Google tokens,
-each with a label of its own."""
+"""The emails that wait for their person and the rules that send some (spec 045), encrypted, and the
+traces of those that left (spec 041, plan P7 and P13; ADR-0034, points 2 and 6). Each key is derived
+from that of the Google tokens, with a label of its own."""
 
 import base64
 import hmac
@@ -21,13 +21,14 @@ _NONCE: Final = 12
 
 class EmailSeal:
     def __init__(self, content_key: bytes, trace_key: bytes) -> None:
+        """`content_key`: of the batches, or of the rules (`from_settings`)."""
         self._content, self._trace = AESGCM(content_key), trace_key
 
     def __repr__(self) -> str:
         return "EmailSeal()"
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> Self | None:
+    def from_settings(cls, settings: Settings, *, rules: bool = False) -> Self | None:
         secret = settings.drive_token_encryption_key
         if secret is None:
             return None
@@ -41,7 +42,8 @@ class EmailSeal:
         def derive(info: bytes) -> bytes:
             return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=info).derive(raw)
 
-        return cls(derive(b"forge/email-content/v1"), derive(b"forge/email-trace/v1"))
+        content = b"forge/email-rule/v1" if rules else b"forge/email-content/v1"
+        return cls(derive(content), derive(b"forge/email-trace/v1"))
 
     def close(self, user_id: UUID, batch_id: UUID, content: bytes) -> bytes:
         """Bound to the person and to the batch: moved to another row, it no longer opens."""

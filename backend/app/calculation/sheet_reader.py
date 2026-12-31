@@ -752,6 +752,14 @@ def _date_of(text: str) -> datetime | _Slashed | Doubt | None:
     return None
 
 
+def is_date(text: str) -> bool:
+    """Whether a whole text is a day that exists, whichever of its two readings is the right one."""
+    found = _date_of(text)
+    if isinstance(found, _Slashed):
+        return found.year is not None and any(found.read(day_first=way) for way in (True, False))
+    return isinstance(found, datetime)
+
+
 def _column(name: str, raw: Sequence[_Raw | None]) -> Iterator[tuple[Column, list[Cell]]]:
     """A column with its kind, by fixed rules: numbers or dates when four filled cells out of five
     are; one column for each unit when it has several."""

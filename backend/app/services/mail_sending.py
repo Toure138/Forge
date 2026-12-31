@@ -1,5 +1,5 @@
-"""What an organization allows of the sending of emails (spec 041, FR-15, FR-18, FR-19), on its own
-row."""
+"""What an organization allows of the sending of emails (spec 041, FR-15, FR-18, FR-19), and whether
+the rules of its people may send without a click (spec 045, FR-11), on its own row."""
 
 from datetime import datetime
 from uuid import UUID
@@ -35,6 +35,35 @@ async def read(db: RequestDb, *, lock: bool = False) -> MailSendingSetting:
         person_limit=row.mail_person_limit,
         organization_limit=row.mail_organization_limit,
     )
+
+
+async def rules_allowed(db: RequestDb) -> bool:
+    o = tables.organizations
+    statement = select(o.c.mail_rules).where(o.c.id == _organization(db))
+    return bool((await db.connection.execute(statement)).scalar_one())
+
+
+async def allow_rules(db: RequestDb, allowed: bool, *, now: datetime) -> bool:
+    """Whether it changed."""
+    organization_id, o = _organization(db), tables.organizations
+    statement = (
+        update(o)
+        .where(o.c.id == organization_id, o.c.mail_rules.is_distinct_from(allowed))
+        .values(mail_rules=allowed)
+        .returning(o.c.id)
+    )
+    if (await db.connection.execute(statement)).one_or_none() is None:
+        return False
+    await audit.record(
+        db,
+        action="organization.mail_rules_changed",
+        outcome="success",
+        now=now,
+        target_type="organization",
+        target_id=str(organization_id),
+        details={"allowed": allowed},
+    )
+    return True
 
 
 async def change(

@@ -68,7 +68,7 @@ from app.agents.mission.prompts import (
 )
 from app.agents.rag.citations import NOT_FOUND, VerifiedAnswer, short_id
 from app.calculation.recipe import Recipe, RecipeProblem, RecipeRefused, check
-from app.calculation.values import MAX_TABLES
+from app.calculation.values import MAX_TABLES, Column
 from app.schemas.analyses import AnalysisLimit
 from app.schemas.missions import MAX_TASK_NAME, MissionTask
 from app.schemas.workflows import MAX_SEARCH_TEXT_LENGTH
@@ -386,10 +386,29 @@ def _calculations(context: Executing) -> Calculations:
     return context.calculations
 
 
+def _recipe_of_rule(work: Work) -> Recipe | None:
+    """The one that the person approved for this task, with the rule of its emails (spec 045)."""
+    rule = work.context.rule
+    fixed = None if rule is None else rule.content.calculation
+    return None if fixed is None else fixed.recipes.get(work.place)
+
+
+def _is_right(recipe: Recipe, columns: Sequence[Sequence[Column]]) -> bool:
+    """Whether the tables of now still take it; if not, no email leaves by itself."""
+    try:
+        check(recipe, columns)
+    except RecipeRefused:
+        return False
+    return True
+
+
 async def _recipe(work: Work, tables: Sequence[RecipeInput]) -> Recipe:
     """The operations of the model, once they are right: asked twice at most, whatever goes wrong,
     the second time with our words for what was refused."""
     meter, columns = work.context.meter, [one.columns for one in tables]
+    fixed = _recipe_of_rule(work)
+    if fixed is not None and _is_right(fixed, columns):
+        return fixed
     problem: RecipeProblem | None = None
     failure: CallFailed | None = None
     for _ in range(RECIPE_ATTEMPTS):

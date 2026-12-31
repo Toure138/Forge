@@ -50,7 +50,7 @@ from app.api.plan_runs import (
 )
 from app.core.authz import OrganizationPermission, permissions_now
 from app.db.context import RequestDb
-from app.outgoing.batch import Batch
+from app.outgoing.rule import ApprovedRule
 from app.schemas.calendar import ApprovalEvent
 from app.schemas.mail import ApprovalEmail
 from app.schemas.missions import (
@@ -69,7 +69,7 @@ from app.schemas.outside import KeptItem, KeptOutside, OutsideItem, OutsideUse, 
 from app.schemas.web import WebSource, WebUse
 from app.services import (
     analyses,
-    email_batches,
+    email_rules,
     galleries,
     knowledge_bases,
     mission_services,
@@ -138,11 +138,15 @@ def preparation(
 
 
 def execution(
-    run: PlanRun, mission: Mission, approved_at: datetime, account: PrepaidAccount
+    run: PlanRun,
+    mission: Mission,
+    approved_at: datetime,
+    account: PrepaidAccount,
+    rule: ApprovedRule | None = None,
 ) -> EventSourceResponse:
     """The stream of a Mission that is `running`: from here on, it ends with this response.
-    `account` holds what its approval set aside."""
-    return response(_Execution(run, mission, approved_at, account))
+    `account` holds what its approval set aside; `rule`: the one its emails may leave by."""
+    return response(_Execution(run, mission, approved_at, account, rule))
 
 
 def _tasks(
@@ -261,7 +265,12 @@ class _Execution(ApprovedStream):
     codes, messages = CODES, MESSAGES
 
     def __init__(
-        self, run: PlanRun, mission: Mission, approved_at: datetime, account: PrepaidAccount
+        self,
+        run: PlanRun,
+        mission: Mission,
+        approved_at: datetime,
+        account: PrepaidAccount,
+        rule: ApprovedRule | None = None,
     ) -> None:
         state = run.state
         meter = Meter(
@@ -274,7 +283,7 @@ class _Execution(ApprovedStream):
         )
         super().__init__(run, meter)
         self.account = account
-        self._mission, self._approved_at = mission, approved_at
+        self._mission, self._approved_at, self._rule = mission, approved_at, rule
         self._states: Sequence[TaskState] = mission.task_states
         self._revisions: Sequence[MissionRevision] = ()
         self._names: dict[UUID, str] = {}
@@ -399,6 +408,7 @@ class _Execution(ApprovedStream):
             team=self._team(),
             redone=self._record_redone,
             emails=self._most_emails,
+            rule=self._rule,
         )
 
     async def _most_emails(self) -> int | None:
@@ -605,11 +615,11 @@ class _Execution(ApprovedStream):
         if message_id is None:  # stopped, or replaced, during the last step
             raise AnalysisStopped
         self._ended_as = done.ending
-        no_emails = done.emails if not isinstance(done.emails, Batch) else None
-        if isinstance(done.emails, Batch) and not await email_batches.keep(
-            db, self.run.state, self._mission.id, done.emails, self.run.state.clock.now()
-        ):
-            no_emails = "not_written"
+        no_emails = None
+        if done.emails is not None:
+            no_emails = await email_rules.settle(
+                db, self.run.ctx, self.run.state, self._mission, done.emails
+            )
         await self._journal(db, None, citations=(answer.citations_kept, answer.citations_removed))
         charts = blocks_of(
             answer.answer,

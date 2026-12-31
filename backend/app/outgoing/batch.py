@@ -12,13 +12,17 @@ is used as it is written, with where it comes from, or its email is set aside. N
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Final
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict
 
 from app.agents.rag.numbers import CURRENCIES, Number, number_of, numbers_written
-from app.calculation.process import CalculationResult
+from app.calculation.process import Asked, CalculationResult
+from app.calculation.recipe import Recipe
 from app.calculation.values import key_of
 from app.outgoing.addresses import domain_of, is_address, same, written_in
 from app.result_files.content import seen
@@ -97,18 +101,20 @@ class Template:
 @dataclass(frozen=True)
 class Known:
     """`request`: all that the person wrote, and nothing else. `passages`: what they may read now.
-    `facts`: where the numbers of the text may come from. `most`: emails of a batch."""
+    `facts`: where the numbers of the text may come from. `most`: emails of a batch. `own_text`: the
+    person wrote the text themselves (spec 045): its links and its numbers are theirs."""
 
     request: str = field(repr=False)
     passages: Sequence[str] = field(default=(), repr=False)
     facts: str = field(default="", repr=False)
     most: int = MAX_BATCH
+    own_text: bool = False
 
 
 @dataclass(frozen=True)
 class Email:
     """`missing`: what is left to fill, as it stands in the text. `numbers`: those that no source
-    has."""
+    has. `odd`: a value is not of the kind that a rule expects (spec 045)."""
 
     to: str
     origin: EmailOrigin
@@ -116,6 +122,7 @@ class Email:
     text: str
     missing: tuple[str, ...] = ()
     numbers: tuple[Decimal, ...] = ()
+    odd: bool = False
 
 
 @dataclass(frozen=True)
@@ -126,16 +133,60 @@ class Aside:
     reason: AsideReason
 
 
+class Fixed(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class FixedTable(Fixed):
+    """A table by what a person knows it by: a file replaced by another of the same name is still
+    the same table."""
+
+    knowledge_base_id: UUID
+    name: str  # untrusted
+    sheet: int
+
+
+class FixedCalculation(Fixed):
+    """What gives the rows again without a model (spec 045, plan P2). `place`: its task; `recipes`:
+    of every calculation of the Mission, by task; `asked`: this one, with those it works on."""
+
+    place: int
+    recipes: dict[int, Recipe]
+    asked: tuple[Asked, ...]
+    tables: tuple[FixedTable, ...]
+    columns: tuple[str, ...]
+    units: tuple[str | None, ...]
+    steps: tuple[str, ...]  # in sentences
+
+
+class Basis(Fixed):
+    """What a rule could be made of: the text with its places, and either a list of addresses or
+    the rows of a calculation, as they were that day."""
+
+    subject: str
+    text: str
+    recipients: tuple[str, ...] = ()
+    calculation: FixedCalculation | None = None
+    address_column: str = ""
+    rows: tuple[tuple[str, ...], ...] = ()
+    ambiguous: tuple[tuple[int, int], ...] = ()
+
+
 @dataclass(frozen=True)
 class Batch:
+    """`basis`: of emails that a rule could send the next time; `rule_id`: the one whose text this
+    is (spec 045)."""
+
     emails: tuple[Email, ...] = field(repr=False)
     aside: tuple[Aside, ...] = field(repr=False)
     personal: bool  # each email has something of its own
+    basis: Basis | None = field(default=None, repr=False)
+    rule_id: UUID | None = None
 
 
 def filled(template: Template, known: Known) -> Batch | BatchProblem:
     """The emails, or why there is none: the whole answer is then refused."""
-    subject, text = " ".join(template.subject.split()), _lines(template.text)
+    subject, text = one_way(template.subject, template.text)
     if seen(subject) != subject or seen(text) != text:
         return "hidden"
     if not subject or not text or len(subject) > MOST_SUBJECT or len(text) > MOST_TEXT:
@@ -145,9 +196,9 @@ def filled(template: Template, known: Known) -> Batch | BatchProblem:
         return "unknown_column"
     if _HTML.search(common):
         return "html"
-    if links_in(common, but=known.request):
+    if not known.own_text and links_in(common, but=known.request):
         return "link"
-    names = list(dict.fromkeys(_PLACE.findall(f"{subject}\n{text}")))
+    names = places_of(subject, text)
     if template.rows is None:
         if names:
             return "unknown_column"
@@ -155,6 +206,21 @@ def filled(template: Template, known: Known) -> Batch | BatchProblem:
     if template.recipients:
         return "two_lists"
     return _by_row(template, template.rows, names, subject, text, common, known)
+
+
+def one_way(subject: str, text: str) -> tuple[str, str]:
+    """However they were typed."""
+    return " ".join(subject.split()), _lines(text)
+
+
+def places_of(subject: str, text: str) -> list[str]:
+    """The names between braces, each once, in their order."""
+    return list(dict.fromkeys(_PLACE.findall(f"{subject}\n{text}")))
+
+
+def written_for(text: str, values: Mapping[str, str]) -> str:
+    """`text` with these values in its places, and nothing else changed."""
+    return _PLACE.sub(lambda found: values[found[1]], text)
 
 
 def _to_each(
@@ -240,10 +306,7 @@ def _of_row(
             return "unsafe_value"
         values[name] = value
 
-    def put(found: re.Match[str]) -> str:
-        return values[found[1]]
-
-    whole, title = _PLACE.sub(put, text), _PLACE.sub(put, subject)
+    whole, title = written_for(text, values), written_for(subject, values)
     if len(whole) > MAX_TEXT or len(title) > MAX_SUBJECT:
         return "unsafe_value"
     return Email(to, "table", title, whole, tuple(dict.fromkeys(missing)))
@@ -318,6 +381,8 @@ def _numbers_of(text: str) -> set[Decimal]:
 
 def _unknown_numbers(text: str, known: Known) -> tuple[Decimal, ...]:
     """The numbers of the text that neither the person nor a source gave (FR-9)."""
+    if known.own_text:
+        return ()
     given = _numbers_of(known.request) | _numbers_of(known.facts.replace("|", "\n"))
     found = {
         number.value: None
@@ -358,7 +423,7 @@ def corrected(email: Email, *, to: str, subject: str, text: str) -> Email:
     if not is_address(to):
         raise NotAnAddress
     origin: EmailOrigin = email.origin if to == email.to else "person"
-    return replace(email, to=to, origin=origin, subject=subject, text=text)
+    return replace(email, to=to, origin=origin, subject=subject, text=text, odd=False)
 
 
 def told_of(
@@ -389,6 +454,7 @@ def told_of(
             "number": any(number in written for number in email.numbers),
             "identical": personal and texts[email.subject, email.text] > 1,
             "sent_recently": recently(email),
+            "odd": email.odd,
         }
         return tuple(flag for flag, there in found.items() if there)
 

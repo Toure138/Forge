@@ -59,7 +59,13 @@ from app.schemas.missions import (
     TaskModels,
 )
 from app.schemas.outside import OutsideSourceView
-from app.services import mission_services, missions, model_gateway, result_files
+from app.services import (
+    email_rules,
+    mission_services,
+    missions,
+    model_gateway,
+    result_files,
+)
 from app.services.calculations import Calculations, OutOfReach, view_of
 from app.services.conversations import conversation_not_found
 from app.services.document_access import DocumentAccess
@@ -287,9 +293,10 @@ async def approve_mission(
         db, mission_id, body.offer, offer_now=offer_now, catalog=catalog, now=now
     )
     account = await pay_mission(db, ctx, clock, request, runs[0], mission)
+    rule = await email_rules.for_launch(db, ctx, request.app.state, mission)
     # The transaction is committed when this function returns (`RequestDbDep`, scope « function »),
     # before the stream is opened; what fails until then takes the approval back.
-    return mission_runs.execution(runs[0], mission, now, account)
+    return mission_runs.execution(runs[0], mission, now, account, rule)
 
 
 @router.post("/{mission_id}/refuse", name="refuse_mission", status_code=status.HTTP_204_NO_CONTENT)
