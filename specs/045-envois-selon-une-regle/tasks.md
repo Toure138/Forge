@@ -33,6 +33,6 @@ created: 2026-12-31
 - [x] **T015** `frontend` — « Automatiser ces envois… » : texte, genres, bornes, essai, activation. **AC-1, AC-9.**
 - [x] **T016** `frontend` — Compte rendu du lot de règle, qui part seul. **AC-6, AC-9.**
 - [x] **T017** `frontend` — Mes règles et réglage de l'organisation. **AC-6, AC-8, AC-9.**
-- [ ] **T018** — Parcours au navigateur, faux modèle et faux Gmail, base jetable.
+- [x] **T018** — Parcours au navigateur, faux modèle et faux Gmail, base jetable.
 - [ ] **T019** `docs` — `architecture.md`, `conventions.md`, CLAUDE.md, relecture de sécurité, `review.md`.
 - [ ] **T020** — `check.ps1` complet et vert avant la fusion dans `main`.

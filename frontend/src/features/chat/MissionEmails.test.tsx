@@ -360,27 +360,41 @@ describe('les envois selon une règle', () => {
     expect(screen.queryByRole('button', { name: /^Envoyer/ })).toBeNull()
   })
 
-  it("arrêtés, ce qui n'est pas parti revient à confirmer d'un clic (FR-6)", async () => {
-    const ruled = { ...SENDING, by_rule: true }
+  it("d'un clic, rien de plus ne part (FR-10)", async () => {
     let answer: ((response: Response) => void) | undefined
-    let isStopped = false
     const spy = mockFetch({
-      [GET]: which(json(ruled), (call) =>
-        isStopped ? json({ ...DRAFT, also_by_rule: true })(call) : NOTHING(call)),
+      [GET]: which(json({ ...SENDING, by_rule: true }), NOTHING),
       [NEXT]: () => new Promise<Response>((resolve) => { answer = resolve }),
-      [STOP]: () => {
-        isStopped = true
-        return jsonResponse(over(['not_sent', 'not_sent', 'not_sent'], {
-          by_rule: true, status: 'stopped', reason: 'person',
-        }))
-      },
+      [STOP]: json(over(['not_sent', 'not_sent', 'not_sent'], {
+        by_rule: true, status: 'stopped', reason: 'person',
+      })),
     })
     render(<MissionEmails orgId="org-acme" missionId={MISSION} />)
     await userEvent.click(await screen.findByRole('button', { name: 'Arrêter' }))
     expect(await screen.findByRole('heading', { name: 'Envoi automatique arrêté' })).toBeVisible()
-    expect(await screen.findByRole('heading', { name: '3 messages à envoyer' })).toBeVisible()
     expect(callsTo(spy, STOP)[0].query.get('by_rule')).toBe('true')
     answer?.(jsonResponse({ code: 'emails_over', message: '' }, 409))
+  })
+
+  it("suspendus en route, ce qui n'est pas parti attend un clic (FR-7)", async () => {
+    let isSuspended = false
+    const spy = mockFetch({
+      [GET]: which(json({ ...SENDING, by_rule: true }), (call) =>
+        isSuspended
+          ? json({ ...DRAFT, held: 'refused', also_by_rule: true })(call)
+          : NOTHING(call)),
+      [NEXT]: () => {
+        isSuspended = true
+        return jsonResponse(over(['refused', 'not_sent', 'not_sent'], {
+          by_rule: true, status: 'stopped', reason: 'rule_suspended',
+        }))
+      },
+    })
+    render(<MissionEmails orgId="org-acme" missionId={MISSION} />)
+    expect(await screen.findByRole('heading', { name: 'Envoi automatique arrêté' })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: '3 messages à envoyer' })).toBeVisible()
+    expect(screen.getByText('Envoi automatique suspendu : trop de refus.')).toBeVisible()
+    expect(callsTo(spy, NEXT)).toHaveLength(1)
   })
 
   it("« Automatiser » n'est proposé que si le serveur le permet (FR-1)", async () => {

@@ -42,15 +42,13 @@ export function MissionEmails({ orgId, missionId }: { orgId: string; missionId: 
 function ByRule({ orgId, missionId, onStopped }: {
   orgId: string
   missionId: string
-  /** What did not leave waits for a click now. */
+  /** What a suspended rule did not send waits for a click now. */
   onStopped: () => unknown
 }) {
   const emails = useMissionEmails(orgId, missionId, true)
   const status = emails.batch?.status
-  const before = useRef(status)
   useEffect(() => {
-    if (before.current === 'sending' && status === 'stopped') void onStopped()
-    before.current = status
+    if (status === 'stopped') void onStopped()
   }, [status, onStopped])
   return emails.batch ? <Card batch={emails.batch} emails={emails} /> : null
 }
