@@ -68,6 +68,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   conversation_closed: 'Cette conversation ne peut plus recevoir de fichiers.',
   attachment_not_found: 'Ce fichier joint est introuvable.',
   attachment_not_read: "Ce fichier n'a pas pu être lu.",
+  photo_expected: 'Choisissez une photo au format JPEG ou PNG.',
+  photo_without_table: "Aucun tableau n'a pu être lu sur cette photo.",
   attachment_confidential: 'Un fichier confidentiel ne peut aller que dans une base confidentielle.',
   preview_not_found: "Cette image n'est pas disponible.",
   conversation_not_found: 'Cette conversation est introuvable. Commencez-en une nouvelle.',

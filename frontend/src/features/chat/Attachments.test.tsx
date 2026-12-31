@@ -9,17 +9,18 @@ import { type Handler, apiError, callsTo, json, jsonResponse, mockFetch, noConte
 import { HOSTILE_NAME } from '../../test/fixtures'
 import { jpeg, previewRef, previewRoute, stubObjectUrls } from '../../test/previews'
 import { AttachFile, Attachments } from './Attachments'
+import { OFFER, OFFERED, READ } from '../../test/photos'
 import { useAttachments } from './useAttachments'
 
 const DELETE = `DELETE /api/conversations/${THREAD}/attachments/file-offre`
 const onNew = vi.fn()
 const nothing = () => {}
 
-function Panel({ canAdd }: { canAdd: boolean }) {
+function Panel({ canAdd, isAnswering }: { canAdd: boolean; isAnswering?: boolean }) {
   const files = useAttachments('org-acme', THREAD, nothing, true)
   return (
     <>
-      <Attachments files={files} canAdd={canAdd} hasStarted onNew={onNew} />
+      <Attachments files={files} canAdd={canAdd} isAnswering={isAnswering} hasStarted onNew={onNew} />
       <AttachFile onChoose={files.choose} />
     </>
   )
@@ -216,14 +217,25 @@ describe('Attachments (spec 017)', () => {
   })
 
   it('une photo ne part pas sans un geste de plus : la lecture longue (spec 047, AC-5)', async () => {
-    const spy = show({ [ADD]: json(added({ name: 'Cahier.jpg' }), 201) })
+    const spy = show({ [ADD]: json(added({ name: 'Cahier.jpg' }), 201), [OFFER]: json(OFFERED) })
     await choose(new File(['x'], 'Cahier.jpg', { type: 'image/jpeg' }))
     await level('Cahier.jpg', 'Standard')
-    expect(await screen.findByRole('alert')).toHaveTextContent(/pas de texte à lire/)
-    expect(callsTo(spy, ADD)).toHaveLength(0)
+    expect(await screen.findByText(/au plus/)).toHaveTextContent(/^Claude Opus 5.5 · 0,28\s\$ au plus$/)
+    expect([...callsTo(spy, ADD), ...callsTo(spy, READ)]).toHaveLength(0)
     await userEvent.click(button('Lancer la lecture longue'))
     await waitFor(() => expect(callsTo(spy, ADD)).toHaveLength(1))
     expect(callsTo(spy, ADD)[0].headers.get('X-Attachment-Reading')).toBe('indexed')
+  })
+
+  it('la liste se replie quand une réponse commence, puis se rouvre (spec 048)', async () => {
+    mockFetch({ [LIST]: json(listed(attachment())) })
+    const { rerender } = render(<Panel canAdd />)
+    expect(await screen.findByRole('list', { name: 'Fichiers joints' })).toBeInTheDocument()
+    rerender(<Panel canAdd isAnswering />)
+    expect(screen.queryByRole('list', { name: 'Fichiers joints' })).not.toBeInTheDocument()
+    await userEvent.click(button('Fichiers joints (1)'))
+    rerender(<Panel canAdd />)
+    expect(screen.getByRole('list', { name: 'Fichiers joints' })).toBeInTheDocument()
   })
 
   it('un document scanné : la raison, puis la lecture longue', async () => {

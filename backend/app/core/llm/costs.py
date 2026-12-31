@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable, Mapping
 from decimal import ROUND_CEILING, Decimal
 from typing import Any, Final, Literal
 
-from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
@@ -25,6 +25,9 @@ from app.core.llm.errors import refusal_status
 
 # Covers the structure around what `input_bytes` counts: roles, separators, names of the fields.
 INPUT_MARGIN_TOKENS: Final = 2_000
+# An image of 1 568 pixels a side at most, as Forge makes them (spec 048): above what any provider
+# of the catalog counts for one. Its bytes are not text: they say nothing of its tokens.
+IMAGE_TOKENS: Final = 10_000
 # What Anthropic bills for an input that it keeps, five minutes or one hour (spec 038): compared
 # with the others. Forge only asks for five minutes.
 CACHE_WRITE_RATIO: Final = Decimal("1.25")
@@ -69,7 +72,15 @@ def _message_bytes(message: BaseMessage) -> int:
         around += [message.tool_calls, message.invalid_tool_calls]
     if isinstance(message, ToolMessage):
         around.append(message.tool_call_id)
-    return _bytes(message.content) + sum(_bytes(field) for field in around if field)
+    images, content = 0, message.content
+    if isinstance(message, HumanMessage) and isinstance(content, list):
+        kept = [part for part in content if not _is_image(part)]
+        images, content = len(content) - len(kept), kept
+    return images * IMAGE_TOKENS + _bytes(content) + sum(_bytes(field) for field in around if field)
+
+
+def _is_image(part: Any) -> bool:
+    return isinstance(part, dict) and part.get("type") == "image" and "base64" in part
 
 
 def _bytes(value: Any) -> int:

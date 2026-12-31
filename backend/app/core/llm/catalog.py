@@ -18,7 +18,8 @@ from pydantic import SecretStr
 from app.core.config import Settings
 
 Provider = Literal["anthropic", "google_genai", "openai", "ollama"]
-Capability = Literal["tools", "streaming", "reasoning"]
+# "vision": reads an image given in a message (spec 048).
+Capability = Literal["tools", "streaming", "reasoning", "vision"]
 ModelStatus = Literal["available", "provider_not_configured", "retired"]
 DataDestination = Literal["anthropic", "google", "openai", "platform"]
 # How the price of a model is shown (FR-1, amended 2026-11-29 after review M1): a published price
@@ -130,7 +131,7 @@ _CLAUDE_REFUSED: frozenset[GenerationSetting] = frozenset(
     {"temperature", "thinking_budget", "thinking_disabled", "forced_tool_choice"}
 )
 
-_TOOLS: Final[frozenset[Capability]] = frozenset({"tools", "streaming", "reasoning"})
+_TOOLS: Final[frozenset[Capability]] = frozenset({"tools", "streaming", "reasoning", "vision"})
 
 
 # Entries of 2026-12-22: limits and prices read that day on each provider's official pages
@@ -225,7 +226,7 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             model_name="claude-opus-5-5",
             display_name="Claude Opus 5.5",
             description="Modèle d'Anthropic pour le raisonnement et les agents.",
-            capabilities=frozenset({"tools", "streaming", "reasoning"}),
+            capabilities=_TOOLS,
             context_window=1_000_000,
             max_output_tokens=128_000,
             # Anthropic first-party price, from the Claude API reference (cached 2026-11-03),
@@ -274,7 +275,7 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             model_name="gemini-3.5-flash",
             display_name="Gemini 3.5 Flash",
             description="Modèle rapide de Google, avec réflexion et appels d'outils.",
-            capabilities=frozenset({"tools", "streaming", "reasoning"}),
+            capabilities=_TOOLS,
             context_window=1_048_576,
             max_output_tokens=65_536,
             # Not shown until read on Google's official pricing page and dated (decision of
@@ -334,7 +335,7 @@ PLATFORM_CATALOG: Final[Catalog] = Catalog(
             model_name="gpt-5.5",
             display_name="GPT-5.5",
             description="Modèle de raisonnement d'OpenAI, avec appels d'outils.",
-            capabilities=frozenset({"tools", "streaming", "reasoning"}),
+            capabilities=_TOOLS,
             context_window=1_050_000,
             max_output_tokens=128_000,
             # OpenAI's official pricing page, read on 2026-12-22.

@@ -446,6 +446,7 @@ function RagConversation({
               : null
           }
           isBusy={!started && chat.isStreaming}
+          isAnswering={chat.isStreaming}
           onNew={onNew}
         />
       }

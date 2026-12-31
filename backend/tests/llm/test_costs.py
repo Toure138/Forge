@@ -286,3 +286,16 @@ async def test_gemini_reasoning_that_uses_all_the_output_is_empty_and_billed() -
         message = await get_chat_model(entry, settings).ainvoke("Relève le préavis.")
     assert output_problem(message) == "empty"
     assert spent_micros(entry, message.usage_metadata) == 1_200 * 1 + 16_000 * 2
+
+
+def test_an_image_counts_for_a_fixed_number_of_tokens() -> None:
+    """Spec 048, FR-9: the bytes of an image are not tokens; elsewhere, everything still counts."""
+
+    def said(size: int) -> list[Any]:
+        image = {"type": "image", "base64": "A" * size, "mime_type": "image/jpeg"}
+        return [{"type": "text", "text": "Lis."}, image]
+
+    small, large = (input_bytes([HumanMessage(said(size))]) for size in (10, 1_000_000))
+    assert small == large
+    assert 10_000 < small < 10_100
+    assert input_bytes([ToolMessage(said(50_000), tool_call_id="c1")]) > 50_000

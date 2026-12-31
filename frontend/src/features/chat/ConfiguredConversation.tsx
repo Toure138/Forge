@@ -106,6 +106,7 @@ function OpenConversation({ orgId, agent, canDownload, canAttach, onReload }: Pr
               : null
           }
           isBusy={!started && chat.isStreaming}
+          isAnswering={chat.isStreaming}
           onNew={onNew}
         />
       }

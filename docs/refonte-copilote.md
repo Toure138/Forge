@@ -9,8 +9,8 @@ Source : le prompt 02 de l'utilisateur (2026-12-31), « Refonte UX/UI, création
 | Spec | Ce qu'elle livre |
 |---|---|
 | [046](../specs/046-ecrans-plus-simples/spec.md) | Écrans de gestion simplifiés, un seul style (faite) |
-| [047](../specs/047-lire-un-fichier-tout-de-suite/spec.md) | Lire un fichier joint tout de suite, sans l'indexer ; le garder seulement si on le demande |
-| 048 | Calculer sur un fichier joint, lignes comptées et écartées visibles ; lire la photo d'une page |
+| [047](../specs/047-lire-un-fichier-tout-de-suite/spec.md) | Lire un fichier joint tout de suite, sans l'indexer ; le garder seulement si on le demande (faite) |
+| [048](../specs/048-calculer-sur-un-fichier-joint/spec.md) | Calculer sur un fichier joint, lignes comptées et écartées visibles ; lire la photo d'une page (faite) |
 | 049 | Accueil guidé, création d'un assistant par conversation, « Fais-en un assistant », menu et téléphone |
 | 050 | « Applications » : catalogue, source publique data.gouv.fr, PostgreSQL et Supabase en lecture seule |
 | 051 et suivantes | Les autres familles d'intégrations, une par une, quand un compte ou une licence existe |

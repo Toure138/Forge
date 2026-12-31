@@ -332,6 +332,7 @@ def test_entries_match_provider_profiles(entry: ModelEntry) -> None:
         return
     tools = "tools" in entry.capabilities
     assert profile["tool_calling"] is (tools or entry.model_name in TOOLS_NOT_REACHABLE)
+    assert "vision" not in entry.capabilities or profile["image_inputs"]  # spec 048
     assert profile["max_input_tokens"] == entry.context_window
     assert entry.max_output_tokens <= profile["max_output_tokens"]
     if profile.get("temperature") is False:

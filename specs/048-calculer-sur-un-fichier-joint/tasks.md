@@ -11,9 +11,11 @@
 
 ## Phase B : photo
 
-- [ ] T007 Capacité `vision`, réduction de l'image (AC-9)
-- [ ] T008 Lecture, offre et coût (AC-8, AC-10)
-- [ ] T009 Interface : vérifier et corriger (AC-8, AC-11)
-- [ ] T010 Parcours au navigateur, docs, `review.md`
+- [x] T007 Capacité `vision`, réduction de l'image (AC-9)
+- [x] T008 Lecture, offre et coût (AC-8, AC-10)
+- [x] T009 Interface : vérifier et corriger (AC-8, AC-11)
+- [x] T010 Parcours au navigateur, docs, `review.md`
 
 ## Journal
+
+- 2026-12-31 : la photo est réduite dans le processus isolé de la 047, pas dans l'API (voir `review.md`). Le panneau des fichiers se replie à l'envoi d'une question.

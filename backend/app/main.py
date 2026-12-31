@@ -35,6 +35,7 @@ from app.api.routes import (
     mission_emails,
     missions,
     organizations,
+    photo_readings,
     previews,
     search,
     spending,
@@ -283,6 +284,7 @@ def create_app(
     app.include_router(copilot.router, prefix="/api")
     app.include_router(copilot_actions.router, prefix="/api")
     app.include_router(attachments.router, prefix="/api")
+    app.include_router(photo_readings.router, prefix="/api")
     app.include_router(previews.router, prefix="/api")
     # `/knowledge-bases/search` before `/knowledge-bases/{kb_id}` (plan « Contrat API », RP20).
     app.include_router(search.router, prefix="/api")

@@ -129,7 +129,7 @@ def test_admin_sees_catalog_with_all_fields(world: World) -> None:
         "provider": "anthropic",
         "display_name": "Claude Opus 5.5",
         "description": PLATFORM_CATALOG.require(CLAUDE).description,
-        "capabilities": ["reasoning", "streaming", "tools"],
+        "capabilities": ["reasoning", "streaming", "tools", "vision"],
         "context_window": 1_000_000,
         "pricing": "per_token",
         "cost": {"input_usd_per_mtok": 4.0, "output_usd_per_mtok": 20.0},

@@ -11,7 +11,8 @@ import { sourceLabel } from '../previews/previewLabel'
 import { AttachmentLevel } from './AttachmentLevel'
 import { attachmentState } from './attachmentWords'
 import { KeepAttachment } from './KeepAttachment'
-import { type AttachmentsOf, type ChosenFile, NOT_CONFIDENTIAL, NO_TEXT } from './useAttachments'
+import { PhotoReading } from './PhotoReading'
+import { type AttachmentsOf, type ChosenFile, NOT_CONFIDENTIAL, NO_TEXT, PHOTO } from './useAttachments'
 
 /** Spec 047: the room taken is told only when it soon runs out. */
 const NEARLY_FULL = 0.8
@@ -27,6 +28,8 @@ interface Props {
   hasStarted: boolean
   /** The conversation is being created by a question: not twice. */
   isBusy?: boolean
+  /** A question is being answered: the list closes, for the answer to be seen. */
+  isAnswering?: boolean
   /** « Nouvelle conversation », when the model of this one may not read the file (FR-19). */
   onNew: () => void
 }
@@ -41,15 +44,21 @@ export function Attachments({
   start = null,
   hasStarted,
   isBusy = false,
+  isAnswering = false,
   onNew,
 }: Props) {
   const { chosen, list, isSending } = files
   const zone = useRef<HTMLDivElement>(null)
   const hasFocus = useRef(false)
   const [isOpen, setIsOpen] = useState(true)
+  const [wasAnswering, setWasAnswering] = useState(isAnswering)
   const listId = useId()
   const attached = list?.attachments ?? []
   useLeaveGuard(isSending)
+  if (wasAnswering !== isAnswering) {
+    setWasAnswering(isAnswering)
+    if (isAnswering) setIsOpen(false)
+  }
 
   // What had the focus is gone: a file sent, removed or deleted.
   const shown = `${chosen.map((f) => f.key).join()} ${attached.map((f) => f.id).join()}`
@@ -207,6 +216,14 @@ function ChosenRow({
           level={level}
           onChoose={(value) => files.setLevel(key, value)}
           disabled={status === 'sending'}
+        />
+      ) : refusal.code === NO_TEXT && level !== null && PHOTO.test(file.name) ? (
+        <PhotoReading
+          orgId={files.orgId}
+          file={file}
+          level={level}
+          onTable={(table) => files.replaceWithTable(key, table)}
+          onReadLong={() => files.readLong(key)}
         />
       ) : (
         <div className="space-y-2">

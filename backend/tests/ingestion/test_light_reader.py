@@ -176,6 +176,10 @@ def test_in_its_real_child_process(tmp_path: Path) -> None:
     path.write_bytes(b"Client;Montant\nAwa;12500\n")
     broken = tmp_path / "broken.pdf"
     broken.write_bytes(b"%PDF-1.7 broken")
+    photo = tmp_path / "photo.png"
+    photo.write_bytes(files.png())
+    out_dir = tmp_path / "photo"
+    out_dir.mkdir()
 
     async def both() -> ReadNow:
         reading = ImmediateReading(reader, settings)
@@ -183,6 +187,8 @@ def test_in_its_real_child_process(tmp_path: Path) -> None:
             with pytest.raises(ReadError) as refused:
                 await reading.read(broken, "pdf")
             assert refused.value.reason == "unreadable"
+            # Spec 048 (AC-9): the photo is made again there too, never in the API.
+            assert (await reading.photo(photo, "png", out_dir)).startswith(b"\xff\xd8\xff")
             return await reading.read(path, "csv")
         finally:
             await reading.close()

@@ -14,7 +14,7 @@ Aucune dépendance nouvelle. Décision : [ADR-0038](../../docs/adr/0038-calculer
 - `agents/rag/calculating.py` : fiche, consigne, deux essais ; le bloc `<calculations>` donné à la réponse ; renvois `[C1]` contrôlés par les fonctions de la 035. Le graphe gagne un nœud `calculate` entre `retrieve` et `generate`, seulement avec un tableau joint.
 - Événement `final`, réponse d'`invoke` et historique : `calculations` et `doubtful_numbers`.
 - `GET /conversations/{id}/messages/{mid}/calculations/{n}`, `…/rows/{row}`, `…/left-out` : `conversations:manage_own` et auteur.
-- `POST /photo-readings` : `attachments:add` ; corps brut, niveau obligatoire. `services/photo_reading.py` : Pillow réduit à 1 568 px et réécrit en JPEG sans métadonnées ; un appel, fiche `RecordTable` ; rien n'est gardé. `GET /photo-readings/offer?level=` : modèle et coût maximum.
+- `POST /photo-readings` : `attachments:add` ; corps brut, niveau obligatoire. le processus isolé de la 047 réduit l'image à 1 568 px et la réécrit en JPEG sans métadonnées ; un appel, fiche `RecordTable` ; rien n'est gardé. `GET /photo-readings/offer?level=` : modèle et coût maximum.
 - Catalogue : capacité `vision`.
 
 ## Interface

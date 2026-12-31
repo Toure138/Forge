@@ -36,6 +36,7 @@ from app.agents.choice import reader as choice
 from app.agents.hands import agent as hands
 from app.agents.method import variables
 from app.agents.mission import graph as mission
+from app.agents.photo import reader as photo
 from app.agents.proposal import agent as proposal
 from app.agents.rag import graph as rag
 from app.agents.workflow import graph as workflow
@@ -172,6 +173,19 @@ AGENTS: dict[str, AgentSpec] = {
         uses_knowledge_bases=False,
         persistence="messages",
         max_output_tokens=hands.MOST_OUTPUT,
+        requires_known_price=True,
+        retries=0,
+        listed=False,
+    ),
+    # Spec 048: not a graph; its route runs it (`reader.PhotoReader`).
+    photo.NAME: AgentSpec(
+        photo.NAME,
+        photo.DESCRIPTION,
+        photo.build,
+        photo.REQUIRED_CAPABILITIES,
+        uses_knowledge_bases=False,
+        persistence="messages",
+        max_output_tokens=photo.MOST_OUTPUT,
         requires_known_price=True,
         retries=0,
         listed=False,

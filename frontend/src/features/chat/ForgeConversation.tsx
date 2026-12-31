@@ -420,6 +420,7 @@ export function ForgeConversation({
               hasStarted={discussion.id !== null}
               start={{ kind: 'rag', knowledgeBaseIds: [...bases.ids], forge: true }}
               isBusy={isBusy || !bases.ready}
+              isAnswering={isBusy}
               onNew={startAgain}
             />
           )

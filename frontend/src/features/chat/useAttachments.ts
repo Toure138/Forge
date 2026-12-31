@@ -27,6 +27,9 @@ export const NO_TEXT = 'attachment_no_text'
 
 const IMAGE = /\.(png|jpe?g|tiff?)$/i
 
+/** What a model may read as a table (spec 048), when the person asks for it. */
+export const PHOTO = /\.(png|jpe?g)$/i
+
 /** A file chosen on this computer: nothing has left it before `send`. */
 export interface ChosenFile {
   key: number
@@ -174,6 +177,13 @@ export function useAttachments(
     [update],
   )
 
+  /** The table checked by the person takes the place of its photo, and leaves by itself. */
+  const replaceWithTable = useCallback(
+    (key: number, file: File) =>
+      update(key, { file, reading: 'immediate', status: 'waiting', refusal: null }),
+    [update],
+  )
+
   const drop = useCallback(
     (key: number) => setChosen((files) => files.filter((f) => f.key !== key)),
     [],
@@ -278,6 +288,7 @@ export function useAttachments(
     choose,
     setLevel,
     readLong,
+    replaceWithTable,
     drop,
     send,
     remove,

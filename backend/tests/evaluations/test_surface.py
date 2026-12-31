@@ -487,6 +487,8 @@ ROUTES_ADDED_BY_048: frozenset[tuple[str, str]] = frozenset(
         ("GET", _CALCULATION + "/rows/{row}"),
         ("GET", _CALCULATION + "/left-out"),
         ("GET", "/api/missions/{mission_id}/calculations/{n}/left-out"),
+        ("GET", "/api/photo-readings/offer"),
+        ("POST", "/api/photo-readings"),
     }
 )
 

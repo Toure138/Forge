@@ -60,6 +60,7 @@ par pages et vérifiera leurs droits actuels ; la recherche en corps JSON porte 
 
 - **Panneau** (`Attachments`) au-dessus du champ de message, pour `rag` et les agents configurés ; dépôt par glisser sur toute la discussion. `useAttachments` garde les fichiers choisis et ceux de la conversation, relus toutes les 3 s tant qu'un n'est pas lu.
 - **Un seul geste** (047) : `AttachmentLevel` est fait de deux boutons ; choisir le niveau suffit, et `Attachments` envoie dès qu'un modèle permis est connu. `KeepAttachment` copie un fichier dans une base. `NO_TEXT` propose « Lancer la lecture longue ».
+- **Photo** (048) : `PhotoReading` dit le modèle et le coût maximum, et n'envoie la photo qu'au geste « Lire la photo ». `PhotoTableDialog` montre le tableau à côté de la photo ; « Utiliser ce tableau » reste fermé tant qu'une case est à vérifier, puis `photoTable.csvOf` donne le CSV qui prend la place de la photo. Le panneau se replie quand une réponse commence (`isAnswering`).
 - **Rien ne part avant « Joindre »**, et le niveau n'est jamais présélectionné. Tant qu'un fichier choisi attend, « Envoyer » est fermé : la question partirait sans lui.
 - **Nouvelle conversation** : les modèles proposés suivent le niveau (`confidential_attachment`) ; `useChat.begin` prend la conversation créée par le premier fichier.
 - **Aucune requête inutile** : la liste n'est lue qu'après un premier fichier, ou pour une conversation rouverte.

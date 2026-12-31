@@ -26,7 +26,7 @@ from pydantic import (
 )
 
 Provider = Literal["anthropic", "google_genai", "openai", "ollama"]
-Capability = Literal["tools", "streaming", "reasoning"]
+Capability = Literal["tools", "streaming", "reasoning", "vision"]
 ModelStatus = Literal["available", "provider_not_configured", "retired"]
 DataDestination = Literal["anthropic", "google", "openai", "platform"]
 # FR-1 (amended 2026-11-29, review M1): a published price ("per_token", with its `cost`), a price

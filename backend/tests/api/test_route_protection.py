@@ -1036,6 +1036,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/api/organization/models"),  # the organization's rules, never the catalog
         ("POST", "/api/agents/{name}/invoke"),
         ("POST", "/api/agents/{name}/stream"),
+        ("POST", "/api/photo-readings"),  # spec 048: a photo read by a model, never the catalog
         ("POST", "/api/choices"),  # spec 038: it names a model of the catalog, never changes it
         # Spec 040: a request and what the person opened, never the catalog.
         ("POST", "/api/forge/answers"),

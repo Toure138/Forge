@@ -336,7 +336,7 @@ export interface AuditPage {
 
 /** `app/schemas/models.py` */
 export type ModelProvider = 'anthropic' | 'google_genai' | 'openai' | 'ollama'
-export type ModelCapability = 'tools' | 'streaming' | 'reasoning'
+export type ModelCapability = 'tools' | 'streaming' | 'reasoning' | 'vision'
 export type ModelStatus = 'available' | 'provider_not_configured' | 'retired'
 export type DataDestination = 'anthropic' | 'google' | 'openai' | 'platform'
 /**
@@ -1226,7 +1226,7 @@ export interface ConfiguredRunRequest {
 }
 
 /** `app/schemas/usage.py` (spec 038). `choice`: the calls that read what a request asks for. */
-export type UsageMode = ChoiceMode | 'configured' | 'choice'
+export type UsageMode = ChoiceMode | 'configured' | 'choice' | 'photo'
 export interface ModeUse {
   mode: UsageMode
   runs: number
@@ -6341,6 +6341,34 @@ export function uploadAttachment(orgId: string, target: AttachmentTarget, file: 
   return requestJson(path, { method: 'POST', orgId, file, query, signal,
     headers: { 'X-File-Name': encodeURIComponent(file.name), 'X-Attachment-Level': level,
       'X-Attachment-Reading': reading } })
+}
+
+/** `app/schemas/photos.py` (spec 048): the reading of a photo as a table. Nothing of it is kept. */
+export interface PhotoOffer {
+  model: ModelRef
+  max_cost_usd: number
+}
+/** Untrusted text. `doubtful`: the person has to look at it. */
+export interface PhotoCell {
+  text: string
+  doubtful: boolean
+}
+export interface PhotoTable {
+  columns: string[]
+  rows: PhotoCell[][]
+  /** More rows or columns than are read at once: the others were left out. */
+  incomplete: boolean
+}
+
+/** The model that would see the photo, and the most it can cost. No model is called. */
+export function getPhotoOffer(orgId: string, level: AttachmentLevel): Promise<PhotoOffer> {
+  return requestJson('/photo-readings/offer', { orgId, query: { level } })
+}
+
+/** One call to that model. */
+export function readPhoto(orgId: string, file: File, level: AttachmentLevel, signal?: AbortSignal): Promise<PhotoTable> {
+  return requestJson('/photo-readings', { method: 'POST', orgId, file, signal,
+    headers: { 'X-File-Name': encodeURIComponent(file.name), 'X-Attachment-Level': level } })
 }
 
 /** `kb:write` on the base: the copy of a file of my own conversation, then indexed (spec 047). */

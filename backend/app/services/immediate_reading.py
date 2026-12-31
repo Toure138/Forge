@@ -3,6 +3,7 @@ then the passages. Neither the worker, a job, an embedding nor a model takes par
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -12,9 +13,11 @@ import anyio
 
 from app.core.clock import Clock
 from app.core.config import Settings
+from app.ingestion import previews
 from app.ingestion.archive_limits import precheck
 from app.ingestion.chunker import ChunkDraft, chunk
 from app.ingestion.light_reader import LightReader
+from app.ingestion.previews import InvalidPreviews, PreviewLimits, PreviewManifest
 from app.ingestion.reader import ParsedDocument, ReadError, ReadLimits
 from app.ingestion.reader_process import (
     ReaderCrashed,
@@ -29,6 +32,8 @@ logger = logging.getLogger("forge.attachments")
 # Beyond, the file is refused rather than cut: about eight million characters.
 MAX_PASSAGES: Final = 5_000
 IMAGES: Final[frozenset[MediaType]] = frozenset({"png", "jpeg", "tiff"})
+# What a model that sees images is given (spec 048, FR-10): beyond, the providers reduce it again.
+PHOTO_SIDE: Final = 1_568
 
 
 def about_tokens(text: str) -> int:
@@ -38,6 +43,16 @@ def about_tokens(text: str) -> int:
 
 class Reads(Protocol):
     def read(self, path: Path, media_type: MediaType, limits: ReadLimits) -> ParsedDocument: ...
+
+    def previews(
+        self,
+        path: Path,
+        media_type: MediaType,
+        limits: PreviewLimits,
+        out_dir: Path,
+        *,
+        page_count: int,
+    ) -> PreviewManifest: ...
 
     def kill(self) -> None: ...
 
@@ -50,6 +65,17 @@ class InPlace:
     def read(self, path: Path, media_type: MediaType, limits: ReadLimits) -> ParsedDocument:
         precheck(path, media_type, limits)
         return LightReader().read(path, media_type, limits)
+
+    def previews(
+        self,
+        path: Path,
+        media_type: MediaType,
+        limits: PreviewLimits,
+        out_dir: Path,
+        *,
+        page_count: int,
+    ) -> PreviewManifest:
+        return previews.make(path, media_type, limits, out_dir, page_count=page_count)
 
     def kill(self) -> None: ...
 
@@ -84,18 +110,53 @@ class ImmediateReading:
             max_uncompressed_bytes=settings.read_max_uncompressed_bytes,
             max_archive_entries=settings.read_max_archive_entries,
         )
+        self._photo = PreviewLimits(
+            page_max_side=PHOTO_SIDE,
+            thumbnail_max_side=1,
+            max_bytes=settings.preview_max_bytes,
+            document_max_bytes=settings.preview_document_max_bytes,
+            max_source_pixels=settings.preview_max_source_pixels,
+            timeout_seconds=settings.attachment_immediate_seconds,
+        )
 
     async def read(self, path: Path, media_type: MediaType) -> ReadNow:
         """`ReadError`, with its closed reason: nothing of the file is kept."""
         if media_type in IMAGES:
             raise ReadError("no_text")
+        return await self._alone(partial(self._read, path, media_type))
+
+    async def photo(self, path: Path, media_type: MediaType, out_dir: Path) -> bytes:
+        """The image at `path` made again in the child (spec 048, FR-10): a JPEG of `PHOTO_SIDE`
+        pixels a side at most, with nothing but its pixels. `out_dir`: an empty directory, that the
+        caller removes. `ReadError` as above."""
+        return await self._alone(partial(self._reduce, path, media_type, out_dir))
+
+    async def _alone[T](self, work: Callable[[], Awaitable[T]]) -> T:
         try:
             with anyio.fail_after(self._settings.attachment_immediate_seconds):
                 async with self._one:
-                    return await self._read(path, media_type)
+                    return await work()
         except TimeoutError:
             await anyio.to_thread.run_sync(self._reader.kill)
             raise ReadError("timeout") from None
+
+    async def _reduce(self, path: Path, media_type: MediaType, out_dir: Path) -> bytes:
+        def made() -> bytes:
+            manifest = self._reader.previews(path, media_type, self._photo, out_dir, page_count=1)
+            pages = [
+                one.content
+                for one in previews.collect(out_dir, manifest, self._photo)
+                if one.kind == "page"
+            ]
+            if not pages:
+                raise ReadError("unreadable")
+            return pages[0]
+
+        try:
+            return await anyio.to_thread.run_sync(made, abandon_on_cancel=True)
+        except (ReaderCrashed, ReaderFailed, InvalidPreviews) as error:
+            logger.warning("photo_reduction_failed error_class=%s", type(error).__name__)
+            raise ReadError("unreadable") from None
 
     async def _read(self, path: Path, media_type: MediaType) -> ReadNow:
         try:

@@ -23,6 +23,7 @@ export const CAPABILITY_LABELS: Readonly<Record<ModelCapability, string>> = {
   tools: "Appels d'outils",
   streaming: 'Réponse en flux',
   reasoning: 'Réflexion',
+  vision: 'Lecture des photos',
 }
 
 export const STATUS_LABELS: Readonly<Record<ModelStatus, string>> = {

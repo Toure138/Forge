@@ -156,7 +156,8 @@ function ResumeChat({ orgId, view, past, canDownload, canAttach, onNew }: {
   const isOpen = !chat.forbidden && chat.error?.code !== 'conversation_not_found' && chat.error?.code !== 'conversation_deleted'
   const canAdd = hasFiles && canAttach && isOpen
   return <ConversationLayout orgId={orgId} chat={chat} past={past}
-    attachments={hasFiles && <Attachments files={files} canAdd={canAdd} hasStarted onNew={onNew} />}
+    attachments={hasFiles && <Attachments files={files} canAdd={canAdd} hasStarted
+      isAnswering={chat.isStreaming} onNew={onNew} />}
     onDropFiles={canAdd ? files.choose : undefined}
     title="Conversation" attach={canAdd && <AttachFile onChoose={files.choose} />} canSend={isOpen && !files.hasWaiting}
     canDownload={canDownload} onSend={chat.send} onNew={onNew} />

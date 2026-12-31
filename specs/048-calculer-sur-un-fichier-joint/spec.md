@@ -1,7 +1,7 @@
 ---
 id: "048"
 title: Calculer sur un fichier joint, et lire une photo
-status: in-progress   # draft → planned → ready → in-progress → review → done
+status: done   # draft → planned → ready → in-progress → review → done
 created: 2026-12-31
 owner: utilisateur
 ---
