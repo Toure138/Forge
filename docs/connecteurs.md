@@ -12,7 +12,7 @@ La liste de ce que Forge peut utiliser, et de ce qu'il ne peut pas encore. Les n
 | `result_files` | Word, PowerPoint, Forge | Fonction interne | Aucun compte | Télécharger un résultat | Oui | Sans objet | Permis par l'organisation |
 | `public_data` | data.gouv.fr, Direction interministérielle du numérique | Serveur MCP officiel, et ses fichiers | Aucun compte ; seuls les mots tapés partent | Chercher, voir un aperçu, prendre un fichier entier | Oui | 2026-12-31 : recherche, fiche, fichier de 2 206 lignes, total juste | Fichiers de `static.data.gouv.fr`, 20 Mo ; ni territoire, ni période, ni unité dans ses réponses |
 | `web` | Recherche web, Brave | Adaptateur Forge vers API | Clé de l'exploitant | Chercher et lire des pages, dans une Mission | Oui | Non | `WEB_SEARCH_API_KEY` ; activé par l'organisation |
-| `google_drive` | Google Drive, Google | Adaptateur Forge vers API | Lecture des fichiers de la personne | Brancher un dossier, chercher, citer | Oui | Non noté ici | Projet Google configuré ; compte de la personne |
+| `google_drive` | Google Drive, Google | Adaptateur Forge vers API | Lecture des fichiers de la personne | Prendre un fichier dans une discussion et le relire ; brancher un dossier, chercher, citer | Oui | Non, pour prendre un fichier (053) | Projet Google configuré ; compte de la personne ; 20 Mo par fichier. Projet Google « En test » : connexion à refaire chaque semaine |
 | `google_docs` | Google Docs et Sheets, Google | Adaptateur Forge vers API | Créer des fichiers, sans lire les autres | Envoyer un résultat | Oui | Non | Idem ; permis par l'organisation |
 | `gmail` | Gmail, Google | Adaptateur Forge vers API | Lecture des courriels | Retrouver et résumer | Oui | Non | Idem ; permis par l'organisation |
 | `google_calendar` | Google Agenda, Google | Adaptateur Forge vers API | Lecture de l'agenda | Consulter des événements | Oui | Non | Idem |
@@ -20,7 +20,7 @@ La liste de ce que Forge peut utiliser, et de ce qu'il ne peut pas encore. Les n
 | `postgresql` | PostgreSQL, base de l'organisation | Adaptateur Forge, rôle en lecture seule | Lire les tables ouvertes ; l'adresse de la personne est transmise à la base | Aperçu, filtres, résumé, prendre des lignes | Oui | Le 2026-12-31, sur un PostgreSQL 18 jetable avec TLS | Adresse permise par `DATA_SOURCE_HOSTS` ; [guide](bases-de-donnees.md) ; 20 000 lignes |
 | `supabase` | Supabase, base de l'organisation | Idem, sur sa base Postgres ; aucune clé d'API | Idem | Idem | Oui | Non : il faut un projet | Idem, et le certificat du projet |
 | `browser` | Votre navigateur, Forge | Extension Forge | Lire la page ouverte, au geste | Questionner une page, agir dessus | Oui | Non | Extension à installer ; permis par l'organisation |
-| `tool_server` | Serveurs de l'organisation | Serveurs MCP tiers | Ceux ouverts par l'administrateur | Outils ouverts un par un | Oui | Non | Hôte permis par `MCP_ALLOWED_HOSTS` |
+| `tool_server` | Serveurs de l'organisation | Serveurs MCP tiers, trouvés dans le registre officiel ou par leur adresse | Ceux ouverts par l'administrateur | Outils ouverts un par un ; ressources et consignes comptées, jamais lues | Oui | Registre : voir la [revue 054](../specs/054-registre-mcp/review.md). Serveur : non | Hôte permis par `MCP_ALLOWED_HOSTS` |
 
 ## Non livrés, visibles des administrateurs
 

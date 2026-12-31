@@ -23,3 +23,6 @@ dist-extension
 *.njsproj
 *.sln
 *.sw?
+
+# The images of scripts/demo.ps1
+demo/results

@@ -405,6 +405,7 @@ PERSONAL_DRIVE_ROUTES: dict[str, tuple[str, str, set[str]]] = {
     "authorize_drive": ("GET", "/api/drive/authorize", {"drive:manage_own"}),
     "drive_callback": ("GET", "/api/drive/callback", {"drive:manage_own"}),
     "list_drive_folders": ("GET", "/api/drive/folders", {"drive:connect"}),
+    "browse_drive_files": ("GET", "/api/drive/files", {"drive:connect"}),  # spec 053
     # spec 022: the authorization to send a result to Google, personal as well (plan P2)
     "get_drive_export_connection": ("GET", "/api/drive/export-connection", {"drive:manage_own"}),
     "remove_drive_export_connection": (
@@ -510,6 +511,11 @@ CONFIGURED_AGENT_ROUTES: dict[str, tuple[str, str, set[str]]] = {
     "take_first_agent_data": (  # spec 052
         "POST",
         "/api/configured-agents/{agent_id}/attachments/data",
+        {"attachments:add", "configured_agents:use", "agent:run"},
+    ),
+    "take_first_agent_drive_file": (  # spec 053: and `drive:connect`, checked with the database
+        "POST",
+        "/api/configured-agents/{agent_id}/attachments/drive",
         {"attachments:add", "configured_agents:use", "agent:run"},
     ),
     # Spec 015: the draft, its trial, the versions and the copy, for the owner of the agent alone.
@@ -1025,6 +1031,18 @@ def test_knowledge_base_routes_declare_expected_permissions() -> None:
                 {"attachments:add"},
                 False,
             ),
+            "take_drive_file": (  # spec 053
+                "POST",
+                "/api/conversations/{conversation_id}/attachments/drive",
+                {"attachments:add"},
+                False,
+            ),
+            "refresh_attachment": (
+                "POST",
+                "/api/conversations/{conversation_id}/attachments/{attachment_id}/refresh",
+                {"attachments:add"},
+                False,
+            ),
             "upload_attachment": (
                 "POST",
                 "/api/conversations/{conversation_id}/attachments",
@@ -1268,10 +1286,15 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/conversations/{conversation_id}/attachments/data"),
         ("POST", "/api/agents/rag/attachments/data"),
         ("POST", "/api/configured-agents/{agent_id}/attachments/data"),
+        ("POST", "/api/conversations/{conversation_id}/attachments/drive"),  # spec 053
+        ("POST", "/api/agents/rag/attachments/drive"),
+        ("POST", "/api/configured-agents/{agent_id}/attachments/drive"),
+        ("POST", "/api/conversations/{conversation_id}/attachments/{attachment_id}/refresh"),
         ("PUT", "/api/organization/copilot/sites"),
         ("PUT", "/api/organization/copilot/actions"),  # spec 043
         # Spec 024: organization tool servers and a personal confirmation, never the model catalog.
         ("POST", "/api/tool-servers"),
+        ("POST", "/api/tool-servers/registry/update"),  # spec 054
         ("PATCH", "/api/tool-servers/{server_id}"),
         ("DELETE", "/api/tool-servers/{server_id}"),
         ("PUT", "/api/tool-servers/{server_id}/secret"),
@@ -1507,6 +1530,8 @@ def test_no_route_mutates_audit() -> None:
 
 def test_tool_server_admin_routes_declare_expected_permissions() -> None:
     expected = {
+        ("GET", "/api/tool-servers/registry"),
+        ("POST", "/api/tool-servers/registry/update"),
         ("GET", "/api/tool-servers/manage"),
         ("GET", "/api/tool-servers"),
         ("POST", "/api/tool-servers"),

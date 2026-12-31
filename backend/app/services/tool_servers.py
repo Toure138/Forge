@@ -7,8 +7,9 @@ serializes server creation; each server row serializes its catalog and approvals
 
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Final
 from uuid import UUID, uuid4
 
 import httpx
@@ -37,8 +38,10 @@ from app.schemas.tool_servers import (
     ToolServerAdmin,
     ToolServerChoice,
     ToolServerChoices,
+    ToolServerEntry,
     ToolServerInput,
     ToolServersAdmin,
+    ToolServerTest,
     ToolServerUpdate,
     ToolSetting,
     ToolVersion,
@@ -48,11 +51,46 @@ from app.services import audit
 from app.tool_servers.catalog import CatalogTool, catalog_tools
 from app.tool_servers.client import ToolServerSession
 from app.tool_servers.limits import ToolLimits
-from app.tool_servers.network import Resolver, ToolServerError, check_url, resolve_host
+from app.tool_servers.network import (
+    Resolver,
+    ToolServerError,
+    ToolServerErrorKind,
+    check_url,
+    resolve_host,
+)
 from app.tool_servers.secrets import SecretCipher, UndecryptableSecret
+from app.tool_servers.state import state_of
 
 SERVERS = tables.tool_servers
 TOOLS = tables.tool_server_tools
+REGISTRY = tables.registry_servers
+# A use of a server proves it too; written at most once an hour (spec 054, FR-11).
+_PROVED_AGAIN_AFTER: Final = timedelta(hours=1)
+
+
+@dataclass(frozen=True)
+class _Read:
+    """What a server answered to a real test."""
+
+    tools: list[CatalogTool]
+    resources: int | None
+    prompts: int | None
+
+    def values(self, now: datetime) -> dict[str, Any]:
+        return {
+            "tested_at": now,
+            "test_outcome": "connected",
+            "resource_count": self.resources,
+            "prompt_count": self.prompts,
+        }
+
+
+def _outcome(kind: ToolServerErrorKind) -> ToolServerTest:
+    if kind == "unauthorized":
+        return "unauthorized"
+    if kind in ("incompatible", "unreadable", "too_large"):
+        return "incompatible"
+    return "unreachable"
 
 
 def _org(db: RequestDb) -> UUID:
@@ -189,7 +227,7 @@ class ToolServers:
         if count >= self.limits.max_servers:
             raise ApiError(409, "tool_server_limit_reached", "Too many tool servers.")
 
-    async def _read_catalog(self, url: str, secret: SecretStr | None) -> list[CatalogTool]:
+    async def _read_catalog(self, url: str, secret: SecretStr | None) -> _Read:
         try:
             async with ToolServerSession(
                 url,
@@ -199,7 +237,11 @@ class ToolServers:
                 limits=self.limits,
                 inner=self.transport_factory() if self.transport_factory else None,
             ) as session:
-                return catalog_tools(await session.list_tools(), self.limits)
+                return _Read(
+                    catalog_tools(await session.list_tools(), self.limits),
+                    await session.count("resources"),
+                    await session.count("prompts"),
+                )
         except ToolServerError as error:
             if error.kind == "incompatible":
                 raise ApiError(
@@ -226,6 +268,15 @@ class ToolServers:
             ) from None
 
     async def _view(self, db: RequestDb, row: RowMapping) -> ToolServerAdmin:
+        entry = None
+        if row["registry_name"] is not None:
+            found = await self._entry(db, row["registry_name"])
+            entry = ToolServerEntry(
+                name=row["registry_name"],
+                version_added=row["registry_version"],
+                version=None if found is None else found["version"],
+                withdrawn=found is None or found["status"] == "deleted",
+            )
         return ToolServerAdmin(
             id=row["id"],
             name=row["name"],
@@ -235,7 +286,32 @@ class ToolServers:
             secret_set=row["secret_ciphertext"] is not None,
             host_allowed=row["host"] in self.settings.mcp_allowed_hosts,
             tools=[_version_view(tool) for tool in await _tool_rows(db, row["id"])],
+            state=state_of(row, self.settings.mcp_allowed_hosts, self.clock.now()),
+            disabled=row["disabled"],
+            tested_at=row["tested_at"],
+            test=row["test_outcome"],
+            resource_count=row["resource_count"],
+            prompt_count=row["prompt_count"],
+            registry=entry,
         )
+
+    @staticmethod
+    async def _entry(db: RequestDb, name: str) -> RowMapping | None:
+        query = select(REGISTRY).where(REGISTRY.c.name == name)
+        return (await db.connection.execute(query)).mappings().one_or_none()
+
+    async def _tested(self, ctx: OrgContext, row: RowMapping, outcome: ToolServerTest) -> None:
+        """A test that failed, written on its own: what was read before it stays."""
+        async with organization_transaction(self.engine, ctx.principal, ctx.organization_id) as db:
+            await db.connection.execute(
+                update(SERVERS)
+                .where(
+                    SERVERS.c.organization_id == _org(db),
+                    SERVERS.c.id == row["id"],
+                    SERVERS.c.updated_at == row["updated_at"],
+                )
+                .values(tested_at=self.clock.now(), test_outcome=outcome)
+            )
 
     async def list_admin(self, db: RequestDb) -> ToolServersAdmin:
         rows = (
@@ -275,7 +351,7 @@ class ToolServers:
                     raise ApiError(
                         409, "conversation_model_not_confidential", "Tool server level changed."
                     )
-                if not self.available or first["host"] not in self.settings.mcp_allowed_hosts:
+                if not self.available or not self._is_on(first):
                     raise ToolServerError("refused")
                 secret = self._secret(first)
         except ToolServerError:
@@ -300,7 +376,8 @@ class ToolServers:
         ) as session:
             try:
                 live = catalog_tools(await session.list_tools(), self.limits)
-            except ToolServerError:
+            except ToolServerError as error:
+                await self._tested(ctx, first, _outcome(error.kind))
                 yield None
                 return
             try:
@@ -316,12 +393,20 @@ class ToolServers:
                         raise ApiError(
                             409, "conversation_model_not_confidential", "Tool server level changed."
                         )
-                    if (
-                        current["updated_at"] != first["updated_at"]
-                        or current["host"] not in self.settings.mcp_allowed_hosts
-                    ):
+                    if current["updated_at"] != first["updated_at"] or not self._is_on(current):
                         raise ToolServerError("refused")
                     now = self.clock.now()
+                    if (
+                        current["test_outcome"] != "connected"
+                        or now - current["tested_at"] >= _PROVED_AGAIN_AFTER
+                    ):
+                        await db.connection.execute(
+                            update(SERVERS)
+                            .where(
+                                SERVERS.c.organization_id == _org(db), SERVERS.c.id == expected.id
+                            )
+                            .values(tested_at=now, test_outcome="connected")
+                        )
                     changed = await self._merge_catalog(
                         db, expected.id, live, now, opened_only=True
                     )
@@ -359,6 +444,9 @@ class ToolServers:
             )
             yield ExternalTools(selected, session, live, limits=self.limits)
 
+    def _is_on(self, row: RowMapping) -> bool:
+        return not row["disabled"] and row["host"] in self.settings.mcp_allowed_hosts
+
     async def is_confidential(self, db: RequestDb, server_id: UUID) -> bool:
         row = await _server_row(db, server_id)
         return row["level"] == "confidential"
@@ -372,6 +460,9 @@ class ToolServers:
                 .where(
                     SERVERS.c.organization_id == _org(db),
                     SERVERS.c.host.in_(self.settings.mcp_allowed_hosts),
+                    SERVERS.c.disabled.is_(False),
+                    # Its secret is refused: nothing of it would answer (spec 054, FR-14).
+                    SERVERS.c.test_outcome.is_distinct_from("unauthorized"),
                 )
                 .order_by(SERVERS.c.name, SERVERS.c.id)
             )
@@ -402,8 +493,13 @@ class ToolServers:
         checked = check_url(payload.url, self.settings.mcp_allowed_hosts)
         url, host = str(checked), checked.raw_host.decode("ascii")
         await self._count_servers(db)
+        entry = None
+        if payload.registry_name is not None:
+            entry = await self._entry(db, payload.registry_name)
+            if entry is None or entry["status"] == "deleted" or entry["url"] != url:
+                raise ApiError(409, "registry_changed", "The entry of the registry has changed.")
         await db.release()
-        catalog = await self._read_catalog(url, payload.secret)
+        read = await self._read_catalog(url, payload.secret)
         async with organization_transaction(
             self.engine, ctx.principal, ctx.organization_id
         ) as write_db:
@@ -426,9 +522,12 @@ class ToolServers:
                     secret_ciphertext=encrypted,
                     created_at=now,
                     updated_at=now,
+                    registry_name=None if entry is None else entry["name"],
+                    registry_version=None if entry is None else entry["version"],
+                    **read.values(now),
                 )
             )
-            await self._merge_catalog(write_db, server_id, catalog, now)
+            await self._merge_catalog(write_db, server_id, read.tools, now)
             await _record(
                 write_db,
                 "tool_server.created",
@@ -449,7 +548,7 @@ class ToolServers:
         if url != row["url"]:
             self._require_available()
             await db.release()
-            catalog = await self._read_catalog(url, None)
+            read = await self._read_catalog(url, None)
             async with organization_transaction(
                 self.engine, ctx.principal, ctx.organization_id
             ) as write_db:
@@ -457,7 +556,7 @@ class ToolServers:
                 current = await _server_row(write_db, server_id, lock=True)
                 if current["updated_at"] != row["updated_at"]:
                     raise _changed()
-                return await self._update_row(write_db, current, payload, url, host, catalog)
+                return await self._update_row(write_db, current, payload, url, host, read)
         await self._require_admin(db)
         current = await _server_row(db, server_id, lock=True)
         if current["updated_at"] != row["updated_at"]:
@@ -471,29 +570,36 @@ class ToolServers:
         payload: ToolServerUpdate,
         url: str,
         host: str,
-        catalog: list[CatalogTool] | None,
+        read: _Read | None,
     ) -> ToolServerAdmin:
         server_id = row["id"]
         name = payload.name if payload.name is not None else row["name"]
         level = payload.level if payload.level is not None else row["level"]
-        if (name, level, url) == (row["name"], row["level"], row["url"]):
+        disabled = payload.disabled if payload.disabled is not None else row["disabled"]
+        if (name, level, url, disabled) == (row["name"], row["level"], row["url"], row["disabled"]):
             return await self._view(db, row)
         now = self.clock.now()
-        values = {
+        values: dict[str, Any] = {
+            "disabled": disabled,
             "name": name,
             "level": level,
             "url": url,
             "host": host,
             "updated_at": _next_update(row, now),
         }
-        if catalog is not None:
-            values["secret_ciphertext"] = None
+        if read is not None:  # another server: neither its secret nor its entry
+            values |= {
+                "secret_ciphertext": None,
+                "registry_name": None,
+                "registry_version": None,
+                **read.values(now),
+            }
             await db.connection.execute(
                 delete(TOOLS).where(
                     TOOLS.c.organization_id == _org(db), TOOLS.c.server_id == server_id
                 )
             )
-            await self._merge_catalog(db, server_id, catalog, now)
+            await self._merge_catalog(db, server_id, read.tools, now)
         await db.connection.execute(
             update(SERVERS)
             .where(SERVERS.c.organization_id == _org(db), SERVERS.c.id == server_id)
@@ -511,7 +617,8 @@ class ToolServers:
                 "host_after": host,
                 "level_before": row["level"],
                 "level_after": level,
-                "address_changed": catalog is not None,
+                "address_changed": read is not None,
+                **({} if disabled == row["disabled"] else {"disabled": disabled}),
             },
         )
         return await self._view(db, await _server_row(db, server_id))
@@ -546,7 +653,13 @@ class ToolServers:
         await db.connection.execute(
             update(SERVERS)
             .where(SERVERS.c.organization_id == _org(db), SERVERS.c.id == server_id)
-            .values(secret_ciphertext=ciphertext, updated_at=_next_update(row, now))
+            .values(
+                secret_ciphertext=ciphertext,
+                updated_at=_next_update(row, now),
+                # Another secret proves nothing yet (spec 054, FR-11).
+                tested_at=None,
+                test_outcome=None,
+            )
         )
         action: AuditAction = (
             "tool_server.secret_replaced"
@@ -568,7 +681,15 @@ class ToolServers:
             raise ApiError(409, "tool_server_unavailable", "Tool server is not available.")
         secret = self._secret(row)
         await db.release()
-        catalog = await self._read_catalog(row["url"], secret)
+        try:
+            read = await self._read_catalog(row["url"], secret)
+        except ApiError as error:
+            failed: dict[str, ToolServerTest] = {
+                "tool_server_unauthorized": "unauthorized",
+                "tool_server_incompatible": "incompatible",
+            }
+            await self._tested(ctx, row, failed.get(error.code, "unreachable"))
+            raise
         async with organization_transaction(
             self.engine, ctx.principal, ctx.organization_id
         ) as write_db:
@@ -577,11 +698,11 @@ class ToolServers:
             if current["updated_at"] != row["updated_at"]:
                 raise _changed()
             now = self.clock.now()
-            await self._merge_catalog(write_db, server_id, catalog, now)
+            await self._merge_catalog(write_db, server_id, read.tools, now)
             await write_db.connection.execute(
                 update(SERVERS)
                 .where(SERVERS.c.organization_id == _org(write_db), SERVERS.c.id == server_id)
-                .values(updated_at=_next_update(current, now))
+                .values(updated_at=_next_update(current, now), **read.values(now))
             )
             return await self._view(write_db, await _server_row(write_db, server_id))
 

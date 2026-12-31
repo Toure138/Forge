@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ToolKind, ToolServerAdmin, ToolSetting, ToolUnusableReason, ToolView } from '../../lib/api'
-import { button, field } from './ToolServerForm'
+import { FIELD, SMALL_BUTTON } from '../agents/styles'
 
 const reasons: Record<ToolUnusableReason, string> = {
   name_invalid: 'Nom invalide', name_reserved: 'Nom réservé',
@@ -14,9 +14,10 @@ function ToolRow({ tool, limit, busy, available, onSave }: {
   const [kind, setKind] = useState<ToolKind>(tool.kind)
   const usable = tool.present && tool.unusable_reason === null
   return <article className="space-y-2 rounded-lg border border-line p-3 break-words">
-    <h4 className="font-semibold">{tool.name}</h4>
+    <h3 className="font-semibold">{tool.name}</h3>
     <p className="whitespace-pre-wrap">{tool.description}</p>
-    <pre className="whitespace-pre-wrap break-all text-sm">{tool.input_schema_text}</pre>
+    <details><summary className="w-fit cursor-pointer text-sm underline pointer-coarse:py-3">Paramètres</summary>
+      <pre className="whitespace-pre-wrap break-all text-sm">{tool.input_schema_text}</pre></details>
     {tool.declares_read_only && <p className="text-sm text-muted">Le serveur déclare lecture seule.</p>}
     {!usable && <p className="text-warn">Non utilisable — {tool.unusable_reason ? reasons[tool.unusable_reason] : 'Outil absent'}</p>}
     {tool.changed && <div className="text-warn">
@@ -29,17 +30,17 @@ function ToolRow({ tool, limit, busy, available, onSave }: {
     </div>}
     {usable && <>
       <label className="block">Classement de {tool.name}
-        <select className={field} value={kind} disabled={busy} onChange={(e) => setKind(e.target.value as ToolKind)}>
+        <select className={`${FIELD} mt-1`} value={kind} disabled={busy} onChange={(e) => setKind(e.target.value as ToolKind)}>
           <option value="action">Action</option><option value="read">Lecture</option>
         </select>
       </label>
       {kind === 'read' && <p className="text-sm text-warn">L'assistant l'appellera sans vous demander ; ce qu'il envoie part quand même au serveur.</p>}
       <div className="flex flex-wrap gap-2">
-        <button className={button} disabled={busy || !available || (!tool.open && limit)}
+        <button type="button" className={SMALL_BUTTON} disabled={busy || !available || (!tool.open && limit)}
           onClick={() => void onSave({open: true, kind, fingerprint: tool.fingerprint})}>
           {tool.open ? 'Enregistrer le classement' : 'Ouvrir'} {tool.name}
         </button>
-        {tool.open && <button className={button} disabled={busy}
+        {tool.open && <button type="button" className={SMALL_BUTTON} disabled={busy}
           onClick={() => void onSave({open: false, kind: tool.kind, fingerprint: tool.fingerprint})}>Fermer {tool.name}</button>}
       </div>
       {!tool.open && limit && <p className="text-warn">20 outils ouverts au maximum.</p>}
@@ -52,8 +53,7 @@ export function ToolList({ server, busy, available, onSave }: {
   onSave: (name: string, setting: ToolSetting) => Promise<boolean>
 }) {
   const limit = server.tools.filter((tool) => tool.open).length >= 20
-  return <div className="space-y-3">
-    <h3 className="font-semibold">Outils ({server.tools.filter((tool) => tool.open).length}/20 ouverts)</h3>
+  return <div className="space-y-3 pt-2">
     {server.tools.map((tool) => <ToolRow key={tool.name + tool.fingerprint + tool.kind}
       tool={tool} limit={limit} busy={busy} available={available && server.host_allowed}
       onSave={(setting) => onSave(tool.name, setting)} />)}

@@ -1,43 +1,49 @@
-import { useState } from 'react'
-import type { ToolServerAdmin, ToolServerInput, ToolServerLevel } from '../../lib/api'
+import { useEffect, useRef, useState } from 'react'
+import type { RegistryServer, ToolServerAdmin, ToolServerInput, ToolServerLevel } from '../../lib/api'
+import { BUTTON, FIELD, MAIN_BUTTON } from '../agents/styles'
 
-export const field = 'w-full rounded-lg border border-edge bg-page p-2 text-ink'
-export const button = 'min-h-11 rounded-lg border border-edge px-3 py-2 hover:bg-control disabled:opacity-50'
-export const primary = 'min-h-11 rounded-lg bg-brand px-3 py-2 text-on-brand disabled:opacity-50'
+const LABEL = 'block text-sm font-semibold'
+const INPUT = `${FIELD} mt-1 text-base font-normal`
 
-export function ToolServerForm({ server, busy, onSave, onCancel }: {
+export function ToolServerForm({ server, found, busy, onSave, onCancel }: {
   server?: ToolServerAdmin
+  /** Chosen in the registry (spec 054): its address is not typed again. */
+  found?: RegistryServer
   busy: boolean
   onSave: (value: ToolServerInput) => Promise<boolean>
   onCancel: () => void
 }) {
-  const [name, setName] = useState(server?.name ?? '')
-  const [url, setUrl] = useState(server?.url ?? '')
+  const first = useRef<HTMLInputElement>(null)
+  const [name, setName] = useState(server?.name ?? found?.title.slice(0, 80) ?? '')
+  const [url, setUrl] = useState(server?.url ?? found?.url ?? '')
   const [level, setLevel] = useState<ToolServerLevel | ''>(server?.level ?? '')
   const [secret, setSecret] = useState('')
+  useEffect(() => first.current?.focus(), [])
   return (
     <form className="space-y-3 rounded-xl border border-line p-4" onSubmit={(e) => {
       e.preventDefault()
       if (level && name.trim() && url.trim()) {
-        void onSave({ name: name.trim(), url: url.trim(), level, ...(secret ? { secret } : {}) })
-          .then((ok) => { if (ok) setSecret('') })
+        void onSave({
+          name: name.trim(), url: url.trim(), level,
+          ...(secret ? { secret } : {}), ...(found ? { registry_name: found.name } : {}),
+        }).then((ok) => { if (ok) setSecret('') })
       }
     }}>
-      <label className="block">Nom<input autoComplete="off" className={field} required maxLength={80}
+      <label className={LABEL}>Nom<input ref={first} autoComplete="off" className={INPUT} required maxLength={80}
         value={name} onChange={(e) => setName(e.target.value)} /></label>
-      <label className="block">Adresse HTTPS<input className={field} required type="url"
+      <label className={LABEL}>Adresse HTTPS<input className={INPUT} required type="url" readOnly={found !== undefined}
         value={url} onChange={(e) => setUrl(e.target.value)} /></label>
-      <label className="block">Niveau<select className={field} required value={level}
+      <label className={LABEL}>Niveau<select className={INPUT} required value={level}
         onChange={(e) => setLevel(e.target.value as ToolServerLevel | '')}>
         <option value="">Choisir un niveau</option>
         <option value="standard">Standard</option><option value="confidential">Confidentiel</option>
       </select></label>
-      {!server && <><label className="block">Secret partagé<input className={field} type="password"
+      {!server && <><label className={LABEL}>Secret partagé<input className={INPUT} type="password"
         autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} /></label>
-        <p className="text-sm text-muted">Ce secret est partagé par les personnes de votre organisation qui utilisent ce serveur.</p></>}
+        <p className="text-sm text-muted">Ce secret sert à toutes les personnes de votre organisation qui utilisent ce serveur.</p></>}
       <div className="flex flex-wrap gap-2">
-        <button className={primary} disabled={busy || !level || !name.trim() || !url.trim()}>Enregistrer</button>
-        <button type="button" className={button} disabled={busy} onClick={onCancel}>Annuler</button>
+        <button className={MAIN_BUTTON} disabled={busy || !level || !name.trim() || !url.trim()}>{busy ? 'Essai du serveur…' : 'Enregistrer'}</button>
+        <button type="button" className={BUTTON} disabled={busy} onClick={onCancel}>Annuler</button>
       </div>
     </form>
   )

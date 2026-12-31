@@ -229,6 +229,7 @@ from app.services import (
     conversations,
     copilot_sites,
     drive_access,
+    drive_files,
     galleries,
     knowledge_bases,
     methods,
@@ -1490,10 +1491,10 @@ async def _tool_selection(
     if thread_id is None:
         if not service.available:
             raise ApiError(409, "tool_servers_unavailable", "External tools are not available.")
-        if not server.host_allowed:
+        if not server.is_on:
             raise ApiError(409, "tool_server_unavailable", "Tool server is not available.")
     return ToolSelection(
-        True, server, None if service.available and server.host_allowed else "not_allowed"
+        True, server, None if service.available and server.is_on else "not_allowed"
     )
 
 
@@ -1697,6 +1698,10 @@ async def _start_rag(
     what is set aside depends on the messages alone, never on what the search will find. The search
     reads the memberships again in the SQL."""
     await db.release()
+    if thread_id is not None and scope.files.from_drive:  # spec 053: before anything is spent
+        state = request.app.state
+        access = FileAccess(state.engine, state.drive, state.settings, clock)
+        await drive_files.require_open(access, ctx, thread_id, state.store)
     entry = decided.entry
     page = None if copilot is None else copilot.page
     vector: list[float] = []
@@ -2758,7 +2763,10 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, run: PreparedRu
     entry, conversation_id, preparing = run.entry, run.thread_id, run.decided.preparing
 
     scope = rag.drive or drive_access.DriveScope(has_mount=False, state="unavailable")
-    attached = search.AttachedTo(conversation_id) if rag.files.total else None
+    attached = (
+        # `_start_rag` has asked Google about those taken from a Drive (spec 053).
+        search.AttachedTo(conversation_id, drive_checked=True) if rag.files.total else None
+    )
 
     async def alive() -> None:
         async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
@@ -3649,7 +3657,7 @@ async def decide_tool_confirmation(
         except ApiError as error:
             if error.code != "tool_server_not_found":
                 raise
-    permitted = server is not None and service.available and server.host_allowed
+    permitted = server is not None and service.available and server.is_on
     if body.decision == "approve":
         valid = (
             permitted

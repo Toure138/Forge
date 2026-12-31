@@ -17,11 +17,17 @@ from pydantic import (
 
 ToolServerLevel = Literal["standard", "confidential"]
 ToolKind = Literal["read", "action"]
+# Spec 054 (FR-10): computed from the last real test, never stored.
+ToolServerState = Literal["configured", "connected", "expired", "disabled"]
+ToolServerTest = Literal["connected", "unauthorized", "unreachable", "incompatible"]
 ToolUnusableReason = Literal[
     "name_invalid", "name_reserved", "description_too_long", "schema_too_long", "schema_unsupported"
 ]
 ServerName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 ServerUrl = Annotated[str, StringConstraints(min_length=1, max_length=2048)]
+RegistryName = Annotated[
+    str, StringConstraints(max_length=241, pattern=r"^[A-Za-z0-9.-]+/[A-Za-z0-9._-]+$")
+]
 Fingerprint = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
@@ -41,6 +47,8 @@ class ToolServerInput(BaseModel):
     url: ServerUrl
     level: ToolServerLevel
     secret: SecretInput | None = None
+    # Found in the registry (spec 054): checked against its entry.
+    registry_name: RegistryName | None = None
 
 
 class ToolServerUpdate(BaseModel):
@@ -49,6 +57,7 @@ class ToolServerUpdate(BaseModel):
     name: ServerName | None = None
     url: ServerUrl | None = None
     level: ToolServerLevel | None = None
+    disabled: bool | None = None
 
 
 class ToolServerSecret(BaseModel):
@@ -82,6 +91,15 @@ class ToolView(ToolVersion):
     approved: ToolVersion | None
 
 
+class ToolServerEntry(BaseModel):
+    """Its entry in the registry: the version when it was added, and that of today."""
+
+    name: str
+    version_added: str | None
+    version: str | None
+    withdrawn: bool
+
+
 class ToolServerAdmin(BaseModel):
     id: UUID
     name: str
@@ -91,6 +109,19 @@ class ToolServerAdmin(BaseModel):
     secret_set: bool
     host_allowed: bool
     tools: list[ToolView]
+    state: ToolServerState
+    disabled: bool
+    tested_at: datetime | None
+    test: ToolServerTest | None
+    # What it also declares, and that Forge does not use; None: not declared, or not known.
+    resource_count: int | None
+    prompt_count: int | None
+    registry: ToolServerEntry | None
+
+    @property
+    def is_on(self) -> bool:
+        """Neither switched off here, nor on a host that the operator took back."""
+        return self.host_allowed and not self.disabled
 
 
 class ToolServersAdmin(BaseModel):

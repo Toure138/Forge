@@ -53,7 +53,10 @@ src/
 │                                 useUpload + UploadZone, useKbMembers + MembersSection (membres et niveau),
 │                                 useSearch + SearchPanel (recherche directe), LeaveUploadsDialog (« Dépôts en cours »)
 ├── features/drive/               useDriveConnection + MyDrivePanel (« Mon Drive »), useDriveResult (retour `?drive=`),
-│                                 OpenInDrive, DriveNoticeBanner, ConfirmDialog, DriveErrorAlert
+│                                 OpenInDrive, DriveNoticeBanner, ConfirmDialog, DriveErrorAlert ; spec 053 : DriveFiles (fenêtre :
+│                                 lieux, dossiers, nom, niveau, prendre)
+├── features/tool-servers/        spec 024 : ToolServersPanel (cartes), ToolServerForm, ToolList ; spec 054 : RegistryCatalogue
+│                                 (registre officiel), serverWords (états)
 ├── features/spending/            useSpending, SpendingPanel : MySpending (la mienne) et, avec spending:manage, SpendingLimits
 │                                 (limites de l'organisation) + PeopleSpending (par personne et par mois, limite particulière)
 ├── features/agents/              AgentsPanel (listes, recherche et fiche), Catalogue (lignes et fiche, communes),

@@ -6,7 +6,7 @@
 
 - Seul `app/tool_servers/` communique avec les serveurs. Vérifier l'adresse HTTPS, sans identifiant ni port, et l'hôte exact dans `MCP_ALLOWED_HOSTS`. Tous les résultats DNS doivent être publics ; refuser les adresses locales, privées, de transition et de métadonnées. Épingler l'adresse publique pour toute la session. Le nom vérifié reste dans `Host` et `sni_hostname` et les certificats sont vérifiés.
 - Ignorer les mandataires de l'environnement, les redirections, les cookies et les requêtes initiées par le serveur. Libérer la transaction avant le réseau. Limiter la réponse à 2 Mio et appliquer les délais de P3.
-- Le client minimal utilise `initialize`, `notifications/initialized`, `tools/list` (100 outils au plus) et `tools/call`. Seules les révisions à poignée de main prévues par l'ADR sont acceptées. Aucune capacité client ni ressource distante. Les erreurs sont des codes fermés, sans texte du serveur ni adresse.
+- Le client minimal utilise `initialize`, `notifications/initialized`, `tools/list` (100 outils au plus) et `tools/call`. Seules les révisions à poignée de main prévues par l'ADR sont acceptées. Aucune capacité client ni ressource distante : si le serveur annonce des ressources ou des consignes, elles sont comptées, page par page, et jamais lues (spec 054). Les erreurs sont des codes fermés, sans texte du serveur ni adresse.
 
 ## Catalogue et autorisations
 

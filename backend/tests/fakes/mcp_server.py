@@ -25,6 +25,9 @@ class FakeMcpServer:
     server_requests: bool = False
     failures: dict[str, Failure] = field(default_factory=dict)
     delay: float = 1.0
+    # Spec 054: names, page after page; declared only when there are some.
+    resources: list[list[str]] = field(default_factory=list)
+    prompts: list[list[str]] = field(default_factory=list)
     requests: list[tuple[httpx.Headers, dict[str, Any]]] = field(default_factory=list)
     requested_hosts: list[str] = field(default_factory=list)
 
@@ -58,13 +61,22 @@ class FakeMcpServer:
         headers = {}
         if method == "initialize":
             headers["Mcp-Session-Id"] = self.session_id
-            result = {"protocolVersion": self.protocol_version, "capabilities": {"tools": {}}}
+            capabilities: dict[str, Any] = {"tools": {}}
+            capabilities |= {k: {} for k in ("resources", "prompts") if getattr(self, k)}
+            result = {"protocolVersion": self.protocol_version, "capabilities": capabilities}
         elif method == "notifications/initialized":
             return httpx.Response(202)
         elif method == "tools/list":
             page = int(payload.get("params", {}).get("cursor", "0"))
             result = {"tools": self.pages[page]}
             if page + 1 < len(self.pages):
+                result["nextCursor"] = str(page + 1)
+        elif method in ("resources/list", "prompts/list"):
+            what = method.split("/")[0]
+            pages = getattr(self, what)
+            page = int(payload.get("params", {}).get("cursor", "0"))
+            result = {what: [{"name": name} for name in pages[page]]}
+            if page + 1 < len(pages):
                 result["nextCursor"] = str(page + 1)
         elif method == "tools/call":
             result = self.tool_result

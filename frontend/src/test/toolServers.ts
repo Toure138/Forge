@@ -1,0 +1,20 @@
+import type { ToolServerAdmin } from '../lib/api'
+
+/** A server of tools (specs 024 and 054), for the tests of the screens. */
+export const TOOL_SERVER: ToolServerAdmin = {
+  id: 'tickets',
+  name: 'Tickets',
+  host: 'tools.example.com',
+  url: 'https://tools.example.com/mcp',
+  level: 'standard',
+  secret_set: true,
+  host_allowed: true,
+  state: 'connected',
+  disabled: false,
+  tested_at: '2026-12-31T09:00:00Z',
+  test: 'connected',
+  resource_count: null,
+  prompt_count: null,
+  registry: null,
+  tools: [],
+}

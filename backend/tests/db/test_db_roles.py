@@ -57,6 +57,8 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_050,
     ROUTES_ADDED_BY_051,
     ROUTES_ADDED_BY_052,
+    ROUTES_ADDED_BY_053,
+    ROUTES_ADDED_BY_054,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -275,6 +277,9 @@ GLOBAL_TABLES = {
     "copilot_links",  # spec 042: looked up by its token, like a session
     # Spec 030: the proof of an erasure, of no organization any more; RLS forced all the same.
     "erased_organizations",
+    # Spec 054: the public copy of the official MCP registry, written by the worker alone.
+    "registry_servers",
+    "registry_state",
 }
 
 # Exactly the "Droits forge_app" table of the plan.
@@ -356,6 +361,8 @@ APP_PRIVILEGES = {
     "agent_guides": {"SELECT", "INSERT", "DELETE"},  # spec 049 (UPDATE: columns below)
     "agent_favorites": {"SELECT", "INSERT", "DELETE"},  # spec 050
     "tool_servers": {"SELECT", "INSERT", "DELETE"},
+    "registry_servers": {"SELECT"},  # spec 054
+    "registry_state": {"SELECT"},
     # Spec 052 (migration 0046; UPDATE: columns below).
     "data_sources": {"SELECT", "INSERT", "DELETE"},
     "data_source_people": {"SELECT", "INSERT", "DELETE"},
@@ -590,7 +597,13 @@ WORKFLOW_WRITES = {
 # Spec 022: the outcome of a sending, never its run, its person, its confirmation nor its kind.
 RESULT_EXPORT_WRITES = {"result_exports": ("outcome", "finished_at")}
 TOOL_SERVER_WRITES = {
-    "tool_servers": ("name", "url", "host", "level", "secret_ciphertext", "updated_at"),
+    "tool_servers": (
+        *("name", "url", "host", "level", "secret_ciphertext", "updated_at"),
+        # Spec 054 (migration 0048).
+        *("disabled", "tested_at", "test_outcome", "resource_count", "prompt_count"),
+        *("registry_name", "registry_version"),
+    ),
+    "registry_state": ("requested_at",),
     "tool_confirmations": ("status", "decided_at"),
     # Spec 052: everything of a database but its organization; of a table, what is shown of it.
     "data_sources": (
@@ -607,6 +620,8 @@ TOOL_SERVER_WRITES = {
         "updated_at",
     ),
     "data_source_tables": ("label", "columns"),
+    # Spec 053 (migration 0047): when the source of a taken file was read again, unchanged.
+    "documents": ("origin", "updated_at"),
 }
 # Spec 018 (ADR-0016): the owner of the functions that end the runs nobody will answer. It gives a
 # reservation back and erases a waiting text without reading it: neither `pending`, nor `answers`,
@@ -691,6 +706,9 @@ WORKER_PRIVILEGES: dict[str, set[str]] = {
     "drive_connections": {"SELECT"},
     # Spec 007 (migration 0008): the backfill state of its organization (UPDATE: columns below).
     "search_backfill": {"SELECT"},
+    # Spec 054: the copy of the registry; what is withdrawn is marked, never deleted.
+    "registry_servers": {"SELECT", "INSERT", "UPDATE"},
+    "registry_state": {"SELECT", "UPDATE"},
 }
 # Reached only through app_claim_ingestion_job and app_claim_drive_mount, which it owns. On
 # `drive_mounts`: column grants only (below), what the claim reads and the lease it takes.
@@ -750,7 +768,8 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
         ).items()
         for column in columns
     }
-    | {("chunks", column, "INSERT") for column in IMMEDIATE_PASSAGE_WRITES},
+    | {("chunks", column, "INSERT") for column in IMMEDIATE_PASSAGE_WRITES}
+    | {("registry_state", "requested_at", "INSERT")},  # spec 054: to ask for an update
     "forge_spending": set(),
     "forge_expiry": {("workflow_runs", column, "SELECT") for column in EXPIRY_RUN_READS}
     | {(table, column, "UPDATE") for table, columns in EXPIRY_WRITES.items() for column in columns}
@@ -1388,6 +1407,8 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_050
         | ROUTES_ADDED_BY_051
         | ROUTES_ADDED_BY_052
+        | ROUTES_ADDED_BY_053
+        | ROUTES_ADDED_BY_054
     )
     api_sources = [
         path

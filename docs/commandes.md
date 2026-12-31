@@ -9,6 +9,7 @@ Les règles essentielles sont dans `CLAUDE.md`, à la racine.
 .\scripts\check.ps1               # TOUTES les vérifications (exige Docker ; une fois, à la fin de la spec)
 .\scripts\check.ps1 -Phase -Tests api/test_x.py,services   # à la demande : tests de sécurité + ceux nommés (sous backend/tests), et tout le frontend
 .\scripts\check.ps1 -OneByOne    # les mêmes, tests backend l'un après l'autre : plus lent, moins de mémoire
+.\scripts\demo.ps1                # démonstration : quatre parcours dans un vrai navigateur, données fictives (-Open : la garder ouverte)
 .\scripts\db-reset.ps1            # détruit et recrée la base locale (confirmation)
 docker compose up -d db           # base Postgres seule
 docker compose --profile local-llm up -d ollama   # modèle local optionnel (voir README ; jamais chargé pendant une indexation)
@@ -123,6 +124,10 @@ L’essai demande l’accord Gmail, lance un workflow de test sur sept jours, va
 ## Configuration MCP (spec 024)
 
 L'exploitant renseigne `MCP_ALLOWED_HOSTS` (liste JSON de noms DNS exacts en minuscules) après vérification de chaque serveur. Exemple de forme : `MCP_ALLOWED_HOSTS=["tools.example.com"]`. La liste est vide par défaut. Une clé `DRIVE_TOKEN_ENCRYPTION_KEY` Fernet valide est également nécessaire. La plateforme n'autorise aucun serveur tant que ces deux conditions ne sont pas remplies. L'agent ne modifie jamais `.env` ; les essais utilisent les faux serveurs et résolveurs locaux.
+
+### Registre MCP (spec 054)
+
+Le worker copie le registre public, sans compte, après une première demande dans « Serveurs MCP ». `MCP_REGISTRY_ENABLED=false` le coupe. Permettre un serveur trouvé là reste le choix de l'exploitant : ajouter son hôte à `MCP_ALLOWED_HOSTS`, puis redémarrer.
 
 ### Essai MCP public (spec 024)
 

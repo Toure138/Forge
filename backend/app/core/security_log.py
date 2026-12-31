@@ -144,13 +144,14 @@ def security_event(
     )
 
 
-_AUTH_QUERY = re.compile(r"^(/api/(?:auth|drive)/[^?\s]*)\?\S*$")
+_AUTH_QUERY = re.compile(r"^(/api/(?:auth|drive|tool-servers)/[^?\s]*)\?\S*$")
 
 
 class RedactQueryFilter(logging.Filter):
-    """Replace the query string of `/api/auth/*` and `/api/drive/*` paths in access-log records by
-    `?[redacted]`: Google's `code` and the `state` of both callbacks, the folder identifiers of
-    the Drive picker (spec 006)."""
+    """Replace the query string of the paths of `auth`, `drive` and `tool-servers` in access-log
+    records by `?[redacted]`: Google's `code` and the `state` of both callbacks, the folder
+    identifiers of the Drive picker (spec 006), the words searched in the MCP registry
+    (spec 054)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):

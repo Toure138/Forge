@@ -1,0 +1,115 @@
+// The journeys of the demonstration (spec 054, FR-15). Each step is what a person does, then waits
+// for what they must see: a journey that does not end throws.
+
+const day = (ago) => new Date(Date.now() - ago * 86_400_000).toLocaleDateString('fr-FR')
+const SALES = `Date;Client;Article;Montant;Etat
+${day(1)};Awa;Riz 25 kg;12500;Payé
+${day(2)};Koffi;Huile 5 L;7500;Payé
+${day(3)};Moussa;Savon;4000;Annulé
+${day(20)};Fatou;Sucre;9000;Payé
+`
+const notebook = {
+  name: 'Cahier de ventes.csv',
+  mimeType: 'text/csv',
+  buffer: Buffer.from(SALES),
+}
+
+const seesTotal = async (page, total) => {
+  const answer = page.locator('[data-conversation-thread]')
+  await answer.getByRole('button', { name: /Calcul :/ }).first().waitFor()
+  await answer.getByText(total).first().waitFor()
+}
+
+export const journeys = [
+  {
+    name: 'assistant',
+    title: 'Créer mon assistant',
+    who: 'member',
+    async play({ page, click, shot }) {
+      await click('button', 'Créer mon assistant')
+      await click('button', 'Suivre mes ventes')
+      await click('button', 'Dans un cahier')
+      await page.getByRole('heading', { name: /page de votre cahier/ }).waitFor()
+      await shot('question')
+      await click('button', 'Prendre un exemple')
+      await click('button', 'Continuer')
+      await page.getByRole('heading', { name: 'Mes ventes' }).waitFor()
+      await shot('proposition')
+      await click('button', /vendu cette semaine/)
+      await seesTotal(page, /69\s800/) // the example that Forge gives
+      await shot('essai')
+      await click('button', 'Créer mon assistant')
+      await page.getByPlaceholder(/Joignez/).waitFor()
+      await shot('cree')
+    },
+  },
+  {
+    name: 'fichier',
+    title: 'Interroger un fichier temporaire',
+    who: 'member',
+    async play({ page, click, type, act, shot }) {
+      await act(() => page.locator('input[type=file]').first().setInputFiles(notebook))
+      await click('button', 'Standard')
+      await page.getByText(/Effacé le/).waitFor()
+      await shot('joint')
+      await type('Message', 'Je veux savoir ce que j’ai vendu cette semaine')
+      await click('button', 'Envoyer')
+      await seesTotal(page, /20\s000/)
+      await shot('reponse')
+      await click('button', /Calcul :/)
+      await click('button', /^Lignes d'origine/)
+      await page.getByText('Awa').first().waitFor()
+      await shot('calcul')
+    },
+  },
+  {
+    name: 'application',
+    title: 'Utiliser une application',
+    who: 'member',
+    async play({ page, click, type, act, shot }) {
+      await type('Message', 'Combien de places au total ?')
+      await click('button', 'Utiliser une application')
+      await page.getByRole('list', { name: 'Applications' }).waitFor()
+      await shot('applications')
+      await click('button', /Chercher des données/)
+      const dialog = page.getByRole('dialog', { name: 'Données publiques' })
+      await act(() => dialog.getByRole('searchbox').fill('marchés'))
+      await act(() => page.keyboard.press('Enter'))
+      await click('button', /Marchés de plein air/, dialog)
+      await click('button', /^Voir.*marches-2026/, dialog)
+      await dialog.getByRole('region', { name: 'Premières lignes' }).waitFor()
+      await shot('apercu')
+      await click('button', /^Utiliser ce fichier/, dialog)
+      await page.getByText(/Fichiers joints \(1\)/).waitFor()
+      await click('button', 'Envoyer')
+      await seesTotal(page, /100/)
+      await shot('reponse')
+    },
+  },
+  {
+    name: 'serveur',
+    title: 'Brancher un serveur MCP',
+    who: 'admin',
+    async play({ page, click, act, shot, isPhone }) {
+      if (isPhone) await click('button', /menu/i)
+      await click('button', 'Réglages')
+      await click('tab', 'Serveurs MCP')
+      await click('button', 'Chercher dans le registre')
+      const dialog = page.getByRole('dialog', { name: 'Registre MCP' })
+      const servers = dialog.getByRole('list', { name: 'Serveurs du registre' })
+      await dialog.getByRole('status').first().waitFor()
+      if ((await servers.getByRole('button').count()) === 0)
+        await click('button', 'Mettre à jour', dialog)
+      await servers.getByRole('button').first().waitFor()
+      await shot('registre')
+      const name = isPhone ? 'Tickets' : 'Commandes'
+      await click('button', new RegExp(`^${name}`), servers)
+      await shot('fiche')
+      await click('button', 'Ajouter', dialog)
+      await act(() => page.getByLabel('Niveau').selectOption('standard'))
+      await click('button', 'Enregistrer')
+      await page.getByRole('region', { name }).getByText('Connecté').waitFor()
+      await shot('connecte')
+    },
+  },
+]

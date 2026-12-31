@@ -3,12 +3,11 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { ToolServerAdmin } from '../../lib/api'
 import { apiError, callsTo, json, mockFetch } from '../../test/fetch'
+import { TOOL_SERVER } from '../../test/toolServers'
 import { ToolServersPanel } from './ToolServersPanel'
 
 const server: ToolServerAdmin = {
-  id: 'tickets', name: 'Tickets', host: 'tools.example.com',
-  url: 'https://tools.example.com/mcp', level: 'standard', secret_set: true,
-  host_allowed: true,
+  ...TOOL_SERVER,
   tools: [
     { name: 'search', description: 'Recherche', input_schema_text: '{}',
       fingerprint: 'new', declares_read_only: true, present: true,

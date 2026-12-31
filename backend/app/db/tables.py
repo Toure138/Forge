@@ -2500,8 +2500,54 @@ tool_servers = Table(
     Column("secret_ciphertext", LargeBinary),
     _ts("created_at"),
     _ts("updated_at"),
+    # Spec 054 (migration 0048): its last real test, and where it was found.
+    Column("disabled", Boolean, nullable=False, server_default=text("false")),
+    _ts("tested_at", nullable=True),
+    Column("test_outcome", Text),
+    Column("resource_count", Integer),
+    Column("prompt_count", Integer),
+    Column("registry_name", Text),
+    Column("registry_version", Text),
     UniqueConstraint("organization_id", "id"),
     CheckConstraint(_in("level", ("standard", "confidential")), name="level"),
+    CheckConstraint(
+        _in("test_outcome", ("connected", "unauthorized", "unreachable", "incompatible")),
+        name="test_outcome",
+    ),
+)
+
+# The official MCP registry, copied (spec 054, migration 0048): public, of no organization. The
+# worker alone writes it; the API may only ask for an update.
+registry_servers = Table(
+    "registry_servers",
+    metadata,
+    Column("name", Text, primary_key=True),
+    Column("title", Text, nullable=False),
+    Column("description", Text, nullable=False),
+    Column("version", Text, nullable=False),
+    Column("url", Text, nullable=False),
+    Column("host", Text, nullable=False),
+    Column("needs_secret", Boolean, nullable=False),
+    Column("status", Text, nullable=False),
+    _ts("published_at"),
+    _ts("updated_at"),
+    CheckConstraint(_in("status", ("active", "deprecated", "deleted")), name="status"),
+)
+Index("ix_registry_servers_url", registry_servers.c.url)
+
+registry_state = Table(
+    "registry_state",
+    metadata,
+    Column("id", Boolean, primary_key=True, server_default=text("true")),
+    _ts("requested_at", nullable=True),
+    _ts("started_at", nullable=True),
+    _ts("succeeded_at", nullable=True),
+    _ts("whole_at", nullable=True),
+    _ts("failed_at", nullable=True),
+    Column("problem", Text),
+    Column("left_out", Integer, nullable=False, server_default=text("0")),
+    CheckConstraint("id", name="one_row"),
+    CheckConstraint(_in("problem", ("unreachable", "unreadable", "too_large")), name="problem"),
 )
 
 tool_server_tools = Table(

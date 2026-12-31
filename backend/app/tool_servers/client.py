@@ -6,7 +6,7 @@ import re
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import AsyncExitStack
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 import httpx
 from pydantic import SecretStr
@@ -104,6 +104,7 @@ class ToolServerSession:
         self._version: str | None = None
         self._session_id: str | None = None
         self._next_id = 1
+        self._declared: frozenset[str] = frozenset()
 
     async def __aenter__(self) -> Self:
         await self._stack.__aenter__()
@@ -142,6 +143,8 @@ class ToolServerSession:
         if not isinstance(version, str) or version not in SUPPORTED_VERSIONS:
             raise ToolServerError("incompatible")
         self._version = version
+        declared = result.get("capabilities")
+        self._declared = frozenset(declared) if isinstance(declared, dict) else frozenset()
         try:
             await self._send({"jsonrpc": "2.0", "method": "notifications/initialized"}, None)
         except BaseException:
@@ -210,30 +213,41 @@ class ToolServerSession:
             {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}, request_id
         )
 
+    async def _listed(self, what: Literal["tools", "resources", "prompts"]) -> list[dict[str, Any]]:
+        """Page after page, `max_tools` at most."""
+        found: list[dict[str, Any]] = []
+        cursor: str | None = None
+        for _ in range(self._limits.max_pages):
+            page = await self._rpc(f"{what}/list", {"cursor": cursor} if cursor is not None else {})
+            entries = page.get(what)
+            if not isinstance(entries, list) or not all(isinstance(item, dict) for item in entries):
+                raise ToolServerError("unreadable")
+            found.extend(entries[: self._limits.max_tools - len(found)])
+            cursor = page.get("nextCursor")
+            if len(found) == self._limits.max_tools or cursor is None:
+                break
+            if not isinstance(cursor, str):
+                raise ToolServerError("unreadable")
+        return found
+
     async def list_tools(self) -> list[dict[str, Any]]:
         try:
             async with asyncio.timeout(self._limits.list_timeout):
                 await self._initialize()
-                tools: list[dict[str, Any]] = []
-                cursor: str | None = None
-                for _ in range(self._limits.max_pages):
-                    page = await self._rpc(
-                        "tools/list", {"cursor": cursor} if cursor is not None else {}
-                    )
-                    entries = page.get("tools")
-                    if not isinstance(entries, list) or not all(
-                        isinstance(item, dict) for item in entries
-                    ):
-                        raise ToolServerError("unreadable")
-                    tools.extend(entries[: self._limits.max_tools - len(tools)])
-                    cursor = page.get("nextCursor")
-                    if len(tools) == self._limits.max_tools or cursor is None:
-                        break
-                    if not isinstance(cursor, str):
-                        raise ToolServerError("unreadable")
-                return tools
+                return await self._listed("tools")
         except TimeoutError:
             raise ToolServerError("timeout") from None
+
+    async def count(self, what: Literal["resources", "prompts"]) -> int | None:
+        """How many it declares (spec 054, FR-12), 100 at most, whose content is never read; None:
+        it declares none, or does not say. After `list_tools`."""
+        if what not in self._declared:
+            return None
+        try:
+            async with asyncio.timeout(self._limits.list_timeout):
+                return len(await self._listed(what))
+        except (TimeoutError, ToolServerError):
+            return None
 
     async def call_tool(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         try:

@@ -124,6 +124,9 @@ from app.ingestion.reader_process import (
     checked_read,
     stack_frames,
 )
+from app.registry.client import Registry
+from app.registry.reading import RegistryError, RegistryProblem
+from app.registry.sync import run_if_due
 from app.schemas.documents import DocumentErrorReason, MediaType
 from app.schemas.previews import ILLUSTRATED
 from app.services import storage
@@ -169,6 +172,8 @@ IngestionEvent = Literal[
     "email_batch_expired",
     "email_rule_expired",
     "email_expiry_error",
+    "registry_copied",
+    "registry_copy_error",
     "conversation_expired",
     "conversation_expiry_error",
     # Spec 030: an organization erased for good, one whose files are in use, and a failure.
@@ -197,6 +202,7 @@ TICK_SECONDS: Final = 0.5  # how often a running reading or batch is checked (re
 # Beyond the time the child gives itself to make the previews, it is killed.
 PREVIEW_KILL_GRACE: Final = timedelta(seconds=30)
 SWEEP_EVERY: Final = timedelta(minutes=10)
+REGISTRY_EVERY_SECONDS: Final = 15.0  # to see that an update was asked
 # A file of the originals' folder younger than this is never swept: an upload moves its original
 # into place BEFORE its row is committed (`services/documents.py`).
 ORPHAN_MIN_AGE: Final = timedelta(hours=1)
@@ -228,6 +234,8 @@ def log_event(
     conversations: int | None = None,
     files: int | None = None,
     guides: int | None = None,
+    servers: int | None = None,
+    problem: RegistryProblem | None = None,
     retention_days: int | None = None,
     sqlstate: str | None = None,
     error_class: str | None = None,
@@ -256,6 +264,8 @@ def log_event(
         ("conversations", conversations),
         ("files", files),
         ("guides", guides),
+        ("servers", servers),
+        ("problem", problem),
         ("retention_days", retention_days),
         ("sqlstate", sqlstate),
         ("error_class", error_class),
@@ -338,11 +348,14 @@ class Worker:
         tick_seconds: float = TICK_SECONDS,
         drive_transport: httpx.AsyncBaseTransport | None = None,
         catalog: Catalog = PLATFORM_CATALOG,
+        registry: Registry | None = None,
     ) -> None:
         """`runner="process"` reads in a child built from `reader`, a `ReaderFactory`;
         `runner="inline"` (tests) calls `reader`, a `DocumentReader`, in a thread.
         `drive_transport` (tests): what sends the requests to Google instead of the network.
-        `catalog`: names the provider of a run in the journal; no model is called here."""
+        `catalog`: names the provider of a run in the journal; no model is called here.
+        `registry` (spec 054): without it, the official MCP registry is never called."""
+        self.registry = registry
         self.reader_process: ReaderProcess | None = None
         if runner == "process":
             if not isinstance(reader, ReaderFactory):
@@ -414,11 +427,41 @@ class Worker:
         beside = asyncio.create_task(self._expire_workflow_runs(stopping))
         history = asyncio.create_task(self._expire_conversations(stopping))
         erasing = asyncio.create_task(self._erase_organizations(stopping))
+        copying = asyncio.create_task(self._copy_registry(stopping))
         try:
             await self._process_jobs(stop)
         finally:
             stopping.set()
-            await asyncio.gather(beside, history, erasing)
+            await asyncio.gather(beside, history, erasing, copying)
+
+    async def _copy_registry(self, stopping: asyncio.Event) -> None:
+        """Spec 054: an update that was asked, or that of the day. Stopped with the worker: the
+        copy is written at once, or not at all."""
+        while self.registry is not None and not stopping.is_set():
+            pass_ = asyncio.create_task(run_if_due(self.engine, self.registry, self.clock))
+            stop = asyncio.create_task(stopping.wait())
+            await asyncio.wait((pass_, stop), return_when=asyncio.FIRST_COMPLETED)
+            stop.cancel()
+            if not pass_.done():
+                pass_.cancel()
+            try:
+                read = await pass_
+                if read is not None:
+                    log_event("registry_copied", servers=read)
+            except asyncio.CancelledError:
+                if not stopping.is_set():
+                    raise
+            except RegistryError as error:
+                log_event("registry_copy_error", level=logging.WARNING, problem=error.problem)
+            except Exception as exc:
+                log_event(
+                    "registry_copy_error",
+                    level=logging.ERROR,
+                    error_class=type(exc).__name__,
+                    stack=stack_frames(exc),
+                )
+            with suppress(TimeoutError):
+                await asyncio.wait_for(stopping.wait(), REGISTRY_EVERY_SECONDS)
 
     async def _expire_conversations(self, stopping: asyncio.Event) -> None:
         passed_at: datetime | None = None
@@ -1449,6 +1492,7 @@ async def serve(
         settings=settings,
         clock=clock if clock is not None else SystemClock(),
         runner="process",
+        registry=Registry() if settings.mcp_registry_enabled else None,
     )
     try:
         await worker.run(stop=stop)

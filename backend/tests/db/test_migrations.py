@@ -131,6 +131,9 @@ EXPECTED_TABLES = {
     "data_sources",
     "data_source_people",
     "data_source_tables",
+    # Spec 054 (migration 0048).
+    "registry_servers",
+    "registry_state",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -159,6 +162,7 @@ TABLES_ADDED_BY_0040 = {"email_rules", "email_rule_contents"}
 TABLES_ADDED_BY_0043 = {"agent_guides"}
 TABLES_ADDED_BY_0044 = {"agent_favorites"}
 TABLES_ADDED_BY_0046 = {"data_sources", "data_source_people", "data_source_tables"}
+TABLES_ADDED_BY_0048 = {"registry_servers", "registry_state"}
 TABLES_ADDED_SINCE_0028 = (
     TABLES_ADDED_BY_0028
     | TABLES_ADDED_BY_0036
@@ -168,6 +172,7 @@ TABLES_ADDED_SINCE_0028 = (
     | TABLES_ADDED_BY_0043
     | TABLES_ADDED_BY_0044
     | TABLES_ADDED_BY_0046
+    | TABLES_ADDED_BY_0048
 )
 TABLES_ADDED_SINCE_0027 = TABLES_ADDED_BY_0027 | TABLES_ADDED_SINCE_0028
 TABLES_ADDED_SINCE_0026 = {"erased_organizations"} | TABLES_ADDED_SINCE_0027
@@ -4746,6 +4751,33 @@ def test_0046_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
     assert pg_app.execute("SELECT count(*) FROM data_sources").fetchone() == (0,)
     kept = "SELECT count(*) FROM audit_events WHERE target_type = 'data_source'"
     assert pg_app.execute(kept).fetchone() == (1,)
+    pg_app.rollback()
+
+
+def test_0048_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """Going back keeps the servers, without what is said of their tests."""
+    now = datetime.now(UTC)
+    server = {"id": uuid.uuid4(), "organization_id": two_orgs.acme, "name": "Tools"}
+    server |= {"url": "https://tools.example.com/mcp", "host": "tools.example.com"}
+    server |= {"level": "standard", "created_at": now, "updated_at": now}
+    set_context(pg_app, user=two_orgs.alice, org=two_orgs.acme)
+    insert(pg_app, "tool_servers", server)
+    pg_app.commit()
+    set_context(pg_app, user=two_orgs.alice, org=two_orgs.acme)
+    servers = "SELECT id, name, url, host, level FROM tool_servers"
+    before = pg_app.execute(servers).fetchall()
+    pg_app.rollback()
+    alembic_command.downgrade(migrated_db, "0047")
+    try:
+        assert not TABLES_ADDED_BY_0048 & set(public_tables(pg_owner))
+        assert "test_outcome" not in table_columns(pg_owner, "public", "tool_servers")
+        pg_owner.rollback()
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, user=two_orgs.alice, org=two_orgs.acme)
+    assert pg_app.execute(servers).fetchall() == before
+    kept = pg_app.execute("SELECT disabled, test_outcome FROM tool_servers").fetchall()
+    assert set(kept) == {(False, None)}
     pg_app.rollback()
 
 

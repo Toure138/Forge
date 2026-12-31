@@ -3,10 +3,12 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.core.authz import OrgContext, require
+from app.core.errors import ApiError
 from app.db.context import RequestDbDep
+from app.schemas.registry import RegistryServers
 from app.schemas.tool_servers import (
     ToolServerAdmin,
     ToolServerChoices,
@@ -16,6 +18,7 @@ from app.schemas.tool_servers import (
     ToolServerUpdate,
     ToolSetting,
 )
+from app.services import registry
 from app.services.tool_servers import ToolServers
 
 router = APIRouter(tags=["tool-servers"])
@@ -35,6 +38,29 @@ async def list_tool_servers_admin(
     _: AdminContext, db: RequestDbDep, service: ToolServersDep
 ) -> ToolServersAdmin:
     return await service.list_admin(db)
+
+
+@router.get("/tool-servers/registry", response_model=RegistryServers)
+async def search_registry(
+    _: AdminContext,
+    db: RequestDbDep,
+    service: ToolServersDep,
+    q: Annotated[str, Query(max_length=100)] = "",
+    page: Annotated[int, Query(ge=1, le=1000)] = 1,
+) -> RegistryServers:
+    """The local copy of the official registry (spec 054): nothing leaves Forge."""
+    return await registry.search(db, service.settings, q, page, service.clock.now())
+
+
+@router.post("/tool-servers/registry/update", status_code=202, response_model=RegistryServers)
+async def update_registry(
+    _: AdminContext, db: RequestDbDep, service: ToolServersDep
+) -> RegistryServers:
+    if not service.settings.mcp_registry_enabled:
+        raise ApiError(409, "registry_disabled", "The registry is not used here.")
+    now = service.clock.now()
+    await registry.ask_update(db, now)
+    return await registry.search(db, service.settings, "", 1, now)
 
 
 @router.post("/tool-servers", status_code=201, response_model=ToolServerAdmin)

@@ -86,6 +86,10 @@ SECURITY: Final = (
     "public_data",  # spec 051
     "data_sources",  # spec 052
     "api/test_data_sources.py",
+    "api/test_drive_attachments.py",
+    "api/test_registry.py",
+    "registry/test_reading.py",
+    "registry/test_sync.py",
     "api/test_public_data.py",
     "api/test_applications.py",
     "api/test_agent_guides.py",  # spec 049

@@ -85,6 +85,10 @@ app/
 ├── data_sources/          spec 052, SEUL accès aux bases des organisations : network (adresse, TLS), client (transaction en lecture
 │                          seule, contrôle du rôle), catalog (ce que le rôle lit), query (demande → SQL), sheet (lignes → Excel) ;
 │                          services/data_sources (droits, réglages, refus, journal)
+│                          spec 053 : services/drive_files (parcourir, prendre, droits redemandés avant chaque lecture)
+├── registry/              spec 054, SEUL accès au registre MCP officiel : client (toutes les pages, ou rien), reading (fiche →
+│                          ce qui est gardé), sync (une mise à jour, par le worker) ; tool_servers/state (état calculé) ;
+│                          services/registry (recherche, demande de mise à jour)
 ├── ingestion/             worker.py (python -m app.ingestion.worker, rôle forge_worker), jobs.py (réservation, bail, écriture
 │                          tout ou rien), reader.py (DocumentReader, ParsedDocument, ReadError), reader_process.py (enfant spawn),
 │                          docling_reader.py, archive_limits.py, sentences.py, chunker.py, embedder.py (Embedder, TokenCounter,

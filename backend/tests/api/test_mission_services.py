@@ -181,6 +181,8 @@ def lose(desk: ServiceDesk, what: str) -> None:
         tool = next(one for one in server["tools"] if one["name"] == "read_orders")
         if what == "server":
             assert desk.alice.delete(path).status_code == 204
+        elif what == "server switched off":  # spec 054 (AC-8)
+            assert desk.alice.patch(path, json={"disabled": True}).status_code == 200
         elif what == "tool closed":
             body = {"open": False, "kind": "read", "fingerprint": tool["fingerprint"]}
             assert desk.alice.put(f"{path}/tools/read_orders", json=body).status_code == 200
@@ -200,6 +202,7 @@ LOSSES = {
     "calendar authorization": "calendar_not_authorized",
     "calendar setting": "calendar_disabled",
     "server": "tools_unavailable",
+    "server switched off": "tools_unavailable",
     "tool closed": "tools_unavailable",
     "tool changed": "tools_unavailable",
     "host": "tools_unavailable",
@@ -258,7 +261,8 @@ def test_each_condition_of_today_still_holds(desk: ServiceDesk, what: str) -> No
 
 
 @pytest.mark.parametrize(
-    "what", ["mail setting", "calendar authorization", "server", "tool closed"]
+    "what",
+    ["mail setting", "calendar authorization", "server", "server switched off", "tool closed"],
 )
 def test_a_condition_lost_while_it_waits_stops_the_use(desk: ServiceDesk, what: str) -> None:
     """AC-1: the person had the list on their screen, and agreed."""

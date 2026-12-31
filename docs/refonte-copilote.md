@@ -15,8 +15,8 @@ Source : le prompt 02 de l'utilisateur (2026-12-31), « Refonte UX/UI, création
 | [050](../specs/050-accueil-et-menu/spec.md) | Accueil guidé, menu, téléphone, dictée, [registre des anomalies](audit/registre-des-anomalies.md) (faite) |
 | [051](../specs/051-applications/spec.md) | « Applications » : catalogue, états réels, données publiques de data.gouv.fr (faite) |
 | [052](../specs/052-bases-de-donnees/spec.md) | PostgreSQL et Supabase, en lecture seule ; [guide](bases-de-donnees.md) (faite) |
-| 053 | Prendre un fichier d'un stockage externe sans l'indexer, « Consulter la version à jour » |
-| 054 | Registre MCP officiel, états des serveurs, matrice complète, démonstration finale |
+| [053](../specs/053-fichier-externe/spec.md) | Prendre un fichier de Google Drive sans l'indexer, « Relire la source » (faite) |
+| [054](../specs/054-registre-mcp/spec.md) | Registre MCP officiel, états des serveurs, [démonstration et bilan](demonstration.md) (faite) |
 | 055 et suivantes | Les autres familles d'intégrations, une par une, quand un compte ou une licence existe |
 
 ## Demande par demande
@@ -42,4 +42,4 @@ Source : le prompt 02 de l'utilisateur (2026-12-31), « Refonte UX/UI, création
 ## Ce qui demandera l'utilisateur
 
 - Un appel à un vrai modèle, un vrai compte Google, Supabase ou autre, et tout téléchargement de modèle.
-- Un essai avec de vraies personnes débutantes : le protocole sera livré, l'essai reste à faire.
+- Un essai avec de vraies personnes débutantes : [protocole](demonstration.md#essai-avec-de-vraies-personnes) livré, essai à faire.

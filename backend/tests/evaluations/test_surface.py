@@ -371,6 +371,7 @@ TABLES_ADDED_BY_033 = frozenset({"missions"})
 TABLES_ADDED_BY_049 = frozenset({"agent_guides"})
 TABLES_ADDED_BY_050 = frozenset({"agent_favorites"})
 TABLES_ADDED_BY_052 = frozenset({"data_sources", "data_source_people", "data_source_tables"})
+TABLES_ADDED_BY_054 = frozenset({"registry_servers", "registry_state"})
 ROUTES_ADDED_BY_030: frozenset[tuple[str, str]] = frozenset(
     (method, "/api/organization/deletion") for method in ("GET", "POST", "DELETE")
 )
@@ -544,6 +545,20 @@ ROUTES_ADDED_BY_052: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/configured-agents/{agent_id}/attachments/data"),
     }
 )
+# Spec 054: the copy of the official MCP registry.
+ROUTES_ADDED_BY_054: frozenset[tuple[str, str]] = frozenset(
+    {("GET", "/api/tool-servers/registry"), ("POST", "/api/tool-servers/registry/update")}
+)
+# Spec 053: a file of one's own Drive, and a source read again.
+ROUTES_ADDED_BY_053: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/drive/files"),
+        ("POST", "/api/conversations/{conversation_id}/attachments/drive"),
+        ("POST", "/api/agents/rag/attachments/drive"),
+        ("POST", "/api/configured-agents/{agent_id}/attachments/drive"),
+        ("POST", "/api/conversations/{conversation_id}/attachments/{attachment_id}/refresh"),
+    }
+)
 
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
@@ -669,6 +684,8 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_050
         | ROUTES_ADDED_BY_051
         | ROUTES_ADDED_BY_052
+        | ROUTES_ADDED_BY_053
+        | ROUTES_ADDED_BY_054
         | ROUTES_ADDED_BY_043
         | ROUTES_ADDED_BY_040
     )
@@ -686,6 +703,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_049
         | TABLES_ADDED_BY_050
         | TABLES_ADDED_BY_052
+        | TABLES_ADDED_BY_054
         | TABLES_ADDED_BY_007
         | TABLES_ADDED_BY_009
         | TABLES_ADDED_BY_012

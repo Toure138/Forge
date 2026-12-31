@@ -73,6 +73,15 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Une vraie base, fictive** : `tests/fakes/shop.py` crée le schéma `shop_of_tests` dans `forge_test` et le lit avec `forge_self_reader`, emprunté par une option de libpq. Les rôles refusés sont prouvés avec `forge_app`, `forge_worker` et `forge_owner`.
 - TLS, `BYPASSRLS` et les règles de Supabase demandent un serveur à part : prouvés à la main, voir `specs/052-bases-de-donnees/review.md`.
 
+## Tests d'un fichier de Drive dans une discussion (spec 053)
+
+- **Rien ne sort** : `FakeDrive` (`tests/fakes/drive.py`). `requests_by(email)` dit qui a demandé quoi ; `unshare`, `revoke_access` et `set_content` jouent un partage retiré et une nouvelle version. `name contains` y cherche des débuts de mots, comme le vrai.
+
+## Tests du registre MCP et de la démonstration (spec 054)
+
+- **Rien ne sort** : `FakeRegistry` (`tests/fakes/registry.py`) sert des pages de la forme du vrai registre ; `asked()` dit ce qui a été demandé. Sans `registry=`, un worker de test ne l'appelle jamais.
+- **Démonstration** : `tests/demo/serve.py` sert la vraie application sur `forge_tmp_demo`, une base créée puis détruite. Ce n'est pas un test de `pytest` ; `scripts/demo.ps1` la lance.
+
 ## Tests des services d'une Mission (spec 044)
 - **Rien ne sort** : sans l'API, `tests/agents/services.py` donne une boîte et un serveur qui n'existent pas ; par l'API, `ServiceDesk` (`tests/api/services.py`), avec le faux Google et un faux serveur MCP. `sent`, `calls` et `emails_read` disent ce qui est vraiment parti ou a été lu.
 - **Toutes les paires** entrée privée et sortie : `tests/agents/test_mission_exits.py`. `test_what_leaves_forge_is_known` échoue si une capacité qui envoie n'y est pas.

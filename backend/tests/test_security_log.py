@@ -226,6 +226,7 @@ def test_redact_filter_masks_drive_query_strings() -> None:
     for path, query in (
         ("/api/drive/callback", "code=4%2F0Secret-code&state=the-state-value"),
         ("/api/drive/folders", "location=folder&id=1Secret-folder-id"),
+        ("/api/drive/files", "location=search&name=Secret-salaires"),
     ):
         record = access_record(f"{path}?{query}")
         assert RedactQueryFilter().filter(record) is True

@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+import pytest
 from psycopg.rows import dict_row
 
 from tests.agents.test_external_calls import CREATE, call, response, sent
@@ -118,7 +119,9 @@ def test_no_forge_document(world: World) -> None:
     assert refused.status_code == 422 and refused.json()["code"] == "tool_servers_need_stream"
 
 
-def test_host_removed_by_operator(world: World) -> None:
+@pytest.mark.parametrize("by", ["operator", "administrator"])
+def test_a_server_taken_back(world: World, by: str) -> None:
+    """Its host by the operator (spec 024), or the server by an administrator (spec 054, AC-8)."""
     fake = FakeMcpServer()
     owner = browser(world, world.alice, fake)
     server = opened(owner, INPUT)
@@ -126,11 +129,17 @@ def test_host_removed_by_operator(world: World) -> None:
     thread = metadata(
         events(member.post(STREAM, json={"message": "Hello", "tool_server_id": server["id"]}))
     )["thread_id"]
-    member.app.state.settings.mcp_allowed_hosts.clear()
+    if by == "operator":
+        member.app.state.settings.mcp_allowed_hosts.clear()
+    else:
+        assert owner.patch(f"{SERVERS}/{server['id']}", json={"disabled": True}).status_code == 200
     before = len(fake.requests)
     items = events(member.post(STREAM, json={"message": "Again", "thread_id": thread}))
     assert ("notice", {"code": "external_tools_unavailable", "reason": "not_allowed"}) in items
     assert len(fake.requests) == before
+    if by == "administrator":
+        new = member.post(STREAM, json={"message": "Hello", "tool_server_id": server["id"]})
+        assert (new.status_code, new.json()["code"]) == (409, "tool_server_unavailable")
 
 
 def test_pause_becomes_confirmation(world: World) -> None:

@@ -227,7 +227,7 @@ async def _server_of(
         server = await servers.for_run(db, tool.server_id, lock=False)
     except ApiError as error:
         raise ServiceNotUsed from error
-    if not server.host_allowed or server.host != tool.host or _tool_of(server, tool) is None:
+    if not server.is_on or server.host != tool.host or _tool_of(server, tool) is None:
         raise ServiceNotUsed
     return server
 
