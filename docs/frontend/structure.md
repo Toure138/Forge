@@ -97,6 +97,8 @@ src/
 ├── features/applications/        spec 051 : ApplicationsPanel (fiches, états, « À l'étude »), words (nom, but, droits de chacune),
 │                                 PublicData (fenêtre : mots, jeu, aperçu, prendre), Origin et originWords (provenance), allowed
 │                                 (contexte : permission et réglage, posé par App)
+├── features/data-sources/        spec 052 : DataSourcesPanel (écran « Bases de données »), SourceForm, TablesForm ; CompanyData,
+│                                 ChoicesForm (table, période, filtres, résumé), requests (choix → demande, demande → mots)
 ├── features/web/                 spec 037 : WebSettings (web permis, sites) ; la liste est organizations/SiteList, partagée avec le
 │                                 copilote ; dans chat/ : SendingCard (accord avant un envoi), SentToWeb (ce qui est parti),
 │                                 WebPassage (page citée) et PassageFrame (cadre commun à une source)

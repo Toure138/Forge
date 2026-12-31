@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import type { DataColumn, DataEach, DataMeasureKind, DataTest } from '../../lib/api'
+import type { DataColumn, DataEach, DataMeasureKind, DataPreview, DataTest } from '../../lib/api'
 import { FIELD, SMALL_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import {
@@ -25,12 +25,14 @@ const PERIOD_KEYS = Object.keys(PERIODS) as Period[]
 
 interface Props {
   columns: readonly DataColumn[]
+  /** Rows of the table already shown, to choose a value from. */
+  sample: DataPreview | null
   choices: Choices
   onChange: (next: Choices) => void
 }
 
 /** Names from the opened table, tests from a closed list, values as they are typed (FR-9, FR-10). */
-export function ChoicesForm({ columns, choices, onChange }: Props) {
+export function ChoicesForm({ columns, sample, choices, onChange }: Props) {
   const addButton = useRef<HTMLButtonElement>(null)
   /** The line just added takes the focus. */
   const [added, setAdded] = useState(0)
@@ -98,6 +100,7 @@ export function ChoicesForm({ columns, choices, onChange }: Props) {
                 n={at + 1}
                 isNew={line.key === added}
                 columns={columns}
+                values={valuesOf(sample, line.column)}
                 onChange={(next) =>
                   set({ filters: filters.map((one) => (one.key === line.key ? next : one)) })
                 }
@@ -161,6 +164,12 @@ export function ChoicesForm({ columns, choices, onChange }: Props) {
       </fieldset>
     </div>
   )
+}
+
+function valuesOf(sample: DataPreview | null, column: string): string[] {
+  const at = sample?.columns.indexOf(column) ?? -1
+  if (sample === null || at === -1) return []
+  return [...new Set(sample.rows.map((row) => row[at]))].filter((one) => one !== '' && one.length <= 100)
 }
 
 function Measures({
@@ -248,6 +257,7 @@ function Filter({
   n,
   isNew,
   columns,
+  values,
   onChange,
   onRemove,
 }: {
@@ -255,11 +265,13 @@ function Filter({
   n: number
   isNew: boolean
   columns: readonly DataColumn[]
+  values: readonly string[]
   onChange: (next: FilterLine) => void
   onRemove: () => void
 }) {
   const kind = columns.find(({ name }) => name === line.column)?.kind ?? 'text'
   const of = `filtre ${n}`
+  const listId = useId()
   const put = (value: string) => onChange({ ...line, value })
   return (
     <div className="flex items-end gap-2">
@@ -299,6 +311,7 @@ function Filter({
               <span className="sr-only">{`, ${of}`}</span>
               <input
                 type="text"
+                list={kind === 'text' && values.length > 0 ? listId : undefined}
                 required
                 autoComplete="off"
                 maxLength={100}
@@ -309,6 +322,13 @@ function Filter({
                 onChange={(e) => put(e.target.value)}
                 className={`${SELECT} mt-1`}
               />
+              {kind === 'text' && (
+                <datalist id={listId}>
+                  {values.map((one) => (
+                    <option key={one} value={one} />
+                  ))}
+                </datalist>
+              )}
             </label>
           ))}
       </div>

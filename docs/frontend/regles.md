@@ -60,7 +60,8 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 - **Un seul mot** (050) : l'interface dit « assistant », jamais « agent » ; `src/styles.test.ts` échoue sinon. Deux boutons voisins ne commencent pas par le même mot.
 - **Accueil** (050) : `HomeChoices`, visible tant que la discussion est vide. Un geste n'y paraît que s'il marche.
 - **Applications** (051) : une fiche dit l'état donné par le serveur, jamais un état supposé ; un geste n'y paraît que s'il marche. Une application de plus : ses mots dans `words.ts`, son geste dans `USES`.
-- **Données publiques** (051) : `PublicData` s'ouvre par-dessus la discussion (`files.pickPublic`). Son champ commence toujours vide : seuls les mots tapés là partent.
+- **Données publiques** (051) : `PublicData` s'ouvre par-dessus la discussion (`files.pick`). Son champ commence toujours vide : seuls les mots tapés là partent.
+- **Données de l'entreprise** (052) : `CompanyData` s'ouvre comme `PublicData` (`files.pick`), dans le même `PickDialog`. Changer un choix retire l'aperçu : il ne montrerait plus ce qui serait pris. `CompanyDataAllowed` est faux tant que le serveur n'a pas dit qu'une table est ouverte à la personne.
 - **Voix** (050) : `useDictation` et `ListenButton` n'emploient que ce qui marche **sur l'appareil** ; sinon, aucun bouton. Jamais un service à distance.
 - **Refus d'un fichier** (050) : `mayPass` dit que le fichier n'est pas en cause (réseau, serveur, trop de demandes) ; « Réessayer » le renvoie avec le même niveau.
 - **Tout écran commence par `PageHeader`** : sans lui, le menu ne s'ouvre pas sur téléphone.

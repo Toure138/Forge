@@ -22,7 +22,7 @@ from tests.api.test_attachment_calculations import SALES, called, plain, scripte
 from tests.api.test_immediate_attachments import events, give
 from tests.conftest import database_url_from_env
 from tests.factories import Person, World
-from tests.fakes import shop
+from tests.fakes import public_data, shop
 from tests.fakes.clock import FakeClock
 from tests.fakes.models import FakeModels
 
@@ -355,6 +355,10 @@ def test_the_file_and_its_total(world: World) -> None:
 
     world.clock.advance(seconds=1)
     assert give(browser(world), SALES, "cahier.csv", thread).status_code == 201
+    world.clock.advance(seconds=1)
+    public = {"dataset_id": public_data.DATASET, "file_id": public_data.CSV}
+    added = carole.post(f"/api/conversations/{thread}/attachments/public", json=public)
+    assert added.status_code == 201, added.text
     recipe = called(
         "Recipe",
         title="Ventes",
@@ -370,9 +374,7 @@ def test_the_file_and_its_total(world: World) -> None:
     )
     ids = world.worker_query(world.acme, "SELECT id FROM chunks ORDER BY ordinal, id")
     cited = " ".join(f"[{row['id'].hex[:8]}]" for row in ids)
-    again = (
-        "Combien ai-je vendu cette semaine, au total ?"  # what the model makes of the second one
-    )
+    again = "Combien ai-je vendu cette semaine ?"  # what the model makes of the second one
     for question, rewritten in (
         ("Combien ai-je vendu cette semaine ?", []),
         ("Au total ?", [again]),
@@ -382,11 +384,12 @@ def test_the_file_and_its_total(world: World) -> None:
         assert "20 000" in plain(final["text"]) and final["calculations"]
     origins = {one["document_name"]: one["origin"] for one in final["citations"]}
     assert origins[file["name"]]["name"] == "Boutique" and origins["cahier.csv"] is None
+    assert origins[added.json()["attachment"]["name"]]["source"] == "data.gouv.fr"
 
     # Taken away, the copy stays until its end; nothing new is read (Q5).
     browser(world, world.alice).delete(f"{BASE}/{source['id']}")
     listed = carole.get(f"/api/conversations/{thread}/attachments").json()["attachments"]
-    assert {one["name"] for one in listed} == {file["name"], "cahier.csv"}
+    assert {one["name"] for one in listed} == set(origins)
     again = carole.post(f"/api/conversations/{thread}/attachments/data", json=choice(source))
     assert refused(again) == (404, "data_source_not_found")
 

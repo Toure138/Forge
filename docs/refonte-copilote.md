@@ -14,7 +14,7 @@ Source : le prompt 02 de l'utilisateur (2026-12-31), « Refonte UX/UI, création
 | [049](../specs/049-creer-son-assistant-en-discutant/spec.md) | Créer un assistant en discutant, l'essayer, « Fais-en un assistant » (faite) |
 | [050](../specs/050-accueil-et-menu/spec.md) | Accueil guidé, menu, téléphone, dictée, [registre des anomalies](audit/registre-des-anomalies.md) (faite) |
 | [051](../specs/051-applications/spec.md) | « Applications » : catalogue, états réels, données publiques de data.gouv.fr (faite) |
-| [052](../specs/052-bases-de-donnees/spec.md) | PostgreSQL et Supabase, en lecture seule |
+| [052](../specs/052-bases-de-donnees/spec.md) | PostgreSQL et Supabase, en lecture seule ; [guide](bases-de-donnees.md) (faite) |
 | 053 | Prendre un fichier d'un stockage externe sans l'indexer, « Consulter la version à jour » |
 | 054 | Registre MCP officiel, états des serveurs, matrice complète, démonstration finale |
 | 055 et suivantes | Les autres familles d'intégrations, une par une, quand un compte ou une licence existe |

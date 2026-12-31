@@ -1,7 +1,7 @@
 ---
 id: "052"
 title: Bases de données de l'organisation, PostgreSQL et Supabase en lecture seule
-status: ready   # draft → planned → ready → in-progress → review → done
+status: done
 created: 2026-12-31
 owner: utilisateur
 ---

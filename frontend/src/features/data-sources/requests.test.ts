@@ -19,6 +19,14 @@ describe('la demande faite des choix (spec 052)', () => {
     expect(daysOf('today', at('2026-06-05'))).toEqual(['2026-06-05', '2026-06-05'])
   })
 
+  it('le résumé ne propose pas le total d’un numéro', () => {
+    const number = (name: string) => ({ name, kind: 'number' as const })
+    expect(startOf([number('numero'), number('client_id'), number('Montant')]).measures).toEqual([
+      { key: 0, does: 'sum', column: 'Montant' },
+    ])
+    expect(startOf([number('id')]).measures).toEqual([])
+  })
+
   it('les filtres et le résumé, puis les mêmes en mots', () => {
     const start = startOf(COLUMNS)
     expect(requestOf('t', start, new Date())).toMatchObject({ filters: [], summary: null })
@@ -47,10 +55,9 @@ describe('la demande faite des choix (spec 052)', () => {
       measures: [{ does: 'sum', column: 'montant' }],
     })
     expect(requestWords(request)).toEqual([
-      'le à partir de 28 décembre 2026',
-      "le jusqu'à 3 janvier 2027",
-      'etat est confirmée',
-      'montant est vide',
+      'le : du 28 décembre 2026 au 3 janvier 2027',
+      'etat : confirmée',
+      'montant : est vide',
       'Résumé : Total de montant, nombre de lignes, par etat',
     ])
   })

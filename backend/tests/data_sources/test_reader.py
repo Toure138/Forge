@@ -175,7 +175,7 @@ async def test_failures_are_told_without_a_word_of_the_database(
             client.Target(target.kind, host, 9, "x", "x", target.password), email="a@b.c"
         ):
             raise AssertionError("never opened")
-    assert refused.value.kind in ("unreachable", "timeout")
+    assert refused.value.kind == "unreachable"
     for word in ("wrong-secret", "salaires", "alice@example.com", host + ":"):
         assert word not in caplog.text
 

@@ -82,6 +82,9 @@ app/
 ├── public_data/           spec 051, SEUL accès à data.gouv.fr : reading (texte → champs, non fiable), client (quatre outils du
 │                          serveur MCP officiel), download (GET épinglé) ; services/public_data (réglage, refus, provenance)
 ├── applications/          spec 051 : catalog (livré, à l'étude) ; services/applications (état réel, sans réseau) ; voir docs/connecteurs.md
+├── data_sources/          spec 052, SEUL accès aux bases des organisations : network (adresse, TLS), client (transaction en lecture
+│                          seule, contrôle du rôle), catalog (ce que le rôle lit), query (demande → SQL), sheet (lignes → Excel) ;
+│                          services/data_sources (droits, réglages, refus, journal)
 ├── ingestion/             worker.py (python -m app.ingestion.worker, rôle forge_worker), jobs.py (réservation, bail, écriture
 │                          tout ou rien), reader.py (DocumentReader, ParsedDocument, ReadError), reader_process.py (enfant spawn),
 │                          docling_reader.py, archive_limits.py, sentences.py, chunker.py, embedder.py (Embedder, TokenCounter,

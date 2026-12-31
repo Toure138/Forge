@@ -76,8 +76,11 @@ export interface Choices {
   measures: readonly MeasureLine[]
 }
 
+/** Numbers that name a row instead of measuring something: their total means nothing. */
+const NAMES_A_ROW = /^(id|no|n°|nr|num|num[eé]ro|code|ref|r[eé]f[eé]rence|t[eé]l[eé]phone|ann[eé]e|mois|jour)$|^(id|num|code)_|_(id|no|num|code)$/i
+
 export function startOf(columns: readonly DataColumn[]): Choices {
-  const amount = columns.find(({ kind }) => kind === 'number')
+  const amount = columns.find(({ name, kind }) => kind === 'number' && !NAMES_A_ROW.test(name))
   return {
     dateColumn: columns.find(({ kind }) => kind === 'date')?.name ?? null,
     period: 'all',
@@ -155,9 +158,20 @@ const written = (value: string) => (DAY.test(value) ? formatCalendarDate(value) 
 
 /** The request in words, as it was made: names and values are untrusted, plain text. */
 export function requestWords({ filters, summary }: DataRequest): string[] {
-  const lines = filters.map(({ column, test, values }) =>
-    `${column} ${TEST_WORDS[test] ?? test} ${values.map(written).join(' ou ')}`.trim(),
-  )
+  const lines: string[] = []
+  filters.forEach(({ column, test, values }, at) => {
+    const value = values.map(written).join(' ou ')
+    const isDay = values.length > 0 && values.every((one) => DAY.test(one))
+    const [before, next] = [filters[at - 1], filters[at + 1]]
+    const goesOn = (one?: DataFilter) => isDay && one?.column === column
+    if (test === 'at_most' && goesOn(before) && before.test === 'at_least') return // said with it
+    if (test === 'at_least' && goesOn(next) && next.test === 'at_most') {
+      lines.push(`${column} : du ${value} au ${next.values.map(written).join()}`)
+    } else if (isDay && test === 'at_least') lines.push(`${column} : à partir du ${value}`)
+    else if (isDay && test === 'at_most') lines.push(`${column} : jusqu'au ${value}`)
+    else if (test === 'equal') lines.push(`${column} : ${value}`)
+    else lines.push(`${column} : ${TEST_WORDS[test]} ${value}`.trim())
+  })
   if (summary !== null) {
     const measures = summary.measures.map(({ does, column }) => `${MEASURE_WORDS[does]} de ${column}`)
     const by = summary.by.map(({ column, each }) =>

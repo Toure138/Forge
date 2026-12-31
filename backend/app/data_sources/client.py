@@ -201,7 +201,7 @@ class DataReader:
                     prepare_threshold=None,  # a pooler may give another session to the next one
                 )
             except psycopg.errors.ConnectionTimeout:
-                raise DataSourceError("timeout") from None
+                raise DataSourceError("unreachable") from None  # nobody there: not a long reading
             except psycopg.Error as error:
                 raise DataSourceError(_why(str(error))) from None
             except UnicodeError:

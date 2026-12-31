@@ -137,6 +137,8 @@ describe("prendre des données de l'entreprise (spec 052)", () => {
     await press('Ajouter un filtre')
     expect(dialog.getByLabelText('Colonne, filtre 1')).toHaveFocus()
     await userEvent.selectOptions(dialog.getByLabelText('Colonne, filtre 1'), 'etat')
+    // The values seen in the first rows are offered, as texts.
+    expect(document.querySelector('datalist option')).toHaveValue(HOSTILE)
     await press('Voir') // nothing is asked without the value
     expect(callsTo(spy, PREVIEW)).toHaveLength(1)
     await userEvent.type(dialog.getByLabelText('Valeur, filtre 1'), 'confirmée')
@@ -163,7 +165,7 @@ describe("prendre des données de l'entreprise (spec 052)", () => {
     expect(file.getByText('Base PostgreSQL : Boutique')).toBeVisible()
     await userEvent.click(file.getByText('Provenance'))
     expect(file.getByText('Table : Ventes')).toBeVisible()
-    expect(file.getByText('etat est confirmée')).toBeVisible()
+    expect(file.getByText('etat : confirmée')).toBeVisible()
     expect(file.getByText(/^2 lignes, le 31.12.2026/)).toBeVisible()
   })
 

@@ -49,6 +49,8 @@ export function CompanyData({ orgId, sourceId, onTake, onClose, onTaken }: Props
   const [place, setPlace] = useState<Place | null>(null)
   const [choices, setChoices] = useState<Choices | null>(null)
   const [preview, setPreview] = useState<Asked<DataPreview> | null>(null)
+  /** The rows shown first, whose values the filters offer. */
+  const [sample, setSample] = useState<DataPreview | null>(null)
   const [isTaking, setIsTaking] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
 
@@ -89,7 +91,12 @@ export function CompanyData({ orgId, sourceId, onTake, onClose, onTaken }: Props
       } catch (error) {
         asked = { status: 'refused', message: errorMessage(error) }
       }
-      if (isOpen.current && round.current === mine) setPreview(asked)
+      if (!isOpen.current || round.current !== mine) return
+      setPreview(asked)
+      if (asked.status === 'found' && !wanted.isSummary) {
+        const { found } = asked
+        setSample((known) => known ?? found)
+      }
     },
     [orgId],
   )
@@ -111,6 +118,7 @@ export function CompanyData({ orgId, sourceId, onTake, onClose, onTaken }: Props
   }
   const back = () => {
     round.current += 1
+    setSample(null)
     setPlace(null)
     setChoices(null)
     setPreview(null)
@@ -205,7 +213,12 @@ export function CompanyData({ orgId, sourceId, onTake, onClose, onTaken }: Props
             detail={`${place.source.name} · ${LEVEL_LABELS[place.source.level]}`}
           />
           <form id={FORM} onSubmit={onLook}>
-            <ChoicesForm columns={place.table.columns} choices={choices} onChange={change} />
+            <ChoicesForm
+              columns={place.table.columns}
+              sample={sample}
+              choices={choices}
+              onChange={change}
+            />
           </form>
           {preview !== null && (
             <Shown
