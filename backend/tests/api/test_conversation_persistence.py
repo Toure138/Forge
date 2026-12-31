@@ -61,8 +61,9 @@ HEADING = "Article 12 Sortie"
 
 def reference(citation: dict[str, Any]) -> dict[str, Any]:
     """What the memory keeps of a citation of the API: everything but the names of its document and
-    of its base, its Drive path and whether it is an attached file, read again at each opening."""
-    left_out = ("document_name", "knowledge_base_name", "drive_path", "attachment")
+    of its base, its Drive path, whether it is an attached file and where that file comes from, read
+    again at each opening."""
+    left_out = ("document_name", "knowledge_base_name", "drive_path", "attachment", "origin")
     return {key: value for key, value in citation.items() if key not in left_out}
 
 

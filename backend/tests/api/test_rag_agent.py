@@ -574,6 +574,7 @@ def test_answer_with_citation(kb_world: World, mode: str) -> None:
                 "heading_path": stored["heading_path"],
             },
             "drive_path": None,
+            "origin": None,
         }
     ]
     assert stored["text"] == PASSAGE and stored["heading_path"] == ["Article 9 Résiliation"]
@@ -1137,6 +1138,7 @@ def test_stream_event_order(kb_world: World) -> None:
                     "heading_path": stored["heading_path"],
                 },
                 "drive_path": None,
+                "origin": None,
             }
         ],
         "message_id": str(answer["id"]),

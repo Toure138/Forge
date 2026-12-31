@@ -10,7 +10,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 from app.agents.rag.prompts import escape_text
 
-CHOICE_PROMPT_VERSION: Final = "choice-v2"
+CHOICE_PROMPT_VERSION: Final = "choice-v3"
 # Of a request: its beginning, then its end. What is asked is seldom in the middle of a pasted text.
 SHOWN_START: Final = 1_000
 SHOWN_END: Final = 500
