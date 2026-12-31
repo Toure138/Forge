@@ -144,6 +144,7 @@ def test_member_creates_private_agent_guest_refused(kb_world: World) -> None:
             "total_knowledge_bases": 1,
             "suggested_questions": [],
             "has_draft": False,
+            "is_favorite": False,
         }
     ]
     eve = world.client_as(world.eve, world.acme)

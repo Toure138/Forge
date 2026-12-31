@@ -266,6 +266,15 @@ def test_a_recipe_is_told_in_plain_words() -> None:
     ]
 
 
+def test_a_value_is_told_as_it_was_written_and_compared_without_its_case() -> None:
+    """Spec 050 (FR-12)."""
+    given = table("Ventes", ["Statut"], [("payé",), ("PAYÉ ",), ("Annulé",)])
+    paid = where("Statut", "equal", " Payé")
+    assert len(made([given], paid, where("Statut", "starts_with", "PA")).table.rows) == 2
+    [said] = sentences(check(recipe(paid), [given.columns]), [(given.name, given.columns)])
+    assert said == "Dans « Ventes » : garder les lignes où « Statut » = « Payé »."
+
+
 def test_a_date_with_an_hour_is_of_its_day() -> None:
     given = table("T", ["Le @"], [("2026-03-31T15:30",), ("2026-04-01",)])
     assert len(made([given], where("Le", "at_most", "2026-03-31")).table.rows) == 1

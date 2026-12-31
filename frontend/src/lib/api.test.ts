@@ -1498,6 +1498,7 @@ describe('api client: configured agents (spec 009)', () => {
     total_knowledge_bases: 2,
     suggested_questions: ['Quel préavis ?'],
     has_draft: true,
+    is_favorite: false,
   }
   const SHARE: ConfiguredAgentShare = { user_id: USER, name: 'Eve', email: 'eve@acme.test' }
   const CONFIGURATION: ConfiguredAgentDetail = {

@@ -397,7 +397,7 @@ def _filter(op: Operation, columns: Sequence[Column], _: _Known, __: int) -> _Ch
             found = [_whole(values[0], 1, 12) if test == "month" else _whole(values[0], 1, 9999)]
         elif test in ("contains", "starts_with"):
             _of_kind(columns, place, "text")
-            found = [str(key_of(values[0]))]
+            found = [_as_said(values[0])]
         elif test in ("equal", "not_equal", *_ORDERED):
             if test in _ORDERED:
                 _of_kind(columns, place, "number", "date")
@@ -406,11 +406,16 @@ def _filter(op: Operation, columns: Sequence[Column], _: _Known, __: int) -> _Ch
             elif kind == "date":
                 found = [_day(value) for value in values]
             else:
-                found = [str(key_of(value)) for value in values]
+                found = [_as_said(value) for value in values]
         else:
             raise _Wrong("wrong_value")
         conditions.append((place, test, tuple(found)))
     return FilterStep(tuple(conditions)), columns  # type: ignore[arg-type]  # tests known above
+
+
+def _as_said(text: str) -> str:
+    """As the person or the file wrote it: `engine` compares it without its case (spec 050)."""
+    return " ".join(text.split())
 
 
 def _whole(text: str, least: int, most: int) -> int:

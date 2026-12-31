@@ -18,6 +18,7 @@ POST   /configured-agents/{agent_id}/versions/{number}/restore -> make it the dr
 POST   /configured-agents/{agent_id}/shares            -> share it by address (`agent:manage`)
 DELETE /configured-agents/{agent_id}/shares/{user_id}  -> take that share back (`agent:manage`)
 DELETE /configured-agents/{agent_id}  -> delete it (`agent:delete`: its owner, or administer)
+PUT    /configured-agents/{agent_id}/favorite  -> keep it at hand (`agent:run`), DELETE: no more
 PUT    /configured-agents/{agent_id}/owner  -> designate its owner (`agent:assign_owner`)
 
 Every route of one agent goes through `authz.require_agent`, the single gate: an agent of another
@@ -53,6 +54,7 @@ from app.schemas.configured_agents import (
 from app.services import agent_drafts, configured_agents
 
 AgentManaged = Annotated[AgentContext, require_agent("agent:manage")]
+AgentUsed = Annotated[AgentContext, require_agent("agent:run")]
 # Above what a Postgres integer holds, no version can exist: refused before the database.
 VersionNumber = Annotated[int, Path(ge=1, le=2_147_483_647)]
 
@@ -255,6 +257,23 @@ async def assign_configured_agent_owner(
     clock: ClockDep,
 ) -> ConfiguredAgentAdminItem:
     return await configured_agents.assign_owner(db, ctx, user_id=body.user_id, now=clock.now())
+
+
+# Spec 050 (FR-2): whoever may use an agent, a Guest included.
+@router.put(
+    "/{agent_id}/favorite", name="add_favorite_agent", status_code=204, response_class=Response
+)
+async def add_favorite_agent(ctx: AgentUsed, db: RequestDbDep, clock: ClockDep) -> Response:
+    await configured_agents.set_favorite(db, ctx, wanted=True, now=clock.now())
+    return Response(status_code=204)
+
+
+@router.delete(
+    "/{agent_id}/favorite", name="remove_favorite_agent", status_code=204, response_class=Response
+)
+async def remove_favorite_agent(ctx: AgentUsed, db: RequestDbDep, clock: ClockDep) -> Response:
+    await configured_agents.set_favorite(db, ctx, wanted=False, now=clock.now())
+    return Response(status_code=204)
 
 
 @router.post(

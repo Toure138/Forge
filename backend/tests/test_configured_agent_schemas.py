@@ -204,6 +204,7 @@ def test_answers_have_exactly_the_planned_fields() -> None:
         "total_knowledge_bases",
         "suggested_questions",
         "has_draft",
+        "is_favorite",
     }
     assert set(ConfiguredAgentAdminItem.model_fields) == {
         "id",

@@ -135,6 +135,7 @@ ORG_TABLES: dict[str, str] = {
     "email_rules": "organization_id",
     "email_rule_contents": "organization_id",
     "agent_guides": "organization_id",  # spec 049 (migration 0043): its person's only
+    "agent_favorites": "organization_id",  # spec 050 (migration 0044): its person's only
     # Spec 042 (migration 0025): the sites the organization refuses to the browser copilot.
     "copilot_forbidden_sites": "organization_id",
     "copilot_action_sites": "organization_id",  # spec 043 (migration 0039): where it may act
@@ -661,6 +662,12 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "created_at": NOW,
             "expires_at": datetime(2100, 1, 1, tzinfo=UTC),
         },
+        "agent_favorites": {
+            "organization_id": org,
+            "user_id": user,
+            "agent_id": uuid.uuid4(),  # a real agent: pass `agent_id=`
+            "created_at": NOW,
+        },
         "analysis_documents": {
             "organization_id": org,
             "user_id": user,
@@ -1042,6 +1049,8 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                     row["knowledge_base_id"] = bases[org]
                 if table == "configured_agents":
                     agents[org] = row["id"]
+                if table == "agent_favorites":
+                    row["agent_id"] = agents[org]
                 if table == "analyses":
                     analyses[org] = row["id"]
                 if table == "missions":

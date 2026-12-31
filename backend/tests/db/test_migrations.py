@@ -126,6 +126,7 @@ EXPECTED_TABLES = {
     "email_rules",
     "email_rule_contents",
     "agent_guides",  # spec 049 (migration 0043)
+    "agent_favorites",  # spec 050 (migration 0044)
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -152,6 +153,7 @@ TABLES_ADDED_BY_0038 = {"gmail_send_connections", "email_batches", "email_sendin
 TABLES_ADDED_BY_0039 = {"copilot_action_sites"}
 TABLES_ADDED_BY_0040 = {"email_rules", "email_rule_contents"}
 TABLES_ADDED_BY_0043 = {"agent_guides"}
+TABLES_ADDED_BY_0044 = {"agent_favorites"}
 TABLES_ADDED_SINCE_0028 = (
     TABLES_ADDED_BY_0028
     | TABLES_ADDED_BY_0036
@@ -159,6 +161,7 @@ TABLES_ADDED_SINCE_0028 = (
     | TABLES_ADDED_BY_0039
     | TABLES_ADDED_BY_0040
     | TABLES_ADDED_BY_0043
+    | TABLES_ADDED_BY_0044
 )
 TABLES_ADDED_SINCE_0027 = TABLES_ADDED_BY_0027 | TABLES_ADDED_SINCE_0028
 TABLES_ADDED_SINCE_0026 = {"erased_organizations"} | TABLES_ADDED_SINCE_0027
@@ -300,6 +303,7 @@ def base_row(table: str) -> dict[str, Any]:
                 "email_rules",
                 "email_rule_contents",
                 "agent_guides",
+                "agent_favorites",
                 "support_requests",
             )
         },
@@ -4639,5 +4643,21 @@ def test_0043_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
     finally:
         alembic_command.upgrade(migrated_db, "head")
     set_context(pg_app, user=alice, org=acme)
+    assert pg_app.execute("SELECT id FROM configured_agents ORDER BY id").fetchall() == before
+    pg_app.rollback()
+
+
+def test_0044_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """Going back takes the favorites away, and no agent."""
+    set_context(pg_app, user=two_orgs.alice, org=two_orgs.acme)
+    before = pg_app.execute("SELECT id FROM configured_agents ORDER BY id").fetchall()
+    pg_app.rollback()
+    alembic_command.downgrade(migrated_db, "0043")
+    try:
+        assert not TABLES_ADDED_BY_0044 & set(public_tables(pg_owner))
+        pg_owner.rollback()
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, user=two_orgs.alice, org=two_orgs.acme)
     assert pg_app.execute("SELECT id FROM configured_agents ORDER BY id").fetchall() == before
     pg_app.rollback()

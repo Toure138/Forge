@@ -6,6 +6,7 @@ GET    /api/configured-agents/administration         -> list[ConfiguredAgentAdmi
 GET    /api/configured-agents/{agent_id}             -> ConfiguredAgentDetail (its owner)
 PATCH  /api/configured-agents/{agent_id}             -> body `ConfiguredAgentUpdate`, Detail
 PUT    /api/configured-agents/{agent_id}/draft       -> body `ConfiguredAgentDraftSave`, Detail
+PUT    /api/configured-agents/{agent_id}/favorite    -> 204; DELETE too (spec 050)
 POST   /api/configured-agents/{agent_id}/publish     -> body `ConfiguredAgentState`, Detail
 POST   /api/configured-agents/{agent_id}/duplicate   -> 201 `ConfiguredAgentDuplicate`
 GET    /api/configured-agents/{agent_id}/versions    -> list[ConfiguredAgentVersionItem]
@@ -180,6 +181,7 @@ class ConfiguredAgentSummary(BaseModel):
     total_knowledge_bases: int = Field(ge=0)  # 0: it works on the files given to it
     suggested_questions: list[str]  # of the published version (spec 015, FR-18)
     has_draft: bool  # true for its owner only: nobody else is told (FR-3)
+    is_favorite: bool  # of the person who asks (spec 050)
 
 
 class ConfiguredAgentKnowledgeBase(BaseModel):

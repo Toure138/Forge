@@ -54,6 +54,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_047,
     ROUTES_ADDED_BY_048,
     ROUTES_ADDED_BY_049,
+    ROUTES_ADDED_BY_050,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -351,6 +352,7 @@ APP_PRIVILEGES = {
     "email_rules": {"SELECT", "INSERT"},
     "email_rule_contents": {"SELECT", "INSERT", "DELETE"},
     "agent_guides": {"SELECT", "INSERT", "DELETE"},  # spec 049 (UPDATE: columns below)
+    "agent_favorites": {"SELECT", "INSERT", "DELETE"},  # spec 050
     "tool_servers": {"SELECT", "INSERT", "DELETE"},
     "tool_server_tools": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "tool_confirmations": {"SELECT", "INSERT"},
@@ -1361,6 +1363,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_047
         | ROUTES_ADDED_BY_048
         | ROUTES_ADDED_BY_049
+        | ROUTES_ADDED_BY_050
     )
     api_sources = [
         path

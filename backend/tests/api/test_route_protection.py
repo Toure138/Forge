@@ -558,6 +558,16 @@ CONFIGURED_AGENT_ROUTES: dict[str, tuple[str, str, set[str]]] = {
         "/api/configured-agents/{agent_id}/versions/{number}/restore",
         {"configured_agents:use", "agent:manage"},
     ),
+    "add_favorite_agent": (
+        "PUT",
+        "/api/configured-agents/{agent_id}/favorite",
+        {"configured_agents:use", "agent:run"},
+    ),
+    "remove_favorite_agent": (
+        "DELETE",
+        "/api/configured-agents/{agent_id}/favorite",
+        {"configured_agents:use", "agent:run"},
+    ),
     # Declared in `routes/agents.py`, with the only caller of `decide`.
     "list_configured_agent_models": (
         "GET",
@@ -1044,6 +1054,8 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/agent-guide/back"),
         ("PUT", "/api/agent-guide/draft"),
         ("POST", "/api/agent-guide/agent"),
+        ("PUT", "/api/configured-agents/{agent_id}/favorite"),  # spec 050: a mark of the person
+        ("DELETE", "/api/configured-agents/{agent_id}/favorite"),
         ("POST", "/api/choices"),  # spec 038: it names a model of the catalog, never changes it
         # Spec 040: a request and what the person opened, never the catalog.
         ("POST", "/api/forge/answers"),

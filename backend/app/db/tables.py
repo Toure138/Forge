@@ -1999,6 +1999,29 @@ agent_guides = Table(
     Index("ix_agent_guides_expires_at", "expires_at"),
 )
 
+# The assistants that a person keeps at hand (spec 050, migration 0044). RLS « organization AND
+# person ». It gives no right.
+agent_favorites = Table(
+    "agent_favorites",
+    metadata,
+    Column("organization_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("agent_id", Uuid, nullable=False),
+    _ts("created_at"),
+    PrimaryKeyConstraint("organization_id", "user_id", "agent_id"),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id"],
+        ["memberships.organization_id", "memberships.user_id"],
+        ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "agent_id"],
+        ["configured_agents.organization_id", "configured_agents.id"],
+        ondelete="CASCADE",
+    ),
+    Index("ix_agent_favorites_agent", "organization_id", "agent_id"),
+)
+
 # --- Spending (spec 013, migration 0012) ------------------------------------------------------
 # Amounts in millionths of a dollar. `month` is the first day of the month, in Paris time.
 

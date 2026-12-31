@@ -161,8 +161,9 @@ def _filter(rows: Sequence[Row], step: FilterStep) -> _Done:
 
 
 def _test(test: Test, values: Sequence[Value]) -> Callable[[Cell], bool]:
-    wanted: Any = values[0] if values else None
-    among = frozenset(values)
+    kept = [key_of(value) if isinstance(value, str) else value for value in values]
+    wanted: Any = kept[0] if kept else None
+    among = frozenset(kept)
 
     def ordered(compare: Callable[[Any, Any], bool], cell: Any) -> bool:
         return cell is not None and compare(_comparable(cell), wanted)

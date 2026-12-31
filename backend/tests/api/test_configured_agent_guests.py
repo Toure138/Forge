@@ -126,6 +126,8 @@ OPEN_TO_GUESTS = {
     "list_configured_agents",
     "list_configured_agent_models",
     "stream_configured_agent",
+    "add_favorite_agent",  # spec 050: their own mark, on an agent they may use
+    "remove_favorite_agent",
     "open_citation",
     # spec 048: the calculations of their own answers; the original is read again with their rights
     "get_answer_calculation",

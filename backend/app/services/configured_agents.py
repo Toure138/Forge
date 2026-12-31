@@ -241,6 +241,7 @@ async def list_mine(db: RequestDb, ctx: OrgContext) -> list[ConfiguredAgentSumma
             a.c.suggested_questions,
             shared_by_name.label("shared_by_name"),
             and_(a.c.owner_user_id == me, _has_draft()).label("has_draft"),
+            _is_favorite(me).label("is_favorite"),
             u.c.name.label("owner_name"),
         )
         .select_from(a.outerjoin(u, u.c.id == a.c.owner_user_id))
@@ -272,9 +273,34 @@ async def list_mine(db: RequestDb, ctx: OrgContext) -> list[ConfiguredAgentSumma
             total_knowledge_bases=len(bases[row.id]),
             suggested_questions=row.suggested_questions,
             has_draft=bool(row.has_draft),  # null: no owner
+            is_favorite=row.is_favorite,
         )
         for row in agents
     ]
+
+
+def _is_favorite(user_id: UUID) -> ColumnElement[bool]:
+    a, f = tables.configured_agents, tables.agent_favorites
+    return exists().where(
+        f.c.organization_id == a.c.organization_id, f.c.agent_id == a.c.id, f.c.user_id == user_id
+    )
+
+
+async def set_favorite(db: RequestDb, ctx: AgentContext, *, wanted: bool, now: datetime) -> None:
+    """Keeps an agent at hand, or not any more (spec 050, FR-2): twice is once."""
+    f = tables.agent_favorites
+    row = {
+        "organization_id": ctx.org.organization_id,
+        "user_id": ctx.org.principal.user_id,
+        "agent_id": ctx.agent_id,
+    }
+    if wanted:
+        statement = pg_insert(f).values(**row, created_at=now).on_conflict_do_nothing()
+        await db.connection.execute(statement)
+        return
+    await db.connection.execute(
+        delete(f).where(*(f.c[name] == value for name, value in row.items()))
+    )
 
 
 async def _shares(

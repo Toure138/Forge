@@ -220,6 +220,7 @@ export const AGENT_JURIDIQUE: ConfiguredAgentSummary = {
   total_knowledge_bases: 2,
   suggested_questions: [],
   has_draft: false,
+  is_favorite: false,
 }
 
 /** The same agent for Alice, its owner: she lost her access to one of its bases (AC-20). */

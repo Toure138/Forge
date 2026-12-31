@@ -1130,6 +1130,8 @@ export interface ConfiguredAgentSummary {
   suggested_questions: string[]
   /** Always false for an agent that is not mine. */
   has_draft: boolean
+  /** Of the person who asks (spec 050). */
+  is_favorite: boolean
 }
 export interface ConfiguredAgentKnowledgeBase {
   id: string
@@ -5042,6 +5044,12 @@ export function deleteTrial(orgId: string, agentId: string): Promise<void> {
 /** Deletes the agent (its owner, or `configured_agents:administer`). */
 export function deleteConfiguredAgent(orgId: string, agentId: string): Promise<void> {
   return requestVoid(`/configured-agents/${id(agentId)}`, { method: 'DELETE', orgId })
+}
+
+/** Keeps an agent at hand, for me only (spec 050). */
+export function setFavoriteAgent(orgId: string, agentId: string, wanted: boolean): Promise<void> {
+  const method = wanted ? 'PUT' : 'DELETE'
+  return requestVoid(`/configured-agents/${id(agentId)}/favorite`, { method, orgId })
 }
 
 /** Designates its owner (`configured_agents:administer`); 422 `person_not_eligible`. */

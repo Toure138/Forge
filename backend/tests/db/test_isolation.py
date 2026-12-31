@@ -150,6 +150,7 @@ WRITES = {
     "agent_guides": Writes(
         "revision = gen_random_uuid()", can_update=True, can_delete=True, columns_only=True
     ),
+    "agent_favorites": Writes("created_at = now()", can_update=False, can_delete=True),  # spec 050
     # Spec 042 (migration 0025): a forbidden site is added or taken back, never changed.
     "copilot_forbidden_sites": Writes("site = 'hacked'", can_update=False, can_delete=True),
     "copilot_action_sites": Writes("site = 'hacked'", can_update=False, can_delete=True),
@@ -590,6 +591,7 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("agent_guides", "app"): Access(
         "revision = gen_random_uuid()", can_insert=True, can_delete=True, owner_only=True
     ),
+    ("agent_favorites", "app"): Access(None, can_insert=True, can_delete=True, owner_only=True),
     # Spec 042 (migration 0025, AC-13): forge_app only.
     ("copilot_forbidden_sites", "app"): Access(None, can_insert=True, can_delete=True),
     ("copilot_action_sites", "app"): Access(None, can_insert=True, can_delete=True),  # spec 043
@@ -626,7 +628,7 @@ def globex_row(two_orgs: TwoOrgs, table: str) -> dict[str, object]:
         row["user_id"] = insert_globex_member(two_orgs)
     if table == "configured_agent_knowledge_bases":
         row["agent_id"] = insert_globex_agent(two_orgs)  # not plugged into Globex's base yet
-    if table == "configured_agent_shares":
+    if table in ("configured_agent_shares", "agent_favorites"):
         row["agent_id"] = two_orgs.globex_agent
     if table == "configured_agent_versions":
         row |= {"agent_id": two_orgs.globex_agent, "number": 2}
