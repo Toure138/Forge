@@ -7,8 +7,8 @@ import { Composer } from './Composer'
 type Props = Parameters<typeof Composer>[0]
 
 const field = () => screen.getByLabelText('Message')
-const add = () => screen.getByRole('button', { name: 'Ajouter' })
-const panel = () => screen.queryByRole('group', { name: 'Ajouter à la question' })
+const add = () => screen.getByRole('button', { name: 'Outils' })
+const panel = () => screen.queryByRole('group', { name: 'Outils' })
 
 function show(props: Partial<Props> = {}) {
   const onSend = vi.fn<Props['onSend']>().mockResolvedValue(true)
@@ -49,10 +49,10 @@ describe('le champ de message (spec 016, AC-3)', () => {
   })
 })
 
-describe('« Ajouter » (spec 016, AC-2)', () => {
+describe('« Outils » (spec 016, AC-2)', () => {
   it('sans rien à y mettre, le bouton n’existe pas', () => {
     show()
-    expect(screen.queryByRole('button', { name: 'Ajouter' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Outils' })).toBeNull()
   })
 
   it('fermé au départ, il montre ce qui est choisi ; Échap le ferme et rend le focus', async () => {
@@ -70,7 +70,7 @@ describe('« Ajouter » (spec 016, AC-2)', () => {
     expect(screen.getByText('Réponse avec un tableau')).toBeVisible()
   })
 
-  it('ouvert pour un agent qui exige un choix ; l’envoi le ferme, un refus le rouvre', async () => {
+  it('ouvert pour un assistant qui exige un choix ; l’envoi le ferme, un refus le rouvre', async () => {
     const { onSend, again } = show({ add: 'Les bases', needsChoice: true, offersTable: true })
     expect(panel()).toBeVisible()
     await userEvent.type(field(), 'Un{Enter}')

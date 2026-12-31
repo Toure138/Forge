@@ -52,6 +52,7 @@ import {
   reading,
   waitingRun,
 } from '../../test/workflowRun'
+import { messageFor } from '../../lib/errors'
 import { EXAMPLES } from '../workflows/examples'
 import { AgentsPanel } from './AgentsPanel'
 
@@ -106,11 +107,11 @@ function show(routes: Routes = {}, organization: ActiveOrganization = AS_MEMBER)
 }
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
-const sheet = () => screen.getByRole('complementary', { name: "Fiche de l'agent" })
+const sheet = () => screen.getByRole('complementary', { name: "Fiche de l'assistant" })
 const preview = () => screen.getByRole('complementary', { name: 'Aperçu' })
 const createAgent = async () => {
   await userEvent.click(await screen.findByRole('button', { name: 'Créer' }))
-  await userEvent.click(button(/^Agent simple/))
+  await userEvent.click(button(/^Assistant simple/))
 }
 const openForm = async () => {
   await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
@@ -120,7 +121,24 @@ const openForm = async () => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('catalogue', () => {
-  it('« Mes agents » ne montre que les miens ; un agent partagé n’offre aucune modification', async () => {
+  it('un favori se choisit et se retire dans sa fiche ; un refus se dit (spec 050, AC-2)', async () => {
+    const path = `/api/configured-agents/${MINE.id}/favorite`
+    const { fetch } = show({
+      [`PUT ${path}`]: [apiError(404, 'agent_not_found'), () => new Response(null, { status: 204 })],
+      [`DELETE ${path}`]: () => new Response(null, { status: 204 }),
+    })
+    const star = await screen.findByRole('button', { name: 'Favori' })
+    await userEvent.click(star)
+    expect(await screen.findByRole('alert')).toHaveTextContent(messageFor('agent_not_found'))
+    expect(star).toHaveAttribute('aria-pressed', 'false')
+    await userEvent.click(star)
+    await waitFor(() => expect(star).toHaveAttribute('aria-pressed', 'true'))
+    await userEvent.click(star)
+    await waitFor(() => expect(star).toHaveAttribute('aria-pressed', 'false'))
+    expect(callsTo(fetch, `DELETE ${path}`)).toHaveLength(1)
+  })
+
+  it('« Mes assistants » ne montre que les miens ; un assistant partagé n’offre aucune modification', async () => {
     const { onChat } = show()
 
     expect(await screen.findByRole('button', { name: /^Juridique/ })).toBeInTheDocument()
@@ -146,12 +164,12 @@ describe('catalogue', () => {
     show()
 
     expect(await screen.findByRole('button', { name: /1 base sur 2/ })).toBeInTheDocument()
-    expect(sheet()).toHaveTextContent("Vous n'avez pas accès à 1 des 2 bases de cet agent.")
+    expect(sheet()).toHaveTextContent("Vous n'avez pas accès à 1 des 2 bases de cet assistant.")
 
     await userEvent.click(button('Partagés avec moi'))
     await userEvent.click(button(/^Paie/))
     expect(sheet()).toHaveTextContent('Aucune base accessible')
-    expect(sheet()).toHaveTextContent("Contactez Eve, propriétaire de l'agent")
+    expect(sheet()).toHaveTextContent("Contactez Eve, propriétaire de l'assistant")
     expect(within(sheet()).queryByRole('button', { name: 'Discuter' })).not.toBeInTheDocument()
   })
 
@@ -165,7 +183,7 @@ describe('catalogue', () => {
   it('cherche dans le nom et la description, sans tenir compte des accents ni de la casse', async () => {
     show({ [LIST]: json([MINE, { ...SUPPORT, is_owner: true }, { ...PAIE, is_owner: true }]) })
     await screen.findByRole('button', { name: /^Juridique/ })
-    const search = screen.getByRole('searchbox', { name: 'Rechercher un agent' })
+    const search = screen.getByRole('searchbox', { name: 'Rechercher un assistant' })
 
     await userEvent.type(search, 'REPONSES')
     expect(button(/^Support produit/)).toBeInTheDocument()
@@ -174,7 +192,7 @@ describe('catalogue', () => {
 
     await userEvent.clear(search)
     await userEvent.type(search, 'introuvable')
-    expect(screen.getByRole('heading', { name: 'Aucun agent trouvé' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Aucun assistant trouvé' })).toBeInTheDocument()
   })
 
   it('vide, puis en erreur avec un nouvel essai', async () => {
@@ -182,7 +200,7 @@ describe('catalogue', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Réessayer' }))
     expect(
-      await screen.findByRole('heading', { name: "Vous n'avez pas encore d'agent" }),
+      await screen.findByRole('heading', { name: "Vous n'avez pas encore d'assistant" }),
     ).toBeInTheDocument()
   })
 
@@ -223,7 +241,7 @@ describe('création', () => {
 
     await userEvent.click(button('Créer'))
 
-    expect(await screen.findByText(/^Agent créé/)).toBeInTheDocument()
+    expect(await screen.findByText(/^Assistant créé/)).toBeInTheDocument()
     expect(callsTo(fetch, CREATE).map((c) => c.body)).toEqual([
       {
         kind: 'rag',
@@ -246,7 +264,7 @@ describe('création', () => {
     await userEvent.click(button('3. Instructions'))
 
     await userEvent.click(button('Créer'))
-    expect(screen.getByRole('alert')).toHaveTextContent('Donnez un nom à cet agent.')
+    expect(screen.getByRole('alert')).toHaveTextContent('Donnez un nom à cet assistant.')
     expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveFocus()
     expect(callsTo(fetch, CREATE)).toHaveLength(0)
   })
@@ -275,7 +293,7 @@ describe('création', () => {
     show()
     ;(await screen.findByRole('button', { name: 'Créer' })).focus()
     await userEvent.keyboard('{Enter}')
-    expect(button(/^Agent simple/)).toHaveFocus()
+    expect(button(/^Assistant simple/)).toHaveFocus()
     await userEvent.keyboard('{Enter}')
 
     expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveFocus()
@@ -306,7 +324,7 @@ describe('création', () => {
 
     await userEvent.click(button('Retour aux agents'))
     await userEvent.click(button('Quitter'))
-    expect(screen.getByRole('heading', { name: 'Agents' })).toHaveFocus()
+    expect(screen.getByRole('heading', { name: 'Mes assistants' })).toHaveFocus()
     expect(await screen.findByRole('button', { name: /^Juridique/ })).toBeInTheDocument()
   })
 })
@@ -392,13 +410,13 @@ describe('modification', () => {
     await openForm()
 
     expect(preview()).toHaveTextContent('Posez une question à « Juridique »')
-    expect(preview()).toHaveTextContent("Agent d'Alice")
+    expect(preview()).toHaveTextContent("Assistant d'Alice")
     expect(preview()).not.toHaveTextContent('Réponds en trois phrases')
     const situation = within(preview()).getByRole('combobox', { name: 'Situation de la personne' })
     await userEvent.selectOptions(situation, 'Accès partiel')
-    expect(preview()).toHaveTextContent("Vous n'avez pas accès à 1 des 2 bases de cet agent.")
+    expect(preview()).toHaveTextContent("Vous n'avez pas accès à 1 des 2 bases de cet assistant.")
     await userEvent.selectOptions(situation, 'Aucun accès')
-    expect(preview()).toHaveTextContent("Vous n'avez accès à aucune base de cet agent")
+    expect(preview()).toHaveTextContent("Vous n'avez accès à aucune base de cet assistant")
     expect(preview()).toHaveTextContent('Contactez Alice')
 
     expect(calls(fetch).filter((c) => c.method !== 'GET')).toEqual([])
@@ -409,27 +427,27 @@ describe('modification', () => {
     const { fetch } = show({ [LIST]: [json([MINE]), json([])], [DELETE]: noContent() })
     await openForm()
 
-    await userEvent.click(button("Supprimer l'agent"))
+    await userEvent.click(button("Supprimer l'assistant"))
     const dialog = screen.getByRole('alertdialog', { name: 'Supprimer « Juridique » ?' })
     expect(within(dialog).getByRole('button', { name: 'Garder' })).toHaveFocus()
     await userEvent.keyboard('{Escape}')
-    expect(button("Supprimer l'agent")).toHaveFocus()
+    expect(button("Supprimer l'assistant")).toHaveFocus()
     expect(callsTo(fetch, DELETE)).toHaveLength(0)
 
-    await userEvent.click(button("Supprimer l'agent"))
+    await userEvent.click(button("Supprimer l'assistant"))
     await userEvent.click(button('Supprimer'))
 
     expect(await screen.findByText('« Juridique » est supprimé.')).toHaveFocus()
     expect(
-      await screen.findByRole('heading', { name: "Vous n'avez pas encore d'agent" }),
+      await screen.findByRole('heading', { name: "Vous n'avez pas encore d'assistant" }),
     ).toBeInTheDocument()
   })
 
-  it('agent supprimé entre-temps : le dit, sans perdre le retour', async () => {
+  it('assistant supprimé entre-temps : le dit, sans perdre le retour', async () => {
     show({ [DETAIL]: apiError(404, 'agent_not_found') })
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent("Cet agent n'est plus disponible.")
+    expect(await screen.findByRole('alert')).toHaveTextContent("Cet assistant n'est plus disponible.")
     await userEvent.click(button('Retour aux agents'))
     expect(await screen.findByRole('button', { name: /^Juridique/ })).toBeInTheDocument()
   })
@@ -469,13 +487,13 @@ describe('workflows (spec 018)', () => {
     expect(workflowSheet()).not.toHaveTextContent(/vous seul/i)
   })
 
-  it('« Créer » propose un agent simple ou un workflow, au clavier (FR-1)', async () => {
+  it('« Créer » propose un assistant simple ou un workflow, au clavier (FR-1)', async () => {
     show()
     const create = await screen.findByRole('button', { name: 'Créer' })
     create.focus()
     await userEvent.keyboard('{Enter}')
     expect(create).toHaveAttribute('aria-expanded', 'true')
-    expect(button(/^Agent simple/)).toHaveFocus()
+    expect(button(/^Assistant simple/)).toHaveFocus()
 
     await userEvent.keyboard('{Escape}')
     expect(create).toHaveFocus()
@@ -546,7 +564,7 @@ describe('workflows (spec 018)', () => {
       await userEvent.click(button('Retour aux exemples'))
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
       await userEvent.click(button('Retour aux agents'))
-      expect(heading('Agents')).toHaveFocus()
+      expect(heading('Mes assistants')).toHaveFocus()
 
       await createWorkflow()
       await userEvent.click(use('Comparer des contrats'))
@@ -604,7 +622,7 @@ describe('workflows (spec 018)', () => {
   it('un Invité n’a pas l’écran « Décrire votre besoin » (spec 021, AC-9)', async () => {
     const guest = { ...AS_MEMBER, role: 'guest' as const, permissions: PERMISSIONS_OF.guest }
     const { fetch } = show({}, guest)
-    await screen.findByRole('heading', { name: 'Agents' })
+    await screen.findByRole('heading', { name: 'Mes assistants' })
     const create = screen.queryByRole('button', { name: 'Créer' })
     if (create !== null) await userEvent.click(create)
     expect(screen.queryByRole('button', { name: /^Workflow/ })).not.toBeInTheDocument()
@@ -612,7 +630,7 @@ describe('workflows (spec 018)', () => {
     expect(callsTo(fetch, 'GET /api/workflow-proposals/options')).toHaveLength(0)
   })
 
-  it('sans workflows:use, « Créer » ouvre un agent et rien n’est demandé au serveur', async () => {
+  it('sans workflows:use, « Créer » ouvre un assistant et rien n’est demandé au serveur', async () => {
     const permissions = AS_MEMBER.permissions.filter((p) => p !== 'workflows:use')
     const { fetch } = show({}, { ...AS_MEMBER, permissions })
     await userEvent.click(await screen.findByRole('button', { name: 'Créer' }))
@@ -621,7 +639,7 @@ describe('workflows (spec 018)', () => {
     expect(callsTo(fetch, WORKFLOWS)).toHaveLength(0)
   })
 
-  it('« Mes agents » les montre avec leur étiquette et ce qui attend mon accord (AC-1, AC-11)', async () => {
+  it('« Mes assistants » les montre avec leur étiquette et ce qui attend mon accord (AC-1, AC-11)', async () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 24, 14, 0), toFake: ['Date'] })
     const other = {
       ...WORKFLOW,
@@ -645,7 +663,7 @@ describe('workflows (spec 018)', () => {
     expect(screen.queryByRole('button', { name: /^Comparer/ })).not.toBeInTheDocument()
   })
 
-  it('un workflow reçu n’est pas dans « Mes agents » (spec 020, FR-4)', async () => {
+  it('un workflow reçu n’est pas dans « Mes assistants » (spec 020, FR-4)', async () => {
     const id = '9f5db0c2-3b7e-4c2f-8fa1-5e6f708192a3'
     const received = { ...RECEIVED_WORKFLOW, id, name: 'Zones de livraison' }
     show({ [WORKFLOWS]: json([WORKFLOW, received]) })
@@ -670,7 +688,7 @@ describe('workflows (spec 018)', () => {
 
     // Back: the list is read again, and nothing was asked.
     await userEvent.click(button('Retour aux agents'))
-    expect(screen.getByRole('heading', { name: 'Agents' })).toHaveFocus()
+    expect(screen.getByRole('heading', { name: 'Mes assistants' })).toHaveFocus()
     expect(await screen.findByRole('button', { name: /^Comparer/ })).toBeInTheDocument()
     expect(callsTo(fetch, WORKFLOWS)).toHaveLength(2)
   })
@@ -701,7 +719,7 @@ describe('workflows (spec 018)', () => {
     const stream = controlledStream()
     await back([inOneHour()], [], { [APPROVE_RUN]: stream.handler })
     // The section was only chosen in the menu, which keeps the focus.
-    expect(screen.getByRole('heading', { name: 'Agents' })).not.toHaveFocus()
+    expect(screen.getByRole('heading', { name: 'Mes assistants' })).not.toHaveFocus()
 
     await userEvent.click(button(answerIt))
     await userEvent.click(await screen.findByRole('button', { name: 'Approuver' }))
@@ -709,7 +727,7 @@ describe('workflows (spec 018)', () => {
     await screen.findByText('1 document lu sur 2')
     await userEvent.click(button('Retour aux agents'))
     await userEvent.click(button('Arrêter et quitter'))
-    expect(screen.getByRole('heading', { name: 'Agents' })).toHaveFocus()
+    expect(screen.getByRole('heading', { name: 'Mes assistants' })).toHaveFocus()
   })
 
   it('refusée : au retour, l’attente n’est plus dans la liste', async () => {
@@ -761,15 +779,15 @@ describe('workflows (spec 018)', () => {
     expect(await screen.findByRole('button', { name: answerIt })).toBeInTheDocument()
   })
 
-  it('aucun agent ni workflow : dit à quoi sert un workflow', async () => {
+  it('aucun assistant ni workflow : dit à quoi sert un workflow', async () => {
     show({ [LIST]: json([]) })
     expect(
-      await screen.findByRole('heading', { name: "Vous n'avez pas encore d'agent" }),
+      await screen.findByRole('heading', { name: "Vous n'avez pas encore d'assistant" }),
     ).toBeInTheDocument()
     expect(screen.getByText(/créez un workflow/)).toBeInTheDocument()
   })
 
-  it('une erreur des workflows ne cache pas les agents, et se réessaie', async () => {
+  it('une erreur des workflows ne cache pas les assistants, et se réessaie', async () => {
     show({ [WORKFLOWS]: [apiError(500, 'internal_error'), json([WORKFLOW])] })
 
     expect(await screen.findByRole('alert')).toHaveTextContent(

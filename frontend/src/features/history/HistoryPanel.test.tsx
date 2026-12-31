@@ -31,7 +31,7 @@ it('shows private titles as text, the retention period and the next page', async
   const title = await screen.findByText('<img src="https://blocked.test/private">')
   expect(title).toBeInTheDocument()
   expect(document.querySelector('img')).toBeNull()
-  expect(screen.getByText(/Agent non accessible/)).toBeInTheDocument()
+  expect(screen.getByText(/Assistant non accessible/)).toBeInTheDocument()
   expect(screen.getByText(/365 jours/)).toBeInTheDocument()
   vi.mocked(listHistory).mockResolvedValueOnce({
     ...first,
@@ -70,7 +70,7 @@ it('gives the focus to the search field when the last conversation is deleted', 
 it('sends search terms in the list request body and offers a retry', async () => {
   const user = userEvent.setup()
   render(<HistoryPanel orgId="org-acme" />)
-  await screen.findByText(/Agent non accessible/)
+  await screen.findByText(/Assistant non accessible/)
   vi.mocked(listHistory).mockRejectedValueOnce(new Error('temporary'))
   await user.type(screen.getByRole('textbox', { name: 'Rechercher dans les titres' }), 'budget')
   await user.click(screen.getByRole('button', { name: 'Rechercher' }))
@@ -79,14 +79,14 @@ it('sends search terms in the list request body and offers a retry', async () =>
     'org-acme', 'budget', null, expect.any(AbortSignal),
   )
   await user.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Réessayer' }))
-  expect(await screen.findByText(/Agent non accessible/)).toBeInTheDocument()
+  expect(await screen.findByText(/Assistant non accessible/)).toBeInTheDocument()
 })
 
 it('opens a listed conversation', async () => {
   const user = userEvent.setup()
   const onOpen = vi.fn()
   render(<HistoryPanel orgId="org-acme" onOpen={onOpen} />)
-  await screen.findByText(/Agent non accessible/)
+  await screen.findByText(/Assistant non accessible/)
   await user.click(screen.getByRole('button', { name: first.entries[0].title }))
   expect(onOpen).toHaveBeenCalledWith('one')
 })

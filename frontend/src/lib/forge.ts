@@ -4,9 +4,9 @@ import { MODE_LABELS } from './choice'
 
 export const ACTION_LABELS: Readonly<Record<ActionKind, string>> = {
   launch: 'Lancer un workflow',
-  ask_agent: 'Demander à un agent',
+  ask_agent: 'Demander à un assistant',
   make_workflow: 'Préparer un workflow',
-  make_agent: 'Préparer un agent',
+  make_agent: 'Préparer un assistant',
   find: 'Retrouver',
   open_screen: 'Ouvrir un écran',
 }
@@ -14,7 +14,7 @@ export const ACTION_LABELS: Readonly<Record<ActionKind, string>> = {
 export const FOUND_LABELS: Readonly<Record<FoundKind, string>> = {
   workflow: 'Workflow',
   method: 'Méthode',
-  agent: 'Agent',
+  agent: 'Assistant',
   document: 'Document',
   conversation: 'Conversation',
 }
@@ -22,8 +22,8 @@ export const FOUND_LABELS: Readonly<Record<FoundKind, string>> = {
 /** As the menu names them. */
 export const SCREEN_LABELS: Readonly<Record<ForgeScreen, string>> = {
   history: 'Historique',
-  agents: 'Agents',
-  knowledge_bases: 'Bases de connaissances',
+  agents: 'Mes assistants',
+  knowledge_bases: 'Mes fichiers',
   drive: 'Mon Drive',
   browsers: 'Mes navigateurs',
   spending: 'Dépenses',
@@ -36,14 +36,14 @@ export const SCREEN_LABELS: Readonly<Record<ForgeScreen, string>> = {
 
 export const MESSAGE_MODE_LABELS: Readonly<Record<MessageMode, string>> = {
   ...MODE_LABELS,
-  agent: 'Agent partagé',
+  agent: 'Assistant partagé',
   action: 'Action ouverte',
 }
 
 /** FR-15: nothing says that something exists that the person may not see. */
 export const NOT_FOUND: Readonly<Partial<Record<ActionKind, string>>> = {
   launch: 'Aucun de vos workflows ne correspond.',
-  ask_agent: 'Aucun de vos agents ne correspond.',
+  ask_agent: 'Aucun de vos assistants ne correspond.',
   find: "Rien de tel parmi ce que vous pouvez ouvrir.",
 }
 
@@ -57,11 +57,11 @@ export function actionTitle({ kind, screen, allowed, candidates }: ForgeAction):
     case 'launch':
       return candidates.length > 1 ? 'Quel workflow lancer ?' : 'Lancer ce workflow ?'
     case 'ask_agent':
-      return candidates.length > 1 ? 'À quel agent demander ?' : 'Demander à cet agent ?'
+      return candidates.length > 1 ? 'À quel assistant demander ?' : 'Demander à cet assistant ?'
     case 'make_workflow':
       return 'Préparer un workflow à partir de votre demande ?'
     case 'make_agent':
-      return 'Préparer un agent à partir de votre demande ?'
+      return 'Préparer un assistant à partir de votre demande ?'
     case 'find':
       return 'Trouvé :'
     case 'open_screen':

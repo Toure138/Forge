@@ -31,7 +31,7 @@ export function CreateMenu({ onAgent, onWorkflow }: Props) {
       {() => (
         <>
           <button type="button" onClick={onAgent} className={MENU_CHOICE}>
-            <span className="block font-semibold">Agent simple</span>{' '}
+            <span className="block font-semibold">Assistant simple</span>{' '}
             <span className="block text-sm text-pretty text-muted">
               Il répond à vos questions à partir de vos documents.
             </span>

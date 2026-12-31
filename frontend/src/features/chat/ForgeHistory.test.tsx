@@ -101,7 +101,7 @@ it('chaque message garde son mode, et la discussion reprend où elle était (AC-
       .map((one) => one.textContent)
       .filter((text) => text.startsWith(question))
   expect(line('Réponse directe')).toHaveLength(1)
-  expect(line('Agent partagé')).toEqual(['Agent partagé', 'Agent partagé : <b>Juridique</b>'])
+  expect(line('Assistant partagé')).toEqual(['Assistant partagé', 'Assistant partagé : <b>Juridique</b>'])
   expect(line('Action ouverte')).toEqual([
     'Action ouverte : Dépenses',
     'Action ouverte : Lancer un workflow',

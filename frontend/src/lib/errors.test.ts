@@ -93,7 +93,7 @@ describe('model error messages', () => {
       'Le modèle par défaut de votre organisation est indisponible. Choisissez un autre modèle ou contactez un administrateur.',
     )
     expect(messageFor('no_usable_model')).toBe(
-      "Aucun modèle n'est utilisable pour cet agent dans votre organisation. Contactez un administrateur.",
+      "Aucun modèle n'est utilisable pour cet assistant dans votre organisation. Contactez un administrateur.",
     )
     expect(messageFor('model_unavailable')).toBe(
       'Le modèle est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.',
@@ -496,7 +496,7 @@ const AGENT_CODES = [
   'no_knowledge_base_left',
 ]
 
-describe('agents configurés (spec 009)', () => {
+describe('assistants configurés (spec 009)', () => {
   it.each(AGENT_CODES)('code %s', (code) => {
     expectHumanMessage(messageFor(code))
     expect(errorMessage({ code, status: 409, message: 'Raw server message.' })).toBe(
@@ -516,16 +516,16 @@ describe('agents configurés (spec 009)', () => {
     expect(new Set(all).size).toBe(all.length)
   })
 
-  it('ne disent pas pourquoi un agent, une personne ou une base manque', () => {
+  it('ne disent pas pourquoi un assistant, une personne ou une base manque', () => {
     // FR-9: deleted, unshared or of another organization, the agent looks the same.
-    expect(messageFor('agent_not_found')).toBe("Cet agent n'est plus disponible.")
+    expect(messageFor('agent_not_found')).toBe("Cet assistant n'est plus disponible.")
     // FR-7, AC-5: an unknown person and one of another organization get this same text.
     expect(messageFor('person_not_eligible')).toBe(
-      "Cette personne ne peut pas être choisie pour cet agent. Vérifiez qu'elle fait partie de votre organisation et que son rôle le permet.",
+      "Cette personne ne peut pas être choisie pour cet assistant. Vérifiez qu'elle fait partie de votre organisation et que son rôle le permet.",
     )
     // FR-11: neither the bases nor their number.
     expect(messageFor('no_readable_agent_knowledge_base')).toBe(
-      "Vous n'avez accès à aucune base de cet agent. Contactez son propriétaire ou un administrateur.",
+      "Vous n'avez accès à aucune base de cet assistant. Contactez son propriétaire ou un administrateur.",
     )
   })
 })
@@ -715,7 +715,7 @@ describe('workflows (spec 018)', () => {
     expect(messageFor('access_lost')).not.toMatch(/drive|base|document|\d/i)
   })
 
-  it("l'écran d'un workflow ne parle ni de conversation ni d'agent ; le chat ne change pas", () => {
+  it("l'écran d'un workflow ne parle ni de conversation ni d'assistant ; le chat ne change pas", () => {
     const inWorkflow = (code: string) => messageFor(code, { purpose: 'workflow' })
     for (const code of [
       'not_found',
@@ -730,7 +730,7 @@ describe('workflows (spec 018)', () => {
       expect(inWorkflow(code)).not.toBe(messageFor(code))
     }
     expect(messageFor('no_readable_knowledge_base')).toMatch(/cette conversation/)
-    expect(messageFor('agent_default_model_unavailable')).toMatch(/cet agent/)
+    expect(messageFor('agent_default_model_unavailable')).toMatch(/cet assistant/)
     expect(inWorkflow('launch_changed')).toBe(messageFor('launch_changed'))
   })
 
@@ -744,8 +744,8 @@ describe('workflows (spec 018)', () => {
     expect(inWorkflow('share_not_found')).toBe(
       "Ce workflow n'est déjà plus partagé avec cette personne.",
     )
-    expect(messageFor('person_not_eligible')).toMatch(/cet agent/)
-    expect(messageFor('share_not_found')).toMatch(/Cet agent/)
+    expect(messageFor('person_not_eligible')).toMatch(/cet assistant/)
+    expect(messageFor('share_not_found')).toMatch(/Cet assistant/)
   })
 })
 
@@ -764,7 +764,7 @@ it('messages de la proposition', () => {
   // A proposal is neither a conversation, nor an agent, nor a run.
   for (const code of ['access_lost', 'no_usable_model', 'model_not_allowed']) {
     expectHumanMessage(ofProposal(code))
-    expect(ofProposal(code)).not.toMatch(/conversation|agent|exécution/i)
+    expect(ofProposal(code)).not.toMatch(/conversation|assistant|exécution/i)
   }
   const spending = {
     limit: 'person',

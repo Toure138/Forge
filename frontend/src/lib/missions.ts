@@ -53,7 +53,7 @@ export function countTasks(states: readonly MissionTaskState[]): string {
 
 /** Spec 033, FR-10. */
 export const SIMPLE_REQUEST =
-  "C'est une question simple : l'agent Documents y répond sans plan à approuver."
+  "C'est une question simple : l'assistant Documents y répond sans plan à approuver."
 
 /** What came of a message of a past conversation, when it gave no result. */
 export const PAST_MISSION: Readonly<

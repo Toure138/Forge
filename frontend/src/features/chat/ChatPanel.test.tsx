@@ -50,7 +50,7 @@ const ORG = 'org-acme'
 const THREAD = '6f1c1a52-8a52-4f55-9a3e-7f1f6b1d2c11'
 const MEMBER: Permission[] = ['agents:use', 'organization:leave', 'organization:read']
 const GUEST: Permission[] = ['organization:leave', 'organization:read']
-const NO_AGENT = "Aucun agent ne vous est partagé pour l'instant."
+const NO_AGENT = "Aucun assistant ne vous est partagé pour l'instant."
 const AGENTS = json([
   { name: 'assistant', description: 'General assistant' },
   { name: 'researcher', description: 'Research' },
@@ -126,7 +126,7 @@ describe('ChatPanel', () => {
   it('streams the assistant answer into the conversation', async () => {
     const spy = chatBackend({ [STREAM]: answer('Bonjour') })
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    expect(await screen.findByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
+    expect(await screen.findByRole('combobox', { name: 'Assistant' })).toHaveValue('assistant')
 
     await send('Salut')
 
@@ -221,7 +221,7 @@ describe('ChatPanel', () => {
     [
       'no_usable_model',
       409,
-      "Aucun modèle n'est utilisable pour cet agent dans votre organisation. Contactez un administrateur.",
+      "Aucun modèle n'est utilisable pour cet assistant dans votre organisation. Contactez un administrateur.",
     ],
     [
       'conversation_model_fixed',
@@ -231,7 +231,7 @@ describe('ChatPanel', () => {
   ] as const)('message propre à chaque refus [%s]', async (code, status, message) => {
     chatBackend({ [STREAM]: apiError(status, code, 'Raw server message.') })
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
 
     await send('Salut')
 
@@ -250,7 +250,7 @@ describe('ChatPanel', () => {
       ),
     })
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
 
     await send('Salut')
 
@@ -309,7 +309,7 @@ describe('ChatPanel', () => {
       [STREAM]: answer('Bonjour'),
     })
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
     await send('Salut')
     expect(await screen.findByText('Modèle : Claude Opus 5.5 · Anthropic')).toBeInTheDocument()
 
@@ -345,7 +345,7 @@ describe('ChatPanel', () => {
     // Demoted to Guest since the page was loaded (FR-26): refused before the stream opens.
     chatBackend({ [STREAM]: apiError(403, 'permission_denied') })
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
     await send('Salut')
 
     expect(await screen.findByText(NO_AGENT)).toBeInTheDocument()
@@ -355,7 +355,7 @@ describe('ChatPanel', () => {
   it('reuses the server thread_id', async () => {
     const spy = chatBackend({ [STREAM]: answer('Bonjour') })
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
 
     await send('Salut')
     await screen.findByText('Bonjour')
@@ -382,11 +382,11 @@ describe('ChatPanel', () => {
       'POST /api/agents/researcher/stream': answer('Résultat'),
     })
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
     await send('Salut')
     await screen.findByText('Bonjour')
 
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Agent' }), 'researcher')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Assistant' }), 'researcher')
 
     expect(screen.queryByText('Bonjour')).not.toBeInTheDocument()
     await send('Cherche')
@@ -410,11 +410,11 @@ describe('ChatPanel', () => {
       ],
     })
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
 
     await send('Salut')
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "L'agent a rencontré une erreur. Réessayez.",
+      "L'assistant a rencontré une erreur. Réessayez.",
     )
     expect(screen.queryByText(/secret details/)).not.toBeInTheDocument()
 
@@ -427,8 +427,8 @@ describe('ChatPanel', () => {
   it('shows the empty and error states of the agent list', async () => {
     mockFetch({ 'GET /api/agents': json([]) })
     const { unmount } = render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    expect(screen.getByText('Chargement des agents…')).toBeInTheDocument()
-    expect(await screen.findByText('Aucun agent disponible.')).toBeInTheDocument()
+    expect(screen.getByText('Chargement des assistants…')).toBeInTheDocument()
+    expect(await screen.findByText('Aucun assistant disponible.')).toBeInTheDocument()
     unmount()
     vi.restoreAllMocks()
 
@@ -520,7 +520,7 @@ async function openRag(openMyDrive: (() => void) | null = null) {
       <ChatPanel orgId={ORG} permissions={ALICE} />
     </OpenMyDriveProvider>,
   )
-  await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'rag')
+  await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Assistant' }), 'rag')
   await screen.findByRole('group', { name: 'Bases de la conversation' })
 }
 
@@ -579,7 +579,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(await screen.findByText(/Le préavis est de 3 mois/)).toBeInTheDocument()
   })
 
-  it('agent RAG : bases lisibles, modèle local seul et explication, sources numérotées ouvrables', async () => {
+  it('assistant RAG : bases lisibles, modèle local seul et explication, sources numérotées ouvrables', async () => {
     // AC-84.
     const spy = ragBackend({
       [RAG_STREAM]: ANSWERED,
@@ -710,7 +710,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     await screen.findByRole('button', { name: 'Copier la réponse' })
     expect(screen.queryByRole('button', { name: /source/i })).not.toBeInTheDocument()
 
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Agent' }), 'rag')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Assistant' }), 'rag')
     await screen.findByRole('group', { name: 'Bases de la conversation' })
     await chooseBase('RH')
     await screen.findByText('Qwen3 1.7B (local)')
@@ -733,7 +733,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(screen.getByRole('table')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Voir/ })).not.toBeInTheDocument()
 
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Agent' }), 'rag')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Assistant' }), 'rag')
     await screen.findByRole('group', { name: 'Bases de la conversation' })
     await chooseBase('RH')
     await screen.findByText('Qwen3 1.7B (local)')
@@ -1053,7 +1053,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
   })
 
   const agentOptions = () =>
-    within(screen.getByRole('combobox', { name: 'Agent' }))
+    within(screen.getByRole('combobox', { name: 'Assistant' }))
       .getAllByRole('option')
       .map((o) => o.textContent)
 
@@ -1061,7 +1061,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     // T086: agents:use without knowledge_bases:use (permissions, never a role).
     const spy = ragBackend({})
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
 
     expect(agentOptions()).toEqual(['Forge', 'Assistant'])
     expect(screen.queryByRole('option', { name: 'Documents' })).not.toBeInTheDocument()
@@ -1070,7 +1070,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     expect(callsTo(spy, RAG_MODELS)).toHaveLength(0)
   })
 
-  it('« Répondre avec un tableau » : le bouton selon l’agent (spec 027, AC-8)', async () => {
+  it('« Répondre avec un tableau » : le bouton selon l’assistant (spec 027, AC-8)', async () => {
     // Dave and the shared agents: in ConfiguredConversation.test.tsx.
     const names = ['assistant', 'rag', 'analyst']
     const spy = ragBackend({
@@ -1078,7 +1078,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
       [RAG_STREAM]: ANSWERED,
     })
     render(<ChatPanel orgId={ORG} permissions={ALICE} />)
-    const picker = await screen.findByRole('combobox', { name: 'Agent' })
+    const picker = await screen.findByRole('combobox', { name: 'Assistant' })
     const offered: Record<string, boolean> = {}
     for (const name of names) {
       await userEvent.selectOptions(picker, name)
@@ -1105,10 +1105,10 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
   it('avec knowledge_bases:use, rag présent ; assistant toujours présent', async () => {
     ragBackend({})
     render(<ChatPanel orgId={ORG} permissions={ALICE} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
 
     expect(agentOptions()).toEqual(['Forge', 'Assistant', 'Documents'])
-    expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
+    expect(screen.getByRole('combobox', { name: 'Assistant' })).toHaveValue('assistant')
   })
 
   it.each([
@@ -1124,12 +1124,12 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     }
     const spy = ragBackend(routes)
     const { unmount } = render(<ChatPanel orgId={ORG} permissions={ALICE} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
     expect(agentOptions()).toEqual([label])
     unmount()
 
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    expect(await screen.findByText('Aucun agent disponible.')).toBeInTheDocument()
+    expect(await screen.findByText('Aucun assistant disponible.')).toBeInTheDocument()
     expect(screen.queryByText(label)).not.toBeInTheDocument()
     cleanup()
 
@@ -1143,7 +1143,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     // The permissions of the active organization are read again (e.g. after a change of role).
     const spy = ragBackend({ [RAG_STREAM]: ANSWERED })
     const { rerender } = render(<ChatPanel orgId={ORG} permissions={ALICE} />)
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'rag')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Assistant' }), 'rag')
     await chooseBase('RH')
     await screen.findByText('Qwen3 1.7B (local)')
     await send('Quel préavis ?')
@@ -1152,7 +1152,7 @@ describe('ChatPanel — agent RAG (spec 004)', () => {
     rerender(<ChatPanel orgId={ORG} permissions={MEMBER} />)
 
     expect(agentOptions()).toEqual(['Forge', 'Assistant'])
-    expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('assistant')
+    expect(screen.getByRole('combobox', { name: 'Assistant' })).toHaveValue('assistant')
     expect(screen.queryByText(/Le préavis est de 3 mois/)).not.toBeInTheDocument()
     expect(screen.queryByText('Bases : RH')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Que voulez-vous savoir ?' })).toBeInTheDocument()
@@ -1387,11 +1387,11 @@ describe('ChatPanel — Invité (spec 009)', () => {
     )
 
     // The only agent shared with him is open; no agent of Forge is offered.
-    expect(await screen.findByRole('combobox', { name: 'Agent' })).toHaveValue(AGENT_JURIDIQUE.id)
+    expect(await screen.findByRole('combobox', { name: 'Assistant' })).toHaveValue(AGENT_JURIDIQUE.id)
     expect(
       screen.getAllByRole('option').map((o) => o.textContent),
     ).toEqual(['Juridique · Alice'])
-    expect(screen.queryByRole('group', { name: 'Agents intégrés' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Assistants intégrés' })).not.toBeInTheDocument()
     await send('Quel préavis ?')
 
     // The Drive notice, without a way to connect: it would change nothing.
@@ -1408,7 +1408,7 @@ describe('ChatPanel — Invité (spec 009)', () => {
     expect(paths.filter((p) => /^\/api\/(agents|knowledge-bases|drive)/.test(p))).toEqual([])
   })
 
-  it("sans agent partagé : le message, sans aucun appel de plus", async () => {
+  it("sans assistant partagé : le message, sans aucun appel de plus", async () => {
     const spy = mockFetch({ [MINE]: json([]) })
     render(<ChatPanel orgId={ORG} permissions={GUEST_PERMISSIONS} />)
 
@@ -1429,7 +1429,7 @@ describe('ChatPanel — limites de dépense (spec 013)', () => {
       [STREAM]: [refusedByLimit(free), answer('Bonjour', GEMINI_MODEL)],
     })
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
     await send('Salut')
 
     const alert = await screen.findByRole('alert')
@@ -1461,7 +1461,7 @@ describe('ChatPanel — limites de dépense (spec 013)', () => {
       ],
     })
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
     await send('Salut')
     await screen.findByText('Bonjour')
     await send('Et ensuite ?')
@@ -1485,7 +1485,7 @@ describe('ChatPanel — limites de dépense (spec 013)', () => {
       ),
     })
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
     await send('Salut')
 
     const said = await screen.findByText(mention)
@@ -1522,7 +1522,7 @@ describe('ChatPanel — limites de dépense (spec 013)', () => {
       ],
     })
     render(<ChatPanel orgId={ORG} permissions={permissions} />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
     await send('Salut')
     const stopped = (await screen.findByText(STOPPED_BY_LIMIT)).closest('[role="status"]')
     expect(stopped).toHaveTextContent(`se renouvelle le 1er février. ${advice}`)
@@ -1567,7 +1567,7 @@ it('assistant: selects an external server, reloads models and announces unavaila
   await userEvent.selectOptions(picker, server.id)
   await vi.waitFor(() => expect(callsTo(spy, MODELS).at(-1)?.query.get('tool_server_id')).toBe(server.id))
   // Closed, it still says where the messages may go (spec 016, FR-4).
-  await userEvent.click(screen.getByRole('button', { name: 'Ajouter' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Outils' }))
   expect(screen.getByText('Serveur externe : Tickets (tools.example.com)')).toBeVisible()
   expect(screen.getByText('Vos messages peuvent lui être envoyés.')).toBeVisible()
   await send('Search')
@@ -1584,7 +1584,7 @@ describe('ChatPanel — fichiers joints (spec 017)', () => {
   async function openWithFile(routes: Record<string, Handler | Handler[]>, level = 'Standard') {
     const spy = ragBackend(routes)
     render(<ChatPanel orgId={ORG} permissions={CAROLE} />)
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'rag')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Assistant' }), 'rag')
     await screen.findByRole('group', { name: 'Bases de la conversation' })
     await userEvent.upload(screen.getByLabelText('Joindre un fichier'), pdf())
     await userEvent.click(screen.getByRole('button', { name: level }))
@@ -1664,7 +1664,7 @@ describe('ChatPanel — fichiers joints (spec 017)', () => {
     fireEvent.drop(field, { dataTransfer })
     expect(screen.queryByText('Déposé.pdf')).toBeNull()
 
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Agent' }), 'rag')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Assistant' }), 'rag')
     await screen.findByRole('group', { name: 'Bases de la conversation' })
     fireEvent.drop(screen.getByLabelText('Message'), { dataTransfer })
     expect(screen.getByRole('list', { name: 'Fichiers à joindre' })).toHaveTextContent('Déposé.pdf')
@@ -1673,7 +1673,7 @@ describe('ChatPanel — fichiers joints (spec 017)', () => {
   it('sans attachments:add : pas de bouton (AC-1)', async () => {
     ragBackend({})
     render(<ChatPanel orgId={ORG} permissions={ALICE} />)
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'rag')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Assistant' }), 'rag')
     await screen.findByRole('group', { name: 'Bases de la conversation' })
     expect(screen.queryByLabelText('Joindre un fichier')).toBeNull()
   })
@@ -1681,7 +1681,7 @@ describe('ChatPanel — fichiers joints (spec 017)', () => {
 
 describe('une question, et le reste à la demande (spec 016)', () => {
   const CAROLE: Permission[] = [...ALICE, 'configured_agents:use', 'attachments:add']
-  const agentShown = () => screen.getByRole('combobox', { name: 'Agent' })
+  const agentShown = () => screen.getByRole('combobox', { name: 'Assistant' })
   const field = () => screen.getByLabelText('Message')
   const agents = () => screen.queryAllByRole('option', { hidden: false }).filter((o) => o.tagName === 'LI')
 
@@ -1700,7 +1700,7 @@ describe('une question, et le reste à la demande (spec 016)', () => {
     render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
     expect(await screen.findByRole('heading', { name: 'Que voulez-vous savoir ?' })).toBeVisible()
     expect(await screen.findByText(OPUS_MODEL.display_name)).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Ajouter' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Outils' })).toBeNull()
     expect(basesOffered()).toBeNull()
 
     const before = field()
@@ -1718,7 +1718,7 @@ describe('une question, et le reste à la demande (spec 016)', () => {
     expect(agentShown()).toHaveValue('rag')
     expect(field()).toHaveValue('Que dit le contrat')
     expect(await screen.findByRole('group', { name: 'Bases de la conversation' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Ajouter' })).toHaveFocus()
+    expect(screen.getByRole('button', { name: 'Outils' })).toHaveFocus()
 
     // Whatever the way: the select keeps it too.
     await userEvent.selectOptions(agentShown(), 'assistant')
@@ -1740,7 +1740,7 @@ describe('une question, et le reste à la demande (spec 016)', () => {
   ] as const)('l’assistant, %s (AC-2)', async (_, permissions, offered) => {
     await open([...permissions])
     if (offered === null) {
-      expect(screen.queryByRole('button', { name: 'Ajouter' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Outils' })).toBeNull()
       return
     }
     await openAdd()
@@ -1748,7 +1748,7 @@ describe('une question, et le reste à la demande (spec 016)', () => {
     expect(screen.queryByLabelText('Joindre un fichier')).toBeNull()
   })
 
-  it('« @juri » puis Entrée change d’agent, sans envoyer (AC-5)', async () => {
+  it('« @juri » puis Entrée change d’assistant, sans envoyer (AC-5)', async () => {
     const spy = await open()
     await userEvent.type(field(), 'Que dit @juri')
     expect(agents().map((o) => o.textContent)).toEqual([expect.stringMatching(/^Juridique/)])

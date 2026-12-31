@@ -58,7 +58,7 @@ export type Owned = Pick<ConfiguredAgentSummary, 'is_owner' | 'owner_name'>
 
 /** « Juridique · Alice »: in a list, two agents may have the same name (FR-2). */
 export function configuredAgentLabel({ name, ...owned }: Owned & { name: string }): string {
-  const owner = owned.is_owner ? 'votre agent' : owned.owner_name
+  const owner = owned.is_owner ? 'votre assistant' : owned.owner_name
   return owner === null ? name : `${name} · ${owner}`
 }
 
@@ -66,9 +66,9 @@ const VOWEL = /^[aeiouàâäéèêëîïôöùûü]/i
 
 /** « Agent de Carole », « Agent d'Alice »; null when the agent has no owner left (FR-19). */
 export function agentOwnerLine({ is_owner, owner_name }: Owned): string | null {
-  if (is_owner) return 'Votre agent'
+  if (is_owner) return 'Votre assistant'
   if (owner_name === null) return null
-  return VOWEL.test(owner_name) ? `Agent d'${owner_name}` : `Agent de ${owner_name}`
+  return VOWEL.test(owner_name) ? `Assistant d'${owner_name}` : `Assistant de ${owner_name}`
 }
 
 /** « Vos accès »: how many of the bases I can read, never which ones (FR-11). */
@@ -90,17 +90,17 @@ export const agentAccessLabel = (
 ): string => (worksOnFiles(agent) ? 'Sur vos fichiers' : accessLabel(agent))
 
 /** The title that goes with it: I can read none of the bases of the agent (FR-11). */
-export const NO_READABLE_BASE_TITLE = "Vous n'avez accès à aucune base de cet agent"
+export const NO_READABLE_BASE_TITLE = "Vous n'avez accès à aucune base de cet assistant"
 
 /** Whom to ask when I can read none of the bases of the agent (FR-11), which are never named. */
 export function agentContactMessage({ is_owner, owner_name }: Owned): string {
   if (is_owner) {
-    return "Cet agent est à vous : demandez un accès à l'une de ses bases, ou choisissez-lui d'autres bases."
+    return "Cet assistant est à vous : demandez un accès à l'une de ses bases, ou choisissez-lui d'autres bases."
   }
   if (owner_name === null) {
-    return "Cet agent n'a plus de propriétaire. Contactez un administrateur de votre organisation pour demander un accès."
+    return "Cet assistant n'a plus de propriétaire. Contactez un administrateur de votre organisation pour demander un accès."
   }
-  return `Contactez ${owner_name}, propriétaire de l'agent, pour demander un accès.`
+  return `Contactez ${owner_name}, propriétaire de l'assistant, pour demander un accès.`
 }
 
 /**
@@ -113,5 +113,5 @@ export function agentConversationTitle(name: string): string {
 
 /** The agent of a conversation of the history (spec 014): a configured one keeps its own name. */
 export function agentName({ kind, name }: HistoryEntry['agent']): string {
-  return kind === 'configured' ? (name ?? 'Agent non accessible') : builtinAgentLabel(kind)
+  return kind === 'configured' ? (name ?? 'Assistant non accessible') : builtinAgentLabel(kind)
 }

@@ -106,7 +106,7 @@ function OpenConversation({ orgId, agent, canDownload, canAttach, onReload }: Pr
         <>
         {needsFile && canAttach && !gone && (
           <div className="mb-3 flex justify-center">
-            <AttachFile onChoose={files.choose} />
+            <AttachFile onChoose={files.choose} isFirst />
           </div>
         )}
         <Attachments

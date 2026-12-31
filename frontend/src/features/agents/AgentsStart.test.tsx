@@ -60,7 +60,7 @@ it('une méthode aussi, sans rien préparer', async () => {
 
 it('un workflow qui n’est plus là : les listes', async () => {
   show({ to: 'launch', workflowId: 'gone', answers: [] })
-  expect(await screen.findByRole('button', { name: 'Mes agents' })).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: 'Les miens' })).toBeInTheDocument()
 })
 
 it('le besoin et les instructions sont repris, à relire', async () => {
@@ -70,16 +70,16 @@ it('le besoin et les instructions sont repris, à relire', async () => {
   )
 })
 
-it('un nouvel agent commence avec la demande pour instructions', async () => {
-  const fetch = show({ to: 'new_agent', instructions: 'Un agent pour les congés' })
+it('un nouvel assistant commence avec la demande pour instructions', async () => {
+  const fetch = show({ to: 'new_agent', instructions: 'Un assistant pour les congés' })
   await userEvent.click(await screen.findByRole('button', { name: /Instructions/ }))
   expect(await screen.findByRole('textbox', { name: /^Instructions/ })).toHaveValue(
-    'Un agent pour les congés',
+    'Un assistant pour les congés',
   )
   expect(callsTo(fetch, 'POST /api/configured-agents')).toEqual([])
 })
 
-it('un agent reçu s’ouvre dans sa liste, sur sa fiche', async () => {
+it('un assistant reçu s’ouvre dans sa liste, sur sa fiche', async () => {
   show({ to: 'item', id: RECEIVED.id })
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Partagés avec moi' })).toHaveAttribute(
@@ -87,6 +87,6 @@ it('un agent reçu s’ouvre dans sa liste, sur sa fiche', async () => {
       'true',
     ),
   )
-  const sheet = within(screen.getByRole('complementary', { name: "Fiche de l'agent" }))
+  const sheet = within(screen.getByRole('complementary', { name: "Fiche de l'assistant" }))
   expect(sheet.getByText(RECEIVED.name)).toBeInTheDocument()
 })

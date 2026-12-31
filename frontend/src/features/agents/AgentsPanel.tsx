@@ -30,6 +30,7 @@ import {
 import { CreateMenu } from './CreateMenu'
 import { byName, matches } from './search'
 import { BUTTON, FIELD, MAIN_BUTTON, TOGGLE, coveredBy } from './styles'
+import { FavoriteButton } from './FavoriteButton'
 import { type ConfiguredAgentsState, useConfiguredAgents } from './useConfiguredAgents'
 
 /** What the tab opens with, instead of its lists. */
@@ -236,7 +237,7 @@ function AgentCatalogue({
   useEffect(() => noticeRef.current?.focus(), [message])
 
   const lists: readonly { id: List; label: string }[] = [
-    { id: 'mine', label: 'Mes agents' },
+    { id: 'mine', label: 'Les miens' },
     { id: 'shared', label: 'Partagés avec moi' },
     ...(canAdminister ? [{ id: 'admin', label: 'Gestion' } as const] : []),
   ]
@@ -260,7 +261,7 @@ function AgentCatalogue({
             tabIndex={-1}
             className="truncate text-xl leading-tight font-bold outline-none"
           >
-            Agents
+            Mes assistants
           </h1>
           <p className="truncate text-sm text-muted">{organization.name}</p>
         </div>
@@ -274,7 +275,7 @@ function AgentCatalogue({
       >
         <div className="mx-auto max-w-215 px-4 pt-3.5 pb-8 split:px-7">
           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-line">
-            <div role="group" aria-label="Agents affichés" className="flex flex-wrap gap-x-4 split:gap-x-6">
+            <div role="group" aria-label="Assistants affichés" className="flex flex-wrap gap-x-4 split:gap-x-6">
               {lists.map(({ id, label }) => (
                 <button
                   key={id}
@@ -294,7 +295,7 @@ function AgentCatalogue({
             </div>
             <input
               type="search"
-              aria-label="Rechercher un agent"
+              aria-label="Rechercher un assistant"
               placeholder="Rechercher"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -321,6 +322,8 @@ function AgentCatalogue({
           ) : (
             <MyAgents
               key={list}
+              orgId={organization.id}
+              onReload={onReload}
               state={state}
               mine={list === 'mine'}
               view={view}
@@ -376,6 +379,8 @@ function descriptionOf(item: Item): string {
 }
 
 function MyAgents({
+  orgId,
+  onReload,
   state,
   mine,
   view,
@@ -388,6 +393,8 @@ function MyAgents({
   onMethod,
   onDeleteWorkflow,
 }: {
+  orgId: string
+  onReload: () => void
   state: ConfiguredAgentsState
   /** Mine, or those shared with me: only the server says whose an agent is. */
   mine: boolean
@@ -429,14 +436,14 @@ function MyAgents({
         {items.length > 0 ? (
           <NothingFound />
         ) : mine ? (
-          <ListEmpty title="Vous n'avez pas encore d'agent">
-            Un agent réunit des bases et des instructions. Créez-en un, puis partagez-le si vous le
+          <ListEmpty title="Vous n'avez pas encore d'assistant">
+            Un assistant réunit des bases et des instructions. Créez-en un, puis partagez-le si vous le
             souhaitez.
             {onWorkflow !== null &&
               ' Pour une tâche qui revient souvent, créez un workflow : il enchaîne plusieurs étapes.'}
           </ListEmpty>
         ) : (
-          <ListEmpty title="Aucun agent partagé avec vous">
+          <ListEmpty title="Aucun assistant partagé avec vous">
             Demandez à un collègue de partager le sien.
           </ListEmpty>
         )}
@@ -504,7 +511,10 @@ function MyAgents({
       ) : (
         <SheetFrame view={view}>
           <AgentSheet
+            key={shown.id}
+            orgId={orgId}
             agent={shown.agent}
+            onChanged={onReload}
             onChat={() => onChat(shown.id)}
             onEdit={() => onEdit(shown.id)}
           />
@@ -516,11 +526,15 @@ function MyAgents({
 
 /** What the list says of one agent, and what I may do with it: only its owner changes it. */
 function AgentSheet({
+  orgId,
   agent,
+  onChanged,
   onChat,
   onEdit,
 }: {
+  orgId: string
   agent: ConfiguredAgentSummary
+  onChanged: () => void
   onChat: () => void
   onEdit: () => void
 }) {
@@ -537,8 +551,7 @@ function AgentSheet({
           </p>
         )}
       </div>
-      {(canAsk || agent.is_owner) && (
-        <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2">
           {canAsk && (
             <button type="button" onClick={onChat} className={MAIN_BUTTON}>
               Discuter
@@ -549,8 +562,8 @@ function AgentSheet({
               Modifier
             </button>
           )}
-        </div>
-      )}
+          <FavoriteButton orgId={orgId} agent={agent} onChanged={onChanged} />
+      </div>
       {readable < total && (
         <p className="rounded-lg bg-page px-4 py-3.5 text-pretty wrap-anywhere">
           {readable === 0

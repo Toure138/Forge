@@ -66,7 +66,7 @@ export function AgentVersions(props: Props) {
       <PageHeader className={`mr-(--source,0px) ${coveredBy(paneOpen)}`}>
         <button
           type="button"
-          aria-label="Retour à l'agent"
+          aria-label="Retour à l'assistant"
           onClick={onBack}
           className={ROUND_BUTTON}
         >

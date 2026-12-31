@@ -152,7 +152,7 @@ export const OPUS_MODEL: CatalogModel = {
   id: 'anthropic:claude-opus-5-5',
   provider: 'anthropic',
   display_name: 'Claude Opus 5.5',
-  description: "Modèle le plus capable d'Anthropic, pour le raisonnement et les agents.",
+  description: "Modèle le plus capable d'Anthropic, pour le raisonnement et les assistants.",
   capabilities: ['reasoning', 'streaming', 'tools'],
   context_window: 1_000_000,
   pricing: 'per_token',

@@ -508,7 +508,7 @@ describe('api client', () => {
       'POST /api/agents/assistant/stream': sse(
         metadata() +
           'event: error\ndata: {"code":"model_unavailable","message":"Unavailable."}\n\n' +
-          'event: error\ndata: {"code":"agent_error","message":"Agent error."}\n\n' +
+          'event: error\ndata: {"code":"agent_error","message":"Assistant error."}\n\n' +
           'event: error\ndata: {"code":"quota_exceeded","message":"x"}\n\n' +
           'event: error\ndata: {"message":"no code"}\n\n' +
           DONE,

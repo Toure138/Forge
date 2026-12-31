@@ -21,10 +21,10 @@ interface Props {
 }
 
 const NO_DEFAULT =
-  "Le modèle par défaut de votre organisation n'est pas utilisable pour cet agent. Choisissez un modèle pour commencer."
+  "Le modèle par défaut de votre organisation n'est pas utilisable pour cet assistant. Choisissez un modèle pour commencer."
 
 const NO_AGENT_DEFAULT =
-  "Le modèle prévu pour cet agent n'est pas utilisable. Choisissez un modèle pour commencer."
+  "Le modèle prévu pour cet assistant n'est pas utilisable. Choisissez un modèle pour commencer."
 
 const NEEDS_BASES = "Choisissez d'abord les bases de la conversation."
 

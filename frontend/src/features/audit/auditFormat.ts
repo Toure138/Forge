@@ -156,7 +156,7 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'member.left': "Départ de l'organisation",
   'permission.denied': 'Permission refusée',
   'models.rules_updated': 'Règles de modèles modifiées',
-  'agent.run': "Exécution d'agent",
+  'agent.run': "Exécution d'assistant",
   // Spec 004 (FR-66, FR-67).
   'knowledge_base.created': 'Base de connaissances créée',
   'knowledge_base.renamed': 'Base de connaissances renommée',
@@ -188,16 +188,16 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'drive_mount.sync_requested': 'Synchronisation Drive demandée',
   'drive_document.deleted': 'Document Drive supprimé',
   // Spec 009 (FR-22).
-  'agent.created': 'Agent créé',
-  'agent.updated': 'Agent modifié',
-  'agent.published': 'Agent publié',
-  'agent.duplicated': 'Agent dupliqué',
-  'agent.shared': 'Agent partagé',
-  'agent.unshared': "Partage d'un agent retiré",
-  'agent.owner_changed': "Propriétaire d'un agent modifié",
-  'agent.admin_access': "Administrateur devenu propriétaire d'un agent",
-  'agent.ownerless': 'Agent devenu sans propriétaire',
-  'agent.deleted': 'Agent supprimé',
+  'agent.created': 'Assistant créé',
+  'agent.updated': 'Assistant modifié',
+  'agent.published': 'Assistant publié',
+  'agent.duplicated': 'Assistant dupliqué',
+  'agent.shared': 'Assistant partagé',
+  'agent.unshared': "Partage d'un assistant retiré",
+  'agent.owner_changed': "Propriétaire d'un assistant modifié",
+  'agent.admin_access': "Administrateur devenu propriétaire d'un assistant",
+  'agent.ownerless': 'Assistant devenu sans propriétaire',
+  'agent.deleted': 'Assistant supprimé',
   // Spec 012 (FR-24).
   'agent.plan_decided': 'Plan approuvé, refusé ou abandonné',
   'agent.mode_chosen': 'Mode choisi pour une demande',
@@ -278,7 +278,7 @@ const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
   organization: 'Organisation',
   member: 'Membre',
   invitation: 'Invitation',
-  agent: 'Agent',
+  agent: 'Assistant',
   // Spec 004: a base or a document, by id only (never a document name, FR-66).
   knowledge_base: 'Base de connaissances',
   document: 'Document',
@@ -296,7 +296,7 @@ const PERMISSION_LABELS: Readonly<
   'organization:leave': "quitter l'organisation",
   'organization:rename': "renommer l'organisation",
   'organization:delete': "supprimer l'organisation",
-  'agents:use': 'utiliser les agents',
+  'agents:use': 'utiliser les assistants',
   'members:read': 'voir les membres',
   'members:manage': 'gérer les membres',
   'admins:manage': 'gérer les Admins',
@@ -310,9 +310,9 @@ const PERMISSION_LABELS: Readonly<
   // Spec 006 (FR-55).
   'drive:connect': 'connecter son Drive',
   // Spec 009.
-  'configured_agents:use': 'utiliser les agents partagés',
-  'configured_agents:create': 'créer des agents',
-  'configured_agents:administer': 'administrer les agents',
+  'configured_agents:use': 'utiliser les assistants partagés',
+  'configured_agents:create': 'créer des assistants',
+  'configured_agents:administer': 'administrer les assistants',
   // Spec 013.
   'spending:read_own': 'voir sa dépense',
   'spending:manage': "voir la dépense de l'organisation et gérer ses limites",
@@ -345,10 +345,10 @@ const PERMISSION_LABELS: Readonly<
   'kb:write': 'modifier les documents et les dossiers Drive de la base',
   'kb:manage': 'gérer la base et ses membres',
   // Spec 009: an action on one agent, refused to a person who may only run it.
-  'agent:run': 'interroger cet agent',
-  'agent:manage': 'modifier et partager cet agent',
-  'agent:delete': 'supprimer cet agent',
-  'agent:assign_owner': 'désigner le propriétaire de cet agent',
+  'agent:run': 'interroger cet assistant',
+  'agent:manage': 'modifier et partager cet assistant',
+  'agent:delete': 'supprimer cet assistant',
+  'agent:assign_owner': 'désigner le propriétaire de cet assistant',
   // Spec 020: the same for one workflow, refused to a person who may only launch it.
   'workflow:launch': 'lancer ce workflow',
   'workflow:manage': 'modifier et partager ce workflow',
@@ -395,12 +395,12 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   content_refused: 'nouvelle version refusée',
   purged: 'branchement suspendu depuis trop longtemps',
   // Spec 009: refusals of a run of a configured agent, then why a share received was removed.
-  agent_default_model_unavailable: "modèle par défaut de l'agent indisponible",
-  no_readable_agent_knowledge_base: "aucune base de l'agent accessible à la personne",
-  too_many_agent_knowledge_bases: "trop de bases branchées sur l'agent",
+  agent_default_model_unavailable: "modèle par défaut de l'assistant indisponible",
+  no_readable_agent_knowledge_base: "aucune base de l'assistant accessible à la personne",
+  too_many_agent_knowledge_bases: "trop de bases branchées sur l'assistant",
   left_organization: "départ de l'organisation",
   role_changed: 'changement de rôle',
-  became_owner: "devenue propriétaire de l'agent",
+  became_owner: "devenue propriétaire de l'assistant",
   // Spec 012: why an analysis was stopped, without any result.
   analysis_access_lost: 'plus aucun document du plan accessible à la personne',
   analysis_model_not_allowed: "modèle devenu interdit pour l'analyse",
@@ -432,7 +432,7 @@ const WORKFLOW_REASON_LABELS: Readonly<Record<string, string>> = {
   ...REASON_LABELS,
   no_readable_knowledge_base: 'aucune base du workflow accessible à la personne',
   model_unavailable: 'modèle indisponible',
-  agent_error: "erreur de l'agent",
+  agent_error: "erreur de l'assistant",
   // Also the end of a run whose workflow was taken back or deleted (spec 020, FR-12).
   access_lost: 'accès perdu au workflow ou à une partie des informations',
   became_owner: 'devenue propriétaire du workflow',
@@ -463,7 +463,7 @@ const RESULT_LABELS: Readonly<Record<string, string>> = {
   completed: 'terminée',
   awaiting_confirmation: 'en attente de confirmation',
   provider_error: 'erreur du fournisseur',
-  agent_error: "erreur de l'agent",
+  agent_error: "erreur de l'assistant",
   interrupted: 'interrompue',
   refused: 'refusée',
   // Spec 012: rights lost, or a model no longer permitted, during an analysis.
@@ -920,7 +920,7 @@ const EXPORT_REASON_LABELS: Readonly<Record<string, string>> = {
   result_file_failed: 'fichier non fait',
 }
 
-const AGENT_KIND_LABELS: Readonly<Record<string, string>> = { rag: 'agent sur documents' }
+const AGENT_KIND_LABELS: Readonly<Record<string, string>> = { rag: 'assistant sur documents' }
 
 const SCOPE_LABELS: Readonly<Record<string, string>> = {
   person: 'une personne',
@@ -1242,7 +1242,7 @@ export function detailLines(event: AuditEntry): string[] {
   if (level !== undefined) lines.push(`Niveau : ${lookup(LEVEL_LABELS, level)}`)
   // An agent (spec 009, FR-22): its type, the fields changed, its owner before the change.
   const agentKind = take('agent_kind')
-  if (agentKind !== undefined) lines.push(`Type d'agent : ${lookup(AGENT_KIND_LABELS, agentKind)}`)
+  if (agentKind !== undefined) lines.push(`Type d'assistant : ${lookup(AGENT_KIND_LABELS, agentKind)}`)
   const version = take('version') ?? take('agent_version')
   if (version !== undefined) {
     lines.push(`Version : ${version === 'trial' ? 'essai du brouillon' : text(version)}`)

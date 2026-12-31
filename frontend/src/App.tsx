@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { AgentsPanel, type AgentsStart } from './features/agents/AgentsPanel'
 import { UnsavedAgentBox } from './features/agents/UnsavedAgentBox'
 import { ToolServersPanel } from './features/tool-servers/ToolServersPanel'
@@ -17,7 +17,12 @@ import { AuthProvider } from './features/auth/AuthProvider'
 import { LoginPage } from './features/auth/LoginPage'
 import { useAuth } from './features/auth/useAuth'
 import { ChatPanel } from './features/chat/ChatPanel'
-import { ConversationChangedContext } from './features/chat/chatDraft'
+import {
+  ConversationChangedContext,
+  DraftMemoryContext,
+  createDraftMemory,
+} from './features/chat/chatDraft'
+import { SCREEN_LABELS } from './lib/forge'
 import { HistoryPanel } from './features/history/HistoryPanel'
 import { RecentConversations } from './features/history/RecentConversations'
 import { useRecent } from './features/history/useRecent'
@@ -368,48 +373,45 @@ interface Tab {
 }
 
 /**
- * Tabs of the shell, in the two groups of the menu; `permission` hides the tab without it (FR-44:
- * the server stays the authority).
+ * Tabs of the shell; `permission` hides the tab without it (FR-44: the server stays the authority).
+ * First what everybody comes for, then, under « Réglages », all the rest (spec 050, FR-4).
  */
-const TAB_GROUPS: readonly { label: string; tabs: readonly Tab[] }[] = [
+const MAIN_TABS: readonly Tab[] = [
+  { id: 'chat', label: 'Nouvelle discussion', icon: 'chat', permission: null },
+  // Spec 009 (T023): whoever may create agents; a Guest only uses them, in the chat.
+  { id: 'agents', label: SCREEN_LABELS.agents, icon: 'agents', permission: 'configured_agents:create' },
+  // Spec 004 (FR-68, AC-82): whoever may use knowledge bases; a Guest does not see it.
   {
-    label: 'Travailler',
-    tabs: [
-      { id: 'chat', label: 'Chat', icon: 'chat', permission: null },
-      { id: 'history', label: 'Historique', icon: 'history', permission: 'conversations:manage_own' },
-      // Spec 009 (T023): whoever may create agents; a Guest only uses them, in the chat.
-      { id: 'agents', label: 'Agents', icon: 'agents', permission: 'configured_agents:create' },
-      // Spec 004 (FR-68, AC-82): whoever may use knowledge bases; a Guest does not see it.
-      {
-        id: 'knowledge-bases',
-        label: 'Bases de connaissances',
-        icon: 'bases',
-        permission: 'knowledge_bases:use',
-      },
-      // Spec 006 (FR-59): my own Drive; also shown without the permission when a connection is left.
-      { id: 'drive', label: 'Mon Drive', icon: 'drive', permission: 'drive:connect' },
-      // Spec 042 (FR-18): hidden while the organization has not allowed the copilot.
-      { id: 'browsers', label: 'Mes navigateurs', icon: 'browser', permission: 'copilot:use' },
-      // Spec 013 (FR-17): my own spending, for everyone; those who manage the limits see them there.
-      { id: 'spending', label: 'Dépenses', icon: 'spending', permission: 'spending:read_own' },
-    ],
+    id: 'knowledge-bases',
+    label: SCREEN_LABELS.knowledge_bases,
+    icon: 'bases',
+    permission: 'knowledge_bases:use',
   },
-  {
-    label: 'Administrer',
-    tabs: [
-      { id: 'members', label: 'Membres', icon: 'members', permission: 'members:read' },
-      { id: 'tool-servers', label: 'Serveurs MCP', icon: 'servers', permission: 'tool_servers:manage' },
-      { id: 'audit', label: 'Journal', icon: 'journal', permission: 'audit:read' },
-      // FR-31: the Models screen, for whoever may manage the organization's models.
-      { id: 'models', label: 'Modèles', icon: 'models', permission: 'models:manage' },
-      { id: 'organization', label: 'Organisation', icon: 'organization', permission: null },
-    ],
-  },
+  { id: 'history', label: SCREEN_LABELS.history, icon: 'history', permission: 'conversations:manage_own' },
 ]
+const SETTINGS_TABS: readonly Tab[] = [
+  // Spec 006 (FR-59): my own Drive; also shown without the permission when a connection is left.
+  { id: 'drive', label: SCREEN_LABELS.drive, icon: 'drive', permission: 'drive:connect' },
+  // Spec 042 (FR-18): hidden while the organization has not allowed the copilot.
+  { id: 'browsers', label: SCREEN_LABELS.browsers, icon: 'browser', permission: 'copilot:use' },
+  // Spec 013 (FR-17): my own spending, for everyone; those who manage the limits see them there.
+  { id: 'spending', label: SCREEN_LABELS.spending, icon: 'spending', permission: 'spending:read_own' },
+  { id: 'members', label: SCREEN_LABELS.members, icon: 'members', permission: 'members:read' },
+  { id: 'tool-servers', label: SCREEN_LABELS.tool_servers, icon: 'servers', permission: 'tool_servers:manage' },
+  { id: 'audit', label: SCREEN_LABELS.audit, icon: 'journal', permission: 'audit:read' },
+  // FR-31: the Models screen, for whoever may manage the organization's models.
+  { id: 'models', label: SCREEN_LABELS.models, icon: 'models', permission: 'models:manage' },
+  { id: 'organization', label: SCREEN_LABELS.organization, icon: 'organization', permission: null },
+]
+
+const MENU_ENTRY =
+  'flex min-h-11 w-full cursor-pointer items-center gap-2.75 rounded-lg px-3 text-left wide:pointer-fine:min-h-9'
 
 /** What a tab opens with, besides itself. */
 interface Visit {
   tab: TabId
+  /** « Nouvelle discussion » from a discussion: another number, another one. */
+  fresh?: number
   /** « Discuter » (spec 009): the agent that the chat opens with. */
   agentId?: string
   conversationId?: string | null
@@ -472,19 +474,21 @@ function OrganizationShell({
 }) {
   const [selected, setSelected] = useState<TabId>(driveResult === null ? 'chat' : 'drive')
   const drive = useDriveConnection()
-  const groups = TAB_GROUPS.map((group) => ({
-    label: group.label,
-    tabs: group.tabs.filter(
-      (t) =>
-        t.permission === null ||
-        (organization.permissions.includes(t.permission) &&
-          (t.id !== 'browsers' || organization.copilot_access !== 'off')) ||
-        // Kept while it is open: the last connection of a Guest may just have been disconnected.
-        (t.id === 'drive' && (selected === 'drive' || hasDrive(drive))),
-    ),
-  }))
-  const tabs = groups.flatMap((group) => group.tabs)
+  const isOffered = (t: Tab) =>
+    t.permission === null ||
+    (organization.permissions.includes(t.permission) &&
+      (t.id !== 'browsers' || organization.copilot_access !== 'off')) ||
+    // Kept while it is open: the last connection of a Guest may just have been disconnected.
+    (t.id === 'drive' && (selected === 'drive' || hasDrive(drive)))
+  const mainTabs = MAIN_TABS.filter(isOffered)
+  const settingsTabs = SETTINGS_TABS.filter(isOffered)
+  const tabs = [...mainTabs, ...settingsTabs]
   const current = tabs.some((t) => t.id === selected) ? selected : 'chat'
+  const isSetting = (id: TabId) => settingsTabs.some((t) => t.id === id)
+  /** « Réglages »; open on arrival when the screen shown is one of them. */
+  const [settingsOpen, setSettingsOpen] = useState(driveResult !== null)
+  const settingsButton = useRef<HTMLButtonElement>(null)
+  const [draftMemory] = useState(createDraftMemory)
   /** T083: the tab asked for while leaving the current one would lose something, and what. */
   const [pending, setPending] = useState<{ visit: Visit; reason: LeaveReason } | null>(null)
   /** What the tab shown was opened with. */
@@ -512,7 +516,7 @@ function OrganizationShell({
 
   /** In a closed menu (phone), a tab cannot take the focus: the button of the menu does. */
   const focusTab = (id: TabId) => {
-    const tab = tabRefs.current.get(id)
+    const tab = tabRefs.current.get(id) ?? settingsButton.current
     tab?.focus()
     if (document.activeElement !== tab) menu?.focusButton()
   }
@@ -524,6 +528,8 @@ function OrganizationShell({
     if (id === 'drive') void drive.reload() // may have changed since: refused by Google (FR-8)
     else onDriveResultSeen()
     setSelected(id)
+    // Its entry must be there to take the focus.
+    if (isSetting(id)) flushSync(() => setSettingsOpen(true))
     focusTab(id)
   }
 
@@ -540,6 +546,7 @@ function OrganizationShell({
   }
   const select = (id: TabId) => {
     if (id !== current) leaveFor({ tab: id })
+    else if (id === 'chat') leaveFor({ tab: id, fresh: (visited.fresh ?? 0) + 1 })
     else show({ tab: id })
   }
   /** Even from the chat: a file on its way there would be lost (spec 016, FR-12). */
@@ -552,16 +559,16 @@ function OrganizationShell({
   }
 
   // WAI-ARIA tabs pattern, vertical: up, down, Home and End move and select (automatic activation).
-  const onKeyDown = (e: KeyboardEvent) => {
-    const index = tabs.findIndex((t) => t.id === current)
-    const last = tabs.length - 1
+  const onKeyDown = (e: KeyboardEvent, among: readonly Tab[]) => {
+    const index = among.findIndex((t) => tabRefs.current.get(t.id) === e.target)
+    const last = among.length - 1
     const next =
       e.key === 'ArrowDown'
         ? index === last
           ? 0
           : index + 1
         : e.key === 'ArrowUp'
-          ? index === 0
+          ? index <= 0
             ? last
             : index - 1
           : e.key === 'Home'
@@ -571,54 +578,50 @@ function OrganizationShell({
               : null
     if (next === null) return
     e.preventDefault()
-    select(tabs[next].id)
+    select(among[next].id)
   }
 
-  const tabList = (
-    <div
-      role="tablist"
-      aria-label="Sections de l'organisation"
-      aria-orientation="vertical"
-      onKeyDown={onKeyDown}
-      className="flex flex-col gap-4"
-    >
-      {groups.map((group) => (
-        <div key={group.label} role="presentation" className="flex flex-col gap-0.5">
-          {/* « Organisation » alone, open to everyone, is not a section to administer. */}
-          {group.tabs.some((t) => t.permission !== null) && (
-            <p aria-hidden="true" className="px-3 pb-1.5 text-[0.8125rem] text-muted">
-              {group.label}
-            </p>
-          )}
-          {group.tabs.map((t) => (
-            <button
-              key={t.id}
-              ref={(el) => {
-                if (el === null) tabRefs.current.delete(t.id)
-                else tabRefs.current.set(t.id, el)
-              }}
-              type="button"
-              role="tab"
-              id={tabId(t.id)}
-              aria-selected={t.id === current}
-              aria-controls={panelId(t.id)}
-              tabIndex={t.id === current ? 0 : -1}
-              onClick={() => {
-                select(t.id)
-                menu?.close()
-              }}
-              className={`flex min-h-11 cursor-pointer items-center gap-2.75 rounded-lg px-3 text-left wide:pointer-fine:min-h-9 ${
-                t.id === current ? 'bg-control font-semibold' : 'hover:bg-control/50'
-              }`}
-            >
-              <Icon name={t.icon} className="size-4.5" />
-              {t.label}
-            </button>
-          ))}
-        </div>
-      ))}
-    </div>
-  )
+  const tabList = (label: string, among: readonly Tab[], id?: string) => {
+    // One entry of each list is in the Tab order: the one shown, or the first.
+    const reached = among.some((t) => t.id === current) ? current : among[0].id
+    return (
+      <div
+        id={id}
+        role="tablist"
+        aria-label={label}
+        aria-orientation="vertical"
+        onKeyDown={(e) => onKeyDown(e, among)}
+        className="flex flex-col gap-0.5"
+      >
+        {among.map((t) => (
+          <button
+            key={t.id}
+            ref={(el) => {
+              if (el === null) tabRefs.current.delete(t.id)
+              else tabRefs.current.set(t.id, el)
+            }}
+            type="button"
+            role="tab"
+            id={tabId(t.id)}
+            aria-selected={t.id === current}
+            aria-controls={t.id === current ? panelId(t.id) : undefined}
+            tabIndex={t.id === reached ? 0 : -1}
+            onClick={() => {
+              select(t.id)
+              menu?.close()
+            }}
+            className={`${MENU_ENTRY} ${
+              t.id === current ? 'bg-control font-semibold' : 'hover:bg-control/50'
+            }`}
+          >
+            <Icon name={t.icon} className="size-4.5" />
+            {t.label}
+          </button>
+        ))}
+      </div>
+    )
+  }
+  const settingsId = `${baseId}-settings`
 
   return (
     <>
@@ -629,7 +632,22 @@ function OrganizationShell({
             <div className="order-last empty:hidden">
               <RecentConversations entries={recent} openedId={openedId} onOpen={openRecent} />
             </div>
-            {tabList}
+            <div className="flex flex-col gap-0.5">
+              {tabList("Sections de l'organisation", mainTabs)}
+              <button
+                ref={settingsButton}
+                type="button"
+                aria-expanded={settingsOpen}
+                aria-controls={settingsOpen ? settingsId : undefined}
+                onClick={() => setSettingsOpen(!settingsOpen)}
+                className={`${MENU_ENTRY} hover:bg-control/50`}
+              >
+                <Icon name="settings" className="size-4.5" />
+                Réglages
+                <Icon name="down" className={settingsOpen ? 'ml-auto size-4' : 'ml-auto size-4 -rotate-90'} />
+              </button>
+              {settingsOpen && tabList('Réglages', settingsTabs, settingsId)}
+            </div>
           </>,
           menu.sections,
         )}
@@ -671,7 +689,7 @@ function OrganizationShell({
       <div
         role="tabpanel"
         id={panelId(current)}
-        aria-labelledby={tabId(current)}
+        aria-label={tabs.find((t) => t.id === current)?.label}
         tabIndex={0}
         className={`min-h-0 flex-1 -outline-offset-2 ${
           OWN_HEADER.has(current)
@@ -685,6 +703,7 @@ function OrganizationShell({
         <LeaveGuardProvider value={guard.report}>
           <OpenMyDriveProvider value={() => select('drive')}>
             {current === 'chat' && (
+              <DraftMemoryContext value={draftMemory}>
               <ConversationChangedContext value={onConversationChanged}>
                 <SaveAsMethodProvider
                   value={
@@ -702,7 +721,7 @@ function OrganizationShell({
                     }}
                   >
                     <ChatPanel
-                      key={visited.agentId ?? 'chat'}
+                      key={`${visited.agentId ?? 'chat'} ${visited.fresh ?? 0}`}
                       orgId={organization.id}
                       permissions={organization.permissions}
                       initialAgent={visited.agentId}
@@ -713,6 +732,7 @@ function OrganizationShell({
                   </ForgeNavigationProvider>
                 </SaveAsMethodProvider>
               </ConversationChangedContext>
+              </DraftMemoryContext>
             )}
             {current === 'history' && (
               <HistoryPanel

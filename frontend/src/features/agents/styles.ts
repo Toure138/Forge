@@ -11,6 +11,11 @@ export const DANGER_BUTTON = `${BUTTON} text-warn`
 export const MAIN_BUTTON = `${PILL} bg-brand font-semibold text-on-brand hover:bg-brand-hover disabled:bg-control disabled:text-muted`
 
 /** The decision asked in the middle of a conversation, apart from « Envoyer ». */
+/** In the bar of the message field, with its name at every width (spec 050, FR-3). */
+export const BAR_BUTTON =
+  'inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full bg-control px-3 text-[0.9375rem] font-medium hover:bg-control-hover aria-expanded:bg-control-hover'
+export const BAR_ICON = 'size-4 hidden @lg:block'
+
 export const DARK_BUTTON = `${PILL} bg-ink font-semibold text-page hover:bg-muted disabled:bg-control disabled:text-muted`
 
 const SMALL =

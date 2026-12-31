@@ -44,8 +44,8 @@ const QWEN: CatalogModel = {
   data_destination: 'platform',
 }
 const NO_MODEL =
-  "Aucun modèle n'est utilisable pour cet agent dans votre organisation. Contactez un administrateur."
-const NO_DEFAULT = /Le modèle par défaut de votre organisation n'est pas utilisable pour cet agent/
+  "Aucun modèle n'est utilisable pour cet assistant dans votre organisation. Contactez un administrateur."
+const NO_DEFAULT = /Le modèle par défaut de votre organisation n'est pas utilisable pour cet assistant/
 
 const usable = (models: CatalogModel[], defaultId: string | null): UsableModels => ({
   models,
@@ -238,7 +238,7 @@ describe('ModelPicker', () => {
     expect(callsTo(spy, 'GET /api/agents/assistant/models')).toHaveLength(2)
   })
 
-  describe('agent configuré (spec 009)', () => {
+  describe('assistant configuré (spec 009)', () => {
     const AGENT = '99999999-9999-4999-8999-999999999999'
     const AGENT_MODELS = `GET /api/configured-agents/${AGENT}/models`
 

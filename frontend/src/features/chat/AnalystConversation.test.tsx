@@ -98,7 +98,7 @@ async function open(
     ...routes,
   })
   const view = render(<ChatPanel orgId={ORG} permissions={permissions} />)
-  await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'Analyste')
+  await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Assistant' }), 'Analyste')
   await userEvent.click(await screen.findByRole('checkbox', { name: /^Contrats/ }))
   await screen.findByText(GEMINI.display_name)
   return { spy, ...view }
@@ -411,7 +411,7 @@ describe('Analyste : progression et résultat', () => {
     const { spy } = await analyze(stream.handler)
     act(() => stream.push(METADATA + read(0, 2)))
     await screen.findByRole('button', { name: 'Arrêter' })
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Agent' }), 'Assistant')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Assistant' }), 'Assistant')
     expect(callsTo(spy, APPROVE)[0].signal?.aborted).toBe(true)
   })
 })

@@ -63,7 +63,7 @@ describe('actions agent.*', () => {
     [
       'agent.created',
       { agent_kind: 'rag', knowledge_base_ids: 'kb-1,kb-2' },
-      ["Type d'agent : agent sur documents", 'Bases : kb-1, kb-2'],
+      ["Type d'assistant : assistant sur documents", 'Bases : kb-1, kb-2'],
     ],
     [
       'agent.created',
@@ -82,7 +82,7 @@ describe('actions agent.*', () => {
       ['Version : 4', 'Champs modifiés : instructions, questions suggérées'],
     ],
     ['agent.duplicated', { copy_id: ALICE }, [`Copie : ${ALICE}`]],
-    ['agent.run', { agent_kind: 'rag', agent_version: 3 }, ["Type d'agent : agent sur documents", 'Version : 3']],
+    ['agent.run', { agent_kind: 'rag', agent_version: 3 }, ["Type d'assistant : assistant sur documents", 'Version : 3']],
     ['agent.run', { agent_version: 'trial' }, ['Version : essai du brouillon']],
     ['agent.shared', { scope: 'organization' }, ["Portée : toute l'organisation"]],
     [
@@ -105,7 +105,7 @@ describe('actions agent.*', () => {
       [
         `Personne concernée : ${ALICE}`,
         'Portée : une personne',
-        "Motif : devenue propriétaire de l'agent",
+        "Motif : devenue propriétaire de l'assistant",
       ],
     ],
     [
@@ -156,9 +156,9 @@ describe('actions agent.*', () => {
   })
 
   it.each([
-    ['agent_default_model_unavailable', "modèle par défaut de l'agent indisponible"],
-    ['no_readable_agent_knowledge_base', "aucune base de l'agent accessible à la personne"],
-    ['too_many_agent_knowledge_bases', "trop de bases branchées sur l'agent"],
+    ['agent_default_model_unavailable', "modèle par défaut de l'assistant indisponible"],
+    ['no_readable_agent_knowledge_base', "aucune base de l'assistant accessible à la personne"],
+    ['too_many_agent_knowledge_bases', "trop de bases branchées sur l'assistant"],
   ])("refus d'exécution : %s", (reason, label) => {
     const lines = detailLines(
       about('agent.run', {
@@ -172,7 +172,7 @@ describe('actions agent.*', () => {
     )
 
     expect(lines).toEqual([
-      "Type d'agent : agent sur documents",
+      "Type d'assistant : assistant sur documents",
       'Mode : en flux',
       'Résultat : refusée',
       `Motif : ${label}`,
@@ -310,11 +310,11 @@ describe('actions agent.*', () => {
   })
 
   it.each([
-    ['agent:run', 'interroger cet agent'],
-    ['agent:manage', 'modifier et partager cet agent'],
-    ['agent:delete', 'supprimer cet agent'],
-    ['agent:assign_owner', 'désigner le propriétaire de cet agent'],
-  ])('permission refusée sur un agent : %s', (permission, label) => {
+    ['agent:run', 'interroger cet assistant'],
+    ['agent:manage', 'modifier et partager cet assistant'],
+    ['agent:delete', 'supprimer cet assistant'],
+    ['agent:assign_owner', 'désigner le propriétaire de cet assistant'],
+  ])('permission refusée sur un assistant : %s', (permission, label) => {
     expect(detailLines(about('permission.denied', { permission }))).toEqual([
       `Permission : ${label}`,
     ])
@@ -331,7 +331,7 @@ describe('actions agent.*', () => {
     ])
   })
 
-  it("abrège l'identifiant d'un agent configuré et garde le nom d'un agent intégré", () => {
+  it("abrège l'identifiant d'un assistant configuré et garde le nom d'un assistant intégré", () => {
     const event = (target_id: string): AuditEvent => ({
       ...about('agent.run', {}, { target_id }),
       id: 1,
@@ -340,8 +340,8 @@ describe('actions agent.*', () => {
       outcome: 'success',
     })
 
-    expect(targetLabel(event(AGENT_ID))).toBe('Agent 0a1b2c3d')
-    expect(targetLabel(event('assistant'))).toBe('Agent assistant')
+    expect(targetLabel(event(AGENT_ID))).toBe('Assistant 0a1b2c3d')
+    expect(targetLabel(event('assistant'))).toBe('Assistant assistant')
     // Spec 018: a workflow by the start of its id, never by its name.
     expect(targetLabel({ ...event(AGENT_ID), target_type: 'workflow' })).toBe('Workflow 0a1b2c3d')
   })

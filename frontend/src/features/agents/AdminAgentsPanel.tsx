@@ -22,7 +22,7 @@ import { BUTTON, DANGER_BUTTON, FIELD } from './styles'
 import { type AdminItem, type AdminView, type MembersState, useAdminAgents } from './useAdminAgents'
 
 const KIND_LABELS: Readonly<Record<AdminItem['kind'], string>> = {
-  rag: 'Agent sur documents',
+  rag: 'Assistant sur documents',
   workflow: 'Workflow',
 }
 
@@ -94,7 +94,7 @@ export function AdminAgentsPanel({ organization, currentUserId, view, onChanged 
         {notice}
       </p>
       {agents.status === 'error' && (
-        <PartFailure what="Les agents" code={agents.code} onRetry={() => retry('agents')} />
+        <PartFailure what="Les assistants" code={agents.code} onRetry={() => retry('agents')} />
       )}
       {workflows.status === 'error' && (
         <PartFailure
@@ -108,8 +108,8 @@ export function AdminAgentsPanel({ organization, currentUserId, view, onChanged 
           <NothingFound />
         ) : (
           !partial && (
-            <ListEmpty title="Aucun agent dans l'organisation">
-              Les agents {withWorkflows && 'et les workflows '}créés par ses membres apparaîtront
+            <ListEmpty title="Aucun assistant dans l'organisation">
+              Les assistants {withWorkflows && 'et les workflows '}créés par ses membres apparaîtront
               ici.
             </ListEmpty>
           )
@@ -203,7 +203,7 @@ function AdminSheet(props: SheetProps) {
           className={DANGER_BUTTON}
         >
           {!isWorkflow
-            ? "Supprimer l'agent"
+            ? "Supprimer l'assistant"
             : item.is_method
               ? 'Supprimer la méthode'
               : 'Supprimer le workflow'}
@@ -308,7 +308,7 @@ function Designation({ item, currentUserId, members, busy, onDesignate }: SheetP
             `Vous pourrez lire ses ${isWorkflow ? 'consignes' : 'instructions'}. Cette désignation sera inscrite au journal d'audit. `}
           {isWorkflow && `${item.is_method ? MISSIONS_MAY_STOP : RUNS_MAY_STOP} `}
           {item.owner !== null &&
-            `L'ancien propriétaire perd l'accès, sauf si ${isWorkflow ? (item.is_method ? 'elle est partagée' : 'le workflow est partagé') : "l'agent est partagé"} avec lui.`}
+            `L'ancien propriétaire perd l'accès, sauf si ${isWorkflow ? (item.is_method ? 'elle est partagée' : 'le workflow est partagé') : "l'assistant est partagé"} avec lui.`}
         </ConfirmBox>
       )}
     </div>

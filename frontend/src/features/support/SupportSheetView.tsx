@@ -23,7 +23,7 @@ const AGENTS: Readonly<Record<SupportSheetError['agent'], string>> = {
   rag: 'Documents',
   analyst: 'Analyste',
   mission: 'Mission',
-  configured: 'Agent configuré',
+  configured: 'Assistant configuré',
   workflow: 'Workflow',
   workflow_proposal: 'Proposition de workflow',
 }

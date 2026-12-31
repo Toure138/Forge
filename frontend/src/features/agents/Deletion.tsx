@@ -5,7 +5,7 @@ import { DANGER_BUTTON } from './styles'
 import { codeOf } from './useConfiguredAgents'
 
 interface Props {
-  /** What the button says: « Supprimer l'agent ». */
+  /** What the button says: « Supprimer l'assistant ». */
   label: string
   /** Of what would be deleted: plain text. */
   name: string

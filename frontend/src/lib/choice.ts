@@ -19,7 +19,7 @@ export const MODE_AGENTS: Readonly<Record<ChoiceMode, string>> = {
 
 export const USAGE_LABELS: Readonly<Record<UsageMode, string>> = {
   ...MODE_LABELS,
-  configured: 'Agents partagés',
+  configured: 'Assistants partagés',
   choice: 'Choix du mode',
   photo: 'Lecture de photos',
   guide: "Création d'assistants",
@@ -59,7 +59,17 @@ export function mostSentence({ max_cost_usd, cost_of }: ChoiceView): string {
   }
 }
 
-/** « Question sur documents · Gemini 4 Hydrogen · 0,03 $ au plus », for a screen reader too. */
+/** An answer costs little, and far less than its maximum: read under « Détails » (spec 050, FR-8). */
+const TELLS_ITS_COST: Readonly<Record<ChoiceMode, boolean>> = {
+  direct: false,
+  question: false,
+  analysis: true,
+  mission: true,
+}
+
+/** « Analyse · Gemini 4 Hydrogen · 0,03 $ au plus », for a screen reader too. */
 export function choiceSentence(choice: ChoiceView): string {
-  return [MODE_LABELS[choice.mode], choice.model.display_name, mostSentence(choice)].join(' · ')
+  const said = [MODE_LABELS[choice.mode], choice.model.display_name]
+  if (TELLS_ITS_COST[choice.mode]) said.push(mostSentence(choice))
+  return said.join(' · ')
 }

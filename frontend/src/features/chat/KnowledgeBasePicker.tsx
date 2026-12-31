@@ -65,7 +65,7 @@ const WORDING: Readonly<Record<Purpose, Wording>> = {
   },
   agent: {
     legend: 'Bases interrogées',
-    full: `${MAX_CONVERSATION_KNOWLEDGE_BASES} bases au plus par agent.`,
+    full: `${MAX_CONVERSATION_KNOWLEDGE_BASES} bases au plus par assistant.`,
     chosen: null,
     ...ROWS,
     unreadable: "Vous n'y avez plus accès. Elle sert encore aux personnes qui peuvent la lire.",

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
@@ -112,7 +112,24 @@ function backend(
   })
 }
 
-const tabNames = () => screen.queryAllByRole('tab').map((t) => t.textContent)
+/** « Réglages » is folded at first (spec 050). */
+const openSettings = () => {
+  const button = screen.getByRole('button', { name: 'Réglages' })
+  if (button.getAttribute('aria-expanded') === 'false') fireEvent.click(button)
+}
+const settingsTab = (name: string) => {
+  openSettings()
+  return screen.getByRole('tab', { name })
+}
+const findSettingsTab = async (name: string) => {
+  await screen.findByRole('button', { name: 'Réglages' })
+  openSettings()
+  return screen.findByRole('tab', { name })
+}
+const tabNames = () => {
+  openSettings()
+  return screen.queryAllByRole('tab').map((t) => t.textContent)
+}
 
 beforeEach(() => {
   localStorage.clear()
@@ -172,10 +189,10 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Acme' })).toBeInTheDocument()
     expect(screen.getByText('Bob Martin')).toBeInTheDocument()
     expect(tabNames()).toEqual([
-      'Chat',
+      'Nouvelle discussion',
+      'Mes assistants',
+      'Mes fichiers',
       'Historique',
-      'Agents',
-      'Bases de connaissances',
       'Mon Drive',
       'Dépenses',
       'Membres',
@@ -184,7 +201,7 @@ describe('App', () => {
       'Modèles',
       'Organisation',
     ])
-    await userEvent.click(screen.getByRole('tab', { name: 'Membres' }))
+    await userEvent.click(settingsTab('Membres'))
     expect(await screen.findByRole('table', { name: 'Membres' })).toBeInTheDocument()
 
     await userEvent.selectOptions(
@@ -194,24 +211,24 @@ describe('App', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
     expect(tabNames()).toEqual([
-      'Chat',
+      'Nouvelle discussion',
+      'Mes assistants',
+      'Mes fichiers',
       'Historique',
-      'Agents',
-      'Bases de connaissances',
       'Mon Drive',
       'Dépenses',
       'Organisation',
     ])
-    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Nouvelle discussion' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('table', { name: 'Membres' })).not.toBeInTheDocument()
     expect(localStorage.getItem('forge.activeOrganizationId')).toBe('org-globex')
   })
 
   const ALL_TABS = [
-    'Chat',
+    'Nouvelle discussion',
+    'Mes assistants',
+    'Mes fichiers',
     'Historique',
-    'Agents',
-    'Bases de connaissances',
     'Mon Drive',
     'Dépenses',
     'Membres',
@@ -223,9 +240,9 @@ describe('App', () => {
   it.each([
     [
       'member',
-      ['Chat', 'Historique', 'Agents', 'Bases de connaissances', 'Mon Drive', 'Dépenses', 'Organisation'],
+      ['Nouvelle discussion', 'Mes assistants', 'Mes fichiers', 'Historique', 'Mon Drive', 'Dépenses', 'Organisation'],
     ],
-    ['guest', ['Chat', 'Historique', 'Dépenses', 'Organisation']],
+    ['guest', ['Nouvelle discussion', 'Historique', 'Dépenses', 'Organisation']],
     ['admin', ALL_TABS],
     ['owner', ALL_TABS],
   ] as const)('management tabs follow permissions [%s]', async (role, tabs) => {
@@ -246,7 +263,8 @@ describe('App', () => {
     const organization = { ...ACME, role, copilot_access }
     backend([organization], { 'GET /api/copilot/links': json([]) })
     render(<App />)
-    await screen.findByRole('tab', { name: 'Chat' })
+    await screen.findByRole('tab', { name: 'Nouvelle discussion' })
+    openSettings()
     const tab = screen.queryByRole('tab', { name: 'Mes navigateurs' })
     expect(tab !== null).toBe(isShown)
     if (tab === null) return
@@ -263,7 +281,7 @@ describe('App', () => {
       ],
     })
     render(<App />)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Dépenses' }))
+    await userEvent.click(await findSettingsTab('Dépenses'))
     expect(screen.getByRole('tabpanel', { name: 'Dépenses' })).toBeInTheDocument()
     // The screen has its own header: one title only.
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Dépenses')
@@ -274,6 +292,7 @@ describe('App', () => {
       'Globex (Membre)',
     )
     expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
+    openSettings()
     expect(screen.queryByRole('tab', { name: 'Dépenses' })).not.toBeInTheDocument()
   })
 
@@ -283,7 +302,7 @@ describe('App', () => {
     render(<App />)
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Modèles' }))
+    await userEvent.click(settingsTab('Modèles'))
 
     expect(
       await screen.findByRole('table', { name: 'Catalogue des modèles' }),
@@ -298,6 +317,7 @@ describe('App', () => {
     )
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
+    openSettings()
     expect(screen.queryByRole('tab', { name: 'Modèles' })).not.toBeInTheDocument()
     expect(screen.queryByRole('table', { name: 'Catalogue des modèles' })).not.toBeInTheDocument()
     expect(callsTo(spy, 'GET /api/organization/models')).toHaveLength(1)
@@ -306,7 +326,7 @@ describe('App', () => {
   // Spec 009, T023.
   const JURIDIQUE = { ...AGENT_JURIDIQUE, is_owner: true, readable_knowledge_bases: 2 }
 
-  it('« Agents » suit configured_agents:create, jamais le rôle', async () => {
+  it('« Assistants » suit configured_agents:create, jamais le rôle', async () => {
     const withoutCreation = PERMISSIONS_OF.admin.filter((p) => p !== 'configured_agents:create')
     backend([ACME], {
       'GET /api/organization': json({ ...ACME, permissions: withoutCreation }),
@@ -314,8 +334,8 @@ describe('App', () => {
     render(<App />)
 
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
-    expect(screen.queryByRole('tab', { name: 'Agents' })).not.toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Membres' })).toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Mes assistants' })).not.toBeInTheDocument()
+    expect(settingsTab('Membres')).toBeInTheDocument()
   })
 
   it('après une suppression, la liste du chat est à jour quand on y revient', async () => {
@@ -334,28 +354,28 @@ describe('App', () => {
     render(<App />)
     expect(await screen.findByRole('option', { name: /^Juridique/ })).toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Agents' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Mes assistants' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
-    await userEvent.click(await screen.findByRole('button', { name: "Supprimer l'agent" }))
+    await userEvent.click(await screen.findByRole('button', { name: "Supprimer l'assistant" }))
     await userEvent.click(screen.getByRole('button', { name: 'Supprimer' }))
     await screen.findByText('« Juridique » est supprimé.')
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Nouvelle discussion' }))
     expect(await screen.findByRole('option', { name: 'Assistant' })).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: /^Juridique/ })).not.toBeInTheDocument()
   })
 
-  it('« Discuter » ouvre le chat sur cet agent', async () => {
+  it('« Discuter » ouvre le chat sur cet assistant', async () => {
     backend([ACME], {
       'GET /api/configured-agents': json([JURIDIQUE]),
       [`GET /api/configured-agents/${JURIDIQUE.id}/models`]: json(USABLE_DEFAULT_ONLY),
     })
     render(<App />)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Agents' }))
+    await userEvent.click(await screen.findByRole('tab', { name: 'Mes assistants' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Discuter' }))
 
-    expect(await screen.findByRole('combobox', { name: 'Agent' })).toHaveValue(JURIDIQUE.id)
-    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveFocus()
+    expect(await screen.findByRole('combobox', { name: 'Assistant' })).toHaveValue(JURIDIQUE.id)
+    expect(screen.getByRole('tab', { name: 'Nouvelle discussion' })).toHaveFocus()
   })
 
   it('« Forge » s’ouvre en premier si la plateforme le dit, et sa carte mène à un écran (spec 040)', async () => {
@@ -373,26 +393,26 @@ describe('App', () => {
       'POST /api/forge/actions': json({ thread_id: '6f1c1a52-8a52-4f55-9a3e-7f1f6b1d2c11' }, 201),
     })
     render(<App />)
-    expect(await screen.findByRole('combobox', { name: 'Agent' })).toHaveDisplayValue('Forge')
+    expect(await screen.findByRole('combobox', { name: 'Assistant' })).toHaveDisplayValue('Forge')
     await userEvent.type(screen.getByLabelText('Message'), 'Combien ai-je dépensé ?{Enter}')
     await userEvent.click(await screen.findByRole('button', { name: "Ouvrir l'écran" }))
     expect(await screen.findByRole('tab', { name: 'Dépenses', selected: true })).toHaveFocus()
   })
 
-  it('changer d’onglet demande avant de perdre un agent non enregistré', async () => {
+  it('changer d’onglet demande avant de perdre un assistant non enregistré', async () => {
     backend([ACME])
     render(<App />)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Agents' }))
+    await userEvent.click(await screen.findByRole('tab', { name: 'Mes assistants' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Créer' }))
-    await userEvent.click(screen.getByRole('button', { name: /^Agent simple/ }))
+    await userEvent.click(screen.getByRole('button', { name: /^Assistant simple/ }))
     await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Nouvelle discussion' }))
 
     expect(screen.queryByText(/dépôts/)).not.toBeInTheDocument()
     const dialog = screen.getByRole('alertdialog', { name: 'Quitter sans enregistrer ?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Rester' }))
-    expect(screen.getByRole('tab', { name: 'Agents' })).toHaveFocus()
+    expect(screen.getByRole('tab', { name: 'Mes assistants' })).toHaveFocus()
     expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveValue('Accueil')
   })
 
@@ -408,26 +428,26 @@ describe('App', () => {
     })
     render(<App />)
     const openRun = async () => {
-      await userEvent.click(await screen.findByRole('tab', { name: 'Agents' }))
+      await userEvent.click(await screen.findByRole('tab', { name: 'Mes assistants' }))
       await userEvent.click(await screen.findByRole('button', { name: /^Répondre à/ }))
       await screen.findByRole('heading', { name: 'Documents à approuver' })
     }
     await openRun()
-    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Nouvelle discussion' }))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Nouvelle discussion' })).toHaveAttribute('aria-selected', 'true')
 
     await openRun()
     await userEvent.click(screen.getByRole('button', { name: 'Approuver' }))
     stream.push(RUN_STARTED)
     await screen.findByRole('region', { name: 'Exécution en cours' })
-    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Nouvelle discussion' }))
 
     const dialog = screen.getByRole('alertdialog', { name: "Quitter et arrêter l'exécution ?" })
     expect(dialog).toHaveAccessibleDescription(/L'exécution sera arrêtée/)
     expect(callsTo(spy, APPROVE_RUN)[0].signal?.aborted).toBe(false)
     await userEvent.click(within(dialog).getByRole('button', { name: 'Arrêter et quitter' }))
-    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Nouvelle discussion' })).toHaveAttribute('aria-selected', 'true')
     expect(callsTo(spy, APPROVE_RUN)[0].signal?.aborted).toBe(true)
   })
 
@@ -437,10 +457,10 @@ describe('App', () => {
     render(<App />)
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Bases de connaissances' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Mes fichiers' }))
 
     expect(
-      await screen.findByRole('tabpanel', { name: 'Bases de connaissances' }),
+      await screen.findByRole('tabpanel', { name: 'Mes fichiers' }),
     ).toBeInTheDocument()
     expect(await screen.findByRole('row', { name: /Contrats/ })).toBeInTheDocument()
     const [list] = callsTo(spy, 'GET /api/knowledge-bases')
@@ -454,9 +474,9 @@ describe('App', () => {
     )
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Globex' })).toBeInTheDocument()
-    expect(screen.queryByRole('tab', { name: 'Bases de connaissances' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tab', { name: 'Mes fichiers' })).not.toBeInTheDocument()
     expect(screen.queryByRole('table', { name: 'Mes bases' })).not.toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Nouvelle discussion' })).toHaveAttribute('aria-selected', 'true')
     expect(callsTo(spy, 'GET /api/knowledge-bases')).toHaveLength(1)
   })
 
@@ -485,15 +505,15 @@ describe('App', () => {
     })
     render(<App />)
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
-    await userEvent.click(screen.getByRole('tab', { name: 'Bases de connaissances' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Mes fichiers' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
     await userEvent.upload(await screen.findByLabelText('Choisir des fichiers'), [
       new File(['%PDF-1.7'], 'a.pdf', { type: 'application/pdf' }),
     ])
     await vi.waitFor(() => expect(callsTo(spy, upload)).toHaveLength(1))
-    const bases = screen.getByRole('tab', { name: 'Bases de connaissances' })
+    const bases = screen.getByRole('tab', { name: 'Mes fichiers' })
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Nouvelle discussion' }))
 
     const dialog = screen.getByRole('alertdialog', { name: 'Dépôts en cours' })
     expect(dialog).toHaveTextContent(
@@ -509,22 +529,22 @@ describe('App', () => {
     expect(bases).toHaveFocus()
     expect(callsTo(spy, upload)[0].signal?.aborted).toBe(false)
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Nouvelle discussion' }))
     await userEvent.click(screen.getByRole('button', { name: 'Rester' }))
     expect(screen.getByRole('heading', { name: 'Contrats' })).toBeInTheDocument()
     expect(bases).toHaveFocus()
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Nouvelle discussion' }))
     await userEvent.click(screen.getByRole('button', { name: 'Quitter quand même' }))
 
-    expect(await screen.findByRole('tabpanel', { name: 'Chat' })).toBeInTheDocument()
-    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveFocus()
+    expect(await screen.findByRole('tabpanel', { name: 'Nouvelle discussion' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Nouvelle discussion' })).toHaveFocus()
     expect(screen.queryByRole('heading', { name: 'Contrats' })).not.toBeInTheDocument()
     expect(callsTo(spy, upload)[0].signal?.aborted).toBe(true)
 
     // Nothing in progress any more: the tabs change without a question.
-    await userEvent.click(screen.getByRole('tab', { name: 'Bases de connaissances' }))
-    await userEvent.click(screen.getByRole('tab', { name: 'Organisation' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Mes fichiers' }))
+    await userEvent.click(settingsTab('Organisation'))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(screen.getByRole('tabpanel', { name: 'Organisation' })).toBeInTheDocument()
   })
@@ -534,7 +554,7 @@ describe('App', () => {
     render(<App />)
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Membres' }))
+    await userEvent.click(settingsTab('Membres'))
 
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Votre session a pris fin, reconnectez-vous.',
@@ -586,7 +606,7 @@ describe('App', () => {
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
     expect(document.body).toHaveFocus() // nothing is taken when the page opens
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Organisation' }))
+    await userEvent.click(settingsTab('Organisation'))
     await userEvent.click(screen.getByRole('button', { name: "Quitter l'organisation" }))
     await userEvent.click(screen.getByRole('button', { name: 'Confirmer le départ' }))
     expect(
@@ -609,7 +629,7 @@ describe('App', () => {
       'GET /api/drive/connection': json(DRIVE_GUEST),
     })
     render(<App />)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Organisation' }))
+    await userEvent.click(await findSettingsTab('Organisation'))
     screen.getByRole('button', { name: "Supprimer l'organisation" }).focus()
     await userEvent.keyboard('{Enter}')
     expect(await screen.findByLabelText("Nom de l'organisation")).toHaveFocus()
@@ -625,7 +645,7 @@ describe('App', () => {
     await userEvent.tab()
     expect(cancel).toHaveFocus()
     await userEvent.keyboard('{Enter}')
-    expect(await screen.findByRole('tab', { name: 'Chat' })).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: 'Nouvelle discussion' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: 'Acme' })).toHaveFocus()
     expect(screen.getByText('La suppression est annulée.')).toHaveAttribute('aria-live', 'polite')
     expect(callsTo(spy, 'POST /api/organization/deletion')[0].body).toEqual({ name: 'Acme' })
@@ -635,7 +655,7 @@ describe('App', () => {
     const spy = backend([ACME, { ...GLOBEX, role: 'guest' }])
     render(<App />)
 
-    expect(await screen.findByRole('combobox', { name: 'Agent' })).toBeInTheDocument()
+    expect(await screen.findByRole('combobox', { name: 'Assistant' })).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(callsTo(spy, 'GET /api/agents')[0].headers.get('X-Organization-Id')).toBe('org-acme')
 
@@ -645,9 +665,9 @@ describe('App', () => {
     )
 
     expect(
-      await screen.findByText("Aucun agent ne vous est partagé pour l'instant."),
+      await screen.findByText("Aucun assistant ne vous est partagé pour l'instant."),
     ).toBeInTheDocument()
-    expect(screen.queryByRole('combobox', { name: 'Agent' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'Assistant' })).not.toBeInTheDocument()
     expect(callsTo(spy, 'GET /api/agents')).toHaveLength(1)
   })
 
@@ -700,9 +720,9 @@ describe('App', () => {
     await vi.waitFor(() => expect(titles()).toEqual(['Bonjour', 'Bail 2027', 'Congés']))
 
     // Something would be lost: asked first, then the conversation asked for.
-    await userEvent.click(screen.getByRole('tab', { name: 'Agents' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Mes assistants' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Créer' }))
-    await userEvent.click(screen.getByRole('button', { name: /^Agent simple/ }))
+    await userEvent.click(screen.getByRole('button', { name: /^Assistant simple/ }))
     await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
     await userEvent.click(within(menu).getByRole('button', { name: 'Congés' }))
     expect(screen.queryByText('Question de Congés')).toBeNull()
@@ -734,24 +754,25 @@ describe('App', () => {
     await user.click(screen.getByRole('tab', { name: 'Historique' }))
     const past = await screen.findByRole('group', { name: 'Conversations' })
     await user.click(within(past).getAllByRole('button')[0])
-    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Nouvelle discussion' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('Une question pass\u00e9e')).toBeInTheDocument()
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Bonjour{Enter}')
     expect(callsTo(spy, 'POST /api/agents/assistant/stream').map((call) => call.body)).toEqual([
       { message: 'Bonjour', thread_id: 'conv' },
     ])
     await user.click(screen.getByRole('button', { name: 'Nouveau' }))
-    expect(await screen.findByRole('combobox', { name: 'Agent' })).toBeInTheDocument()
+    expect(await screen.findByRole('combobox', { name: 'Assistant' })).toBeInTheDocument()
   })
 
   it('chaque écran porte son nom dans le menu, avec une icône à lui (spec 046, AC-1, AC-2)', async () => {
     backend([ACME])
     render(<App />)
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
+    openSettings()
     const tabs = screen.getAllByRole('tab')
     const icons = tabs.map((tab) => tab.querySelector('path')?.getAttribute('d'))
     expect(new Set(icons).size).toBe(tabs.length)
-    const scrolled = screen.getByRole('tablist').parentElement
+    const scrolled = screen.getAllByRole('tablist')[0].parentElement?.parentElement
     expect(scrolled).not.toContainElement(screen.getByRole('button', { name: 'Déconnexion' }))
     for (const tab of tabs.slice(1)) {
       await userEvent.click(tab)
@@ -765,59 +786,63 @@ describe('App', () => {
     backend([ACME])
     render(<App />)
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
-    const chat = screen.getByRole('tab', { name: 'Chat' })
+    const chat = screen.getByRole('tab', { name: 'Nouvelle discussion' })
 
     for (let i = 0; i < 10 && document.activeElement !== chat; i++) await userEvent.tab()
     expect(chat).toHaveFocus()
 
     await userEvent.keyboard('{ArrowDown}')
-    expect(screen.getByRole('tab', { name: 'Historique' })).toHaveFocus()
-    expect(await screen.findByRole('heading', { level: 1, name: 'Historique' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Mes assistants' })).toHaveFocus()
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Mes assistants' }),
+    ).toBeInTheDocument()
 
     await userEvent.keyboard('{ArrowDown}')
-    expect(screen.getByRole('tab', { name: 'Agents' })).toHaveFocus()
-    expect(await screen.findByRole('heading', { level: 1, name: 'Agents' })).toBeInTheDocument()
-
-    await userEvent.keyboard('{ArrowDown}')
-    const bases = screen.getByRole('tab', { name: 'Bases de connaissances' })
+    const bases = screen.getByRole('tab', { name: 'Mes fichiers' })
     expect(bases).toHaveFocus()
     expect(bases).toHaveAttribute('aria-selected', 'true')
-    expect(
-      await screen.findByRole('tabpanel', { name: 'Bases de connaissances' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('tabpanel', { name: 'Mes fichiers' })).toBeInTheDocument()
     expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
 
     await userEvent.keyboard('{ArrowDown}')
-    expect(screen.getByRole('tab', { name: 'Mon Drive' })).toHaveFocus()
-    expect(await screen.findByRole('heading', { name: 'Mon Drive' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Historique' })).toHaveFocus()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Historique' })).toBeInTheDocument()
 
+    // Then « Réglages », and its own entries.
+    await userEvent.tab()
+    expect(screen.getByRole('button', { name: 'Réglages' })).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    await userEvent.tab()
+    expect(screen.getByRole('tab', { name: 'Mon Drive' })).toHaveFocus()
     await userEvent.keyboard('{ArrowDown}')
     expect(screen.getByRole('tab', { name: 'Dépenses' })).toHaveFocus()
     expect(await screen.findByRole('heading', { level: 1, name: 'Dépenses' })).toBeInTheDocument()
 
     await userEvent.keyboard('{ArrowDown}')
-    const members = screen.getByRole('tab', { name: 'Membres' })
-    expect(members).toHaveFocus()
-    expect(members).toHaveAttribute('aria-selected', 'true')
+    expect(settingsTab('Membres')).toHaveFocus()
     expect(await screen.findByRole('tabpanel', { name: 'Membres' })).toBeInTheDocument()
 
     await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}')
-    const models = screen.getByRole('tab', { name: 'Modèles' })
-    expect(models).toHaveFocus()
+    expect(settingsTab('Modèles')).toHaveFocus()
     expect(await screen.findByRole('tabpanel', { name: 'Modèles' })).toBeInTheDocument()
     await userEvent.keyboard('{ArrowUp}')
-    expect(screen.getByRole('tab', { name: 'Journal' })).toHaveFocus()
+    expect(settingsTab('Journal')).toHaveFocus()
 
     await userEvent.keyboard('{End}')
-    expect(screen.getByRole('tab', { name: 'Organisation' })).toHaveFocus()
+    expect(settingsTab('Organisation')).toHaveFocus()
     expect(screen.getByRole('tabpanel', { name: 'Organisation' })).toBeInTheDocument()
-
     await userEvent.keyboard('{ArrowDown}')
+    expect(settingsTab('Mon Drive')).toHaveFocus()
+
+    await userEvent.keyboard('{Shift>}{Tab}{Tab}{/Shift}')
     expect(chat).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
 
     // The selected tab is the only one in the Tab order (roving tabindex).
     await userEvent.tab()
-    expect(screen.getByRole('tabpanel', { name: 'Chat' })).toHaveFocus()
+    await userEvent.tab()
+    await userEvent.tab()
+    expect(screen.getByRole('tabpanel', { name: 'Nouvelle discussion' })).toHaveFocus()
   })
 
   it('menu vertical : haut et bas, Début et Fin ; gauche et droite ne font rien', async () => {
@@ -825,8 +850,8 @@ describe('App', () => {
     render(<App />)
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
     expect(screen.getByRole('tablist')).toHaveAttribute('aria-orientation', 'vertical')
-    const chat = screen.getByRole('tab', { name: 'Chat' })
-    const organization = screen.getByRole('tab', { name: 'Organisation' })
+    const chat = screen.getByRole('tab', { name: 'Nouvelle discussion' })
+    const organization = screen.getByRole('tab', { name: 'Historique' })
     chat.focus()
 
     await userEvent.keyboard('{ArrowRight}{ArrowLeft}{ArrowLeft}')
@@ -840,6 +865,51 @@ describe('App', () => {
     expect(chat).toHaveFocus()
     await userEvent.keyboard('{End}')
     expect(organization).toHaveFocus()
+  })
+
+  it('« Réglages » se déplie avec un de ses écrans, et se replie (spec 050, AC-4)', async () => {
+    backend([ACME])
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
+      'Nouvelle discussion',
+      'Mes assistants',
+      'Mes fichiers',
+      'Historique',
+    ])
+    await userEvent.click(settingsTab('Membres'))
+    expect(await screen.findByRole('table', { name: 'Membres' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Réglages' }))
+    expect(screen.queryByRole('tab', { name: 'Membres' })).not.toBeInTheDocument()
+    expect(screen.getByRole('tabpanel', { name: 'Membres' })).toBeInTheDocument()
+  })
+
+  it('le texte tapé attend le retour d’un autre écran ; une discussion de plus à la demande (AC-4, AC-6)', async () => {
+    backend([ACME])
+    render(<App />)
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Message' }), 'Mes ventes de mai')
+    await userEvent.click(screen.getByRole('tab', { name: 'Historique' }))
+    await screen.findByRole('heading', { level: 1, name: 'Historique' })
+    await userEvent.click(screen.getByRole('tab', { name: 'Nouvelle discussion' }))
+    const field = await screen.findByRole('textbox', { name: 'Message' })
+    expect(field).toHaveValue('Mes ventes de mai')
+    await userEvent.click(screen.getByRole('tab', { name: 'Nouvelle discussion' }))
+    expect(field).not.toBeInTheDocument()
+    expect(await screen.findByRole('textbox', { name: 'Message' })).toHaveValue('Mes ventes de mai')
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain('ventes')
+  })
+
+  it('le menu se replie sur ordinateur et revient avec son bouton (spec 050, FR-4)', async () => {
+    backend([ACME])
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+    const menu = screen.getByRole('navigation', { name: 'Menu principal' })
+    await userEvent.click(screen.getByRole('button', { name: 'Replier le menu' }))
+    expect(menu).toHaveClass('wide:hidden')
+    expect(screen.getByRole('button', { name: 'Ouvrir le menu' })).toHaveFocus()
+    await userEvent.keyboard('{Enter}')
+    expect(menu).not.toHaveClass('wide:hidden')
+    expect(screen.getByRole('button', { name: 'Replier le menu' })).toHaveFocus()
   })
 
   // jsdom has no layout: the button that opens the menu on a phone is always there in the tests.
@@ -859,7 +929,7 @@ describe('App', () => {
   it('téléphone : le menu se ferme par Échap ou son bouton, le focus revient', async () => {
     backend([ACME])
     render(<App />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
     expectMenuClosed()
 
     await openMenu()
@@ -876,18 +946,18 @@ describe('App', () => {
   it('téléphone : le menu se ferme après un choix, pas pendant le parcours aux flèches', async () => {
     backend([ACME])
     render(<App />)
-    await screen.findByRole('combobox', { name: 'Agent' })
+    await screen.findByRole('combobox', { name: 'Assistant' })
 
     await openMenu()
-    await userEvent.click(screen.getByRole('tab', { name: 'Membres' }))
+    await userEvent.click(settingsTab('Membres'))
     expect(await screen.findByRole('tabpanel', { name: 'Membres' })).toBeInTheDocument()
     expectMenuClosed()
     expect(menuButton()).toHaveFocus()
 
     await openMenu()
-    screen.getByRole('tab', { name: 'Membres' }).focus()
+    settingsTab('Membres').focus()
     await userEvent.keyboard('{ArrowDown}{ArrowDown}')
-    expect(screen.getByRole('tab', { name: 'Journal' })).toHaveFocus()
+    expect(settingsTab('Journal')).toHaveFocus()
     expect(screen.getByRole('button', { name: 'Fermer le menu' })).toBeInTheDocument()
     await userEvent.keyboard('{Enter}')
     expectMenuClosed()
@@ -912,14 +982,14 @@ describe('App', () => {
       'POST /api/knowledge-bases/kb-contrats/documents': () => new Promise<Response>(() => {}),
     })
     render(<App />)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Bases de connaissances' }))
+    await userEvent.click(await screen.findByRole('tab', { name: 'Mes fichiers' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
     await userEvent.upload(await screen.findByLabelText('Choisir des fichiers'), [
       new File(['%PDF-1.7'], 'a.pdf', { type: 'application/pdf' }),
     ])
 
     await openMenu()
-    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Nouvelle discussion' }))
 
     expectMenuClosed()
     expect(screen.getByRole('alertdialog', { name: 'Dépôts en cours' })).toBeInTheDocument()
@@ -932,7 +1002,7 @@ describe('App', () => {
       'GET /api/drive/connection': [json(DRIVE_CONNECTED), json(DRIVE_NOT_CONNECTED)],
     })
     render(<App />)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Mon Drive' }))
+    await userEvent.click(await findSettingsTab('Mon Drive'))
 
     expect(await screen.findByText('Statut : Non connecté')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Connecter mon Drive' })).toBeInTheDocument()
@@ -947,7 +1017,7 @@ describe('App', () => {
     })
     render(<App />)
 
-    await userEvent.click(await screen.findByRole('tab', { name: 'Mon Drive' }))
+    await userEvent.click(await findSettingsTab('Mon Drive'))
     expect(await screen.findByText('Statut : Connecté')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Déconnecter mon Drive' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Connecter mon Drive' })).not.toBeInTheDocument()
@@ -962,8 +1032,8 @@ describe('App', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Votre Drive est connecté.')
     expect(window.location.search).toBe('')
 
-    await userEvent.click(screen.getByRole('tab', { name: 'Chat' }))
-    await userEvent.click(screen.getByRole('tab', { name: 'Mon Drive' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Nouvelle discussion' }))
+    await userEvent.click(settingsTab('Mon Drive'))
     expect(await screen.findByText('Statut : Connecté')).toBeInTheDocument()
     expect(screen.queryByText('Votre Drive est connecté.')).not.toBeInTheDocument()
   })
@@ -1014,7 +1084,7 @@ describe('retour drive_export dans la fenêtre ouverte par Forge (spec 022, FR-1
     backend([ACME])
     render(<App />)
 
-    expect(await screen.findByRole('tab', { name: 'Chat' })).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: 'Nouvelle discussion' })).toBeInTheDocument()
     expect(window.location.search).toBe('')
     expect(screen.queryByText(/Vous pouvez fermer cette fenêtre/)).not.toBeInTheDocument()
   })
@@ -1036,7 +1106,7 @@ describe('retour drive_export dans la fenêtre ouverte par Forge (spec 022, FR-1
 
     render(<App />)
     // The screen of an organization has its own frame: not while it loads.
-    if (organizations.length > 0) await screen.findByRole('tab', { name: 'Chat' })
+    if (organizations.length > 0) await screen.findByRole('tab', { name: 'Nouvelle discussion' })
     await userEvent.click(await screen.findByRole('button', { name: 'Support' }))
     expect(screen.getByRole('dialog', { name: 'Support' })).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
@@ -1062,7 +1132,7 @@ describe('retour drive_export dans la fenêtre ouverte par Forge (spec 022, FR-1
         : {},
     )
     render(<App />)
-    await userEvent.click(await screen.findByRole('tab', { name: 'Organisation' }))
+    await userEvent.click(await findSettingsTab('Organisation'))
 
     if (isShown) expect(await screen.findByText(/Accès de support ouvert jusqu'au/)).toBeVisible()
     else expect(callsTo(spy, 'GET /api/organization/support')).toHaveLength(0)

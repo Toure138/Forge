@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { PageHeader } from '../layout/PageHeader'
 
-const NO_SHARED_AGENT = "Aucun agent ne vous est partagé pour l'instant."
+const NO_SHARED_AGENT = "Aucun assistant ne vous est partagé pour l'instant."
 
 /**
  * The header and the conversation. While sources are open (`data-source`), the right part of a

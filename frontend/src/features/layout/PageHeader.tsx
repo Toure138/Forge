@@ -36,7 +36,7 @@ function MenuButton() {
       aria-label="Ouvrir le menu"
       aria-expanded={menu.open}
       onClick={menu.show}
-      className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full bg-control hover:bg-control-hover wide:hidden"
+      className={`grid size-11 shrink-0 cursor-pointer place-items-center rounded-full bg-control hover:bg-control-hover ${menu.folded ? '' : 'wide:hidden'}`}
     >
       <Icon name="menu" className="size-4.5" />
     </button>

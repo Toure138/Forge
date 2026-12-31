@@ -75,7 +75,7 @@ export function ApprovalStep({
         </h2>
         <p className="mt-1 text-sm text-pretty text-muted">
           {waitingLabel(approval)}. Vous pouvez fermer cette page : l'exécution vous attend dans
-          « Agents ».
+          « Mes assistants ».
         </p>
       </div>
       {approval.message !== '' && (

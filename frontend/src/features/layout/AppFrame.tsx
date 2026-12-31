@@ -10,6 +10,9 @@ interface Props {
   children: ReactNode
 }
 
+/** From here, the menu is beside the screen (`--breakpoint-wide`). */
+const WIDE = '(min-width: 68.75rem)'
+
 function focus(ref: RefObject<HTMLElement | null>): void {
   ref.current?.focus()
 }
@@ -23,10 +26,12 @@ function focus(ref: RefObject<HTMLElement | null>): void {
  */
 export function AppFrame({ switcher, account, children }: Props) {
   const [open, setOpen] = useState(false)
+  const [folded, setFolded] = useState(false)
   const [sections, setSections] = useState<HTMLElement | null>(null)
   const [focusRequest, setFocusRequest] = useState(0)
   const buttonRef = useRef<HTMLButtonElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const foldRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!open) return
@@ -51,16 +56,27 @@ export function AppFrame({ switcher, account, children }: Props) {
     if (focusRequest > 0) focus(buttonRef)
   }, [focusRequest])
 
+  const wasFolded = useRef(folded)
+  useEffect(() => {
+    if (wasFolded.current === folded) return
+    wasFolded.current = folded
+    focus(folded ? buttonRef : foldRef)
+  }, [folded])
+
   const menu = useMemo(
     () => ({
       open,
-      show: () => setOpen(true),
+      folded,
+      show: () => {
+        if (folded && window.matchMedia(WIDE).matches) setFolded(false)
+        else setOpen(true)
+      },
       close: () => setOpen(false),
       buttonRef,
       focusButton: () => setFocusRequest((count) => count + 1),
       sections,
     }),
-    [open, sections],
+    [open, folded, sections],
   )
 
   return (
@@ -68,7 +84,7 @@ export function AppFrame({ switcher, account, children }: Props) {
       <div className="flex h-dvh overflow-hidden">
         <nav
           aria-label="Menu principal"
-          className={`theme-dark flex w-64 shrink-0 flex-col bg-menu px-3.5 pt-5 pb-3 text-[0.9375rem] leading-tight text-ink max-wide:fixed max-wide:inset-y-0 max-wide:left-0 max-wide:z-30 max-wide:w-[min(18.75rem,86vw)] ${open ? '' : 'max-wide:hidden'}`}
+          className={`theme-dark flex w-64 shrink-0 flex-col bg-menu px-3.5 pt-5 pb-3 text-[0.9375rem] leading-tight text-ink max-wide:fixed max-wide:inset-y-0 max-wide:left-0 max-wide:z-30 max-wide:w-[min(18.75rem,86vw)] ${open ? '' : 'max-wide:hidden'} ${folded ? 'wide:hidden' : ''}`}
         >
           <div className="flex items-center justify-between pl-2.5">
             <Brand />
@@ -83,6 +99,16 @@ export function AppFrame({ switcher, account, children }: Props) {
                 <Icon name="close" className="size-4.5" />
               </button>
             )}
+            <button
+              ref={foldRef}
+              type="button"
+              aria-label="Replier le menu"
+              title="Replier le menu"
+              onClick={() => setFolded(true)}
+              className="-my-2 grid size-11 cursor-pointer place-items-center rounded-full hover:bg-control max-wide:hidden"
+            >
+              <Icon name="fold" className="size-4.5" />
+            </button>
           </div>
           <div className="pt-5 pb-3">{switcher}</div>
           <div className="order-last border-t border-ink/25 pt-2">{account}</div>

@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import type { ChoiceView, Wanted } from '../../lib/api'
-import { MODE_LABELS, RULE_SENTENCES, choiceSentence } from '../../lib/choice'
+import { MODE_LABELS, RULE_SENTENCES, choiceSentence, mostSentence } from '../../lib/choice'
 import { modelRefLabel } from '../../lib/models'
 import { BUTTON } from '../agents/styles'
 import { MoreAbout } from '../layout/MoreAbout'
@@ -77,6 +77,7 @@ export function ChoiceLine({ orgId, agents, choice, bases, busy, onRedo }: Props
             Modèle : {modelRefLabel(choice.model)}
             {choice.model_by === 'person' ? ', choisi par vous' : ''}
           </p>
+          <p>Coût : {mostSentence(choice)}</p>
         </MoreAbout>
       </div>
       {isOpen && (

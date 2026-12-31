@@ -143,7 +143,7 @@ describe('AuditLogPanel', () => {
     expect(row(/Permission refusée/)).toHaveTextContent('Permission : gérer les modèles')
   })
 
-  it("affiche Exécution d'agent avec modèle et résultat", async () => {
+  it("affiche Exécution d'assistant avec modèle et résultat", async () => {
     const run = (id: number, outcome: AuditEvent['outcome'], details: AuditEvent['details']) =>
       event(id, {
         actor: { user_id: CAROLE_ID, name: 'Carole' },
@@ -191,10 +191,10 @@ describe('AuditLogPanel', () => {
 
     await screen.findByRole('table', { name: "Journal d'audit" })
     const [completed, failed, refused, none] = within(table()).getAllByRole('row', {
-      name: /Exécution d'agent/,
+      name: /Exécution d'assistant/,
     })
     expect(completed).toHaveTextContent('Carole')
-    expect(completed).toHaveTextContent('Agent assistant')
+    expect(completed).toHaveTextContent('Assistant assistant')
     expect(completed).toHaveTextContent('Réussi')
     expect(completed).toHaveTextContent('Modèle : google_genai:gemini-3.5-flash (Google)')
     expect(completed).toHaveTextContent('Mode : en flux')
@@ -312,16 +312,16 @@ const NEW_ACTION_LABELS = [
   ['drive_mount.sync_requested', 'Synchronisation Drive demandée'],
   ['drive_document.deleted', 'Document Drive supprimé'],
   // Spec 009 (FR-22).
-  ['agent.created', 'Agent créé'],
-  ['agent.updated', 'Agent modifié'],
-  ['agent.published', 'Agent publié'],
-  ['agent.duplicated', 'Agent dupliqué'],
-  ['agent.shared', 'Agent partagé'],
-  ['agent.unshared', "Partage d'un agent retiré"],
-  ['agent.owner_changed', "Propriétaire d'un agent modifié"],
-  ['agent.admin_access', "Administrateur devenu propriétaire d'un agent"],
-  ['agent.ownerless', 'Agent devenu sans propriétaire'],
-  ['agent.deleted', 'Agent supprimé'],
+  ['agent.created', 'Assistant créé'],
+  ['agent.updated', 'Assistant modifié'],
+  ['agent.published', 'Assistant publié'],
+  ['agent.duplicated', 'Assistant dupliqué'],
+  ['agent.shared', 'Assistant partagé'],
+  ['agent.unshared', "Partage d'un assistant retiré"],
+  ['agent.owner_changed', "Propriétaire d'un assistant modifié"],
+  ['agent.admin_access', "Administrateur devenu propriétaire d'un assistant"],
+  ['agent.ownerless', 'Assistant devenu sans propriétaire'],
+  ['agent.deleted', 'Assistant supprimé'],
   // Spec 012.
   ['agent.plan_decided', 'Plan approuvé, refusé ou abandonné'],
   // Spec 038.
@@ -951,7 +951,7 @@ describe('AuditLogPanel (spec 004)', () => {
     await screen.findByRole('table', { name: "Journal d'audit" })
 
     const [run, search] = within(table()).getAllByRole('row').slice(1)
-    expect(run).toHaveTextContent('Agent rag')
+    expect(run).toHaveTextContent('Assistant rag')
     expect(run).toHaveTextContent('Eve')
     for (const line of [
       'Modèle : ollama:qwen3:1.7b (Local (Ollama))',
@@ -1205,9 +1205,9 @@ describe('detailLines', () => {
   it.each([
     ['knowledge_bases:use', 'utiliser les bases de connaissances'],
     ['knowledge_bases:administer', 'administrer les bases de connaissances'],
-    ['configured_agents:use', 'utiliser les agents partagés'],
-    ['configured_agents:create', 'créer des agents'],
-    ['configured_agents:administer', 'administrer les agents'],
+    ['configured_agents:use', 'utiliser les assistants partagés'],
+    ['configured_agents:create', 'créer des assistants'],
+    ['configured_agents:administer', 'administrer les assistants'],
     ['spending:read_own', 'voir sa dépense'],
     ['spending:manage', "voir la dépense de l'organisation et gérer ses limites"],
     ['workflows:use', 'créer et lancer ses workflows'],

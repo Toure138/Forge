@@ -3,6 +3,8 @@ import { type RefObject, createContext, useContext } from 'react'
 export interface AppMenu {
   /** Open over the screen (phone, tablet); from `wide`, the menu is always shown beside it. */
   open: boolean
+  /** On a wide window, put away until its button is pressed (spec 050, FR-4). */
+  folded: boolean
   show: () => void
   /** Closes the open menu and gives the focus back to its button; nothing when it is not open. */
   close: () => void

@@ -22,6 +22,7 @@ import {
   refusedByLimit,
 } from '../../test/fixtures'
 import { ChatPanel } from './ChatPanel'
+import { HOME_TITLE } from './ForgeConversation'
 
 const ORG = 'org-acme'
 const THREAD = '6f1c1a52-8a52-4f55-9a3e-7f1f6b1d2c11'
@@ -114,7 +115,7 @@ async function open(routes: Routes, permissions: Permission[] = MEMBER_PERMISSIO
       <ChatPanel orgId={ORG} permissions={permissions} forgeHome />
     </ForgeNavigationProvider>,
   )
-  await screen.findByText('Que voulez-vous faire ?')
+  await screen.findByText(HOME_TITLE)
   return { spy, goTo }
 }
 const field = () => screen.getByLabelText('Message')
@@ -268,7 +269,7 @@ describe('un tour par message (AC-1)', () => {
   it('sans knowledge_bases:use : ni bases, ni mode, et rien n’est demandé', async () => {
     const permissions = MEMBER_PERMISSIONS.filter((one) => one !== 'knowledge_bases:use')
     const { spy } = await open({ [CHOOSE]: json(WITHOUT_BASES), [DIRECT]: answered }, permissions)
-    expect(screen.queryByRole('button', { name: 'Ajouter' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Outils' })).toBeNull()
     await send()
     await screen.findByText('Bonjour')
     expect(callsTo(spy, 'GET /api/knowledge-bases')).toHaveLength(0)
@@ -416,7 +417,7 @@ describe('la carte d’action (AC-4)', () => {
     expect(goTo).not.toHaveBeenCalled()
   })
 
-  it('un agent partagé s’accepte une fois, puis répond sans carte', async () => {
+  it('un assistant partagé s’accepte une fois, puis répond sans carte', async () => {
     const agent: ActionCandidate = { ...FOUND, kind: 'agent', id: 'a-1', name: 'Juridique' }
     const ASK = 'POST /api/configured-agents/a-1/stream'
     const asking = (accepted: boolean) =>
@@ -433,7 +434,7 @@ describe('la carte d’action (AC-4)', () => {
       { message: 'Demande au juridique', forge: true },
       { message: 'Et encore', thread_id: THREAD, forge: true },
     ])
-    expect(screen.getAllByText('Agent partagé : Juridique')).not.toHaveLength(0)
+    expect(screen.getAllByText('Assistant partagé : Juridique')).not.toHaveLength(0)
   })
 
   it('un refus reste sur la carte', async () => {

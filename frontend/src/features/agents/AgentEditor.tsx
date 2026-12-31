@@ -77,11 +77,11 @@ export function AgentEditor({
         >
           <Icon name="back" />
         </button>
-        <h1 className="text-xl font-bold">Agent</h1>
+        <h1 className="text-xl font-bold">Assistant</h1>
       </PageHeader>
       <div className="mx-auto w-full max-w-180 px-4 py-6 split:px-7">
         {loaded.status === 'loading' ? (
-          <p className="text-muted">Chargement de l'agent…</p>
+          <p className="text-muted">Chargement de l'assistant…</p>
         ) : (
           <p role="alert" className="text-danger">
             {messageFor(loaded.code)}

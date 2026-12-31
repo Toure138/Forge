@@ -33,7 +33,7 @@ export function SuggestedQuestionsField({
         <span className={FIELD_HINT}>{formatCounter(value.length, QUESTIONS_MAX)}</span>
       </legend>
       <p id={hintId} className="mb-2.5 text-sm text-pretty text-muted">
-        Ces questions sont visibles par toutes les personnes qui utilisent l'agent.
+        Ces questions sont visibles par toutes les personnes qui utilisent l'assistant.
       </p>
       <ul ref={fields} className="space-y-2">
         {value.map((question, i) => (

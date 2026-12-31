@@ -176,7 +176,7 @@ export function AgentForm({
 
   /** What the server would refuse anyway, told at once. */
   const problem = (): Failure | null => {
-    if (draft.name.trim() === '') return { field: 'name', message: 'Donnez un nom à cet agent.' }
+    if (draft.name.trim() === '') return { field: 'name', message: 'Donnez un nom à cet assistant.' }
     const questions = sentBy(draft).suggested_questions
     if (new Set(questions).size < questions.length) {
       return { field: 'questions', message: 'Deux questions sont identiques.' }
@@ -225,7 +225,7 @@ export function AgentForm({
     void run(async () => {
       show(await createConfiguredAgent(orgId, { kind: 'rag', ...sentBy(draft) }))
       goTo('sharing') // its step exists from now on
-      return "Agent créé. Vous seul pouvez l'utiliser pour l'instant."
+      return "Assistant créé. Vous seul pouvez l'utiliser pour l'instant."
     })
   }
 
@@ -293,7 +293,7 @@ export function AgentForm({
     )
   }
 
-  const title = draft.name.trim() || (saved === null ? 'Nouvel agent' : 'Agent sans nom')
+  const title = draft.name.trim() || (saved === null ? 'Nouvel assistant' : 'Assistant sans nom')
   const hasDraft = saved !== null && saved.draft !== null
   const states = [
     hasDraft && 'Brouillon non publié',
@@ -564,7 +564,7 @@ export function AgentForm({
           )}
           {step === 'presentation' && saved !== null && (
             <Deletion
-              label="Supprimer l'agent"
+              label="Supprimer l'assistant"
               name={saved.name}
               onDelete={async () => {
                 await deleteConfiguredAgent(orgId, saved.id)

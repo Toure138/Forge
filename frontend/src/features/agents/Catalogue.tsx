@@ -103,7 +103,7 @@ export function Facts({ facts }: { facts: readonly Fact[] }) {
 /** The sheet of the agent shown, beside the list; a few words when there is none. */
 export function SheetFrame({
   view,
-  label = "Fiche de l'agent",
+  label = "Fiche de l'assistant",
   children,
 }: {
   view: CatalogueView
@@ -114,7 +114,7 @@ export function SheetFrame({
     <SidePane label={label} open={view.sheetOpen} onClose={view.onCloseSheet}>
       {children ?? (
         <p className="mx-auto max-w-[30ch] py-10 text-center text-muted">
-          La fiche de l'agent s'affichera ici.
+          La fiche de l'assistant s'affichera ici.
         </p>
       )}
     </SidePane>
@@ -122,7 +122,7 @@ export function SheetFrame({
 }
 
 export function ListLoading() {
-  return <p className="px-3.5 py-4 text-muted">Chargement des agents…</p>
+  return <p className="px-3.5 py-4 text-muted">Chargement des assistants…</p>
 }
 
 export function ListFailure({ code, onRetry }: { code: string; onRetry: () => void }) {
@@ -173,7 +173,7 @@ export function ListEmpty({ title, children }: { title: string; children: ReactN
 
 export function NothingFound() {
   return (
-    <ListEmpty title="Aucun agent trouvé">
+    <ListEmpty title="Aucun assistant trouvé">
       Essayez un autre mot, ou regardez dans les autres listes.
     </ListEmpty>
   )

@@ -74,7 +74,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   preview_not_found: "Cette image n'est pas disponible.",
   conversation_not_found: 'Cette conversation est introuvable. Commencez-en une nouvelle.',
   // Also an agent deleted, no longer shared, or of another organization: never which (spec 009).
-  agent_not_found: "Cet agent n'est plus disponible.",
+  agent_not_found: "Cet assistant n'est plus disponible.",
   already_member: "Cette personne est déjà membre de l'organisation.",
   invitation_already_pending: 'Une invitation est déjà en attente pour cette adresse.',
   last_owner: "L'organisation doit garder au moins un Propriétaire.",
@@ -82,7 +82,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   // Client codes (lib/api.ts, chat).
   validation_error: 'Les informations saisies ne sont pas valides.',
   network_error: 'Le serveur est injoignable. Vérifiez votre connexion et réessayez.',
-  agent_error: "L'agent a rencontré une erreur. Réessayez.",
+  agent_error: "L'assistant a rencontré une erreur. Réessayez.",
   // Models (spec 003, FR-33): refusals before the run, provider failure, Models screen.
   model_not_allowed: "Ce modèle n'est pas autorisé dans votre organisation.",
   conversation_model_fixed:
@@ -92,7 +92,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   default_model_unavailable:
     'Le modèle par défaut de votre organisation est indisponible. Choisissez un autre modèle ou contactez un administrateur.',
   no_usable_model:
-    "Aucun modèle n'est utilisable pour cet agent dans votre organisation. Contactez un administrateur.",
+    "Aucun modèle n'est utilisable pour cet assistant dans votre organisation. Contactez un administrateur.",
   model_unavailable:
     'Le modèle est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.',
   model_not_available:
@@ -131,7 +131,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   // Search and RAG conversations (spec 004).
   knowledge_bases_required:
     'Choisissez au moins une base de connaissances, sans dépasser le nombre permis par conversation.',
-  knowledge_bases_not_supported: "Cet agent n'utilise pas de bases de connaissances.",
+  knowledge_bases_not_supported: "Cet assistant n'utilise pas de bases de connaissances.",
   conversation_knowledge_bases_fixed:
     "Les bases d'une conversation ne peuvent pas être changées. Démarrez une nouvelle conversation pour utiliser d'autres bases.",
   no_readable_knowledge_base:
@@ -149,20 +149,20 @@ const MESSAGES: Readonly<Record<string, string>> = {
   // Configured agents (spec 009). An unknown person and one of another organization are not told
   // apart (FR-7); the bases are neither named nor counted (FR-11).
   agent_default_model_unavailable:
-    "Le modèle par défaut de cet agent n'est pas utilisable. Choisissez un autre modèle ou contactez le propriétaire de l'agent.",
+    "Le modèle par défaut de cet assistant n'est pas utilisable. Choisissez un autre modèle ou contactez le propriétaire de l'assistant.",
   agent_needs_file: 'Joignez un fichier : cet assistant travaille dessus.',
   guide_failed: "La suite n'a pas pu être préparée. Réessayez.",
   guide_changed: 'Cet assistant a été modifié ailleurs. Voici où il en est.',
   guide_not_found: "Cet assistant n'est plus en préparation. Recommencez.",
   guide_exists: 'Un autre assistant est en préparation. Rechargez la page pour le reprendre.',
   no_readable_agent_knowledge_base:
-    "Vous n'avez accès à aucune base de cet agent. Contactez son propriétaire ou un administrateur.",
+    "Vous n'avez accès à aucune base de cet assistant. Contactez son propriétaire ou un administrateur.",
   too_many_agent_knowledge_bases:
-    "Cet agent utilise trop de bases pour démarrer une conversation. Demandez à son propriétaire d'en débrancher.",
+    "Cet assistant utilise trop de bases pour démarrer une conversation. Demandez à son propriétaire d'en débrancher.",
   person_not_eligible:
-    "Cette personne ne peut pas être choisie pour cet agent. Vérifiez qu'elle fait partie de votre organisation et que son rôle le permet.",
-  agent_already_shared: 'Cette personne a déjà accès à cet agent.',
-  share_not_found: "Cet agent n'est déjà plus partagé avec cette personne.",
+    "Cette personne ne peut pas être choisie pour cet assistant. Vérifiez qu'elle fait partie de votre organisation et que son rôle le permet.",
+  agent_already_shared: 'Cette personne a déjà accès à cet assistant.',
+  share_not_found: "Cet assistant n'est déjà plus partagé avec cette personne.",
   // Drafts and versions (spec 015).
   draft_changed: 'Ce brouillon a été modifié ailleurs. Rechargez-le avant de continuer.',
   draft_not_found: "Ce brouillon n'existe plus.",
@@ -243,7 +243,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   tool_server_not_found: 'Ce serveur MCP est introuvable.',
   tool_server_unavailable: 'Ce serveur MCP est indisponible.',
   conversation_tool_server_fixed: 'Le serveur MCP est fixé pour cette conversation.',
-  tool_servers_not_supported: 'Cet agent ne prend pas en charge les serveurs MCP.',
+  tool_servers_not_supported: 'Cet assistant ne prend pas en charge les serveurs MCP.',
   tool_servers_need_stream: 'Les outils MCP nécessitent une réponse en flux.',
   confirmation_not_found: 'Cette demande de confirmation est introuvable.',
   confirmation_closed: 'Cette demande de confirmation est déjà terminée.',
@@ -556,7 +556,7 @@ export function partialAccessMessage({ readable, total }: PartialAccess): string
 
 /** Spec 009 (FR-11): the bases of a configured agent that I cannot read, never named. */
 export function agentPartialAccessMessage({ readable, total }: PartialAccess): string {
-  return `Vous n'avez pas accès à ${total - readable} des ${total} bases de cet agent. Les réponses ne portent que sur celles que vous pouvez lire.`
+  return `Vous n'avez pas accès à ${total - readable} des ${total} bases de cet assistant. Les réponses ne portent que sur celles que vous pouvez lire.`
 }
 
 /** Spec 018 (FR-27): the same for the bases of a workflow, before its launch. */

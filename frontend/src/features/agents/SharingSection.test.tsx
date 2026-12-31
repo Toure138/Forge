@@ -10,7 +10,7 @@ import { AgentSharing } from './AgentSharing'
 const AGENT = `/api/configured-agents/${JURIDIQUE_DETAIL.id}`
 const SHARE = `POST ${AGENT}/shares`
 const UNSHARE = `DELETE ${AGENT}/shares/${DAVE.user_id}`
-const REMINDER = 'Partager cet agent ne donne accès à aucune de ses bases.'
+const REMINDER = 'Partager cet assistant ne donne accès à aucune de ses bases.'
 
 function show(
   routes: Record<string, Handler | Handler[]> = {},
@@ -73,7 +73,7 @@ describe('SharingSection', () => {
 
     await userEvent.click(everyone)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent("Cet agent n'est plus disponible.")
+    expect(await screen.findByRole('alert')).toHaveTextContent("Cet assistant n'est plus disponible.")
     expect(everyone).not.toBeChecked()
   })
 
@@ -83,13 +83,13 @@ describe('SharingSection', () => {
 
     await add('  Carole@acme.test ')
 
-    expect(await screen.findByText('Carole peut utiliser cet agent.')).toBeInTheDocument()
+    expect(await screen.findByText('Carole peut utiliser cet assistant.')).toBeInTheDocument()
     expect(within(people()).getByText('carole@acme.test')).toBeInTheDocument()
     expect(address()).toHaveValue('')
     expect(callsTo(fetch, SHARE)[0].body).toEqual({ email: 'Carole@acme.test' })
 
     await userEvent.click(screen.getByRole('button', { name: 'Retirer Dave (dave@acme.test)' }))
-    expect(await screen.findByText('Dave ne peut plus utiliser cet agent.')).toBeInTheDocument()
+    expect(await screen.findByText('Dave ne peut plus utiliser cet assistant.')).toBeInTheDocument()
     expect(within(people()).queryByText('Dave')).not.toBeInTheDocument()
     // The button is gone with the person: the focus is not lost.
     expect(address()).toHaveFocus()
@@ -140,7 +140,7 @@ describe('SharingSection', () => {
 
     await userEvent.click(everyone)
 
-    const said = "Toute l'organisation peut utiliser cet agent, sauf les Invités."
+    const said = "Toute l'organisation peut utiliser cet assistant, sauf les Invités."
     const status = await screen.findByRole('status') // the only one
     expect(status).toHaveTextContent(said)
     expect(status.compareDocumentPosition(address())).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
@@ -154,7 +154,7 @@ describe('SharingSection', () => {
     show({ [SHARE]: apiError(409, 'agent_already_shared') })
     await add('dave@acme.test')
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Cette personne a déjà accès à cet agent.',
+      'Cette personne a déjà accès à cet assistant.',
     )
   })
 

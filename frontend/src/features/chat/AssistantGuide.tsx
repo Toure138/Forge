@@ -158,6 +158,11 @@ export function AssistantGuide(props: Props) {
             Revenir
           </button>
         )}
+        {(current.draft !== null || current.turns.length > 1) && (
+          <button type="button" onClick={guide.close} className={QUIET_BUTTON}>
+            Continuer plus tard
+          </button>
+        )}
         <button
           type="button"
           aria-disabled={busy}

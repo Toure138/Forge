@@ -20,7 +20,7 @@ const ROUTES = new Map<AgentTarget, string>([
 /** The agents whose answers are verified, then stored with the id told at the start. */
 const VERIFIED: [string, AgentTarget][] = [
   ['rag', RAG],
-  ['agent configuré', CONFIGURED],
+  ['assistant configuré', CONFIGURED],
 ]
 
 const metadata = (answerId?: string) =>
@@ -78,7 +78,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('arrêter, pour chaque agent (FR-28, FR-29, AC-16)', () => {
+describe('arrêter, pour chaque assistant (FR-28, FR-29, AC-16)', () => {
   it('assistant : le texte reçu reste, la suite part dans la même conversation', async () => {
     const stream = controlledStream()
     const { result, ask, last, bodies, signal } = chat(ASSISTANT, [

@@ -1,7 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { openAdd } from '../../test/composer'
 import { listAttachments, readConversation, readOlderExchanges, streamConfiguredAgent, type ConversationView } from '../../lib/api'
 import { PLAN } from '../../test/analysis'
 import { attachment, listed } from '../../test/attachments'
@@ -95,7 +94,7 @@ it('does not send when a configured agent has no available id', async () => {
     ...view, agent: { kind: 'configured', name: null }, configured_agent_id: null,
   })
   render(<HistoryConversation orgId="org" conversationId="conv" canDownload={false} onNew={vi.fn()} />)
-  expect(await screen.findByText(/cet agent n'est plus accessible/)).toBeInTheDocument()
+  expect(await screen.findByText(/cet assistant n'est plus accessible/)).toBeInTheDocument()
   expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
 })
 
@@ -111,16 +110,14 @@ it.each([
   render(<HistoryConversation orgId="org" conversationId="conv" canDownload canAttach={canAttach} onNew={vi.fn()} />)
   expect(await screen.findByRole('list', { name: 'Fichiers joints' })).toHaveTextContent('Offre.pdf')
   expect(screen.getByRole('button', { name: 'Supprimer Offre.pdf' })).toBeInTheDocument()
-  if (offered) await openAdd()
   expect(screen.queryAllByLabelText('Joindre un fichier')).toHaveLength(offered ? 1 : 0)
-  expect(screen.queryAllByRole('button', { name: 'Ajouter' })).toHaveLength(offered ? 1 : 0)
   expect(listAttachments).toHaveBeenCalledExactlyOnceWith('org', 'conv')
 })
 
 it("rien à lire ni à joindre avec l'assistant", async () => {
   render(<HistoryConversation orgId="org" conversationId="conv" canDownload canAttach onNew={vi.fn()} />)
   await screen.findByText('Seconde question')
-  expect(screen.queryByRole('button', { name: 'Ajouter' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Outils' })).toBeNull()
   expect(listAttachments).not.toHaveBeenCalled()
 })
 
@@ -134,7 +131,7 @@ it.each([
     ...view, agent: { kind: 'rag', name: null }, knowledge_bases,
   })
   render(<HistoryConversation orgId="org" conversationId="conv" canDownload onNew={vi.fn()} />)
-  expect(await screen.findByText('Agent : Documents')).toBeInTheDocument()
+  expect(await screen.findByText('Assistant : Documents')).toBeInTheDocument()
   expect(screen.getByText(said)).toBeInTheDocument()
   // « Nouveau » is already there while the conversation goes on.
   expect(screen.queryByRole('button', { name: 'Nouvelle conversation' })).toBeNull()

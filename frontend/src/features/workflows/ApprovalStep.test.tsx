@@ -73,7 +73,7 @@ describe('liste à valider (FR-16, FR-17, AC-10)', () => {
     expect(shown()).toContain('Vous pouvez fermer cette page')
     expect(shown()).toContain('Retirez les contrats inutiles.')
     // Mine or received: both lists are there.
-    expect(shown()).toContain("l'exécution vous attend dans « Agents ».")
+    expect(shown()).toContain("l'exécution vous attend dans « Mes assistants ».")
     expect(document_('Contrat Nord.pdf environ 12 pages')).toBeChecked()
     expect(document_('Contrat Sud.pdf environ 1 page')).toBeChecked()
     expect(shown()).toContain('Déjà dépensé : 1,00 $. Mis de côté pour la suite : 3,00 $')

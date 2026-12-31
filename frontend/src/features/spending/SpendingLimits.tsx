@@ -23,7 +23,7 @@ const FIELDS: readonly { key: Key; label: string; hint: string }[] = [
   {
     key: 'guest_limit_usd',
     label: 'Chaque Invité',
-    hint: 'Pour les agents partagés avec cette personne.',
+    hint: 'Pour les assistants partagés avec cette personne.',
   },
 ]
 

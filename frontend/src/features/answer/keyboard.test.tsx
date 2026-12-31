@@ -224,7 +224,7 @@ describe('clavier (AC-19)', () => {
 
     await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'Quels loyers ?')
     await userEvent.tab()
-    on('Ajouter')
+    on('Outils')
     await press(' ')
     await tabTo('Répondre avec un tableau')
     pressed(false)
@@ -232,7 +232,7 @@ describe('clavier (AC-19)', () => {
     on('Répondre avec un tableau')
     pressed(true)
     await userEvent.keyboard('{Escape}')
-    on('Ajouter')
+    on('Outils')
     await userEvent.tab()
     on('Envoyer')
     await press()

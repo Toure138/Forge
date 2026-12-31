@@ -15,7 +15,7 @@ import { AnalystConversation } from './AnalystConversation'
 import { AttachFile, Attachments } from './Attachments'
 import { BasesChoice, ModelChoice } from './BasesAndModel'
 import { ChatFrame, NoSharedAgent, Notice } from './ChatFrame'
-import { type AgentChoice, type Arrival, ChatDraftContext, createDraftMemory } from './chatDraft'
+import { type AgentChoice, type Arrival, ChatDraftContext, DraftMemoryContext, createDraftMemory } from './chatDraft'
 import { ConfiguredConversation } from './ConfiguredConversation'
 import { ConversationLayout } from './ConversationLayout'
 import { FORGE_AGENT, ForgeConversation } from './ForgeConversation'
@@ -124,7 +124,8 @@ function AgentChat({ orgId, permissions, initialAgent = null, forgeHome = false 
   const currentKey = current?.key
 
   // Changing agent keeps what is typed, however it is done (spec 016, FR-9).
-  const [memory] = useState(createDraftMemory)
+  const [ownMemory] = useState(createDraftMemory)
+  const memory = useContext(DraftMemoryContext) ?? ownMemory
   const change = (key: string, arrival: Arrival | null) => {
     memory.arriveAt(arrival)
     setSelected(key)
@@ -148,7 +149,7 @@ function AgentChat({ orgId, permissions, initialAgent = null, forgeHome = false 
     return (
       <ChatFrame title="Chat">
         <Notice>
-          <p className="text-muted">Chargement des agents…</p>
+          <p className="text-muted">Chargement des assistants…</p>
         </Notice>
       </ChatFrame>
     )
@@ -171,7 +172,7 @@ function AgentChat({ orgId, permissions, initialAgent = null, forgeHome = false 
           <NoSharedAgent />
         ) : (
           <Notice>
-            <p className="text-muted">Aucun agent disponible.</p>
+            <p className="text-muted">Aucun assistant disponible.</p>
           </Notice>
         )}
       </ChatFrame>
@@ -183,14 +184,14 @@ function AgentChat({ orgId, permissions, initialAgent = null, forgeHome = false 
       title={
         <FacedSelect
           ref={selectRef}
-          aria-label="Agent"
+          aria-label="Assistant"
           value={current.key}
           onChange={(e) => change(e.target.value, null)}
           className="-ml-2 w-fit max-w-[calc(100%+0.5rem)] hover:bg-control"
           face={<AgentFace choice={current} />}
         >
-          <Group label="Agents partagés" choices={shared} />
-          <Group label="Agents intégrés" choices={own} />
+          <Group label="Assistants partagés" choices={shared} />
+          <Group label="Assistants intégrés" choices={own} />
         </FacedSelect>
       }
     >
@@ -281,8 +282,8 @@ function AgentFace({ choice }: { choice: Choice }) {
 /** An agent, as « @ » names it. */
 function choiceOf(choice: Choice): AgentChoice {
   return choice.kind === 'configured'
-    ? { key: choice.key, name: choice.agent.name, note: agentOwnerLine(choice.agent) }
-    : { key: choice.key, name: builtinAgentLabel(choice.key), note: null }
+    ? { key: choice.key, name: choice.agent.name, note: agentOwnerLine(choice.agent), isFavorite: choice.agent.is_favorite }
+    : { key: choice.key, name: builtinAgentLabel(choice.key), note: null, isFavorite: false }
 }
 
 /** `toDocuments`: « Documents » is in the list, and takes over once a base or a file is wanted. */

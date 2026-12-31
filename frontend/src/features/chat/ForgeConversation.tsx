@@ -28,6 +28,7 @@ import { ChoiceLine } from './ChoiceLine'
 import { ConversationFrame, RequestTitle } from './ConversationFrame'
 import { Message } from './ConversationLayout'
 import { MakeAssistantContext, nameOf } from './makeAssistant'
+import { HomeChoices } from './HomeChoices'
 import { KnowledgeBasePicker } from './KnowledgeBasePicker'
 import { MissionExchange } from './MissionConversation'
 import { ModeAndModel } from './ModeAndModel'
@@ -45,6 +46,9 @@ import { type MissionStart, useMission } from './useMission'
 
 /** Its key in the list of the agents; the server calls so the discussions, not an agent. */
 export const FORGE_AGENT = 'forge'
+
+/** Its hyphen does not break: « voulez- » is never left alone at the end of a line. */
+export const HOME_TITLE = "Bonjour, que voulez\u2011vous faire aujourd'hui ?"
 
 const AUTOMATIC: Wanted = { mode: null, modelId: null }
 const ASSISTANT = { kind: 'builtin', name: 'assistant' } as const
@@ -188,6 +192,7 @@ export function ForgeConversation({
   const isBusy = choosing !== null || opening || isAnswering || guide.isBusy
   const canMake = canMakeAgent && readsBases
   const making = guide.isOpen && guide.waiting === null ? guide.guide : null
+  const isHome = entries.length === 0 && past === undefined && !guide.isOpen
   const over = refusal?.code === 'conversation_not_found' || refusal?.code === 'conversation_deleted'
   const readsConfidential =
     bases.confidential || files.list?.attachments.some((one) => one.level === 'confidential')
@@ -235,7 +240,7 @@ export function ForgeConversation({
 
   const ask = (request: string, agent: ActionCandidate, asTable: boolean): Promise<boolean> => {
     treat({ by: 'agent', name: agent.name })
-    setSaid(`Agent ${agent.name}`)
+    setSaid(`Assistant ${agent.name}`)
     setLast('chat')
     sent.current = null // it has its own bases
     return chat.send(request, { target: { kind: 'configured', id: agent.id }, asTable })
@@ -425,7 +430,7 @@ export function ForgeConversation({
         {said}
       </p>
       <ConversationFrame
-        title="Que voulez-vous faire ?"
+        title={HOME_TITLE}
         perMessage
         add={
           readsBases && (
@@ -484,7 +489,11 @@ export function ForgeConversation({
         ]}
         offersTable={readsBases && making === null}
         placeholder={
-          making === null ? undefined : making.draft === null ? 'Votre réponse…' : 'Essayez une question…'
+          making === null
+            ? isHome
+              ? 'Par exemple, je veux suivre mes ventes'
+              : undefined
+            : making.draft === null ? 'Votre réponse…' : 'Essayez une question…'
         }
         focusAsked={writing}
         givenBack={givenBack}
@@ -502,7 +511,7 @@ export function ForgeConversation({
               : undefined
         }
         onNew={startAgain}
-        isEmpty={entries.length === 0 && past === undefined && !guide.isOpen}
+        isEmpty={isHome}
         isBusy={isBusy}
         announcement={announcement}
         model={chat.model ?? analysis.model ?? mission.model}
@@ -632,19 +641,16 @@ export function ForgeConversation({
             onMade={(id) => navigation?.open({ to: 'assistant', id })}
           />
         ) : (
-          canMake &&
-          entries.length === 0 &&
-          past === undefined && (
-            <div className="mt-5 flex flex-wrap justify-center gap-2">
-              {guide.guide !== null && (
-                <button type="button" onClick={guide.resume} className={`${BUTTON} max-w-full whitespace-normal wrap-anywhere`}>
-                  Reprendre « {nameOf(guide.guide)} »
-                </button>
-              )}
-              <button type="button" onClick={() => void guide.start()} className={BUTTON}>
-                Créer mon assistant
-              </button>
-            </div>
+          isHome && (
+            <HomeChoices
+              onMake={canMake ? () => void guide.start() : null}
+              onChooseFiles={canAttach && readsBases ? files.choose : null}
+              waiting={
+                canMake && guide.guide !== null
+                  ? { name: nameOf(guide.guide), resume: guide.resume }
+                  : null
+              }
+            />
           )
         )}
         {missing !== null && (

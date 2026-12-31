@@ -34,6 +34,25 @@ describe('un seul style (spec 016, AC-8)', () => {
   })
 })
 
+/** « agent » said to a person: after a French word, or at the start of a text. */
+const AGENT =
+  /(?:\b(?:un|cet|ces|les|des|vos|votre|mes|par|quel|aucun|nouvel)\s|\b[ld]['’])agents?\b|["'`>]Agents?(?=[ <"'`])|« (?:agents?|chat|bases de connaissances)\b/i
+
+describe('un seul mot (spec 050, AC-5)', () => {
+  it("l'interface dit « assistant », jamais « agent »", () => {
+    const wrong = sources.flatMap((path) =>
+      readFileSync(path, 'utf-8')
+        .split('\n')
+        .flatMap((line, i) => {
+          const found = AGENT.exec(line)?.[0]
+          // A name of the code, such as `'agent'`, is not a text.
+          return found === undefined || /^["'`>]agents?$/.test(found) ? [] : [`${relative(SRC, path)}:${i + 1}`]
+        }),
+    )
+    expect(wrong).toEqual([])
+  })
+})
+
 /** The two values of each colour of `index.css`; the same one twice when it has only one. */
 const COLOURS = new Map(
   [

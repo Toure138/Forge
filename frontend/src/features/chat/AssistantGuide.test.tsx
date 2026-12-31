@@ -193,7 +193,7 @@ describe('créer son assistant (spec 049)', () => {
     await press('Autre chose')
     expect(screen.getByPlaceholderText('Votre réponse…')).toHaveFocus()
     await press('Annuler')
-    await waitFor(() => expect(screen.getByPlaceholderText('Votre message…')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByPlaceholderText('Par exemple, je veux suivre mes ventes')).toBeInTheDocument())
 
     await say('Je veux un assistant pour mes ventes')
     expect(await screen.findByRole('heading', { name: 'Mes ventes' })).toBeInTheDocument()
@@ -212,6 +212,13 @@ describe('créer son assistant (spec 049)', () => {
     expect(callsTo(spy, `POST ${GUIDE}`)).toHaveLength(0)
     await press('Le reprendre')
     await press('Revenir')
+    expect(await screen.findByRole('heading', { name: /photo du cahier/ })).toBeInTheDocument()
+
+    // Spec 050 (FR-7): put away, never taken away.
+    await press('Continuer plus tard')
+    expect(screen.queryByRole('heading', { name: /photo du cahier/ })).not.toBeInTheDocument()
+    expect(callsTo(spy, `DELETE ${GUIDE}`)).toHaveLength(0)
+    await press(/^Reprendre/)
     expect(await screen.findByRole('heading', { name: /photo du cahier/ })).toBeInTheDocument()
   })
 

@@ -4,7 +4,8 @@ import { messageFor } from '../../lib/errors'
 import { formatBytes, formatDate } from '../../lib/format'
 import { ACCEPT_ATTRIBUTE, LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { useLeaveGuard } from '../../lib/leaveGuard'
-import { BUTTON, DANGER_BUTTON } from '../agents/styles'
+import { BAR_BUTTON, BAR_ICON, BUTTON, DANGER_BUTTON } from '../agents/styles'
+import { Icon } from '../layout/Icon'
 import { EnlargeButton } from '../previews/PreviewDialog'
 import { PreviewImage } from '../previews/PreviewImage'
 import { sourceLabel } from '../previews/previewLabel'
@@ -159,16 +160,25 @@ export function Attachments({
   )
 }
 
-/** « Joindre un fichier », in « Ajouter » (spec 016): the files chosen are then listed above. */
-export function AttachFile({ onChoose }: { onChoose: (files: File[]) => void }) {
+/** « Joindre », beside « Outils »: the files chosen are then listed above. */
+export function AttachFile({
+  onChoose,
+  isFirst = false,
+}: {
+  onChoose: (files: File[]) => void
+  /** The next thing to do, in the middle of the screen. */
+  isFirst?: boolean
+}) {
   return (
     <label
-      className={`${BUTTON} relative has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink`}
+      className={`${isFirst ? BUTTON : BAR_BUTTON} relative has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink`}
     >
-      Joindre un fichier
+      <Icon name="attach" className={BAR_ICON} />
+      <span aria-hidden="true">{isFirst ? 'Joindre un fichier' : 'Joindre'}</span>
       <input
         type="file"
         multiple
+        aria-label="Joindre un fichier"
         accept={ACCEPT_ATTRIBUTE}
         className="sr-only"
         onChange={(e) => {

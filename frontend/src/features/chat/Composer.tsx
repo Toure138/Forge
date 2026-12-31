@@ -10,11 +10,12 @@ import {
 } from 'react'
 import type { ModelRef } from '../../lib/api'
 import { modelRefLabel } from '../../lib/models'
-import { BUTTON, DARK_BUTTON, ROUND_BUTTON } from '../agents/styles'
+import { BAR_BUTTON, BAR_ICON, BUTTON, DARK_BUTTON, ROUND_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import { AgentMentions } from './AgentMentions'
 import { SuggestedQuestions } from './SuggestedQuestions'
-import { type AgentChoice, ChatDraftContext } from './chatDraft'
+import { type AgentChoice, ChatDraftContext, DraftMemoryContext } from './chatDraft'
+import { useDictation } from './useDictation'
 import { matching, mentionAt, mentionId, withoutMention } from './mention'
 
 /** What the screen of an agent gives to its message field. */
@@ -24,9 +25,9 @@ export interface ComposerProps {
   add?: ReactNode
   /** « Joindre un fichier », before and after the start (spec 017). */
   attach?: ReactNode
-  /** What was chosen there, in sight once « Ajouter » is closed. */
+  /** What was chosen there, in sight once « Outils » is closed. */
   chosen?: readonly string[]
-  /** The agent answers nothing without a choice: « Ajouter » is open at first (FR-5). */
+  /** The agent answers nothing without a choice: « Outils » is open at first (FR-5). */
   needsChoice?: boolean
   /** The line of the model, until the conversation has its own. */
   modelChoice?: ReactNode
@@ -62,8 +63,8 @@ interface Props extends ComposerProps {
 }
 
 /**
- * The message field (spec 016): a question, and « Ajouter » for all the rest, which opens in the
- * page and hides nothing. What was chosen stays in sight when it is closed (FR-4).
+ * The message field (spec 016): a question, « Joindre », and « Outils » for all the rest, which
+ * opens in the page and hides nothing. What was chosen stays in sight when it is closed (FR-4).
  */
 export function Composer({
   canSend,
@@ -85,7 +86,9 @@ export function Composer({
   conversation,
 }: Props) {
   const draft = useContext(ChatDraftContext)
-  const [input, setInput] = useState(() => draft?.memory.text() ?? '')
+  const kept = useContext(DraftMemoryContext)
+  const memory = draft?.memory ?? kept
+  const [input, setInput] = useState(() => memory?.text() ?? '')
   const [taken, setTaken] = useState(givenBack)
   if (taken !== givenBack) {
     setTaken(givenBack)
@@ -98,12 +101,12 @@ export function Composer({
   const setAsTable = (wanted: boolean) => setTableFor(wanted ? conversation : null)
   const [refusals, setRefusals] = useState(0)
   const field = useRef<HTMLTextAreaElement>(null)
-  const addButton = useRef<HTMLButtonElement>(null)
+  const toolsButton = useRef<HTMLButtonElement>(null)
   const stopHasFocus = useRef(false)
   const panelId = useId()
   const listId = useId()
 
-  // « Ajouter »: what the person did, forgotten once the conversation starts, or another one.
+  // « Outils »: what the person did, forgotten once the conversation starts, or another one.
   const started = model !== null && !perMessage
   const moment = `${conversation} ${started} ${needsChoice}`
   const [toggled, setToggled] = useState<{ moment: string; open: boolean } | null>(null)
@@ -112,16 +115,15 @@ export function Composer({
   const isOpen = wanted && (started || !isBusy)
   const toggle = (open: boolean) => setToggled({ moment, open })
   const extra = started ? null : add
-  const hasPanel = Boolean(attach) || offersTable || Boolean(extra)
+  const hasPanel = offersTable || Boolean(extra)
 
-  const memory = draft?.memory
   useEffect(() => memory?.keepText(input), [memory, input])
 
   // Another agent was just chosen: the focus goes on from here.
   useEffect(() => {
     const arrival = memory?.takeArrival() ?? null
     if (arrival === null) return
-    const button = arrival === 'add' ? addButton.current : null
+    const button = arrival === 'add' ? toolsButton.current : null
     const target = button ?? field.current
     target?.focus()
   }, [memory])
@@ -150,7 +152,13 @@ export function Composer({
     if (perMessage && changed && document.activeElement === document.body) field.current?.focus()
   }, [perMessage, isBusy])
 
+  // At the end of what is typed, to be read again: nothing leaves by itself (spec 050, FR-9).
+  const dictation = useDictation((heard) =>
+    setInput((typed) => (typed.trim() === '' ? heard : `${typed.trimEnd()} ${heard}`)),
+  )
+
   const submit = async (text: string) => {
+    dictation?.drop()
     setInput('')
     setAsTable(false)
     if (perMessage) setToggled(null)
@@ -240,7 +248,7 @@ export function Composer({
         <textarea
           ref={field}
           rows={1}
-          className="field-sizing-content block max-h-[30dvh] w-full resize-none overflow-y-auto bg-transparent px-4 pt-3.5 pb-2 outline-none"
+          className="field-sizing-content block max-h-[30dvh] scroll-mb-20 w-full resize-none overflow-y-auto bg-transparent px-4 pt-3.5 pb-2 outline-none"
           value={input}
           onChange={(e) => onWrite(e.target.value, e.target.selectionStart)}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
@@ -253,22 +261,23 @@ export function Composer({
           aria-controls={found.length > 0 ? listId : undefined}
           aria-activedescendant={found.length > 0 ? mentionId(listId, activeIndex) : undefined}
         />
-        <div className="flex items-center gap-2 px-2 pb-2">
+        <div className="flex flex-wrap items-center gap-1.5 px-2 pb-2">
+          {attach}
           {hasPanel && (
             <button
-              ref={addButton}
+              ref={toolsButton}
               type="button"
-              aria-label="Ajouter"
-              title="Ajouter"
               aria-expanded={isOpen}
               aria-controls={isOpen ? panelId : undefined}
               onClick={() => toggle(!isOpen)}
-              className={ROUND_BUTTON}
+              className={BAR_BUTTON}
             >
-              <Icon name={isOpen ? 'close' : 'add'} />
+              <Icon name="models" className={BAR_ICON} />
+              Outils
             </button>
           )}
-          <div className="min-w-0 flex-1 pl-1 text-sm text-muted">
+          {/* On a phone, on its own line: the names of the buttons keep their room. */}
+          <div className="order-first min-w-0 basis-full px-2 text-sm text-muted empty:hidden @lg:order-none @lg:flex-1 @lg:basis-0">
             {started && <p className="truncate">Modèle : {modelRefLabel(model)}</p>}
             {!isOpen && !started && chosen.map((one) => (
               <p key={one} className="line-clamp-2 wrap-anywhere">
@@ -277,6 +286,23 @@ export function Composer({
             ))}
             {!isOpen && asTable && <p>Réponse avec un tableau</p>}
           </div>
+          <div className="ml-auto flex items-center gap-1.5">
+          {dictation !== null && (
+            <button
+              type="button"
+              aria-label={dictation.isListening ? 'Arrêter la dictée' : 'Dicter'}
+              title={dictation.isListening ? 'Arrêter la dictée' : 'Dicter'}
+              onClick={() => {
+                if (dictation.isListening) {
+                  dictation.stop()
+                  field.current?.focus()
+                } else dictation.start()
+              }}
+              className={`${ROUND_BUTTON} ${dictation.isListening ? 'text-brand' : ''}`}
+            >
+              <Icon name={dictation.isListening ? 'stopped' : 'microphone'} />
+            </button>
+          )}
           {isBusy && onStop !== undefined ? (
             <button
               key="stop"
@@ -298,48 +324,41 @@ export function Composer({
               Envoyer
             </button>
           )}
+          </div>
         </div>
         {hasPanel && isOpen && (
           <div
             id={panelId}
             role="group"
-            aria-label="Ajouter à la question"
+            aria-label="Outils"
             onKeyDown={(e) => {
               if (e.key !== 'Escape') return
               e.stopPropagation()
               toggle(false)
-              addButton.current?.focus()
+              toolsButton.current?.focus()
             }}
             className="max-h-[40dvh] space-y-4 overflow-y-auto border-t border-line p-3"
           >
-            {(attach || offersTable) && (
-              <div
-                onChange={(e) => {
-                  // A file chosen for « Forge » is dealt with above the field: the panel makes room.
-                  if (!perMessage || (e.target as Element).getAttribute('type') !== 'file') return
-                  toggle(false)
-                  addButton.current?.focus()
-                }}
-                className="flex flex-wrap gap-2"
+            {offersTable && (
+              <button
+                type="button"
+                aria-pressed={asTable}
+                onClick={() => setAsTable(!asTable)}
+                className={`${BUTTON} border border-transparent aria-pressed:border-ink`}
               >
-                {attach}
-                {offersTable && (
-                  <button
-                    type="button"
-                    aria-pressed={asTable}
-                    onClick={() => setAsTable(!asTable)}
-                    className={`${BUTTON} border border-transparent aria-pressed:border-ink`}
-                  >
-                    {asTable && <Icon name="check" />}
-                    Répondre avec un tableau
-                  </button>
-                )}
-              </div>
+                {asTable && <Icon name="check" />}
+                Répondre avec un tableau
+              </button>
             )}
             {extra}
           </div>
         )}
       </div>
+      {dictation?.isRefused && (
+        <p role="alert" className="mt-2 pl-1 text-sm text-danger">
+          Le micro n'est pas accessible. Autorisez-le dans votre navigateur.
+        </p>
+      )}
       {!started && modelChoice && <div className="mt-2 pl-1">{modelChoice}</div>}
       {suggestions.length > 0 && (
         <SuggestedQuestions questions={suggestions} onChoose={chooseQuestion} />

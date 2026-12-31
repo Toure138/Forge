@@ -70,12 +70,12 @@ async function open(
     />,
   )
   await userEvent.click(screen.getByRole('button', { name: 'Gestion' }))
-  await waitFor(() => expect(screen.queryByText('Chargement des agents…')).toBeNull())
+  await waitFor(() => expect(screen.queryByText('Chargement des assistants…')).toBeNull())
   return fetch
 }
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
-const sheet = () => screen.getByRole('complementary', { name: "Fiche de l'agent" })
+const sheet = () => screen.getByRole('complementary', { name: "Fiche de l'assistant" })
 const workflowSheet = () => screen.getByRole('complementary', { name: 'Fiche du workflow' })
 const candidates = () => screen.findByRole('combobox', { name: 'Désigner un propriétaire' })
 
@@ -91,7 +91,7 @@ describe('AdminAgentsPanel', () => {
     }
     const fetch = await open({ [LIST]: json([leaking]) })
 
-    for (const text of ['Juridique', 'Agent sur documents', 'Alice', 'Des personnes désignées']) {
+    for (const text of ['Juridique', 'Assistant sur documents', 'Alice', 'Des personnes désignées']) {
       expect(sheet()).toHaveTextContent(text)
     }
     expect(sheet()).toHaveTextContent('18 décembre 2026')
@@ -107,7 +107,7 @@ describe('AdminAgentsPanel', () => {
     ])
   })
 
-  it('signale un agent sans propriétaire', async () => {
+  it('signale un assistant sans propriétaire', async () => {
     await open()
     await userEvent.click(button(/^Suivi fournisseurs.*Sans propriétaire/))
     expect(sheet()).toHaveTextContent('Sans propriétaire')
@@ -137,7 +137,7 @@ describe('AdminAgentsPanel', () => {
       name: 'Désigner Carole (carole@acme.test) propriétaire de « Juridique » ?',
     })
     expect(dialog).toHaveTextContent(
-      "L'ancien propriétaire perd l'accès, sauf si l'agent est partagé avec lui.",
+      "L'ancien propriétaire perd l'accès, sauf si l'assistant est partagé avec lui.",
     )
     expect(dialog).not.toHaveTextContent('journal')
     expect(callsTo(fetch, OWNER)).toHaveLength(0)
@@ -176,7 +176,7 @@ describe('AdminAgentsPanel', () => {
       within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Désigner' }),
     )
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Cette personne ne peut pas être choisie pour cet agent.',
+      'Cette personne ne peut pas être choisie pour cet assistant.',
     )
   })
 
@@ -185,12 +185,12 @@ describe('AdminAgentsPanel', () => {
       [LIST]: [json([JURIDIQUE, ORPHAN]), json([ORPHAN])],
       [DELETE]: noContent(),
     })
-    await userEvent.click(button("Supprimer l'agent"))
+    await userEvent.click(button("Supprimer l'assistant"))
     await userEvent.keyboard('{Escape}')
     expect(callsTo(fetch, DELETE)).toHaveLength(0)
-    expect(button("Supprimer l'agent")).toHaveFocus()
+    expect(button("Supprimer l'assistant")).toHaveFocus()
 
-    await userEvent.click(button("Supprimer l'agent"))
+    await userEvent.click(button("Supprimer l'assistant"))
     await userEvent.click(button('Supprimer'))
 
     expect(await screen.findByText('« Juridique » est supprimé.')).toHaveFocus()
@@ -294,7 +294,7 @@ describe('workflows (spec 020)', () => {
     expect(callsTo(fetch, WORKFLOW_OWNER)).toHaveLength(0)
   })
 
-  it('supprime un workflow au clavier, jamais par la route des agents', async () => {
+  it('supprime un workflow au clavier, jamais par la route des assistants', async () => {
     const fetch = await open({
       [WORKFLOWS]: [json([COMPARER]), json([])],
       [DELETE_WORKFLOW]: noContent(),
@@ -348,7 +348,7 @@ describe('workflows (spec 020)', () => {
 
   it.each([
     [WORKFLOWS, 'Les workflows', /^Juridique/, /^Comparer/, COMPARER],
-    [LIST, 'Les agents', /^Comparer/, /^Juridique/, JURIDIQUE],
+    [LIST, 'Les assistants', /^Comparer/, /^Juridique/, JURIDIQUE],
   ])("une panne de %s ne cache pas l'autre liste", async (view, what, other, missing, item) => {
     const fetch = await open({ ...both, [view]: [apiError(500, 'internal_error'), json([item])] })
 

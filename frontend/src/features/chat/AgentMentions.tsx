@@ -14,7 +14,7 @@ export function AgentMentions({ id, agents, active, onChoose }: Props) {
     <ul
       id={id}
       role="listbox"
-      aria-label="Agents"
+      aria-label="Assistants"
       className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-[40dvh] overflow-y-auto rounded-lg border border-edge bg-page p-1 shadow-md"
     >
       {agents.map((agent, i) => (

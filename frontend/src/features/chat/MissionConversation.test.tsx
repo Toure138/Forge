@@ -84,7 +84,7 @@ const ROUTES: Routes = {
 async function open(routes: Routes, permissions: Permission[] = MEMBER_PERMISSIONS) {
   const spy = mockFetch({ ...ROUTES, ...routes })
   render(<ChatPanel orgId={ORG} permissions={permissions} />)
-  await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'Mission')
+  await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Assistant' }), 'Mission')
   await userEvent.click(await screen.findByRole('checkbox', { name: /^Contrats/ }))
   await screen.findByText(GEMINI.display_name)
   return spy
@@ -179,7 +179,7 @@ describe('Mission : demande et plan', () => {
     await send('Quel est le préavis ?')
     expect(await screen.findByText(SIMPLE_REQUEST)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Poser la question à Documents' }))
-    expect(screen.getByRole('combobox', { name: 'Agent' })).toHaveValue('rag')
+    expect(screen.getByRole('combobox', { name: 'Assistant' })).toHaveValue('rag')
     expect(screen.getByLabelText('Message')).toHaveValue('Quel est le préavis ?')
   })
 
@@ -584,7 +584,7 @@ describe('garder une mission comme méthode (spec 039, FR-1, FR-12)', () => {
         <ChatPanel orgId={ORG} permissions={MEMBER_PERMISSIONS} />
       </SaveAsMethodProvider>,
     )
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Agent' }), 'Mission')
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Assistant' }), 'Mission')
     await userEvent.click(await screen.findByRole('checkbox', { name: /^Contrats/ }))
     await screen.findByText(GEMINI.display_name)
     await send()

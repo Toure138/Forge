@@ -55,7 +55,7 @@ export function AgentTrial({ orgId, agentId, draft, permissions, onBack }: Props
           <div className="flex items-center gap-3">
             <button
               type="button"
-              aria-label="Retour à l'agent"
+              aria-label="Retour à l'assistant"
               onClick={onBack}
               className={ROUND_BUTTON}
             >

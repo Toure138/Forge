@@ -34,7 +34,7 @@ export function HistoryConversation({ orgId, conversationId, canDownload, canAtt
         <button type="button" onClick={() => void history.reload()}>Réessayer</button>
       </div>}
       {view && <div className="space-y-1 py-4 text-sm text-muted">
-        <p>Agent : {agentName(view.agent)}</p>
+        <p>Assistant : {agentName(view.agent)}</p>
         {/* With « Forge », each message has its own, and the bases are chosen under it. */}
         {view.agent.kind !== 'forge' && <p>Modèle : {modelRefLabel(view.model)}</p>}
         {view.knowledge_bases && view.agent.kind !== 'forge' && !isPageOnly(view) && <p className="break-words">{basesOf(view.knowledge_bases)}</p>}
@@ -82,7 +82,7 @@ function basesOf({ names, readable, total }: NonNullable<ConversationView['knowl
 
 const CLOSED = {
   model_unavailable: "son modèle n'est plus disponible.",
-  agent_unavailable: "cet agent n'est plus accessible.",
+  agent_unavailable: "cet assistant n'est plus accessible.",
   page_only: "ses pages n'ont pas été gardées.",
 } as const
 

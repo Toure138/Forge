@@ -178,7 +178,7 @@ describe('questions suggérées (AC-12)', () => {
   it('quatre au plus, visibles dans l’aperçu, les vides oubliées', async () => {
     const { fetch } = show(JURIDIQUE_DETAIL, { [SAVE]: json(DRAFT) })
     expect(
-      screen.getByText("Ces questions sont visibles par toutes les personnes qui utilisent l'agent."),
+      screen.getByText("Ces questions sont visibles par toutes les personnes qui utilisent l'assistant."),
     ).toBeInTheDocument()
     await userEvent.click(button('Ajouter une question'))
     expect(screen.getByRole('textbox', { name: 'Question 1' })).toHaveFocus()
@@ -236,14 +236,13 @@ describe('essai (AC-7)', () => {
     expect(await screen.findByText('Trois mois.')).toBeInTheDocument()
     expect(callsTo(fetch, TRY)[0].body).toEqual({ message: QUESTION, model_id: OPUS_MODEL.id })
     expect(screen.getByText(BANNER)).toBeInTheDocument()
-    await userEvent.click(button('Ajouter'))
-    expect(screen.queryByRole('button', { name: /fichier/ })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/fichier/)).not.toBeInTheDocument()
 
     await userEvent.click(button("Recommencer l'essai"))
     expect(screen.queryByText('Trois mois.')).not.toBeInTheDocument()
     await waitFor(() => expect(callsTo(fetch, RESTART)).toHaveLength(1))
 
-    await userEvent.click(button("Retour à l'agent"))
+    await userEvent.click(button("Retour à l'assistant"))
     expect(screen.getByRole('heading', { level: 1, name: 'Juridique' })).toHaveFocus()
   })
 

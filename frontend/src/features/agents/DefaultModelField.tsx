@@ -18,7 +18,7 @@ type Purpose = 'agent' | 'workflow'
 
 const WORDING: Readonly<Record<Purpose, { notPermitted: string; otherwise: string }>> = {
   agent: {
-    notPermitted: 'Non permis : une base de cet agent est confidentielle.',
+    notPermitted: 'Non permis : une base de cet assistant est confidentielle.',
     otherwise: 'chaque personne devra choisir son modèle.',
   },
   workflow: {

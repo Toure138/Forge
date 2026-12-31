@@ -6,9 +6,11 @@ export interface AgentChoice {
   name: string
   /** Whose it is, or null for one of Forge. */
   note: string | null
+  /** The person keeps it at hand (spec 050). */
+  isFavorite: boolean
 }
 
-/** Where the focus goes once another agent is shown: the message field, or « Ajouter ». */
+/** Where the focus goes once another agent is shown: the message field, or « Outils ». */
 export type Arrival = 'field' | 'add'
 
 /**
@@ -52,6 +54,10 @@ export interface ChatDraft {
   current: string
   choose: (key: string, arrival: Arrival) => void
 }
+
+/** The same for the whole organization shown: what is typed is there on the way back from another
+ * screen (spec 050, FR-6). Null in a trial, which keeps its own. */
+export const DraftMemoryContext = createContext<ReturnType<typeof createDraftMemory> | null>(null)
 
 /** Null where the agent cannot change: a conversation opened again. */
 export const ChatDraftContext = createContext<ChatDraft | null>(null)
