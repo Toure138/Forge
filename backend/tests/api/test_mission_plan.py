@@ -97,6 +97,7 @@ def test_questions_are_asked_once(desk: World) -> None:
     assert [row["status"] for row in rows(desk, "missions")] == ["asking"]
 
     models.default.steps["prepare"] = working().default.steps["prepare"]  # type: ignore[union-attr]
+    desk.clock.advance(seconds=1)  # of two Missions of the same instant, none is the first
     plan = plan_of(carole, message="Les baux", thread_id=thread)
     assert plan["questions"] == []
     first, second = sorted(rows(desk, "missions"), key=lambda row: row["created_at"])

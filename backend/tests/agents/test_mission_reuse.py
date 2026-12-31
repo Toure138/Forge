@@ -1,6 +1,8 @@
 """Nothing is paid twice, and nothing long is lost (spec 034, T004 and T005; plan P4 and P5; FR-4,
 FR-5; AC-3; constitution XI)."""
 
+import threading
+
 import pytest
 from langchain_core.messages import BaseMessage
 
@@ -16,9 +18,11 @@ def readings(models: FakeModels) -> list[str]:
     return [sent(m) for m in models.received if m[0].content == prompts.READ_PROMPT]
 
 
-async def test_a_document_is_read_once_for_all_its_tasks(bench: Bench) -> None:
+@pytest.mark.parametrize("together", [True, False])
+async def test_a_document_is_read_once_for_all_its_tasks(bench: Bench, together: bool) -> None:
     """AC-3: two tasks receive the same document at the same time: one reading, with what each of
-    them asks and what is expected."""
+    them asks and what is expected. Its two texts are written `together`, or the first one is over
+    before the second one starts: it holds what was expected, so the second one is not paid."""
     world = bench.world
     world.indexed_document(world.contrats, ["préavis de trois mois"], name="Acme.pdf")
     plan = approved(
@@ -31,12 +35,20 @@ async def test_a_document_is_read_once_for_all_its_tasks(bench: Bench) -> None:
         bases=[world.contrats],
         items=["Le préavis"],
     )
-    models = FakeModels(default=writer)
-    done, _ = await run(models, executing(bench, plan))
+    both = threading.Barrier(2, timeout=20)  # each call runs in a thread of its own
+
+    def reply(messages: list[BaseMessage]) -> str:
+        if together and messages[0].content == prompts.WRITE_PROMPT:
+            both.wait()
+        return writer(messages)
+
+    models = FakeModels(default=reply)
+    done, _ = await run(models, executing(bench, plan, parallel=3 if together else 1))
     (once,) = readings(models)
     assert "consigne-1" in once and "consigne-2" in once and "Le préavis" in once
-    first, second = writings(models)
-    assert "Préavis : trois mois" in first and "Préavis : trois mois" in second
+    written = writings(models)
+    assert len(written) == (2 if together else 1)
+    assert all("Préavis : trois mois" in one for one in written)
     assert done.ending == "complete" and len(done.readings) == 1
     assert done.states[-1] == "avoided"  # each of them already answers what is expected
 
