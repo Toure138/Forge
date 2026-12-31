@@ -22,10 +22,10 @@ created: 2026-12-31
 
 ## Phase 3 — Voir, couper, finir
 
-- [ ] **T010** `backend` — Mes règles ; en couper une, toutes. **AC-6.**
-- [ ] **T011** `backend` — L'administrateur : nombres seulement, tout couper. **AC-8.**
-- [ ] **T012** `backend` — Fins : date (worker), départ, Invité, autorisation, méthode. **AC-7.**
-- [ ] **T013** `backend` — Droits et journaux : Eve, Gina, témoins, source piégée. **AC-2, AC-5, AC-8.**
+- [x] **T010** `backend` — Mes règles ; en couper une, toutes. **AC-6.**
+- [x] **T011** `backend` — L'administrateur : nombres seulement, tout couper. **AC-8.**
+- [x] **T012** `backend` — Fins : date (worker), départ, Invité, autorisation, méthode. **AC-7.**
+- [x] **T013** `backend` — Droits et journaux : Eve, Gina, témoins, source piégée. **AC-2, AC-5, AC-8.**
 
 ## Phase 4 — Écran et clôture
 

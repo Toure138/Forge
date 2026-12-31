@@ -72,6 +72,7 @@ from app.schemas.workflows import (
 )
 from app.services import (
     calendar_connections,
+    email_rules,
     knowledge_bases,
     mail_connections,
     model_gateway,
@@ -153,6 +154,8 @@ async def update_workflow(
 async def delete_workflow(
     ctx: DeletedWorkflow, db: RequestDbDep, clock: ClockDep, catalog: CatalogDep
 ) -> Response:
+    # Before the rules go with it: each has its own entry in the journal (spec 045).
+    await email_rules.method_deleted(db, ctx.workflow_id, clock.now())
     await workflows.delete_workflow(db, ctx, catalog=catalog, now=clock.now())
     return Response(status_code=204)
 

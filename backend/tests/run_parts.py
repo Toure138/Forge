@@ -134,6 +134,7 @@ SECURITY: Final = (
     "outgoing/test_rule.py",  # spec 045
     "api/test_email_rules.py",
     "api/test_email_rule_sending.py",
+    "api/test_email_rule_rights.py",
     "api/test_mail_sending_connection.py",  # spec 041
     "api/test_mail_sending_setting.py",
     "services/test_gmail_send.py",

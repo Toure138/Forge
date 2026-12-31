@@ -42,6 +42,7 @@ from app.schemas.missions import MissionCapability, MissionPlan
 from app.schemas.workflows import MAX_KNOWLEDGE_BASES
 from app.services import (
     conversations,
+    email_rules,
     knowledge_bases,
     missions,
     person_runs,
@@ -324,6 +325,8 @@ async def change(
         .where(_workflows.c.id == method_id)
         .values(**values, updated_at=now)
     )
+    if "revision" in values:
+        await email_rules.method_changed(db, method_id, now)
     await workflows.unplug(db, method_id, [base for base in plugged if base not in wanted])
     await workflows.plug(db, method_id, added, now)
     fields = [name for name in values if name != "revision"]

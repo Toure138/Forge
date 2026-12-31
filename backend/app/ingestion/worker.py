@@ -43,7 +43,8 @@ the document: too long, a crash or an answer refused, and it is indexed without 
 
 Spec 018 (FR-18, FR-19): BESIDE this loop, a task ends the runs of workflows whose approval is
 overdue (`workflow_expiry`), and the batches of emails that nobody follows any more
-(`email_expiry`, spec 041), when the worker starts, then every five minutes of the injected clock:
+(`email_expiry`, spec 041) and the rules that are over (spec 045), when the worker starts, then
+every five minutes of the injected clock:
 a long reading does not delay it. An error is logged and stops neither the task nor the worker. A
 run that cannot be ended is passed over until the next pass, and holds no other back. The worker
 stops once the transaction in progress is over.
@@ -164,6 +165,7 @@ IngestionEvent = Literal[
     "workflow_run_expired",
     "workflow_expiry_error",
     "email_batch_expired",
+    "email_rule_expired",
     "email_expiry_error",
     "conversation_expired",
     "conversation_expiry_error",
@@ -518,6 +520,7 @@ class Worker:
                 passed_at = now
                 await self._expiry_pass(stopping, self._end_a_run, "workflow")
                 await self._expiry_pass(stopping, self._end_a_batch, "email")
+                await self._expiry_pass(stopping, self._end_a_rule, "rule")
             with suppress(TimeoutError):
                 await asyncio.wait_for(stopping.wait(), self.poll_seconds)
 
@@ -529,13 +532,16 @@ class Worker:
     async def _end_a_batch(self, skip: int) -> UUID | None:
         return await email_expiry.expire_one(self.engine, now=self.clock.now(), skip=skip)
 
+    async def _end_a_rule(self, skip: int) -> UUID | None:
+        return await email_expiry.expire_rule(self.engine, now=self.clock.now(), skip=skip)
+
     async def _expiry_pass(
         self,
         stopping: asyncio.Event,
         expire: Callable[[int], Awaitable[UUID | None]],
-        what: Literal["workflow", "email"],
+        what: Literal["workflow", "email", "rule"],
     ) -> None:
-        """End every overdue run, or batch of emails. One that fails is logged and passed over:
+        """End every overdue run, batch or rule. One that fails is logged and passed over:
         nothing is tried twice in a pass. It ends after `MAX_FAILURES`, or as soon as an error is
         not about one of them."""
         failures = 0
@@ -556,7 +562,7 @@ class Worker:
             if ended is None:
                 return
             log_event(
-                "workflow_run_expired" if what == "workflow" else "email_batch_expired",
+                _EXPIRED[what],
                 organization_id=ended,
             )
 
@@ -1284,6 +1290,11 @@ class Worker:
         _log("abandoned_deleted", job, media_type=media_type)
 
 
+_EXPIRED: Final[dict[str, IngestionEvent]] = {
+    "workflow": "workflow_run_expired",
+    "email": "email_batch_expired",
+    "rule": "email_rule_expired",
+}
 _CONTEXT_EVENTS: Final[dict[str, IngestionEvent]] = {
     "exhausted": "context_exhausted",
     "not_indexed": "context_not_indexed",

@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Row, and_, delete, func, insert, or_, select, update
 from starlette.datastructures import State
 
-from app.auth.people import SessionPrincipal
+from app.auth.people import Principal, SessionPrincipal
 from app.core.authz import OrgContext
 from app.core.email_seal import EmailSeal
 from app.core.errors import ApiError
@@ -460,6 +460,15 @@ async def end_of_person(db: RequestDb, user_id: UUID, reason: EndedReason, now: 
     await _close(db, _r.c.user_id == user_id, "ended", reason, now)
 
 
+async def end_without_authorization(
+    state: State, principal: Principal, organization_id: UUID
+) -> None:
+    """In a transaction of its own: the authorization is the person's, in all their organizations.
+    A rule that this misses sends nothing: each reading compares the authorization."""
+    async with organization_transaction(state.engine, principal, organization_id) as db:
+        await end_of_person(db, principal.user_id, "authorization", state.clock.now())
+
+
 async def end_all(db: RequestDb, now: datetime) -> int:
     """« Tout couper », by an administrator (FR-9)."""
     return await _close(db, _r.c.id.is_not(None), "ended", "administrator", now)
@@ -473,6 +482,13 @@ async def method_changed(db: RequestDb, method_id: UUID, now: datetime) -> None:
     """FR-7: what the person approved is not what would run any more."""
     mine = and_(_r.c.workflow_id == method_id, _r.c.user_id == db.user_id)
     await _close(db, mine, "suspended", "method", now)
+
+
+async def method_deleted(db: RequestDb, method_id: UUID, now: datetime) -> None:
+    """By its owner, or by an administrator: the row of the rule goes with that of the method."""
+    of_method = _r.c.workflow_id == method_id
+    await _close(db, and_(of_method, _r.c.user_id == db.user_id), "ended", "person", now)
+    await _close(db, of_method, "ended", "administrator", now)
 
 
 async def stop(db: RequestDb, ctx: OrgContext, state: State, rule_id: UUID) -> None:

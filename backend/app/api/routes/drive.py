@@ -82,8 +82,10 @@ from app.services import (
     calendar_connections,
     drive_connections,
     drive_export_connections,
+    email_rules,
     mail_connections,
     mail_sending_connections,
+    organizations,
 )
 from app.services.drive_connections import (
     AUTHORIZATION_TTL,
@@ -564,9 +566,15 @@ async def get_mail_sending_connection(
     response_class=Response,
 )
 async def remove_mail_sending_connection(
-    principal: OwnDrive, db: RequestDbDep, sending: MailSendingDep
+    principal: OwnDrive, db: RequestDbDep, sending: MailSendingDep, request: Request
 ) -> Response:
-    if not await sending.remove(db, principal):
+    """The rules by which emails leave without a click end with it, everywhere (spec 045)."""
+    memberships = await organizations.list_mine(db)
+    revoked = await sending.remove(db, principal)
+    state = request.app.state
+    for one in memberships:
+        await email_rules.end_without_authorization(state, principal, one.id)
+    if not revoked:
         raise drive_unreachable()
     return Response(status_code=204)
 

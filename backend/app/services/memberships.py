@@ -33,6 +33,9 @@ refused. A refused operation ends nothing.
 
 Spec 020 (FR-17): the same operations take away the workflow shares the person received and log
 that their own workflows are « ownerless » (`workflows.release_person`), before the runs are ended.
+
+Spec 045 (FR-10): the same operations, for a role without `mail:send`, end the rules by which the
+emails of the person leave without a click (`email_rules.end_of_person`).
 """
 
 from collections.abc import Set
@@ -53,6 +56,7 @@ from app.services import (
     audit,
     configured_agents,
     conversations,
+    email_rules,
     knowledge_bases,
     person_runs,
     spending,
@@ -144,6 +148,7 @@ async def leave(db: RequestDb, *, settings: Settings, catalog: Catalog, now: dat
     await knowledge_bases.revoke_all_memberships(db, me.user_id, now, settings=settings)
     await configured_agents.release_person(db, me.user_id, reason="left_organization", now=now)
     await workflows.release_person(db, me.user_id, reason="left_organization", now=now)
+    await email_rules.end_of_person(db, me.user_id, "left", now)
     await _delete(db, me.user_id)
     await conversations.delete_for_departure(db, me.user_id)
     await audit.record(
@@ -251,6 +256,8 @@ async def change_role(
             await knowledge_bases.revoke_all_memberships(db, user_id, now, settings=settings)
         if "configured_agents:create" not in permissions_for(role):
             await configured_agents.release_person(db, user_id, reason="role_changed", now=now)
+        if "mail:send" not in permissions_for(role):
+            await email_rules.end_of_person(db, user_id, "guest", now)
         if loses_workflows:
             await workflows.release_person(db, user_id, reason="role_changed", now=now)
         m = tables.memberships
@@ -366,6 +373,7 @@ async def remove(
     await knowledge_bases.revoke_all_memberships(db, user_id, now, settings=settings)
     await configured_agents.release_person(db, user_id, reason="left_organization", now=now)
     await workflows.release_person(db, user_id, reason="left_organization", now=now)
+    await email_rules.end_of_person(db, user_id, "left", now)
     await _delete(db, user_id)
     await conversations.delete_for_departure(db, user_id)
     await audit.record(
