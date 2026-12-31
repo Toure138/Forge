@@ -7,9 +7,10 @@ from typing import Any
 import psycopg
 import pytest
 
-from tests.db.conftest import NOW, TwoOrgs, insert, org_row, set_context
+from tests.db.conftest import NOW, TwoOrgs, insert, insert_user, org_row, set_context
 
 EXPIRE = "SELECT * FROM app_expire_email_batch(%s, %s)"
+EXPIRE_RULE = "SELECT * FROM app_expire_email_rule(%s, %s)"
 BATCH = "SELECT status, reason, content, states, current, ended_at FROM email_batches"
 
 
@@ -97,13 +98,17 @@ def test_nobody_reads_the_emails_on_the_way(
         "SELECT digest FROM email_sendings",
         "SELECT user_id FROM email_sendings",
         "SELECT user_id FROM gmail_send_connections",
+        "SELECT content FROM email_rule_contents",
+        "SELECT workflow_id FROM email_rules",
+        "UPDATE email_rules SET ends_at = ends_at",
+        "DELETE FROM email_rules",
     ):
         with pg_owner.transaction(force_rollback=True):
             pg_owner.execute("SET LOCAL ROLE forge_expiry")
             with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
                 pg_owner.execute(statement)  # type: ignore[call-overload]
     pg_owner.rollback()
-    for table in ("email_batches", "email_sendings"):
+    for table in ("email_batches", "email_sendings", "email_rules"):
         set_context(pg_worker, org=two_orgs.acme, user=two_orgs.alice)
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
             pg_worker.execute(f"SELECT id FROM {table}")  # type: ignore[call-overload]
@@ -111,3 +116,67 @@ def test_nobody_reads_the_emails_on_the_way(
     with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
         pg_app.execute(EXPIRE, (NOW, 0))
     pg_app.rollback()
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="permission denied"):
+        pg_app.execute(EXPIRE_RULE, (NOW, 0))
+    pg_app.rollback()
+
+
+# --- Spec 045 (migration 0040) ---
+
+
+def test_a_rule_ends_at_its_date(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection
+) -> None:
+    """AC-7, plan P8: ninety days, not a second less; what it says is erased with it, and what an
+    administrator ended is erased too."""
+    acme, alice, globex, gina = two_orgs.acme, two_orgs.alice, two_orgs.globex, two_orgs.gina
+    bob = insert_user(pg_app, "Bob")
+    set_context(pg_app, org=globex, user=bob)
+    pg_app.execute(
+        "UPDATE email_rules SET status = 'ended', reason = 'administrator', ended_at = %s", (NOW,)
+    )
+    pg_app.commit()
+
+    def rules(org: Any, user: Any) -> list[tuple[Any, ...]]:
+        set_context(pg_app, org=org, user=user)
+        found = pg_app.execute(
+            "SELECT r.status, r.reason, r.ended_at, c.content IS NOT NULL FROM email_rules r"
+            " LEFT JOIN email_rule_contents c ON c.rule_id = r.id"
+        ).fetchall()
+        pg_app.rollback()
+        return found
+
+    def expired(now: datetime) -> list[tuple[Any, ...]]:
+        found = pg_worker.execute(EXPIRE_RULE, (now, 0)).fetchall()
+        pg_worker.commit()
+        return found
+
+    end = NOW + timedelta(days=90)
+    assert rules(globex, gina) == [("ended", "administrator", NOW, True)]
+    assert expired(end - timedelta(seconds=1)) == []
+    assert rules(globex, gina) == [("ended", "administrator", NOW, False)]
+    assert rules(acme, alice) == [("active", None, None, True)]
+    [row] = expired(end)
+    assert row[:2] == (acme, alice)
+    assert rules(acme, alice) == [("ended", "date", end, False)]
+    assert expired(end) == []
+
+
+def test_who_was_written_to_is_remembered_thirty_days(
+    two_orgs: TwoOrgs, pg_app: psycopg.Connection, pg_worker: psycopg.Connection
+) -> None:
+    """Q9: a rule may write to somebody every thirty days at most: their trace waits for it."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    set_context(pg_app, org=acme, user=alice)
+    insert(pg_app, "email_sendings", org_row("email_sendings", acme, alice, recipient=b"r" * 32))
+    pg_app.commit()
+
+    def left(after: timedelta) -> int:
+        end_all(pg_worker, NOW + after)
+        set_context(pg_app, org=acme, user=alice)
+        found = pg_app.execute("SELECT recipient FROM email_sendings").fetchall()
+        pg_app.rollback()
+        return len(found)
+
+    day = timedelta(days=1)
+    assert [left(8 * day), left(30 * day), left(30 * day + timedelta(seconds=1))] == [1, 1, 0]

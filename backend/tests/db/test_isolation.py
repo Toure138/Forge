@@ -141,6 +141,11 @@ WRITES = {
         "version = version + 1", can_update=True, can_delete=False, columns_only=True
     ),
     "email_sendings": Writes("sent_at = sent_at", can_update=False, can_delete=True),
+    # Spec 045 (migration 0040): a rule moves on and goes with its method; what it says is erased.
+    "email_rules": Writes(
+        "sent_total = sent_total + 1", can_update=True, can_delete=False, columns_only=True
+    ),
+    "email_rule_contents": Writes("content = 'hacked'", can_update=False, can_delete=True),
     # Spec 042 (migration 0025): a forbidden site is added or taken back, never changed.
     "copilot_forbidden_sites": Writes("site = 'hacked'", can_update=False, can_delete=True),
     "copilot_action_sites": Writes("site = 'hacked'", can_update=False, can_delete=True),
@@ -571,6 +576,12 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     ("email_sendings", "app"): Access(
         None, can_insert=True, can_delete=True, owner_only=True, org_read=True
     ),
+    # Spec 045 (migration 0040, AC-2, AC-8): who may end the rule of another is in
+    # `test_nobody_but_its_person_moves_a_rule`.
+    ("email_rules", "app"): Access(
+        "sent_total = sent_total + 1", can_insert=True, can_delete=False
+    ),
+    ("email_rule_contents", "app"): Access(None, can_insert=True, can_delete=True, owner_only=True),
     # Spec 042 (migration 0025, AC-13): forge_app only.
     ("copilot_forbidden_sites", "app"): Access(None, can_insert=True, can_delete=True),
     ("copilot_action_sites", "app"): Access(None, can_insert=True, can_delete=True),  # spec 043
@@ -873,6 +884,14 @@ ANALYSIS_FIXED_VALUES: tuple[tuple[str, str, object], ...] = (
     ("email_batches", "expires_at", datetime(2030, 1, 1, tzinfo=UTC)),
     ("email_batches", "mission_id", uuid.uuid4()),
     ("email_batches", "user_id", uuid.uuid4()),
+    # Spec 045: a batch never enters nor leaves a rule; a rule keeps its limits.
+    ("email_batches", "rule_id", uuid.uuid4()),
+    ("email_rules", "per_sending", 30),
+    ("email_rules", "every_days", 7),
+    ("email_rules", "ends_at", datetime(2030, 1, 1, tzinfo=UTC)),
+    ("email_rules", "connection_id", uuid.uuid4()),
+    ("email_rules", "method_revision", uuid.uuid4()),
+    ("email_rules", "user_id", uuid.uuid4()),
 )
 
 
@@ -2100,4 +2119,38 @@ def test_history_rename_delete_and_checkpoint_owner(two_orgs: TwoOrgs, pg_app) -
         assert pg_app.execute(
             sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))
         ).fetchone() == (0,)
+    pg_app.rollback()
+
+
+# --- Spec 045 (migration 0040): a rule that sends by itself ---
+
+
+def test_nobody_but_its_person_moves_a_rule(two_orgs: TwoOrgs, pg_app: psycopg.Connection) -> None:
+    """AC-2, AC-8: another member can end a rule, and nothing else: neither start it again, nor
+    change its numbers, nor write one in the name of its person, nor read what it says."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    set_context(pg_app, org=acme, user=alice)
+    [workflow] = pg_app.execute("SELECT id FROM workflows").fetchone() or [None]
+    bob = insert_user(pg_app, "Bob")
+    insert(pg_app, "memberships", org_row("memberships", acme, bob, role="admin"))
+    pg_app.commit()
+
+    set_context(pg_app, org=acme, user=bob)
+    assert pg_app.execute("SELECT user_id FROM email_rules").fetchall() == [(alice,)]
+    assert pg_app.execute("SELECT rule_id FROM email_rule_contents").fetchall() == []
+    assert pg_app.execute("DELETE FROM email_rule_contents").rowcount == 0
+    refused = (
+        "UPDATE email_rules SET sent_total = 7",
+        "UPDATE email_rules SET status = 'suspended', reason = 'table', ended_at = now()",
+    )
+    end = "UPDATE email_rules SET status = 'ended', reason = 'administrator', ended_at = now()"
+    for statement in refused:
+        with pytest.raises(errors.InsufficientPrivilege, match="row-level"), pg_app.transaction():
+            pg_app.execute(statement)  # type: ignore[call-overload]
+    with pytest.raises(errors.InsufficientPrivilege, match="row-level"), pg_app.transaction():
+        insert(pg_app, "email_rules", org_row("email_rules", acme, alice, workflow_id=workflow))
+    assert pg_app.execute(end).rowcount == 1
+    again = "UPDATE email_rules SET status = 'active', reason = NULL, ended_at = NULL"
+    with pytest.raises(errors.InsufficientPrivilege, match="row-level"), pg_app.transaction():
+        pg_app.execute(again)
     pg_app.rollback()

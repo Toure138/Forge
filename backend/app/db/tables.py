@@ -153,6 +153,26 @@ EMAIL_BATCH_REASON_VALUES = (
     "access_lost",
     "unreachable",
     "abandoned",
+    "rule_off",  # spec 045 (migration 0040)
+    "rule_suspended",
+)
+# Rules that send by themselves (spec 045, migration 0040): mirrors of `app/schemas/email_rules.py`.
+EMAIL_RULE_SUSPENDED_VALUES = (
+    "numbers",
+    "refused",
+    "uncertain",
+    "table",
+    "method",
+    "authorization",
+)
+EMAIL_RULE_ENDED_VALUES = (
+    "person",
+    "administrator",
+    "date",
+    "replaced",
+    "left",
+    "guest",
+    "authorization",
 )
 EMAIL_STATE_VALUES = ("ready", "removed", "sending", "sent", "refused", "uncertain", "not_sent")
 
@@ -404,6 +424,8 @@ organizations = Table(
     CheckConstraint(_in("copilot_access", COPILOT_ACCESS_VALUES), name="copilot_access"),
     # Whether it may act on a page (spec 043, FR-1, migration 0039): off by default.
     Column("copilot_acts", Boolean, nullable=False, server_default=text("false")),
+    # Spec 045 (migration 0040): emails may leave by a rule that their person activated.
+    Column("mail_rules", Boolean, nullable=False, server_default=text("false")),
     # The files made from a result (spec 036, FR-15, migration 0031): allowed by default.
     Column("result_files_enabled", Boolean, nullable=False, server_default=text("true")),
     # The web (spec 037, FR-14, migration 0032): off by default. The sites are refused or, with
@@ -1744,7 +1766,10 @@ email_batches = Table(
     Column("id", Uuid, primary_key=True),
     Column("organization_id", Uuid, nullable=False),
     Column("user_id", Uuid, nullable=False),
-    Column("mission_id", Uuid, nullable=False, unique=True),
+    Column("mission_id", Uuid, nullable=False),
+    # Spec 045 (migration 0040): of a batch that leaves by this rule. No foreign key: a rule that is
+    # deleted never makes an ordinary batch of it.
+    Column("rule_id", Uuid),
     Column("status", Text, nullable=False),
     Column("reason", Text),  # why it was stopped, and only then
     Column("version", Integer, nullable=False),  # what the person has on screen
@@ -1793,6 +1818,18 @@ email_batches = Table(
         name="times",
     ),
     Index(
+        "uq_email_batches_mission_id",
+        "mission_id",
+        unique=True,
+        postgresql_where=text("rule_id IS NULL"),
+    ),
+    Index(
+        "uq_email_batches_mission_id_by_rule",
+        "mission_id",
+        unique=True,
+        postgresql_where=text("rule_id IS NOT NULL"),
+    ),
+    Index(
         "ix_email_batches_active_at",
         "active_at",
         postgresql_where=text("status IN ('draft', 'sending')"),
@@ -1812,9 +1849,86 @@ email_sendings = Table(
     Column("user_id", Uuid, nullable=False),
     _ts("sent_at"),
     Column("digest", LargeBinary, nullable=False),
+    # Spec 045 (migration 0040): the rule it left by; the keyed digest of the method and of the
+    # address, for how often a rule may write to somebody.
+    Column("rule_id", Uuid),
+    Column("recipient", LargeBinary),
     CheckConstraint("octet_length(digest) = 32", name="digest"),
+    CheckConstraint("recipient IS NULL OR octet_length(recipient) = 32", name="recipient"),
     Index("ix_email_sendings_organization_id_sent_at", "organization_id", "sent_at"),
     Index("ix_email_sendings_sent_at", "sent_at"),
+)
+
+# Spec 045 (migration 0040): emails that leave without a click, by a rule that their person
+# activated. Read by the organization, whose administrators count and end them; what a rule says is
+# in `email_rule_contents`, encrypted, for its person only.
+email_rules = Table(
+    "email_rules",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("user_id", Uuid, ForeignKey("users.id"), nullable=False),
+    Column("workflow_id", Uuid, nullable=False),  # the method
+    Column("method_revision", Uuid, nullable=False),  # `workflows.revision` when it was activated
+    Column("connection_id", Uuid, nullable=False),  # the authorization to send, likewise
+    Column("status", Text, nullable=False),
+    Column("reason", Text),
+    Column("per_sending", Integer, nullable=False),
+    Column("per_day", Integer, nullable=False),
+    Column("every_days", Integer, nullable=False),  # at most one email to an address
+    _ts("created_at"),
+    _ts("ends_at"),
+    _ts("ended_at", nullable=True),
+    Column("last_counts", ARRAY(Integer), nullable=False),  # emails sent, the last three times
+    Column("sent_total", Integer, nullable=False),
+    _ts("last_sent_at", nullable=True),
+    UniqueConstraint("organization_id", "id"),
+    ForeignKeyConstraint(
+        ["organization_id", "workflow_id"],
+        ["workflows.organization_id", "workflows.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(
+        "(reason IS NOT NULL) = (status <> 'active') "
+        "AND (ended_at IS NOT NULL) = (status <> 'active') "
+        "AND CASE status WHEN 'active' THEN true "
+        f"WHEN 'suspended' THEN {_in('reason', EMAIL_RULE_SUSPENDED_VALUES)} "
+        f"WHEN 'ended' THEN {_in('reason', EMAIL_RULE_ENDED_VALUES)} ELSE false END",
+        name="status",
+    ),
+    CheckConstraint(
+        "per_sending BETWEEN 1 AND 30 AND per_day BETWEEN 1 AND 30 AND every_days IN (7, 14, 30) "
+        "AND ends_at > created_at AND ends_at <= created_at + interval '90 days'",
+        name="limits",
+    ),
+    CheckConstraint(
+        "sent_total >= 0 AND cardinality(last_counts) BETWEEN 1 AND 3 "
+        "AND array_position(last_counts, NULL) IS NULL AND 0 < ALL (last_counts)",
+        name="counters",
+    ),
+    Index(
+        "uq_email_rules_active",
+        "workflow_id",
+        "user_id",
+        unique=True,
+        postgresql_where=text("status = 'active'"),
+    ),
+    Index("ix_email_rules_organization_id_user_id", "organization_id", "user_id"),
+)
+
+email_rule_contents = Table(
+    "email_rule_contents",
+    metadata,
+    Column("rule_id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("content", LargeBinary, nullable=False),
+    ForeignKeyConstraint(
+        ["organization_id", "rule_id"],
+        ["email_rules.organization_id", "email_rules.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint("octet_length(content) <= 200000", name="content"),
 )
 
 # --- Spending (spec 013, migration 0012) ------------------------------------------------------

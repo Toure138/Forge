@@ -202,6 +202,8 @@ TABLES_ADDED_BY_023 = frozenset({"gmail_connections"})
 TABLES_ADDED_BY_029 = frozenset({"calendar_connections"})
 # Spec 041 (envoyer un courriel, migration 0038): the evaluation uses none of them.
 TABLES_ADDED_BY_041 = frozenset({"gmail_send_connections", "email_batches", "email_sendings"})
+# Spec 045 (envois selon une règle, migration 0040): the evaluation uses none of them.
+TABLES_ADDED_BY_045 = frozenset({"email_rules", "email_rule_contents"})
 # Spec 024 (external MCP servers): the evaluation uses none of them.
 TABLES_ADDED_BY_024 = frozenset({"tool_servers", "tool_server_tools", "tool_confirmations"})
 # Spec 015 (versions, draft and trial of an agent, migration 0024).
@@ -601,6 +603,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_023
         | TABLES_ADDED_BY_029
         | TABLES_ADDED_BY_041
+        | TABLES_ADDED_BY_045
         | TABLES_ADDED_BY_024
         | TABLES_ADDED_BY_028
         | TABLES_ADDED_BY_015

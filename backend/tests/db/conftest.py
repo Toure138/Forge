@@ -130,6 +130,10 @@ ORG_TABLES: dict[str, str] = {
     # count what left, read by the organization, written by the person only.
     "email_batches": "organization_id",
     "email_sendings": "organization_id",
+    # Spec 045 (migration 0040): the rules that send by themselves, read by the organization; what
+    # they say, their person's only.
+    "email_rules": "organization_id",
+    "email_rule_contents": "organization_id",
     # Spec 042 (migration 0025): the sites the organization refuses to the browser copilot.
     "copilot_forbidden_sites": "organization_id",
     "copilot_action_sites": "organization_id",  # spec 043 (migration 0039): where it may act
@@ -618,6 +622,32 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "sent_at": NOW,
             "digest": uuid.uuid4().bytes * 2,
         },
+        # Spec 045 (migration 0040). A real method: pass `workflow_id=`; a real rule: `rule_id=`.
+        "email_rules": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "user_id": user,
+            "workflow_id": uuid.uuid4(),
+            "method_revision": uuid.uuid4(),
+            "connection_id": uuid.uuid4(),
+            "status": "active",
+            "reason": None,
+            "per_sending": 30,
+            "per_day": 30,
+            "every_days": 7,
+            "created_at": NOW,
+            "ends_at": NOW + timedelta(days=90),
+            "ended_at": None,
+            "last_counts": [22, 20],
+            "sent_total": 0,
+            "last_sent_at": None,
+        },
+        "email_rule_contents": {
+            "rule_id": uuid.uuid4(),
+            "organization_id": org,
+            "user_id": user,
+            "content": b"gAAAAA-not-a-real-content",
+        },
         "analysis_documents": {
             "organization_id": org,
             "user_id": user,
@@ -957,6 +987,7 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
     workflows: dict[uuid.UUID, uuid.UUID] = {}
     runs: dict[uuid.UUID, uuid.UUID] = {}
     missions: dict[uuid.UUID, uuid.UUID] = {}
+    rules: dict[uuid.UUID, uuid.UUID] = {}
     with connect_test_database("TEST_DATABASE_URL") as conn:
         alice = insert_user(conn, "Alice")
         gina = insert_user(conn, "Gina")
@@ -1004,6 +1035,10 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                     missions[org] = row["id"]
                 if table == "email_batches":
                     row["mission_id"] = missions[org]
+                if table == "email_rules":
+                    rules[org] = row["id"]
+                if table == "email_rule_contents":
+                    row["rule_id"] = rules[org]
                 if table == "analysis_documents":
                     row |= {
                         "analysis_id": analyses[org],

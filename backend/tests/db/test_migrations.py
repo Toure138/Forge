@@ -122,6 +122,9 @@ EXPECTED_TABLES = {
     "gmail_send_connections",
     "email_batches",
     "email_sendings",
+    # Spec 045 (migration 0040).
+    "email_rules",
+    "email_rule_contents",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -146,8 +149,13 @@ TABLES_ADDED_BY_0028 = {"missions"}
 TABLES_ADDED_BY_0036 = {"calendar_connections"}
 TABLES_ADDED_BY_0038 = {"gmail_send_connections", "email_batches", "email_sendings"}
 TABLES_ADDED_BY_0039 = {"copilot_action_sites"}
+TABLES_ADDED_BY_0040 = {"email_rules", "email_rule_contents"}
 TABLES_ADDED_SINCE_0028 = (
-    TABLES_ADDED_BY_0028 | TABLES_ADDED_BY_0036 | TABLES_ADDED_BY_0038 | TABLES_ADDED_BY_0039
+    TABLES_ADDED_BY_0028
+    | TABLES_ADDED_BY_0036
+    | TABLES_ADDED_BY_0038
+    | TABLES_ADDED_BY_0039
+    | TABLES_ADDED_BY_0040
 )
 TABLES_ADDED_SINCE_0027 = TABLES_ADDED_BY_0027 | TABLES_ADDED_SINCE_0028
 TABLES_ADDED_SINCE_0026 = {"erased_organizations"} | TABLES_ADDED_SINCE_0027
@@ -286,6 +294,8 @@ def base_row(table: str) -> dict[str, Any]:
                 "result_exports",
                 "email_batches",
                 "email_sendings",
+                "email_rules",
+                "email_rule_contents",
                 "support_requests",
             )
         },
@@ -2451,7 +2461,7 @@ def test_0012_downgrade_and_upgrade(
             # `result_export_enabled`: migration 0018, `mail_access`: 0019,
             # `copilot_access`: 0025, the deletion: 0026, `result_files_enabled`: 0031, the web:
             # 0032, the ranks: 0033, `calendar_access`: 0036, the sending of emails: 0038,
-            # `copilot_acts`: 0039, on the way down to 0011.
+            # `copilot_acts`: 0039, `mail_rules`: 0040, on the way down to 0011.
             "organizations": {
                 *LIMIT_COLUMNS,
                 "result_export_enabled",
@@ -2459,6 +2469,7 @@ def test_0012_downgrade_and_upgrade(
                 "calendar_access",
                 "copilot_access",
                 "copilot_acts",
+                "mail_rules",
                 "result_files_enabled",
                 "web_enabled",
                 "web_only_listed",
@@ -4489,3 +4500,76 @@ def test_0039_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
     assert not sites.rejects(Exception, {"site": "127.0.0.1:8080"})
     for wrong in ("", "Acme.fr", "acme.fr/x", "a" * 254):
         assert sites.rejects(errors.CheckViolation, {"site": wrong}), wrong
+
+
+# --- Spec 045: migration 0040 (emails that leave by a rule) --------------------------------------
+
+
+def test_email_rule_constraints(migrated_db, pg_owner):
+    """FR-2, FR-11: thirty emails, seven days and ninety days, whatever the application says; a
+    reason, of its own list, only once the rule is over."""
+    rules = TempTable(pg_owner, "email_rules")
+    suspended = {"status": "suspended", "ended_at": NOW}
+    ended = {"status": "ended", "ended_at": NOW}
+    for row in (
+        {},
+        {"per_sending": 1, "per_day": 1, "every_days": 30, "last_counts": [1]},
+        suspended | {"reason": "numbers"},
+        ended | {"reason": "date"},
+        ended | {"reason": "authorization"},
+    ):
+        assert not rules.rejects(Exception, row), row
+    for row in (
+        {"per_sending": 31},
+        {"per_sending": 0},
+        {"per_day": 31},
+        {"every_days": 6},
+        {"ends_at": NOW + timedelta(days=90, seconds=1)},
+        {"ends_at": NOW},
+        {"last_counts": []},
+        {"last_counts": [1, 2, 3, 4]},
+        {"last_counts": [0]},
+        {"sent_total": -1},
+        {"status": "draft"},
+        {"reason": "person"},
+        {"ended_at": NOW},
+        suspended,
+        suspended | {"reason": "person"},
+        ended | {"reason": "numbers"},
+        {"status": "ended", "reason": "person"},
+    ):
+        assert rules.rejects(errors.CheckViolation, row), row
+
+
+def test_0040_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """Off for the organizations of before. Two batches for one Mission, one of each kind and no
+    more; going back takes those of the rules away and leaves the ordinary ones."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    set_context(pg_app, user=alice, org=acme)
+    [mission] = pg_app.execute("SELECT id FROM missions").fetchone()
+    by_rule = {"mission_id": mission, "rule_id": uuid.uuid4()}
+    insert(pg_app, "email_batches", org_row("email_batches", acme, alice, **by_rule))
+    for again in (by_rule, {"mission_id": mission}):
+        with pytest.raises(errors.UniqueViolation), pg_app.transaction():
+            insert(pg_app, "email_batches", org_row("email_batches", acme, alice, **again))
+    pg_app.commit()
+    alembic_command.downgrade(migrated_db, "0039")
+    try:
+        assert "mail_rules" not in table_columns(pg_owner, "public", "organizations")
+        assert not {"rule_id", "recipient"} & set(
+            table_columns(pg_owner, "public", "email_sendings")
+        )
+        assert not TABLES_ADDED_BY_0040 & set(public_tables(pg_owner))
+        [expiry] = pg_owner.execute(
+            "SELECT pg_get_functiondef(oid) FROM pg_proc WHERE proname = 'app_expire_email_batch'"
+        ).fetchone()
+        assert "recipient" not in expiry
+        pg_owner.rollback()
+        set_context(pg_app, user=alice, org=acme)
+        assert pg_app.execute("SELECT count(*) FROM email_batches").fetchone() == (1,)
+        pg_app.rollback()
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, user=alice, org=acme)
+    assert pg_app.execute("SELECT mail_rules FROM organizations").fetchall() == [(False,)]
+    pg_app.rollback()
