@@ -138,6 +138,8 @@ OrganizationPermission = Literal[
     "mail:send",
     "mail:manage_sending",
     "tool_servers:manage",
+    # Spec 052 (FR-1 to FR-7): connect a database of the organization, open its tables, say to whom.
+    "data_sources:manage",
     "conversations:manage_own",
     "attachments:add",  # spec 017: upload to one's own RAG or configured-agent conversation
     # Spec 042 (FR-20 to FR-22): ask from the browser; set what the organization allows of it.
@@ -250,6 +252,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "calendar:manage",
             "mail:manage_sending",
             "tool_servers:manage",
+            "data_sources:manage",
             "copilot:use",
             "copilot:act",
             "copilot:manage",
@@ -291,6 +294,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[OrganizationPermission]] = {
             "calendar:manage",
             "mail:manage_sending",
             "tool_servers:manage",
+            "data_sources:manage",
             "copilot:use",
             "copilot:act",
             "copilot:manage",

@@ -507,6 +507,11 @@ CONFIGURED_AGENT_ROUTES: dict[str, tuple[str, str, set[str]]] = {
         "/api/configured-agents/{agent_id}/attachments/public",
         {"attachments:add", "configured_agents:use", "agent:run"},
     ),
+    "take_first_agent_data": (  # spec 052
+        "POST",
+        "/api/configured-agents/{agent_id}/attachments/data",
+        {"attachments:add", "configured_agents:use", "agent:run"},
+    ),
     # Spec 015: the draft, its trial, the versions and the copy, for the owner of the agent alone.
     "save_configured_agent_draft": (
         "PUT",
@@ -910,6 +915,37 @@ def test_public_data_routes_declare_expected_permission() -> None:
         assert declared_permissions(routes[name].dependant) == {permission}, name
 
 
+# Spec 052: the databases of the organization. To use one, what is asked to attach a file; to
+# connect one, a permission of its own.
+_DATA = "/api/data-sources"
+DATA_ROUTES: dict[str, tuple[str, str, str]] = {
+    "list_data_sources": ("GET", _DATA, "attachments:add"),
+    "preview_data": ("POST", _DATA + "/{source_id}/preview", "attachments:add"),
+    "take_data": (
+        "POST",
+        "/api/conversations/{conversation_id}/attachments/data",
+        "attachments:add",
+    ),
+    "take_first_data": ("POST", "/api/agents/rag/attachments/data", "attachments:add"),
+    "list_data_sources_admin": ("GET", _DATA + "/manage", "data_sources:manage"),
+    "create_data_source": ("POST", _DATA, "data_sources:manage"),
+    "update_data_source": ("PATCH", _DATA + "/{source_id}", "data_sources:manage"),
+    "reconnect_data_source": ("PUT", _DATA + "/{source_id}/connection", "data_sources:manage"),
+    "delete_data_source": ("DELETE", _DATA + "/{source_id}", "data_sources:manage"),
+    "find_data_tables": ("GET", _DATA + "/{source_id}/tables", "data_sources:manage"),
+    "open_data_tables": ("PUT", _DATA + "/{source_id}/tables", "data_sources:manage"),
+}
+
+
+def test_data_source_routes_declare_expected_permission() -> None:
+    routes = {route.name: route for route in iter_route_contexts(real_app().routes)}
+    ours = {name for name, route in routes.items() if route.path.startswith(_DATA)}
+    assert ours == {name for name, (_, path, _p) in DATA_ROUTES.items() if path.startswith(_DATA)}
+    for name, (method, path, permission) in DATA_ROUTES.items():
+        assert (set(routes[name].methods), routes[name].path) == ({method}, path), name
+        assert declared_permissions(routes[name].dependant) == {permission}, name
+
+
 # Spec 031: the side of the organization, then the side of the operator, whom no role makes.
 SUPPORT_ROUTES: dict[str, tuple[str, str, str]] = {
     "list_open_support": ("GET", "/api/organization/support", "support:read"),
@@ -980,6 +1016,12 @@ def test_knowledge_base_routes_declare_expected_permissions() -> None:
             "take_public_file": (  # spec 051
                 "POST",
                 "/api/conversations/{conversation_id}/attachments/public",
+                {"attachments:add"},
+                False,
+            ),
+            "take_data": (  # spec 052
+                "POST",
+                "/api/conversations/{conversation_id}/attachments/data",
                 {"attachments:add"},
                 False,
             ),
@@ -1217,6 +1259,15 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/conversations/{conversation_id}/attachments/public"),
         ("POST", "/api/agents/rag/attachments/public"),
         ("POST", "/api/configured-agents/{agent_id}/attachments/public"),
+        ("POST", "/api/data-sources"),  # spec 052
+        ("PATCH", "/api/data-sources/{source_id}"),
+        ("DELETE", "/api/data-sources/{source_id}"),
+        ("PUT", "/api/data-sources/{source_id}/connection"),
+        ("PUT", "/api/data-sources/{source_id}/tables"),
+        ("POST", "/api/data-sources/{source_id}/preview"),
+        ("POST", "/api/conversations/{conversation_id}/attachments/data"),
+        ("POST", "/api/agents/rag/attachments/data"),
+        ("POST", "/api/configured-agents/{agent_id}/attachments/data"),
         ("PUT", "/api/organization/copilot/sites"),
         ("PUT", "/api/organization/copilot/actions"),  # spec 043
         # Spec 024: organization tool servers and a personal confirmation, never the model catalog.

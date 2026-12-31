@@ -133,6 +133,14 @@ AuditAction = Literal[
     "tool_server.tool_closed",
     "tool_server.tool_kind_changed",
     "tool_server.tool_changed",
+    # spec 052 (FR-18): a database by its id; closed words and numbers, never an address, a table, a
+    # filter nor a value
+    "data_source.created",
+    "data_source.updated",
+    "data_source.reconnected",
+    "data_source.deleted",
+    "data_source.tables_changed",
+    "data_source.taken",
     # spec 031 (FR-13): the duration, the part looked at, a closed reason; never the text of the
     # request
     "support.requested",
@@ -143,7 +151,7 @@ AuditAction = Literal[
     "support.viewed",
     "support.code_replaced",
 ]
-# Mirror the CHECK constraints of `audit_events` (last changed by migration 0013,
+# Mirror the CHECK constraints of `audit_events` (last changed by migration 0046,
 # `app/db/tables.py`).
 AuditTargetType = Literal[
     "organization",
@@ -155,6 +163,7 @@ AuditTargetType = Literal[
     "drive_mount",  # spec 006
     "workflow",  # spec 018
     "tool_server",  # spec 024
+    "data_source",  # spec 052
 ]
 AuditOutcome = Literal["success", "denied", "error"]
 # Spec 014: an agent.run stopped by real conversation deletion carries the closed

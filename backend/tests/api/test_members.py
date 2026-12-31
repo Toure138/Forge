@@ -135,6 +135,7 @@ PERMISSIONS_BY_ROLE = {  # plan, « Rôles → permissions » (copied, not compu
             "spending:manage",
             "workflows:use",
             "tool_servers:manage",
+            "data_sources:manage",
             "workflows:administer",
             "mail:connect",
             "calendar:connect",

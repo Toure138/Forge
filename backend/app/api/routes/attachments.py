@@ -4,6 +4,7 @@ POST /conversations/{conversation_id}/attachments        -> a file for an existi
 POST /agents/rag/attachments                             -> a file that starts one with `rag`
 POST /configured-agents/{agent_id}/attachments           -> the same with a configured agent
 POST (each of the three)/public                          -> a public file, by its identifiers
+POST (each of the three)/data                            -> rows of a database of the organization
 GET  /conversations/{conversation_id}/attachments        -> its files and the person's volume
 GET  /conversations/{conversation_id}/attachments/{attachment_id}/original -> the file, a download
 DELETE /conversations/{conversation_id}/attachments/{attachment_id}        -> deleted for good
@@ -18,7 +19,8 @@ transaction that checks it all again and adds the file (`attachments.add`). A re
 nothing, no conversation either, and is never written to a log.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import datetime
 from functools import partial
 from typing import Annotated
 from uuid import UUID
@@ -37,10 +39,12 @@ from app.db.context import RequestDb, RequestDbDep
 from app.ingestion.reader import ReadError
 from app.public_data.client import PublicData
 from app.schemas.attachments import AttachmentAdded, AttachmentLevel, AttachmentList
+from app.schemas.data_sources import DataChoice
 from app.schemas.models import ModelId
 from app.schemas.public_data import PublicFileChoice
 from app.services import attachments, documents, public_data
 from app.services.attachments import Target
+from app.services.data_sources import DataSourceService
 from app.services.file_checks import FileCheckError, media_type_for
 from app.services.immediate_reading import ImmediateReading, ReadNow
 from app.services.storage import OriginalStore
@@ -87,15 +91,7 @@ async def _receive(
     except ApiError as refused:
         attachments.log_event("attachment_refused", ctx, code=refused.code)
         raise
-    attachments.log_event(
-        "attachment_added",
-        ctx,
-        document_id=added.attachment.id,
-        media_type=added.attachment.media_type,
-        size_bytes=added.attachment.size_bytes,
-        duration_ms=round((clock.now() - begun).total_seconds() * 1000),
-    )
-    return added
+    return _attached(begun, ctx, clock, added)
 
 
 async def _read_now(
@@ -189,6 +185,20 @@ async def upload_first_agent_attachment(
     return await _receive(request, ctx, db, clock, settings, store, find)
 
 
+def _attached(
+    begun: datetime, ctx: OrgContext, clock: Clock, added: AttachmentAdded
+) -> AttachmentAdded:
+    attachments.log_event(
+        "attachment_added",
+        ctx,
+        document_id=added.attachment.id,
+        media_type=added.attachment.media_type,
+        size_bytes=added.attachment.size_bytes,
+        duration_ms=round((clock.now() - begun).total_seconds() * 1000),
+    )
+    return added
+
+
 async def _take_public(
     choice: PublicFileChoice,
     request: Request,
@@ -246,15 +256,64 @@ async def _take_public(
     except ApiError as refused:
         attachments.log_event("attachment_refused", ctx, code=refused.code)
         raise
-    attachments.log_event(
-        "attachment_added",
-        ctx,
-        document_id=added.attachment.id,
-        media_type=added.attachment.media_type,
-        size_bytes=added.attachment.size_bytes,
-        duration_ms=round((clock.now() - begun).total_seconds() * 1000),
-    )
-    return added
+    return _attached(begun, ctx, clock, added)
+
+
+async def _take_data(
+    choice: DataChoice,
+    request: Request,
+    ctx: OrgContext,
+    db: RequestDb,
+    clock: Clock,
+    settings: Settings,
+    store: OriginalStore,
+    find: Callable[[RequestDb, AttachmentLevel], Awaitable[Target]],
+) -> AttachmentAdded:
+    """Rows of a database of the organization (spec 052, FR-11), as an Excel file read at once and
+    forgotten at its end. Its level is that of the database; its rights are read again in the
+    transaction that adds it."""
+    service: DataSourceService = request.app.state.data_sources
+    begun = clock.now()
+    try:
+        chosen = await service.usable(db, ctx, choice.source_id, choice.table_id)
+        target = await find(db, chosen.level)
+        await attachments.check_room(db, target.conversation_id, 0, settings)
+        await db.release()  # nothing is held while the database answers
+        taken = await service.take(ctx, chosen, choice)
+        upload = attachments.AttachmentUpload(
+            documents.Upload(
+                taken.file_name, media_type_for(taken.file_name), settings.attachment_max_file_bytes
+            ),
+            taken.level,
+            "immediate",
+        )
+
+        async def content() -> AsyncIterator[bytes]:
+            yield taken.content
+
+        staged = await attachments.receive_checked(content(), upload, store, settings, exact=False)
+        read = await _read_now(request, staged, upload)
+
+        async def again(tx: RequestDb) -> Target:
+            await service.attaching(tx, ctx, taken)
+            return await find(tx, taken.level)
+
+        added = await attachments.add(
+            staged,
+            upload,
+            ctx,
+            again,
+            engine=request.app.state.engine,
+            store=store,
+            settings=settings,
+            clock=clock,
+            read=read,
+            origin=taken.origin,
+        )
+    except ApiError as refused:
+        attachments.log_event("attachment_refused", ctx, code=refused.code)
+        raise
+    return _attached(begun, ctx, clock, added)
 
 
 @router.post(
@@ -331,6 +390,82 @@ async def take_first_agent_public_file(
         )
 
     return await _take_public(body, request, ctx, db, clock, settings, store, find)
+
+
+@router.post(
+    "/conversations/{conversation_id}/attachments/data",
+    name="take_data",
+    response_model=AttachmentAdded,
+    status_code=201,
+)
+async def take_data(
+    conversation_id: UUID,
+    body: DataChoice,
+    request: Request,
+    ctx: MayAttach,
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    store: StoreDep,
+    model_id: RequestedModel = None,
+) -> AttachmentAdded:
+    async def find(tx: RequestDb, level: AttachmentLevel) -> Target:
+        return await attachment_targets.existing(
+            tx, ctx, clock, request, conversation_id, model_id, level
+        )
+
+    return await _take_data(body, request, ctx, db, clock, settings, store, find)
+
+
+@router.post(
+    "/agents/rag/attachments/data",
+    name="take_first_data",
+    response_model=AttachmentAdded,
+    status_code=201,
+)
+async def take_first_data(
+    body: DataChoice,
+    request: Request,
+    ctx: MayAttach,
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    store: StoreDep,
+    knowledge_base_ids: Annotated[list[UUID] | None, Query()] = None,
+    model_id: RequestedModel = None,
+    forge: Annotated[bool, Query()] = False,
+) -> AttachmentAdded:
+    async def find(tx: RequestDb, level: AttachmentLevel) -> Target:
+        return await attachment_targets.new_rag(
+            tx, ctx, clock, request, knowledge_base_ids or [], model_id, level, forge=forge
+        )
+
+    return await _take_data(body, request, ctx, db, clock, settings, store, find)
+
+
+@router.post(
+    "/configured-agents/{agent_id}/attachments/data",
+    name="take_first_agent_data",
+    response_model=AttachmentAdded,
+    status_code=201,
+)
+async def take_first_agent_data(
+    body: DataChoice,
+    request: Request,
+    ctx: MayAttach,
+    agent: Annotated[AgentContext, require_agent("agent:run")],
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    store: StoreDep,
+    model_id: RequestedModel = None,
+) -> AttachmentAdded:
+    async def find(tx: RequestDb, level: AttachmentLevel) -> Target:
+        return await attachment_targets.new_configured(
+            tx, ctx, clock, request, agent.agent_id, model_id, level
+        )
+
+    return await _take_data(body, request, ctx, db, clock, settings, store, find)
 
 
 @router.get(

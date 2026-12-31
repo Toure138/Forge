@@ -40,8 +40,8 @@ from app.schemas.attachments import (
 from app.schemas.documents import DocumentStatus, MediaType
 from app.schemas.errors import ExistingDocument
 from app.schemas.models import ModelRef
+from app.schemas.origins import Origin
 from app.schemas.previews import IMAGES, AttachmentPreview
-from app.schemas.public_data import PublicOrigin
 from app.services import conversations, documents, previews, storage
 from app.services.file_checks import FileCheckError, check_content, name_key
 from app.services.immediate_reading import ReadNow
@@ -251,7 +251,7 @@ async def add(
     settings: Settings,
     clock: Clock,
     read: ReadNow | None = None,
-    origin: PublicOrigin | None = None,
+    origin: Origin | None = None,
 ) -> AttachmentAdded:
     """One transaction (plan P4, step 5): the rights again (`prepare`), the organization locked,
     the room, then the conversation when it is new, the document, and its job or, for a file already

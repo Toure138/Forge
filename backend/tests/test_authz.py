@@ -55,6 +55,7 @@ ORG_PERMISSIONS = {
     "mail:manage",
     "calendar:manage",
     "mail:manage_sending",
+    "data_sources:manage",  # spec 052: Owner and Admin
     "tool_servers:manage",
     "conversations:manage_own",
     "attachments:add",  # spec 017: Owner, Admin and Member, never Guest
@@ -164,6 +165,7 @@ EXPECTED_ROLE_PERMISSIONS = {
         "calendar:manage",
         "mail:manage_sending",
         "tool_servers:manage",
+        "data_sources:manage",
         "attachments:add",
         "copilot:use",
         "copilot:act",

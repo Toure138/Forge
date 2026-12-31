@@ -1,8 +1,9 @@
-"""MCP secrets, encrypted with a domain-specific key and bound to the server row (P5)."""
+"""MCP secrets, encrypted with a domain-specific key and bound to the server row (P5); and the
+passwords of the databases (spec 052, FR-5), likewise with a key of their own."""
 
 import base64
 import json
-from typing import Self
+from typing import ClassVar, Self
 from uuid import UUID
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -11,6 +12,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from pydantic import ConfigDict, SecretStr, TypeAdapter
 
 from app.core.config import Settings
+from app.schemas.data_sources import Password
 from app.schemas.tool_servers import SecretInput
 
 SECRET_INFO = b"forge/tool-server-secret/v1"
@@ -28,6 +30,8 @@ class UndecryptableSecret(Exception):
 
 class SecretCipher:
     __slots__ = ("_fernet",)
+    info: ClassVar[bytes] = SECRET_INFO
+    accepted: ClassVar[TypeAdapter[SecretStr]] = SECRET_VALIDATOR
 
     def __init__(self, fernet: Fernet) -> None:
         self._fernet = fernet
@@ -43,14 +47,14 @@ class SecretCipher:
             raw = base64.urlsafe_b64decode(material)
         except (ValueError, TypeError):
             return None
-        hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=SECRET_INFO)
+        hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=cls.info)
         return cls(Fernet(base64.urlsafe_b64encode(hkdf.derive(raw))))
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(<key hidden>)"
 
     def encrypt(self, organization_id: UUID, server_id: UUID, secret: SecretStr) -> bytes:
-        value = SECRET_VALIDATOR.validate_python(secret).get_secret_value()
+        value = self.accepted.validate_python(secret).get_secret_value()
         data = json.dumps({"o": str(organization_id), "s": str(server_id), "t": value})
         return self._fernet.encrypt(data.encode("utf-8"))
 
@@ -66,6 +70,14 @@ class SecretCipher:
                 or not isinstance(payload.get("t"), str)
             ):
                 raise UndecryptableSecret()
-            return SECRET_VALIDATOR.validate_python(payload["t"])
+            return self.accepted.validate_python(payload["t"])
         except (InvalidToken, ValueError, TypeError, RecursionError):
             raise UndecryptableSecret() from None
+
+
+class DatabasePasswordCipher(SecretCipher):
+    """Bound to the row of its data source: moved to another one, it opens nothing."""
+
+    __slots__ = ()
+    info = b"forge/database-password/v1"
+    accepted = TypeAdapter(Password, config=ConfigDict(hide_input_in_errors=True))

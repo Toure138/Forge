@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Request
 
 from app.api.dependencies import DriveDep, SettingsDep
+from app.api.routes.data_sources import DataSourcesDep
 from app.api.routes.tool_servers import ToolServersDep
 from app.core.authz import OrgContext, require
 from app.db.context import RequestDbDep
@@ -23,8 +24,9 @@ async def list_applications(
     settings: SettingsDep,
     drive: DriveDep,
     servers: ToolServersDep,
+    databases: DataSourcesDep,
 ) -> Applications:
     has_web = request.app.state.web_engine is not None
     return await applications.of_person(
-        db, ctx, Installation(settings, drive.available, has_web), servers
+        db, ctx, Installation(settings, drive.available, has_web), servers, databases
     )

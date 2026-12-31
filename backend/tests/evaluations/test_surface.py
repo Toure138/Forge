@@ -370,6 +370,7 @@ TABLES_ADDED_BY_033 = frozenset({"missions"})
 # Spec 049 (an assistant made in a conversation, migration 0043).
 TABLES_ADDED_BY_049 = frozenset({"agent_guides"})
 TABLES_ADDED_BY_050 = frozenset({"agent_favorites"})
+TABLES_ADDED_BY_052 = frozenset({"data_sources", "data_source_people", "data_source_tables"})
 ROUTES_ADDED_BY_030: frozenset[tuple[str, str]] = frozenset(
     (method, "/api/organization/deletion") for method in ("GET", "POST", "DELETE")
 )
@@ -525,6 +526,24 @@ ROUTES_ADDED_BY_051: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/api/organization/public-data"),
     }
 )
+# Spec 052: the databases of the organization.
+_DATA = "/api/data-sources"
+ROUTES_ADDED_BY_052: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", _DATA),
+        ("POST", _DATA),
+        ("GET", _DATA + "/manage"),
+        ("PATCH", _DATA + "/{source_id}"),
+        ("DELETE", _DATA + "/{source_id}"),
+        ("PUT", _DATA + "/{source_id}/connection"),
+        ("GET", _DATA + "/{source_id}/tables"),
+        ("PUT", _DATA + "/{source_id}/tables"),
+        ("POST", _DATA + "/{source_id}/preview"),
+        ("POST", "/api/conversations/{conversation_id}/attachments/data"),
+        ("POST", "/api/agents/rag/attachments/data"),
+        ("POST", "/api/configured-agents/{agent_id}/attachments/data"),
+    }
+)
 
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
@@ -649,6 +668,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_049
         | ROUTES_ADDED_BY_050
         | ROUTES_ADDED_BY_051
+        | ROUTES_ADDED_BY_052
         | ROUTES_ADDED_BY_043
         | ROUTES_ADDED_BY_040
     )
@@ -665,6 +685,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_006
         | TABLES_ADDED_BY_049
         | TABLES_ADDED_BY_050
+        | TABLES_ADDED_BY_052
         | TABLES_ADDED_BY_007
         | TABLES_ADDED_BY_009
         | TABLES_ADDED_BY_012

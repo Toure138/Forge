@@ -138,6 +138,7 @@ _STRING_CANDIDATES = (
     "1sampleFolder0001",
     "0" * 64,
     "A" * 43,
+    "UTC",  # a timezone (spec 052)
 )
 
 

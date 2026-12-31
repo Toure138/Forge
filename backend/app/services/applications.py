@@ -6,13 +6,14 @@ allows is left out.
 """
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Final, Literal, get_args
 
 from app.applications.catalog import PLANNED
 from app.core.authz import OrganizationPermission, OrgContext
 from app.core.config import Settings
 from app.db.context import RequestDb
 from app.schemas.applications import Application, ApplicationKey, Applications
+from app.schemas.data_sources import DataSourceKind
 from app.services import (
     calendar_connections,
     drive_connections,
@@ -21,7 +22,10 @@ from app.services import (
     mail_sending_connections,
     web_settings,
 )
+from app.services.data_sources import DataSourceService
 from app.services.tool_servers import ToolServers
+
+DATABASES: Final[tuple[DataSourceKind, ...]] = get_args(DataSourceKind)
 
 
 @dataclass(frozen=True)
@@ -69,7 +73,11 @@ async def _connections(db: RequestDb) -> dict[ApplicationKey, _Mine]:
 
 
 async def of_person(
-    db: RequestDb, ctx: OrgContext, installation: Installation, servers: ToolServers
+    db: RequestDb,
+    ctx: OrgContext,
+    installation: Installation,
+    servers: ToolServers,
+    databases: DataSourceService,
 ) -> Applications:
     may = ctx.permissions
     settings = installation.settings
@@ -148,6 +156,8 @@ async def of_person(
                 {"key": key, "state": state, "account": own.account if own is not None else None}
             )
         )
+    if "attachments:add" in may:
+        found += await _databases(db, ctx, databases)
     if "agents:use" in may:
         found += [
             Application(
@@ -162,3 +172,25 @@ async def of_person(
     return Applications(
         applications=found, planned=list(PLANNED) if "tool_servers:manage" in may else None
     )
+
+
+async def _databases(
+    db: RequestDb, ctx: OrgContext, databases: DataSourceService
+) -> list[Application]:
+    """Those open to the person; for a kind without any, what is missing (spec 052, FR-8)."""
+    open_ones = (await databases.list_mine(db, ctx)).sources
+    fix = None
+    if "data_sources:manage" in ctx.permissions:
+        fix = "databases" if databases.available else "operator"
+    found = []
+    for kind in DATABASES:
+        mine = [one for one in open_ones if one.kind == kind]
+        found += [
+            Application(key=kind, state="ready", source_id=one.id, source_name=one.name)
+            for one in mine
+        ]
+        if not mine:
+            found.append(
+                Application.model_validate({"key": kind, "state": "ask_admin", "fix": fix})
+            )
+    return found

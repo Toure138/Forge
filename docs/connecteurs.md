@@ -17,6 +17,8 @@ La liste de ce que Forge peut utiliser, et de ce qu'il ne peut pas encore. Les n
 | `gmail` | Gmail, Google | Adaptateur Forge vers API | Lecture des courriels | Retrouver et résumer | Oui | Non | Idem ; permis par l'organisation |
 | `google_calendar` | Google Agenda, Google | Adaptateur Forge vers API | Lecture de l'agenda | Consulter des événements | Oui | Non | Idem |
 | `gmail_send` | Envoi avec Gmail, Google | Adaptateur Forge vers API | Envoyer en votre nom | Préparer, confirmer, envoyer | Oui | Non | Idem ; confirmation de chaque lot, ou règle activée |
+| `postgresql` | PostgreSQL, base de l'organisation | Adaptateur Forge, rôle en lecture seule | Lire les tables ouvertes ; l'adresse de la personne est transmise à la base | Aperçu, filtres, résumé, prendre des lignes | Oui | Voir la revue de la 052 | Adresse permise par `DATA_SOURCE_HOSTS` ; [guide](bases-de-donnees.md) ; 20 000 lignes |
+| `supabase` | Supabase, base de l'organisation | Idem, sur sa base Postgres ; aucune clé d'API | Idem | Idem | Oui | Non : il faut un projet | Idem, et le certificat du projet |
 | `browser` | Votre navigateur, Forge | Extension Forge | Lire la page ouverte, au geste | Questionner une page, agir dessus | Oui | Non | Extension à installer ; permis par l'organisation |
 | `tool_server` | Serveurs de l'organisation | Serveurs MCP tiers | Ceux ouverts par l'administrateur | Outils ouverts un par un | Oui | Non | Hôte permis par `MCP_ALLOWED_HOSTS` |
 
@@ -26,8 +28,6 @@ La liste de ce que Forge peut utiliser, et de ce qu'il ne peut pas encore. Les n
 
 | Nom | Famille | État | Ce qu'il faut |
 |---|---|---|---|
-| PostgreSQL | Bases de données | Prévu, 052 | Un rôle en lecture seule |
-| Supabase | Bases de données | Prévu, 052 | Un projet, un rôle en lecture seule |
 | BigQuery, Snowflake, SQL Server | Bases de données | Compte nécessaire | Compte ou licence d'essai |
 | MySQL, MariaDB, MongoDB | Bases de données | À étudier | Pilotes et droits de lecture seule |
 | INSEE, Eurostat, Banque mondiale | Données publiques | À étudier | Conditions d'usage des API |

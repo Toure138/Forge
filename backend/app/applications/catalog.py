@@ -17,7 +17,6 @@ DELIVERED: Final[tuple[ApplicationKey, ...]] = get_args(ApplicationKey)
 PLANNED: Final[tuple[PlannedApplication, ...]] = tuple(
     PlannedApplication.model_validate({"name": name, "family": family, "reason": reason})
     for family, reason, names in (
-        ("databases", "next", ("PostgreSQL", "Supabase")),
         ("databases", "account", ("BigQuery", "Snowflake", "SQL Server")),
         ("databases", "to_study", ("MySQL", "MariaDB", "MongoDB")),
         ("public_data", "to_study", ("INSEE", "Eurostat", "Banque mondiale")),

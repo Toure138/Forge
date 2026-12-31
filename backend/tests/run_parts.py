@@ -84,6 +84,8 @@ SECURITY: Final = (
     "api/test_photo_readings.py",
     "api/test_agent_favorites.py",  # spec 050
     "public_data",  # spec 051
+    "data_sources",  # spec 052
+    "api/test_data_sources.py",
     "api/test_public_data.py",
     "api/test_applications.py",
     "api/test_agent_guides.py",  # spec 049

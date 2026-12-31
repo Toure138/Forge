@@ -56,6 +56,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_049,
     ROUTES_ADDED_BY_050,
     ROUTES_ADDED_BY_051,
+    ROUTES_ADDED_BY_052,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -355,6 +356,10 @@ APP_PRIVILEGES = {
     "agent_guides": {"SELECT", "INSERT", "DELETE"},  # spec 049 (UPDATE: columns below)
     "agent_favorites": {"SELECT", "INSERT", "DELETE"},  # spec 050
     "tool_servers": {"SELECT", "INSERT", "DELETE"},
+    # Spec 052 (migration 0046; UPDATE: columns below).
+    "data_sources": {"SELECT", "INSERT", "DELETE"},
+    "data_source_people": {"SELECT", "INSERT", "DELETE"},
+    "data_source_tables": {"SELECT", "INSERT", "DELETE"},
     "tool_server_tools": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "tool_confirmations": {"SELECT", "INSERT"},
     # Spec 042 (migration 0025): a link is claimed, used, then cut (UPDATE: columns below).
@@ -587,6 +592,21 @@ RESULT_EXPORT_WRITES = {"result_exports": ("outcome", "finished_at")}
 TOOL_SERVER_WRITES = {
     "tool_servers": ("name", "url", "host", "level", "secret_ciphertext", "updated_at"),
     "tool_confirmations": ("status", "decided_at"),
+    # Spec 052: everything of a database but its organization; of a table, what is shown of it.
+    "data_sources": (
+        "name",
+        "kind",
+        "host",
+        "port",
+        "database",
+        "username",
+        "password_ciphertext",
+        "certificate",
+        "level",
+        "audience",
+        "updated_at",
+    ),
+    "data_source_tables": ("label", "columns"),
 }
 # Spec 018 (ADR-0016): the owner of the functions that end the runs nobody will answer. It gives a
 # reservation back and erases a waiting text without reading it: neither `pending`, nor `answers`,
@@ -1367,6 +1387,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_049
         | ROUTES_ADDED_BY_050
         | ROUTES_ADDED_BY_051
+        | ROUTES_ADDED_BY_052
     )
     api_sources = [
         path

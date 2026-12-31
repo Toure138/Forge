@@ -24,6 +24,7 @@ from app.api.routes import (
     conversations,
     copilot,
     copilot_actions,
+    data_sources,
     documents,
     drive,
     drive_mounts,
@@ -63,6 +64,7 @@ from app.core.security_log import (
     hide_request_addresses,
     install_secret_redaction,
 )
+from app.data_sources.client import DataReader
 from app.db.engine import create_engine
 from app.drive.calendar import CalendarClient
 from app.drive.export import GoogleExport
@@ -76,6 +78,7 @@ from app.ingestion.rerank_service import RerankClient
 from app.public_data.client import PublicData
 from app.services.calculations import Calculations
 from app.services.calendar_connections import CalendarConnections
+from app.services.data_sources import DataSourceService
 from app.services.drive_connections import DriveConnections
 from app.services.drive_export_connections import DriveExportConnections
 from app.services.immediate_reading import ImmediateReading, Reads, child
@@ -86,7 +89,7 @@ from app.services.storage import OriginalStore
 from app.services.tool_servers import ToolServers
 from app.tool_servers.limits import ToolLimits
 from app.tool_servers.network import Resolver, resolve_host
-from app.tool_servers.secrets import SecretCipher
+from app.tool_servers.secrets import DatabasePasswordCipher, SecretCipher
 from app.web.engine import BraveEngine, Engine
 from app.web.fetch import Fetcher
 
@@ -214,6 +217,13 @@ def create_app(
                 resolver=mcp_resolver,
                 transport_factory=mcp_transport_factory,
             )
+            app.state.data_sources = DataSourceService(  # spec 052
+                app.state.engine,
+                settings,
+                app.state.clock,
+                cipher=DatabasePasswordCipher.from_settings(settings),
+                reader=DataReader(settings),
+            )
             app.state.registry = AgentRegistry(
                 model_factory,
                 missions=settings.missions_enabled,
@@ -293,6 +303,7 @@ def create_app(
     app.include_router(attachments.router, prefix="/api")
     app.include_router(photo_readings.router, prefix="/api")
     app.include_router(public_data.router, prefix="/api")
+    app.include_router(data_sources.router, prefix="/api")
     app.include_router(applications.router, prefix="/api")
     app.include_router(agent_guide.router, prefix="/api")
     app.include_router(previews.router, prefix="/api")

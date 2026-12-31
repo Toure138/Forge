@@ -230,6 +230,10 @@ class Settings(BaseSettings):
 
     # Spec 024: operator-controlled allowlist for external MCP servers.
     mcp_allowed_hosts: list[str] = Field(default_factory=list)
+    # Spec 052 (FR-4): where the databases of the organizations may be, as `host:port`. The second
+    # list only for a private address, or this very computer. Without either, none can be connected.
+    data_source_hosts: list[str] = Field(default_factory=list)
+    data_source_private_hosts: list[str] = Field(default_factory=list)
     conversation_retention_days: int = Field(default=365, ge=30, le=730)
     # Spec 040: the chat opens with « Forge » instead of « Assistant ». Off until its choices have
     # been measured with a real model (plan P8).
@@ -268,9 +272,31 @@ class Settings(BaseSettings):
             raise ValueError("MCP_ALLOWED_HOSTS must contain lowercase DNS hostnames only.")
         return values
 
+    @field_validator("data_source_hosts", "data_source_private_hosts")
+    @classmethod
+    def _database_addresses(cls, values: list[str]) -> list[str]:
+        for written in values:
+            host, _, port = written.rpartition(":")
+            if (
+                re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", host) is None
+                or re.fullmatch(r"[1-9][0-9]{0,4}", port) is None
+                or int(port) > 65_535
+            ):
+                raise ValueError("DATA_SOURCE_HOSTS must contain lowercase « host:port » only.")
+        return values
+
+    def data_sources_available(self) -> bool:
+        """The databases of the organizations require an address and a valid encryption key."""
+        return (
+            bool(self.data_source_hosts or self.data_source_private_hosts) and self._can_encrypt()
+        )
+
     def tool_servers_available(self) -> bool:
         """External tools require an allowlist and a valid encryption key."""
-        if not self.mcp_allowed_hosts or self.drive_token_encryption_key is None:
+        return bool(self.mcp_allowed_hosts) and self._can_encrypt()
+
+    def _can_encrypt(self) -> bool:
+        if self.drive_token_encryption_key is None:
             return False
         from cryptography.fernet import Fernet
 

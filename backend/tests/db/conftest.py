@@ -138,6 +138,11 @@ ORG_TABLES: dict[str, str] = {
     "agent_favorites": "organization_id",  # spec 050 (migration 0044): its person's only
     # Spec 042 (migration 0025): the sites the organization refuses to the browser copilot.
     "copilot_forbidden_sites": "organization_id",
+    # Spec 052 (migration 0046): the databases of the organization, the people of one, its opened
+    # tables.
+    "data_sources": "organization_id",
+    "data_source_people": "organization_id",
+    "data_source_tables": "organization_id",
     "copilot_action_sites": "organization_id",  # spec 043 (migration 0039): where it may act
     # Spec 031 (migration 0027): the code of the organization, and the requests of the operators,
     # which `app_request_support` alone writes.
@@ -773,6 +778,37 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "organization_id": org,
             "site": f"{uuid.uuid4().hex[:8]}.example.com",
         },
+        # Spec 052 (migration 0046). A real source: pass `source_id=`.
+        "data_sources": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "name": "Boutique",
+            "kind": "postgresql",
+            "host": "db.example.com",
+            "port": 5432,
+            "database": "ventes",
+            "username": "lecture",
+            "password_ciphertext": b"sealed",
+            "certificate": None,
+            "level": "confidential",
+            "audience": "chosen",
+            "created_at": NOW,
+            "updated_at": NOW,
+        },
+        "data_source_people": {
+            "organization_id": org,
+            "source_id": uuid.uuid4(),
+            "user_id": user,
+        },
+        "data_source_tables": {
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "source_id": uuid.uuid4(),
+            "schema_name": "public",
+            "name": "ventes",
+            "label": "Ventes",
+            "columns": Jsonb([{"name": "montant", "kind": "number"}]),
+        },
         # Spec 031 (migration 0027).
         "support_codes": {
             "organization_id": org,
@@ -1008,6 +1044,7 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
     runs: dict[uuid.UUID, uuid.UUID] = {}
     missions: dict[uuid.UUID, uuid.UUID] = {}
     rules: dict[uuid.UUID, uuid.UUID] = {}
+    sources: dict[uuid.UUID, uuid.UUID] = {}
     with connect_test_database("TEST_DATABASE_URL") as conn:
         alice = insert_user(conn, "Alice")
         gina = insert_user(conn, "Gina")
@@ -1059,6 +1096,10 @@ def two_orgs(clean_db: None) -> Iterator[TwoOrgs]:
                     row["mission_id"] = missions[org]
                 if table == "email_rules":
                     rules[org] = row["id"]
+                if table == "data_sources":
+                    sources[org] = row["id"]
+                if "source_id" in row:
+                    row["source_id"] = sources[org]
                 if table == "email_rule_contents":
                     row["rule_id"] = rules[org]
                 if table == "analysis_documents":

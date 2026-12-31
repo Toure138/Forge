@@ -371,6 +371,12 @@ def test_audit_literals_include_knowledge_base_actions() -> None:
             "result.file_made",  # spec 036
             "organization.result_files_changed",
             "organization.public_data_changed",  # spec 051
+            "data_source.created",  # spec 052
+            "data_source.updated",
+            "data_source.reconnected",
+            "data_source.deleted",
+            "data_source.tables_changed",
+            "data_source.taken",
             "organization.web_changed",  # spec 037
             "agent.mode_chosen",  # spec 038
             "agent.action_opened",  # spec 040

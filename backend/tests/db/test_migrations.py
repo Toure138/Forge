@@ -127,6 +127,10 @@ EXPECTED_TABLES = {
     "email_rule_contents",
     "agent_guides",  # spec 049 (migration 0043)
     "agent_favorites",  # spec 050 (migration 0044)
+    # Spec 052 (migration 0046).
+    "data_sources",
+    "data_source_people",
+    "data_source_tables",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -154,6 +158,7 @@ TABLES_ADDED_BY_0039 = {"copilot_action_sites"}
 TABLES_ADDED_BY_0040 = {"email_rules", "email_rule_contents"}
 TABLES_ADDED_BY_0043 = {"agent_guides"}
 TABLES_ADDED_BY_0044 = {"agent_favorites"}
+TABLES_ADDED_BY_0046 = {"data_sources", "data_source_people", "data_source_tables"}
 TABLES_ADDED_SINCE_0028 = (
     TABLES_ADDED_BY_0028
     | TABLES_ADDED_BY_0036
@@ -162,6 +167,7 @@ TABLES_ADDED_SINCE_0028 = (
     | TABLES_ADDED_BY_0040
     | TABLES_ADDED_BY_0043
     | TABLES_ADDED_BY_0044
+    | TABLES_ADDED_BY_0046
 )
 TABLES_ADDED_SINCE_0027 = TABLES_ADDED_BY_0027 | TABLES_ADDED_SINCE_0028
 TABLES_ADDED_SINCE_0026 = {"erased_organizations"} | TABLES_ADDED_SINCE_0027
@@ -304,6 +310,9 @@ def base_row(table: str) -> dict[str, Any]:
                 "email_rule_contents",
                 "agent_guides",
                 "agent_favorites",
+                "data_sources",
+                "data_source_people",
+                "data_source_tables",
                 "support_requests",
             )
         },
@@ -4689,4 +4698,68 @@ def test_0045_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
         alembic_command.upgrade(migrated_db, "head")
     set_context(pg_app, user=two_orgs.alice, org=two_orgs.acme)
     assert pg_app.execute("SELECT id FROM documents ORDER BY id").fetchall() == before
+    pg_app.rollback()
+
+
+# --- Spec 052: migration 0046 (databases of the organization) ------------------------------------
+
+
+def test_data_source_constraints(migrated_db, pg_owner):
+    """Closed lists, a password that is there, and at least one column for an opened table."""
+    sources = TempTable(pg_owner, "data_sources")
+    assert not sources.rejects(Exception, {"kind": "supabase", "audience": "members"})
+    for row in (
+        {"kind": "mysql"},
+        {"level": "public"},
+        {"audience": "guests"},
+        {"port": 0},
+        {"port": 65536},
+        {"password_ciphertext": b""},
+    ):
+        assert sources.rejects(errors.CheckViolation, row), row
+    assert sources.rejects(errors.NotNullViolation, {"password_ciphertext": None})
+    opened = TempTable(pg_owner, "data_source_tables")
+    one = {"name": "n", "kind": "number"}
+    assert not opened.rejects(Exception, {"columns": Jsonb([one] * 40)})
+    for columns in ([], [one] * 41, one):
+        assert opened.rejects(errors.CheckViolation, {"columns": Jsonb(columns)}), columns
+
+
+def test_0046_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """Going back takes the databases away, and no entry of the journal about them."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    set_context(pg_app, user=alice, org=acme)
+    audit = org_row("audit_events", acme, alice, target_type="data_source", target_id="d")
+    insert(pg_app, "audit_events", audit)
+    pg_app.commit()
+    alembic_command.downgrade(migrated_db, "0045")
+    try:
+        assert not TABLES_ADDED_BY_0046 & set(public_tables(pg_owner))
+        pg_owner.rollback()
+        set_context(pg_app, user=alice, org=acme)
+        with pytest.raises(errors.CheckViolation, match="ck_audit_events_target_type"):
+            insert(pg_app, "audit_events", audit)
+        pg_app.rollback()
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, user=alice, org=acme)
+    assert pg_app.execute("SELECT count(*) FROM data_sources").fetchone() == (0,)
+    kept = "SELECT count(*) FROM audit_events WHERE target_type = 'data_source'"
+    assert pg_app.execute(kept).fetchone() == (1,)
+    pg_app.rollback()
+
+
+def test_a_person_who_leaves_loses_the_databases_chosen_for_them(two_orgs, pg_owner, pg_app):
+    carole = insert_user(pg_app, "Carole")
+    set_context(pg_app, user=two_orgs.alice, org=two_orgs.acme)
+    insert(pg_app, "memberships", org_row("memberships", two_orgs.acme, carole, role="member"))
+    pg_app.execute(
+        "INSERT INTO data_source_people (organization_id, source_id, user_id) "
+        "SELECT organization_id, id, %s FROM data_sources",
+        (carole,),
+    )
+    chosen = "SELECT user_id FROM data_source_people ORDER BY user_id = %s"
+    assert pg_app.execute(chosen, (carole,)).fetchall() == [(two_orgs.alice,), (carole,)]
+    pg_app.execute("DELETE FROM memberships WHERE user_id = %s", (carole,))
+    assert pg_app.execute(chosen, (carole,)).fetchall() == [(two_orgs.alice,)]
     pg_app.rollback()

@@ -71,6 +71,7 @@ AUDIT_TARGET_TYPE_VALUES = (
     "drive_mount",  # spec 006 (migration 0006)
     "workflow",  # spec 018 (migration 0013)
     "tool_server",  # spec 024 (migration 0020)
+    "data_source",  # spec 052 (migration 0046)
 )
 # Knowledge bases (spec 004). The base roles mirror `authz.KnowledgeBaseRole` (same rule as
 # `ROLE_VALUES`, checked by `tests/test_authz.py` from T019 on).
@@ -800,7 +801,7 @@ documents = Table(
     # Spec 047 (migration 0041): a file read at once, without a job nor a vector, and its end.
     Column("reading", Text, nullable=False, server_default=text("'indexed'")),
     _ts("expires_at", nullable=True),
-    # Spec 051 (migration 0045): `schemas.public_data.PublicOrigin`, for a public file only.
+    # Migration 0045: `schemas.origins.Origin`, never for a file of the person (specs 051, 052).
     Column("origin", JSONB(none_as_null=True)),
     CheckConstraint(
         "origin IS NULL OR (drive_item_id IS NULL AND jsonb_typeof(origin) = 'object' "
@@ -2537,6 +2538,85 @@ tool_server_tools = Table(
         "NOT open OR (unusable_reason IS NULL AND present AND approved_fingerprint IS NOT NULL "
         "AND approved_fingerprint = fingerprint AND NOT changed)",
         name="open",
+    ),
+)
+
+# The databases of the organization, read only (spec 052, migration 0046).
+data_sources = Table(
+    "data_sources",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column(
+        "organization_id",
+        Uuid,
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("name", Text, nullable=False),
+    Column("kind", Text, nullable=False),
+    Column("host", Text, nullable=False),
+    Column("port", Integer, nullable=False),
+    Column("database", Text, nullable=False),
+    Column("username", Text, nullable=False),
+    Column("password_ciphertext", LargeBinary, nullable=False),
+    Column("certificate", Text),
+    Column("level", Text, nullable=False),
+    Column("audience", Text, nullable=False),
+    _ts("created_at"),
+    _ts("updated_at"),
+    UniqueConstraint("organization_id", "id"),
+    CheckConstraint(_in("kind", ("postgresql", "supabase")), name="kind"),
+    CheckConstraint(_in("level", ("standard", "confidential")), name="level"),
+    CheckConstraint(_in("audience", ("admins", "members", "chosen")), name="audience"),
+    CheckConstraint("port BETWEEN 1 AND 65535", name="port"),
+    CheckConstraint(
+        "octet_length(password_ciphertext) BETWEEN 1 AND 20000", name="password_ciphertext"
+    ),
+)
+
+data_source_people = Table(
+    "data_source_people",
+    metadata,
+    Column("organization_id", Uuid, primary_key=True),
+    Column("source_id", Uuid, primary_key=True),
+    Column("user_id", Uuid, primary_key=True),
+    ForeignKeyConstraint(
+        ["organization_id", "source_id"],
+        ["data_sources.organization_id", "data_sources.id"],
+        ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id"],
+        ["memberships.organization_id", "memberships.user_id"],
+        ondelete="CASCADE",
+    ),
+)
+
+data_source_tables = Table(
+    "data_source_tables",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("source_id", Uuid, nullable=False),
+    Column("schema_name", Text, nullable=False),
+    Column("name", Text, nullable=False),
+    Column("label", Text, nullable=False),
+    Column("columns", JSONB, nullable=False),
+    UniqueConstraint(
+        "organization_id",
+        "source_id",
+        "schema_name",
+        "name",
+        name="uq_data_source_tables_name",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "source_id"],
+        ["data_sources.organization_id", "data_sources.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(
+        "jsonb_typeof(columns) = 'array' AND jsonb_array_length(columns) BETWEEN 1 AND 40",
+        name="columns",
     ),
 )
 

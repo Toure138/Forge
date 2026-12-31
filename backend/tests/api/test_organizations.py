@@ -53,6 +53,7 @@ ADMIN_PERMISSIONS = sorted(
         "calendar:manage",
         "mail:manage_sending",
         "tool_servers:manage",  # spec 024
+        "data_sources:manage",  # spec 052
         "results:manage_export",
         "copilot:use",  # spec 042
         "copilot:act",  # spec 043

@@ -154,6 +154,12 @@ WRITES = {
     # Spec 042 (migration 0025): a forbidden site is added or taken back, never changed.
     "copilot_forbidden_sites": Writes("site = 'hacked'", can_update=False, can_delete=True),
     "copilot_action_sites": Writes("site = 'hacked'", can_update=False, can_delete=True),
+    # Spec 052 (migration 0046).
+    "data_sources": Writes("name = 'hacked'", can_update=True, can_delete=True, columns_only=True),
+    "data_source_people": Writes("user_id = user_id", can_update=False, can_delete=True),
+    "data_source_tables": Writes(
+        "label = 'hacked'", can_update=True, can_delete=True, columns_only=True
+    ),
     # Spec 031 (migration 0027): the code is replaced, never deleted but with its organization.
     "support_codes": Writes(
         "code = repeat('0', 26)", can_update=True, can_delete=False, columns_only=True
@@ -595,6 +601,10 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
     # Spec 042 (migration 0025, AC-13): forge_app only.
     ("copilot_forbidden_sites", "app"): Access(None, can_insert=True, can_delete=True),
     ("copilot_action_sites", "app"): Access(None, can_insert=True, can_delete=True),  # spec 043
+    # Spec 052 (migration 0046, AC-6): the API only; neither the worker nor the support.
+    ("data_sources", "app"): Access("name = 'other'", can_insert=True, can_delete=True),
+    ("data_source_people", "app"): Access(None, can_insert=True, can_delete=True),
+    ("data_source_tables", "app"): Access("label = 'other'", can_insert=True, can_delete=True),
     # Spec 031 (migration 0027, AC-9): what forge_support reaches is in
     # `test_support_functions.py`.
     ("support_codes", "app"): Access("code = repeat('0', 26)", can_insert=True, can_delete=False),

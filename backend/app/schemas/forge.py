@@ -38,6 +38,7 @@ Screen = Literal[
     "spending",
     "members",
     "tool_servers",
+    "data_sources",
     "audit",
     "models",
     "organization",

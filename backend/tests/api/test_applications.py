@@ -42,6 +42,8 @@ def test_nothing_is_said_ready_without_being_so(world: World) -> None:
         "google_docs": seen["google_docs"]["state"],
         "result_files": "ready",
         "browser": "ask_admin",
+        "postgresql": "ask_admin",  # spec 052
+        "supabase": "ask_admin",
     }
     assert all(one["fix"] is None for one in seen.values())  # a member settles nothing
     assert {one["fix"] for one in states(world, world.alice).values()} == {
@@ -76,7 +78,7 @@ def test_what_is_not_delivered_is_for_administrators_only(world: World) -> None:
         planned = world.client_as(who, world.acme).get(PATH).json()["planned"]
         assert [one["name"] for one in planned] == [one.name for one in PLANNED]
     body = world.client_as(world.carole, world.acme).get(PATH)
-    assert body.json()["planned"] is None and "Supabase" not in body.text
+    assert body.json()["planned"] is None and "Snowflake" not in body.text
 
 
 def test_a_guest_has_none_and_another_organization_is_not_reached(world: World) -> None:

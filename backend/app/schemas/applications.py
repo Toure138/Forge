@@ -20,12 +20,14 @@ ApplicationKey = Literal[
     "google_calendar",
     "gmail_send",
     "browser",
+    "postgresql",  # one for each database open to the person (spec 052)
+    "supabase",
     "tool_server",  # one for each external server of the organization
 ]
 # `ask_admin`: a setting of the organization or of the installation is missing (FR-4).
 ApplicationState = Literal["ready", "to_connect", "reconnect", "ask_admin"]
 # Where an administrator settles it; `operator`: in the configuration of the installation.
-ApplicationFix = Literal["organization", "operator"]
+ApplicationFix = Literal["organization", "databases", "operator"]
 PlannedFamily = Literal["databases", "public_data", "files", "communication", "work", "business"]
 # `next`: planned. `account`: an account or a license is needed. `to_study`: not looked at yet.
 PlannedReason = Literal["next", "account", "to_study"]
@@ -41,6 +43,9 @@ class Application(BaseModel):
     server_id: UUID | None = None
     server_name: str | None = None
     server_host: str | None = None
+    # Of a database open to the person, whose name an administrator wrote.
+    source_id: UUID | None = None
+    source_name: str | None = None
 
     @model_validator(mode="after")
     def _whole(self) -> Self:
@@ -48,6 +53,10 @@ class Application(BaseModel):
             raise ValueError("something to settle exactly when an administrator is needed")
         if (self.key == "tool_server") != (self.server_id is not None):
             raise ValueError("a server exactly for the key « tool_server »")
+        if (self.key in ("postgresql", "supabase") and self.state == "ready") != (
+            self.source_id is not None
+        ):
+            raise ValueError("a database exactly for one that is ready")
         return self
 
 

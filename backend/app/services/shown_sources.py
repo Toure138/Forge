@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.authz import OrgContext, permissions_now
 from app.db import tables
 from app.db.context import RequestDb, organization_transaction
-from app.schemas.public_data import PublicOrigin
+from app.schemas.origins import ORIGIN, Origin
 from app.schemas.search import Citation, CitedSource
 
 logger = logging.getLogger("forge.agents")
@@ -27,7 +27,7 @@ logger = logging.getLogger("forge.agents")
 async def shown(db: RequestDb, citations: Sequence[Citation]) -> list[CitedSource]:
     """`citations` for the person of the transaction `db`, which goes on whatever happens here."""
     names: dict[UUID, str] = {}
-    origins: dict[UUID, PublicOrigin] = {}
+    origins: dict[UUID, Origin] = {}
     if citations:
         try:
             async with db.connection.begin_nested():
@@ -85,12 +85,12 @@ async def _names(db: RequestDb, knowledge_base_ids: Collection[UUID]) -> dict[UU
     return {row.id: row.name for row in await db.connection.execute(statement)}
 
 
-async def origin_of(db: RequestDb, document_id: UUID) -> PublicOrigin | None:
-    """Where the public file of a passage that its person opens comes from (spec 051, FR-8)."""
+async def origin_of(db: RequestDb, document_id: UUID) -> Origin | None:
+    """Where the file of a passage that its person opens comes from (specs 051 and 052)."""
     return (await _origins(db, {document_id})).get(document_id)
 
 
-async def _origins(db: RequestDb, document_ids: Collection[UUID]) -> dict[UUID, PublicOrigin]:
+async def _origins(db: RequestDb, document_ids: Collection[UUID]) -> dict[UUID, Origin]:
     """Only among the files of the person of `db`: nobody else sees them."""
     if not document_ids:
         return {}
@@ -103,11 +103,11 @@ async def _origins(db: RequestDb, document_ids: Collection[UUID]) -> dict[UUID, 
         d.c.origin.is_not(None),
     )
     rows = await db.connection.execute(statement)
-    return {row.id: PublicOrigin.model_validate(row.origin) for row in rows}
+    return {row.id: ORIGIN.validate_python(row.origin) for row in rows}
 
 
 def _with_names(
-    citations: Sequence[Citation], names: dict[UUID, str], origins: dict[UUID, PublicOrigin]
+    citations: Sequence[Citation], names: dict[UUID, str], origins: dict[UUID, Origin]
 ) -> list[CitedSource]:
     return [
         CitedSource(
