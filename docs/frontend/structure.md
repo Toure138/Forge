@@ -6,10 +6,10 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 ```
 src/
 ├── App.tsx                       coquille : AuthProvider → LoginPage | NoOrganizationScreen | zone d'organisation
-│                                 (menu latéral AppFrame ; onglets de TAB_GROUPS, « Travailler » : Chat · Agents ·
-│                                 Bases de connaissances · Mon Drive · Dépenses, « Administrer » : Membres ·
-│                                 Serveurs MCP · Journal · Modèles · Organisation, selon les permissions ; Agents exige configured_agents:create, Bases
-│                                 knowledge_bases:use, Modèles models:manage, Dépenses spending:read_own),
+│                                 (menu latéral AppFrame, 050 ; MAIN_TABS : Nouvelle discussion · Mes assistants · Mes fichiers ·
+│                                 Historique ; SETTINGS_TABS, sous « Réglages » replié : Mon Drive · Dépenses · Membres ·
+│                                 Serveurs MCP · Journal · Modèles · Organisation, selon les permissions ; noms dans
+│                                 lib/forge.ts, SCREEN_LABELS),
 │                                 zone remontée avec key={organisation active}
 ├── index.css                     thème : polices locales, couleurs claires et sombres, tailles d'écran (voir regles.md, « Style »)
 ├── lib/api.ts                    client typé du backend (miroir exact de backend/app/schemas) : request() (JSON, corps brut,
@@ -78,7 +78,7 @@ src/
 │                                 spec 035 : Calculations (sous le résultat, fichier Excel), CalculationView, useCalculations ;
 │                                 TurnParts et AnalysisResult servent aussi à l'Analyste,
 │                                 spec 012 : AnalystConversation, useAnalysis (un état par demande), PlanCard (plan à approuver),
-│                                 AnalysisProgress, AnalysisResult, useArrival (focus à ce qui arrive) ; communs avec rag : ConversationFrame, Composer (champ, « Ajouter », « @ »), chatDraft, BasesAndModel, useBasesAndModel ;
+│                                 AnalysisProgress, AnalysisResult, useArrival (focus à ce qui arrive) ; communs avec rag : ConversationFrame, Composer (champ, « Joindre », « Outils », « @ »), chatDraft, BasesAndModel, useBasesAndModel ;
 │                                 communs avec les workflows : RunProgress, DocumentChoice, Readings, CopyButton ;
 │                                 spec 026 : Sources (bouton, liste, volet), Passage, groupSources, useCitationViewer, useIsWide ;
 │                                 steps (états), AnswerSteps, useAnnouncement (ce qu'entend un lecteur d'écran)

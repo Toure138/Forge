@@ -14,16 +14,16 @@
 - [x] T007 « Joindre », « Outils », « Envoyer » (AC-3)
 - [x] T008 Deux compositions de l'accueil, comparées, puis celle retenue (AC-1)
 - [x] T009 Favoris : étoile dans « Mes assistants », accueil (AC-2)
-- [x] T010 « Continuer plus tard » (AC-6)
+- [x] T010 « Finir plus tard » (AC-6)
 - [x] T011 Le coût dans « Détails » (AC-7)
 - [x] T012 Dictée sur l'appareil (AC-8)
 - [x] T013 Lecture à voix haute (AC-8)
 - [x] T014 Clavier du téléphone, cibles au doigt (AC-9)
 
 ## Phase 4 — Preuves
-- [ ] T015 Balayage des écrans, registre des anomalies (AC-9, AC-11)
-- [ ] T016 Corrections trouvées par le balayage
-- [ ] T017 Avant et après : gestes, délai, captures (AC-11)
-- [ ] T018 Documents, `review.md`
+- [x] T015 Balayage des écrans, registre des anomalies (AC-9, AC-11)
+- [x] T016 Corrections trouvées par le balayage
+- [x] T017 Avant et après : gestes, délai, captures (AC-11)
+- [x] T018 Documents, `review.md`
 
 ## Notes

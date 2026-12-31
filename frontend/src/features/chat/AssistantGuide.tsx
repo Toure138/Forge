@@ -160,7 +160,7 @@ export function AssistantGuide(props: Props) {
         )}
         {(current.draft !== null || current.turns.length > 1) && (
           <button type="button" onClick={guide.close} className={QUIET_BUTTON}>
-            Continuer plus tard
+            Finir plus tard
           </button>
         )}
         <button

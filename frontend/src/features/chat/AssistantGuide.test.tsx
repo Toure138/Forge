@@ -215,7 +215,7 @@ describe('créer son assistant (spec 049)', () => {
     expect(await screen.findByRole('heading', { name: /photo du cahier/ })).toBeInTheDocument()
 
     // Spec 050 (FR-7): put away, never taken away.
-    await press('Continuer plus tard')
+    await press('Finir plus tard')
     expect(screen.queryByRole('heading', { name: /photo du cahier/ })).not.toBeInTheDocument()
     expect(callsTo(spy, `DELETE ${GUIDE}`)).toHaveLength(0)
     await press(/^Reprendre/)

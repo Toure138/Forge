@@ -61,7 +61,7 @@ pnpm add <pkg>                             # jamais npm ni yarn
   refus par `messageFor` avec `purpose: 'attachment'` ; noms en texte React.
 - **Aperçus (028)** : le seul `<img>` est `previews/PreviewImage`, rempli par `fetchPreview` ; jamais
   d'adresse dans `src`, aucune mémoire entre deux affichages.
-- **Champ de message et couleurs (016)** : ce qui complète une question va dans « Ajouter »
+- **Champ de message et couleurs (016)** : ce qui complète une question va dans « Outils »
   (`Composer`), et ce qui est choisi reste visible ; seulement les couleurs de `index.css`, sur tous
   les écrans (`styles.test.ts`).
 - **Extension du copilote (042)** : `src/extension/`, construite par `pnpm build:extension`. Une lecture par geste ; le

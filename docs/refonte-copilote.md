@@ -11,8 +11,8 @@ Source : le prompt 02 de l'utilisateur (2026-12-31), « Refonte UX/UI, création
 | [046](../specs/046-ecrans-plus-simples/spec.md) | Écrans de gestion simplifiés, un seul style (faite) |
 | [047](../specs/047-lire-un-fichier-tout-de-suite/spec.md) | Lire un fichier joint tout de suite, sans l'indexer ; le garder seulement si on le demande (faite) |
 | [048](../specs/048-calculer-sur-un-fichier-joint/spec.md) | Calculer sur un fichier joint, lignes comptées et écartées visibles ; lire la photo d'une page (faite) |
-| [049](../specs/049-creer-son-assistant-en-discutant/spec.md) | Créer un assistant en discutant, l'essayer, « Fais-en un assistant » |
-| 050 | Accueil guidé, menu, téléphone, dictée, registre des anomalies |
+| [049](../specs/049-creer-son-assistant-en-discutant/spec.md) | Créer un assistant en discutant, l'essayer, « Fais-en un assistant » (faite) |
+| [050](../specs/050-accueil-et-menu/spec.md) | Accueil guidé, menu, téléphone, dictée, [registre des anomalies](audit/registre-des-anomalies.md) (faite) |
 | 051 | « Applications » : catalogue, source publique data.gouv.fr, PostgreSQL et Supabase en lecture seule |
 | 052 et suivantes | Les autres familles d'intégrations, une par une, quand un compte ou une licence existe |
 

@@ -60,7 +60,7 @@ export function ChatPanel(props: Props) {
     onNew={props.onNewConversation ?? (() => {})} />
   if (!permissions.includes('agents:use') && !permissions.includes('configured_agents:use')) {
     return (
-      <ChatFrame title="Chat">
+      <ChatFrame title="Nouvelle discussion">
         <NoSharedAgent />
       </ChatFrame>
     )
@@ -147,7 +147,7 @@ function AgentChat({ orgId, permissions, initialAgent = null, forgeHome = false 
 
   if (state.status === 'loading') {
     return (
-      <ChatFrame title="Chat">
+      <ChatFrame title="Nouvelle discussion">
         <Notice>
           <p className="text-muted">Chargement des assistants…</p>
         </Notice>
@@ -156,7 +156,7 @@ function AgentChat({ orgId, permissions, initialAgent = null, forgeHome = false 
   }
   if (state.status === 'error') {
     return (
-      <ChatFrame title="Chat">
+      <ChatFrame title="Nouvelle discussion">
         <Notice>
           <p role="alert" className="text-danger">
             {messageFor(state.code)}
@@ -167,7 +167,7 @@ function AgentChat({ orgId, permissions, initialAgent = null, forgeHome = false 
   }
   if (current === undefined) {
     return (
-      <ChatFrame title="Chat">
+      <ChatFrame title="Nouvelle discussion">
         {builtin === null ? (
           <NoSharedAgent />
         ) : (

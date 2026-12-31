@@ -1,7 +1,7 @@
 ---
 id: "050"
 title: Un accueil qui propose, un menu court, un téléphone à l'aise
-status: in-progress   # draft → planned → ready → in-progress → review → done
+status: done   # draft → planned → ready → in-progress → review → done
 created: 2026-12-31
 owner: utilisateur
 ---
@@ -26,7 +26,7 @@ Tous les rôles. Les fonctions expertes restent là pour ceux qui y ont droit, a
 - **FR-4 Menu** : « Nouvelle discussion », « Mes assistants », « Mes fichiers », « Historique », puis « Réglages », replié, avec tout le reste. « Applications » arrive avec la 051. « Nouvelle discussion » en commence une, même depuis une discussion. Sur ordinateur, le menu se replie.
 - **FR-5 Un seul mot** : l'interface dit « assistant » partout où elle disait « agent ».
 - **FR-6 Rien ne se perd** : le texte tapé et non envoyé est là quand on revient d'un autre écran. Il ne quitte jamais la mémoire de la page.
-- **FR-7 Plus tard** : « Continuer plus tard » range l'assistant en préparation sans le supprimer.
+- **FR-7 Plus tard** : « Finir plus tard » range l'assistant en préparation sans le supprimer.
 - **FR-8 Coût** : le coût maximum d'une réponse directe ou d'une question se lit dans « Détails ». Celui d'une analyse ou d'une mission reste sur la ligne. Remplace la 038, FR-3, sur ce point.
 - **FR-9 Dictée** : un bouton de dictée apparaît seulement si le navigateur sait reconnaître le français **sur l'appareil**. Le texte se place dans le champ, à relire ; rien ne part seul.
 - **FR-10 Lecture à voix haute** : « Écouter » sous une réponse finie, seulement avec une voix française de l'appareil. « Arrêter » l'interrompt ; quitter la réponse aussi.
@@ -41,7 +41,7 @@ Tous les rôles. Les fonctions expertes restent là pour ceux qui y ont droit, a
 - **AC-3** : à 360 px, « Joindre », « Outils » et « Envoyer » tiennent sur une ligne avec leur nom (FR-3).
 - **AC-4** : le menu d'un membre montre quatre entrées et « Réglages » ; un écran de réglages ouvert déplie le groupe ; clavier complet (FR-4).
 - **AC-5** : plus aucun « agent » dans les textes de l'interface, prouvé par un test (FR-5).
-- **AC-6** : le texte tapé survit à un passage par « Historique » (FR-6) ; « Continuer plus tard » garde le brouillon (FR-7).
+- **AC-6** : le texte tapé survit à un passage par « Historique » (FR-6) ; « Finir plus tard » garde le brouillon (FR-7).
 - **AC-7** : une question montre sa ligne sans montant, le montant dans « Détails » (FR-8).
 - **AC-8** : sans reconnaissance sur l'appareil, aucun bouton de dictée ; avec elle, le texte dicté attend dans le champ. Une voix à distance n'est jamais employée (FR-9, FR-10).
 - **AC-9** : balayage de tous les écrans à 360, 390, 768, 1 280 et 1 440 px et à 200 % : ni débordement, ni erreur (FR-11).

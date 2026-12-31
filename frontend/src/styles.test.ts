@@ -36,7 +36,7 @@ describe('un seul style (spec 016, AC-8)', () => {
 
 /** « agent » said to a person: after a French word, or at the start of a text. */
 const AGENT =
-  /(?:\b(?:un|cet|ces|les|des|vos|votre|mes|par|quel|aucun|nouvel)\s|\b[ld]['’])agents?\b|["'`>]Agents?(?=[ <"'`])|« (?:agents?|chat|bases de connaissances)\b/i
+  /(?:\b(?:un|cet|ces|les|des|vos|votre|mes|par|quel|aucun|nouvel)\s|\b[ld]['’])agents?\b|["'`>]Agents?(?=[ <"'`])|« (?:agents?|chat|bases de connaissances)\b|"Chat"/i
 
 describe('un seul mot (spec 050, AC-5)', () => {
   it("l'interface dit « assistant », jamais « agent »", () => {
