@@ -372,6 +372,9 @@ TABLES_ADDED_BY_049 = frozenset({"agent_guides"})
 TABLES_ADDED_BY_050 = frozenset({"agent_favorites"})
 TABLES_ADDED_BY_052 = frozenset({"data_sources", "data_source_people", "data_source_tables"})
 TABLES_ADDED_BY_054 = frozenset({"registry_servers", "registry_state"})
+TABLES_ADDED_BY_056 = frozenset(
+    {"tool_server_logins", "tool_server_connections", "tool_server_authorizations"}
+)
 ROUTES_ADDED_BY_030: frozenset[tuple[str, str]] = frozenset(
     (method, "/api/organization/deletion") for method in ("GET", "POST", "DELETE")
 )
@@ -549,6 +552,15 @@ ROUTES_ADDED_BY_052: frozenset[tuple[str, str]] = frozenset(
 ROUTES_ADDED_BY_054: frozenset[tuple[str, str]] = frozenset(
     {("GET", "/api/tool-servers/registry"), ("POST", "/api/tool-servers/registry/update")}
 )
+# Spec 056: my own account at the server of a publisher.
+ROUTES_ADDED_BY_056: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/tool-servers/authorize"),
+        ("GET", "/api/tool-servers/callback"),
+        ("POST", "/api/tool-servers/{server_id}/authorizations"),
+        ("DELETE", "/api/tool-servers/{server_id}/connection"),
+    }
+)
 # Spec 053: a file of one's own Drive, and a source read again.
 ROUTES_ADDED_BY_053: frozenset[tuple[str, str]] = frozenset(
     {
@@ -686,6 +698,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_052
         | ROUTES_ADDED_BY_053
         | ROUTES_ADDED_BY_054
+        | ROUTES_ADDED_BY_056
         | ROUTES_ADDED_BY_043
         | ROUTES_ADDED_BY_040
     )
@@ -704,6 +717,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_050
         | TABLES_ADDED_BY_052
         | TABLES_ADDED_BY_054
+        | TABLES_ADDED_BY_056
         | TABLES_ADDED_BY_007
         | TABLES_ADDED_BY_009
         | TABLES_ADDED_BY_012

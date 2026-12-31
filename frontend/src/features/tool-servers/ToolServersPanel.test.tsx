@@ -79,3 +79,28 @@ it('reports a server refusal using the translated code without the raw error', a
   expect(await screen.findByRole('alert')).toHaveTextContent(/pas autorisé/)
   expect(screen.queryByText('SECRET_MARKER')).not.toBeInTheDocument()
 })
+
+it('chacun avec son compte : ni secret, ni essai, avant de s’être connecté (spec 056, AC-2, AC-6)', async () => {
+  const mine: ToolServerAdmin = {
+    ...TOOL_SERVER, sign_in: 'person', connection: 'none', secret_set: false, scopes: ['read', 'write'],
+  }
+  mockFetch({
+    ['GET ' + path]: [
+      json({ ...available, servers: [mine] }),
+      json({ ...available, servers: [{ ...mine, connection: 'connected' }] }),
+    ],
+    'POST /api/tool-servers/tickets/authorizations': apiError(502, 'tool_server_unreachable'),
+  })
+  const { unmount } = render(<ToolServersPanel orgId="org" />)
+  expect(await screen.findByText('Chacun avec son compte')).toBeVisible()
+  expect(screen.queryByText(/ecret/)).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^Tester/ })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: /Se déconnecter/ })).not.toBeInTheDocument()
+  expect(screen.getByText('read, write')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: /^Connecter/ }))
+  expect(await screen.findByRole('alert')).toBeVisible()
+  unmount()
+  render(<ToolServersPanel orgId="org" />)
+  expect(await screen.findByRole('button', { name: /Se déconnecter/ })).toBeVisible()
+  expect(screen.getByRole('button', { name: /^Tester/ })).toBeEnabled()
+})

@@ -135,6 +135,8 @@ async def _tools(db: RequestDb, ctx: OrgContext, state: State) -> tuple[OfferedT
     found: list[OfferedTool] = []
     room = TOOLS_BYTES
     for choice in (await servers.list_choices(db)).servers:
+        if choice.connection not in (None, "connected"):
+            continue
         server = await servers.for_run(db, choice.id, lock=False)
         for tool in server.tools:
             if not _usable(tool):
@@ -227,7 +229,7 @@ async def _server_of(
         server = await servers.for_run(db, tool.server_id, lock=False)
     except ApiError as error:
         raise ServiceNotUsed from error
-    if not server.is_on or server.host != tool.host or _tool_of(server, tool) is None:
+    if not server.is_ready or server.host != tool.host or _tool_of(server, tool) is None:
         raise ServiceNotUsed
     return server
 

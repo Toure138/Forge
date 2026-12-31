@@ -324,6 +324,8 @@ function Conversation({
           <>
             {toDocuments !== null && <ToDocuments canAttach={toDocuments.canAttach} />}
             <ToolServerPicker
+              orgId={orgId}
+              onConnected={tools.reload}
               servers={tools.servers}
               selected={tools.selected}
               onSelect={tools.select}

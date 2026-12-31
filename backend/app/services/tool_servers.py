@@ -19,6 +19,7 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.agents.assistant.external import ExternalTools
+from app.auth.dependencies import SessionPrincipal
 from app.core.authz import (
     OrgContext,
     Role,
@@ -35,6 +36,7 @@ from app.db.context import RequestDb, organization_transaction
 from app.schemas.audit import AuditAction, AuditDetailValue
 from app.schemas.tool_servers import (
     ToolChoice,
+    ToolConnection,
     ToolServerAdmin,
     ToolServerChoice,
     ToolServerChoices,
@@ -49,6 +51,7 @@ from app.schemas.tool_servers import (
     ToolView,
 )
 from app.services import audit
+from app.services.tool_connections import NotConnected, PublisherUnreachable, ToolConnections
 from app.tool_servers.catalog import CatalogTool, catalog_tools
 from app.tool_servers.client import ToolServerSession
 from app.tool_servers.limits import ToolLimits
@@ -105,6 +108,11 @@ def _not_found() -> ApiError:
 
 def _changed() -> ApiError:
     return ApiError(409, "tool_changed", "The tool server or tool has changed.")
+
+
+def not_connected() -> ApiError:
+    """The person has not connected to it with their account (spec 056, FR-7)."""
+    return ApiError(409, "tool_server_not_connected", "Connect to this server first.")
 
 
 def _next_update(row: RowMapping, now: datetime) -> datetime:
@@ -181,6 +189,9 @@ class ToolServers:
         self.limits = limits if limits is not None else ToolLimits()
         self.resolver = resolver
         self.transport_factory = transport_factory
+        self.connections = ToolConnections(
+            engine, settings, clock, resolver=resolver, transport_factory=transport_factory
+        )
 
     @property
     def available(self) -> bool:
@@ -256,6 +267,12 @@ class ToolServers:
                 502, "tool_server_unreachable", "Could not reach the tool server."
             ) from None
 
+    @staticmethod
+    def _require_shared(row: RowMapping) -> None:
+        """What a person agreed to never moves to another address, nor to one key for everyone."""
+        if row["sign_in"] != "shared":
+            raise ApiError(409, "tool_server_signs_in", "Add another server instead.")
+
     def _secret(self, row: RowMapping) -> SecretStr | None:
         if row["secret_ciphertext"] is None:
             return None
@@ -278,6 +295,10 @@ class ToolServers:
                 version=None if found is None else found["version"],
                 withdrawn=found is None or found["status"] == "deleted",
             )
+        by_person = row["sign_in"] == "person"
+        connection: ToolConnection | None = None
+        if by_person:
+            connection = (await self.connections.mine(db, [row["id"]])).get(row["id"], "none")
         return ToolServerAdmin(
             id=row["id"],
             name=row["name"],
@@ -294,6 +315,9 @@ class ToolServers:
             resource_count=row["resource_count"],
             prompt_count=row["prompt_count"],
             registry=entry,
+            sign_in=row["sign_in"],
+            connection=connection,
+            scopes=await self.connections.scopes(db, row["id"]) if by_person else [],
         )
 
     @staticmethod
@@ -326,6 +350,7 @@ class ToolServers:
             available=self.available,
             allowed_hosts=self.settings.mcp_allowed_hosts,
             max_servers=self.limits.max_servers,
+            redirect_uri=self.connections.redirect_uri,
             servers=[await self._view(db, row) for row in rows],
         )
 
@@ -367,6 +392,13 @@ class ToolServers:
                 raise
             yield None
             return
+        by_person = first["sign_in"] == "person"
+        if by_person:
+            try:
+                secret = await self.connections.access(ctx, expected.id)
+            except (NotConnected, PublisherUnreachable):
+                yield None
+                return
         async with ToolServerSession(
             first["url"],
             self.settings.mcp_allowed_hosts,
@@ -378,7 +410,11 @@ class ToolServers:
             try:
                 live = catalog_tools(await session.list_tools(), self.limits)
             except ToolServerError as error:
-                await self._tested(ctx, first, _outcome(error.kind))
+                if by_person and error.kind == "unauthorized":
+                    assert secret is not None
+                    await self.connections.refused(ctx, expected.id, secret)
+                else:
+                    await self._tested(ctx, first, _outcome(error.kind))
                 yield None
                 return
             try:
@@ -408,7 +444,8 @@ class ToolServers:
                             )
                             .values(tested_at=now, test_outcome="connected")
                         )
-                    changed = await self._merge_catalog(
+                    # What the account of a person does not see is closed to nobody else (FR-10).
+                    changed = not by_person and await self._merge_catalog(
                         db, expected.id, live, now, opened_only=True
                     )
                     if changed:
@@ -430,8 +467,11 @@ class ToolServers:
                 return
             # A change made after preparation must never turn a paused action into an
             # automatically sent read, nor introduce an unannounced tool into this execution.
+            seen = {tool.name: tool.fingerprint for tool in live if tool.unusable_reason is None}
             expected_versions = {
-                tool.name: (tool.fingerprint, tool.kind) for tool in expected.tools if tool.open
+                tool.name: (tool.fingerprint, tool.kind)
+                for tool in expected.tools
+                if tool.open and (not by_person or seen.get(tool.name) == tool.fingerprint)
             }
             selected = selected.model_copy(
                 update={
@@ -447,6 +487,20 @@ class ToolServers:
 
     def _is_on(self, row: RowMapping) -> bool:
         return not row["disabled"] and row["host"] in self.settings.mcp_allowed_hosts
+
+    async def start_connection(
+        self, db: RequestDb, principal: SessionPrincipal, server_id: UUID
+    ) -> str:
+        """The value of the cookie of a person who goes to the publisher."""
+        self._require_available()
+        row = await _server_row(db, server_id)
+        if row["sign_in"] != "person" or not self._is_on(row):
+            raise ApiError(409, "tool_server_unavailable", "Tool server is not available.")
+        return await self.connections.start(db, principal, server_id)
+
+    async def disconnect(self, db: RequestDb, server_id: UUID) -> None:
+        await _server_row(db, server_id)
+        await self.connections.remove(db, server_id)
 
     async def is_confidential(self, db: RequestDb, server_id: UUID) -> bool:
         row = await _server_row(db, server_id)
@@ -469,18 +523,23 @@ class ToolServers:
         if not self.available:
             return ToolServerChoices(available=False, servers=[])
         rows = (
-            await db.connection.execute(
-                select(SERVERS)
-                .where(
-                    SERVERS.c.organization_id == _org(db),
-                    SERVERS.c.host.in_(self.settings.mcp_allowed_hosts),
-                    SERVERS.c.disabled.is_(False),
-                    # Its secret is refused: nothing of it would answer (spec 054, FR-14).
-                    SERVERS.c.test_outcome.is_distinct_from("unauthorized"),
+            (
+                await db.connection.execute(
+                    select(SERVERS)
+                    .where(
+                        SERVERS.c.organization_id == _org(db),
+                        SERVERS.c.host.in_(self.settings.mcp_allowed_hosts),
+                        SERVERS.c.disabled.is_(False),
+                        # Its secret is refused: nothing of it would answer (spec 054, FR-14).
+                        SERVERS.c.test_outcome.is_distinct_from("unauthorized"),
+                    )
+                    .order_by(SERVERS.c.name, SERVERS.c.id)
                 )
-                .order_by(SERVERS.c.name, SERVERS.c.id)
             )
-        ).mappings()
+            .mappings()
+            .all()
+        )
+        mine = await self.connections.mine(db, [r["id"] for r in rows if r["sign_in"] == "person"])
         choices = []
         for row in rows:
             tools = [
@@ -496,6 +555,9 @@ class ToolServers:
                         host=row["host"],
                         level=row["level"],
                         tools=tools,
+                        connection=None
+                        if row["sign_in"] == "shared"
+                        else mine.get(row["id"], "none"),
                     )
                 )
         return ToolServerChoices(available=True, servers=choices)
@@ -513,7 +575,13 @@ class ToolServers:
             if entry is None or entry["status"] == "deleted" or entry["url"] != url:
                 raise ApiError(409, "registry_changed", "The entry of the registry has changed.")
         await db.release()
-        read = await self._read_catalog(url, payload.secret)
+        read, login = None, None
+        if payload.sign_in == "person":
+            login = await self.connections.agree(
+                url, host, payload.client_id, payload.client_secret
+            )
+        else:
+            read = await self._read_catalog(url, payload.secret)
         async with organization_transaction(
             self.engine, ctx.principal, ctx.organization_id
         ) as write_db:
@@ -538,16 +606,25 @@ class ToolServers:
                     updated_at=now,
                     registry_name=None if entry is None else entry["name"],
                     registry_version=None if entry is None else entry["version"],
-                    **read.values(now),
+                    sign_in=payload.sign_in,
+                    **({} if read is None else read.values(now)),
                 )
             )
-            await self._merge_catalog(write_db, server_id, read.tools, now)
+            if read is not None:
+                await self._merge_catalog(write_db, server_id, read.tools, now)
+            if login is not None:  # its tools are read with the account of an administrator
+                await self.connections.record_login(write_db, server_id, *login, now)
             await _record(
                 write_db,
                 "tool_server.created",
                 server_id,
                 now,
-                {"name": payload.name, "host": host, "level": payload.level},
+                {
+                    "name": payload.name,
+                    "host": host,
+                    "level": payload.level,
+                    **({} if payload.sign_in == "shared" else {"sign_in": payload.sign_in}),
+                },
             )
             return await self._view(write_db, await _server_row(write_db, server_id))
 
@@ -560,6 +637,7 @@ class ToolServers:
             checked = check_url(payload.url, self.settings.mcp_allowed_hosts)
             url, host = str(checked), checked.raw_host.decode("ascii")
         if url != row["url"]:
+            self._require_shared(row)
             self._require_available()
             await db.release()
             read = await self._read_catalog(url, None)
@@ -661,6 +739,7 @@ class ToolServers:
     async def _set_secret(self, db: RequestDb, server_id: UUID, ciphertext: bytes | None) -> None:
         await self._require_admin(db)
         row = await _server_row(db, server_id, lock=True)
+        self._require_shared(row)
         if ciphertext is None and row["secret_ciphertext"] is None:
             return
         now = self.clock.now()
@@ -693,11 +772,24 @@ class ToolServers:
         row = await _server_row(db, server_id)
         if row["host"] not in self.settings.mcp_allowed_hosts:
             raise ApiError(409, "tool_server_unavailable", "Tool server is not available.")
-        secret = self._secret(row)
+        secret, by_person = self._secret(row), row["sign_in"] == "person"
         await db.release()
+        if by_person:
+            try:
+                secret = await self.connections.access(ctx, server_id)
+            except NotConnected:
+                raise not_connected() from None
+            except PublisherUnreachable:
+                raise ApiError(
+                    502, "tool_server_unreachable", "Could not reach the tool server."
+                ) from None
         try:
             read = await self._read_catalog(row["url"], secret)
         except ApiError as error:
+            if by_person and error.code == "tool_server_unauthorized":
+                assert secret is not None
+                await self.connections.refused(ctx, server_id, secret)
+                raise not_connected() from None
             failed: dict[str, ToolServerTest] = {
                 "tool_server_unauthorized": "unauthorized",
                 "tool_server_incompatible": "incompatible",

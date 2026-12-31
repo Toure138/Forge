@@ -163,7 +163,10 @@ Toutes les routes sont sous `/api`. **Refus par défaut** : une route sans permi
 | PUT | `/organization/result-export` | `results:manage_export` | ✓ | *022* : `{enabled}`, permettre ou couper l'envoi vers Google dans l'organisation (permis par défaut) ; `ActiveOrganization` ; journalisé avec `{enabled}` seulement |
 | PUT | `/organization/result-files` | `results:manage_export` | ✓ | *036* : `{enabled}`, permettre ou couper les fichiers faits d'un résultat, Excel compris (permis par défaut) ; `ActiveOrganization` |
 | GET, PUT | `/organization/public-data` | `web:manage` | ✓ | *051* : `{enabled}`, permis au départ ; journalisé |
-| GET | `/applications` | `agents:use` | ✓ | *051* : l'état réel de chaque application pour cette personne ; `planned` et `keyed` (*055*, à brancher avec une clé) seulement avec `tool_servers:manage`. Aucun appel réseau |
+| GET | `/applications` | `agents:use` | ✓ | *051* : l'état réel de chaque application pour cette personne ; `planned` et `pluggable` (*055*, *056*, à brancher) seulement avec `tool_servers:manage`. Aucun appel réseau |
+| POST | `/tool-servers/{id}/authorizations` | `agents:use` et `tools:manage_own` | ✓ | *056* : prépare l'accord de la personne ; 204 et un cookie `HttpOnly` |
+| GET | `/tool-servers/authorize`, `/tool-servers/callback` | `tools:manage_own` | — | *056* : redirections du navigateur, vers l'éditeur puis vers l'interface (`?tool_server=`) |
+| DELETE | `/tool-servers/{id}/connection` | `tools:manage_own` | ✓ | *056* : se déconnecter |
 | GET, POST | `/data-sources/manage`, `/data-sources` | `data_sources:manage` | ✓ | *052* : les bases de l'organisation ; ajouter une base essaie d'abord la connexion et le rôle |
 | PATCH, DELETE | `/data-sources/{id}` | `data_sources:manage` | ✓ | *052* : nom, niveau, public visé ; retrait |
 | PUT | `/data-sources/{id}/connection` | `data_sources:manage` | ✓ | *052* : adresse et mot de passe, toujours ensemble. Une autre base ferme les tables |
@@ -624,6 +627,7 @@ Un document venu de Drive n'est lisible que par qui est membre de la base **et**
 - SSE : `metadata.tool_server` (identité), `external_call` (paramètres en texte et issue fermée), `confirmation` (paramètres entiers, échéance), `notice` avec `external_tools_unavailable`. Le résultat `awaiting_confirmation` est journalisé comme succès de mise en attente. Aucun contenu ou secret dans le journal d'audit.
 - **Registre officiel** (054, [ADR-0043](adr/0043-registre-mcp-copie-locale.md)) : `app/registry/` parle seul au registre. Le worker copie toutes les pages, ou rien : à la demande d'un administrateur, puis chaque jour, et en entier tous les 30 jours. `GET /tool-servers/registry?q=&page=` cherche dans la copie, `POST /tool-servers/registry/update` (202) demande une mise à jour, au plus une par heure ; `tool_servers:manage`. Une fiche n'ouvre aucun hôte et aucun outil.
 - **État d'un serveur** (054) : calculé par `tool_servers/state.py` à chaque lecture, jamais enregistré. « Connecté » exige un essai réussi depuis moins de 7 jours. `ToolServerAdmin.is_on` est faux si le serveur est coupé ou son hôte retiré : ni la Discussion, ni une Mission ne l'emploient alors.
+- **Chacun avec son compte** (056, [ADR-0044](adr/0044-connexion-de-chaque-personne-aux-serveurs-mcp.md)) : `tool_servers.sign_in` vaut `shared` ou `person`. La migration 0049 ajoute `tool_server_logins` (RLS d'organisation : adresses de connexion et application déclarée), `tool_server_connections` et `tool_server_authorizations` (RLS d'organisation et de personne). `tool_servers/oauth.py` parle à l'éditeur, `services/tool_connections.py` tient les connexions : jetons chiffrés, renouvelés sous un bail de 30 secondes, jamais rendus. Sans connexion, la Discussion le dit et une Mission n'emploie pas le serveur.
 - Voir [règles détaillées](backend/outils-externes.md) et [plan](../specs/024-serveurs-mcp/plan.md).
 
 ## Évaluations (spec 005, ADR-0006)

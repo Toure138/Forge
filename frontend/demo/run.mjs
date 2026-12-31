@@ -31,10 +31,13 @@ const freePort = () =>
     })
   })
 
+// Nothing leaves this computer. The routes of a page do not see where a redirection goes.
+const args = ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost']
+
 async function browser(headless) {
   for (const channel of ['msedge', 'chrome'])
     try {
-      return await chromium.launch({ channel, headless })
+      return await chromium.launch({ channel, headless, args })
     } catch {
       // The next one.
     }
@@ -63,7 +66,6 @@ async function signedIn(app, world, who, options) {
     (id) => localStorage.setItem('forge.activeOrganizationId', id),
     world.organization,
   )
-  // Nothing leaves this computer, whatever a page asks.
   await context.route(
     (url) => url.hostname !== 'localhost',
     (route) => route.abort(),

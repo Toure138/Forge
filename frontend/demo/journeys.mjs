@@ -119,17 +119,70 @@ export const journeys = [
     async play({ page, click, act, shot, isPhone }) {
       if (isPhone) await click('button', /menu/i)
       await click('tab', 'Applications')
-      const keyed = page.getByRole('list', { name: 'À brancher avec une clé' })
+      const keyed = page.getByRole('list', { name: 'À brancher' })
       await keyed.scrollIntoViewIfNeeded()
       await shot('applications')
       // The second device finds it there.
-      if (await keyed.getByText('Connecté').isVisible()) return
+      const row = keyed.getByRole('listitem').filter({ hasText: 'Notion' })
+      if (await row.getByText('Connecté').isVisible()) return
       await click('button', /^Brancher.*Notion$/, keyed)
+      await act(() => page.getByLabel('Une clé partagée').check())
       await act(() => page.getByLabel('Niveau').selectOption('standard'))
       await act(() => page.getByLabel('Clé', { exact: true }).fill('cle-fictive'))
       await shot('formulaire')
       await click('button', 'Enregistrer')
       await page.getByRole('region', { name: 'Notion' }).getByText('Connecté').waitFor()
+      await shot('connecte')
+    },
+  },
+  {
+    name: 'compte',
+    title: 'Se connecter à une application avec son compte',
+    who: 'admin',
+    async play({ page, click, act, shot, isPhone }) {
+      // The page of the publisher, in place of the redirection to it.
+      await page.context().route('**/api/tool-servers/authorize', async (route) => {
+        const sent = await route.fetch({ maxRedirects: 0 })
+        const asked = new URL(sent.headers().location)
+        const back = new URL(asked.searchParams.get('redirect_uri'))
+        back.searchParams.set('code', asked.search.slice(1))
+        back.searchParams.set('state', asked.searchParams.get('state'))
+        back.searchParams.set('iss', asked.origin)
+        return route.fulfill({
+          contentType: 'text/html; charset=utf-8',
+          body: `<h1>Éditeur fictif</h1><a href="${back.href.replaceAll('&', '&amp;')}">Autoriser</a>`,
+        })
+      })
+      const menu = async (name) => {
+        if (isPhone) await click('button', /menu/i)
+        await click('tab', name)
+      }
+      const server = page.getByRole('region', { name: 'Linear' })
+      const agreed = async (where) => {
+        const opened = page.waitForEvent('popup')
+        await click('button', /^Connecter.*Linear$/, where)
+        const there = await opened
+        await act(() => there.getByRole('link', { name: 'Autoriser' }).click())
+      }
+      await menu('Applications')
+      const list = page.getByRole('list', { name: 'À brancher' })
+      const row = list.getByRole('listitem').filter({ hasText: 'Linear' })
+      await row.waitFor()
+      if (await row.getByRole('button', { name: /^Brancher/ }).isVisible()) {
+        await click('button', /^Brancher.*Linear$/, list)
+        await act(() => page.getByLabel('Niveau').selectOption('standard'))
+        await shot('formulaire')
+        await click('button', 'Enregistrer')
+        await server.getByText('Chacun avec son compte').waitFor()
+        await shot('branche')
+      } else {
+        // The second device finds it connected: it leaves, then comes back.
+        await click('button', /^Gérer.*Linear$/, list)
+        await click('button', /^Se déconnecter/, server)
+      }
+      await agreed(server)
+      await server.getByRole('button', { name: /^Se déconnecter/ }).waitFor()
+      await server.getByText('Connecté', { exact: true }).waitFor()
       await shot('connecte')
     },
   },

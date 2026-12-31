@@ -56,6 +56,11 @@ SecurityEventName = Literal[
     "calendar_connect_denied",
     "mail_send_connect_denied",
     "drive_callback_rejected",
+    # Spec 056 (ADR-0044): the connection of a person to a tool server. Never the server.
+    "tool_connected",
+    "tool_disconnected",
+    "tool_callback_rejected",
+    "tool_revocation_failed",
     # Spec 042 (ADR-0027): the links of the browser copilot. Never a name, a code nor a token.
     "copilot_link_created",
     "copilot_link_claimed",
@@ -80,8 +85,13 @@ SessionRejectionReason = Literal["unknown", "revoked", "idle_expired", "absolute
 # event, `drive_wrong_account`).
 DriveCallbackRejectionReason = Literal["denied", "partial", "blocked", "expired", "error"]
 LinkRejectionReason = Literal["unknown", "revoked", "idle_expired"]
+ToolCallbackRejectionReason = Literal["denied", "expired", "error"]
 SecurityReason = (
-    LoginFailureReason | SessionRejectionReason | DriveCallbackRejectionReason | LinkRejectionReason
+    LoginFailureReason
+    | SessionRejectionReason
+    | DriveCallbackRejectionReason
+    | LinkRejectionReason
+    | ToolCallbackRejectionReason
 )
 
 # Reasons allowed per event; an event absent from this table takes no reason.
@@ -90,6 +100,7 @@ _REASONS: Final[dict[str, frozenset[str]]] = {
     "session_rejected": frozenset(get_args(SessionRejectionReason)),
     "drive_callback_rejected": frozenset(get_args(DriveCallbackRejectionReason)),
     "copilot_link_rejected": frozenset(get_args(LinkRejectionReason)),
+    "tool_callback_rejected": frozenset(get_args(ToolCallbackRejectionReason)),
 }
 _NAMES: Final = frozenset(get_args(SecurityEventName))
 _WARNINGS: Final = frozenset(
@@ -107,6 +118,8 @@ _WARNINGS: Final = frozenset(
         "calendar_connect_denied",
         "mail_send_connect_denied",
         "drive_callback_rejected",
+        "tool_callback_rejected",
+        "tool_revocation_failed",
         "copilot_claim_rejected",
         "copilot_link_rejected",
         "copilot_link_denied",

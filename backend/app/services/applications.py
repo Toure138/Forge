@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Final, Literal, get_args
 from urllib.parse import urlsplit
 
-from app.applications.catalog import KEYED, PLANNED
+from app.applications.catalog import PLANNED, PLUGGABLE
 from app.core.authz import OrganizationPermission, OrgContext
 from app.core.config import Settings
 from app.db.context import RequestDb
@@ -17,7 +17,7 @@ from app.schemas.applications import (
     Application,
     ApplicationKey,
     Applications,
-    KeyedApplication,
+    PluggableApplication,
 )
 from app.schemas.data_sources import DataSourceKind
 from app.services import (
@@ -168,34 +168,43 @@ async def of_person(
         found += [
             Application(
                 key="tool_server",
-                state="ready",
+                state="ready"
+                if server.connection in (None, "connected")
+                else "to_connect"
+                if server.connection == "none"
+                else "reconnect",
                 server_id=server.id,
                 server_name=server.name,
                 server_host=server.host,
+                own_account=server.connection is not None,
             )
             for server in (await servers.list_choices(db)).servers
         ]
     is_manager = "tool_servers:manage" in may
     return Applications(
         applications=found,
-        keyed=await _keyed(db, settings, servers) if is_manager else None,
+        pluggable=await _pluggable(db, settings, servers) if is_manager else None,
         planned=list(PLANNED) if is_manager else None,
     )
 
 
-async def _keyed(db: RequestDb, settings: Settings, servers: ToolServers) -> list[KeyedApplication]:
-    mine = await servers.states(db, [one.url for one in KEYED if one.url is not None])
+async def _pluggable(
+    db: RequestDb, settings: Settings, servers: ToolServers
+) -> list[PluggableApplication]:
+    mine = await servers.states(db, [one.url for one in PLUGGABLE if one.url is not None])
     found = []
-    for one in KEYED:
+    for one in PLUGGABLE:
         host = None if one.url is None else urlsplit(one.url).hostname
         found.append(
-            KeyedApplication(
+            PluggableApplication(
                 name=one.name,
                 family=one.family,
                 url=one.url,
                 host=host,
                 example=one.example,
-                guide=one.guide,
+                sign_ins=list(one.sign_ins),
+                key_guide=one.key_guide,
+                app_guide=one.app_guide,
                 state=None
                 if one.url is None
                 else mine.get(

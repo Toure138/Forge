@@ -1,15 +1,18 @@
 import { useState } from 'react'
 import {
   createToolServer, updateToolServer, deleteToolServer, replaceToolServerSecret,
-  clearToolServerSecret, refreshToolServer, setToolServerTool, type KeyedApplication, type ToolServerAdmin,
+  clearToolServerSecret, refreshToolServer, setToolServerTool, removeToolServerConnection, listToolServers,
+  type PluggableApplication, type ToolServerAdmin,
 } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
 import {
   BUTTON, CONFIRM_DANGER, MAIN_BUTTON, QUIET_DANGER, SMALL_BUTTON, SMALL_FIELD,
 } from '../agents/styles'
+import { AuthorizeAt } from '../applications/Authorize'
 import { Icon } from '../layout/Icon'
 import { RegistryCatalogue, State } from './RegistryCatalogue'
 import { count } from './serverWords'
+import { serverAuthorization } from './serverAuthorization'
 import { ToolList } from './ToolList'
 import { type ServerStart, ToolServerForm } from './ToolServerForm'
 import { useToolServers } from './useToolServers'
@@ -55,6 +58,8 @@ function ServerCard({ orgId, server, busy, available, run }: {
   const id = server.id
   const from = origin(server)
   const open = server.tools.filter((tool) => tool.open).length
+  const byPerson = server.sign_in === 'person'
+  const isConnected = server.connection === 'connected'
   return <section aria-label={server.name} className="space-y-4 rounded-xl border border-line p-4">
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
@@ -63,34 +68,44 @@ function ServerCard({ orgId, server, busy, available, run }: {
       </div>
       <p className="text-sm break-all text-muted">{server.url}</p>
       <p className="text-sm">{server.level === 'confidential' ? 'Confidentiel' : 'Standard'}
-        {' · '}<span>{server.secret_set ? 'Secret enregistré' : 'Aucun secret enregistré'}</span></p>
+        {' · '}<span>{byPerson ? 'Chacun avec son compte' : server.secret_set ? 'Secret enregistré' : 'Aucun secret enregistré'}</span></p>
       <p className="text-sm text-pretty text-muted">{tested(server)}</p>
       {from !== null && <p className={`text-sm wrap-anywhere ${from.isWarning ? 'text-warn' : 'text-muted'}`}>{from.text}</p>}
       {!server.host_allowed && <p role="status" className="text-sm text-warn">Hôte non autorisé.</p>}
     </div>
-    <div className="flex flex-wrap gap-2">
-      <button type="button" className={SMALL_BUTTON} disabled={busy || !available || !server.host_allowed}
+    <div className="flex flex-wrap items-center gap-2">
+      {byPerson && !isConnected && available && server.host_allowed && !server.disabled &&
+        <AuthorizeAt name={server.name} state={server.connection === 'reconnect' ? 'reconnect' : 'to_connect'}
+          authorization={serverAuthorization(orgId, id, async () =>
+            (await listToolServers(orgId)).servers.some((one) => one.id === id && one.connection === 'connected'))}
+          onReload={() => void run(() => refreshToolServer(orgId, id))} />}
+      <button type="button" className={SMALL_BUTTON} disabled={busy || !available || !server.host_allowed || (byPerson && !isConnected)}
         onClick={() => void run(() => refreshToolServer(orgId, id))}>Tester<span className="sr-only"> {server.name}</span></button>
       <button type="button" className={SMALL_BUTTON} disabled={busy} onClick={() => setEdit(!edit)}>Modifier<span className="sr-only"> {server.name}</span></button>
       <button type="button" className={SMALL_BUTTON} disabled={busy}
         onClick={() => void run(() => updateToolServer(orgId, id, { disabled: !server.disabled }))}>
         {server.disabled ? 'Réactiver' : 'Désactiver'}<span className="sr-only"> {server.name}</span></button>
+      {byPerson && isConnected && <button type="button" className={SMALL_BUTTON} disabled={busy}
+        onClick={() => void run(() => removeToolServerConnection(orgId, id))}>Se déconnecter<span className="sr-only"> : {server.name}</span></button>}
       <button type="button" className={QUIET_DANGER} disabled={busy} onClick={() => setDeleting(true)}>Supprimer<span className="sr-only"> {server.name}</span></button>
     </div>
     {edit && <ToolServerForm server={server} busy={busy} onCancel={() => setEdit(false)}
       onSave={async ({ name, url, level }) => {
-        const ok = await run(() => updateToolServer(orgId, id, { name, url, level }))
+        const ok = await run(() => updateToolServer(orgId, id, byPerson ? { name, level } : { name, url, level }))
         if (ok) setEdit(false)
         return ok
       }} />}
     {deleting && <div role="group" aria-label="Confirmer la suppression" className="space-y-2">
-      <p>Supprimer ce serveur et son secret ?</p>
+      <p>{byPerson ? 'Supprimer ce serveur et la connexion de chacun ?' : 'Supprimer ce serveur et son secret ?'}</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={CONFIRM_DANGER} disabled={busy} onClick={() => void run(() => deleteToolServer(orgId, id))}>Confirmer la suppression</button>
         <button type="button" className={SMALL_BUTTON} onClick={() => setDeleting(false)}>Annuler</button>
       </div>
     </div>}
-    <details open={server.state === 'expired' || undefined}>
+    {byPerson ? server.scopes.length > 0 && <details>
+      <summary className="w-fit cursor-pointer py-1 text-sm underline pointer-coarse:py-3">Droits demandés à chacun</summary>
+      <p className="text-sm wrap-anywhere text-muted">{server.scopes.join(', ')}</p>
+    </details> : <details open={server.state === 'expired' || undefined}>
       <summary className="w-fit cursor-pointer py-1 text-sm underline pointer-coarse:py-3">Changer le secret</summary>
       <form className="flex flex-wrap items-end gap-2 pt-2" onSubmit={(e) => {
         e.preventDefault()
@@ -102,7 +117,7 @@ function ServerCard({ orgId, server, busy, available, run }: {
         {server.secret_set && <button type="button" className={QUIET_DANGER} disabled={busy}
           onClick={() => void run(() => clearToolServerSecret(orgId, id))}>Effacer le secret</button>}
       </form>
-    </details>
+    </details>}
     <details open={server.tools.some((tool) => tool.changed) || (open === 0 && server.tools.length > 0) || undefined}>
       <summary className="w-fit cursor-pointer py-1 text-sm font-semibold underline pointer-coarse:py-3">Outils ({open}/20 ouverts)</summary>
       <ToolList server={server} busy={busy} available={available && !server.disabled}
@@ -112,8 +127,8 @@ function ServerCard({ orgId, server, busy, available, run }: {
 }
 
 /** `plug`: chosen in « Applications », to add at once (spec 055). */
-export function ToolServersPanel({ orgId, plug }: { orgId: string; plug?: KeyedApplication }) {
-  const { data, error, busy, run } = useToolServers(orgId)
+export function ToolServersPanel({ orgId, plug }: { orgId: string; plug?: PluggableApplication }) {
+  const { data, error, code, busy, run } = useToolServers(orgId)
   /** null: closed; else a new server, from the registry or by its address. */
   const [adding, setAdding] = useState<{ start: ServerStart | null } | null>(
     plug === undefined ? null : { start: plug },
@@ -134,7 +149,7 @@ export function ToolServersPanel({ orgId, plug }: { orgId: string; plug?: KeyedA
         {isSearching && <RegistryCatalogue orgId={orgId} onClose={() => setIsSearching(false)}
           onAdd={({ title, url, name }) => { setIsSearching(false); setAdding({ start: { name: title, url, registryName: name } }) }} />}
         {adding !== null && data.available && <ToolServerForm key={adding.start?.registryName ?? adding.start?.name} start={adding.start ?? undefined}
-          busy={busy} onCancel={() => setAdding(null)}
+          busy={busy} redirectUri={data.redirect_uri} appNeeded={code === 'tool_server_app_needed'} onCancel={() => setAdding(null)}
           onSave={async (value) => {
             const ok = await run(() => createToolServer(orgId, value))
             if (ok) setAdding(null)

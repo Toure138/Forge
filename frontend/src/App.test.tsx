@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { KEYED } from './test/toolServers'
+import { PLUGGABLE } from './test/toolServers'
 import App from './App'
 import type { KnowledgeBaseSummary, MyInvitation, OrganizationSummary } from './lib/api'
 import { setCsrfToken } from './lib/api'
@@ -1067,7 +1067,7 @@ describe('retour drive_export dans la fenêtre ouverte par Forge (spec 022, FR-1
     vi.unstubAllGlobals()
   })
 
-  it.each(['drive_export', 'mail', 'calendar', 'mail_sending'])('retour %s : ferme la fenêtre sans rien demander au serveur', async (parameter) => {
+  it.each(['drive_export', 'mail', 'calendar', 'mail_sending', 'tool_server'])('retour %s : ferme la fenêtre sans rien demander au serveur', async (parameter) => {
     window.history.replaceState(null, '', `/?${parameter}=connected`)
     Object.defineProperty(window, 'opener', { configurable: true, value: {} })
     const close = vi.fn()
@@ -1092,6 +1092,14 @@ describe('retour drive_export dans la fenêtre ouverte par Forge (spec 022, FR-1
     expect(status).toHaveTextContent("L'autorisation n'a pas été donnée.")
     expect(status).toHaveTextContent('Vous pouvez fermer cette fenêtre')
     expect(close).not.toHaveBeenCalled()
+  })
+
+  it('un éditeur qui a coupé la fenêtre de Forge : le résultat est dit quand même (spec 056)', async () => {
+    window.history.replaceState(null, '', '/?tool_server=connected')
+    const spy = mockFetch({})
+    render(<App />)
+    expect(await screen.findByRole('status')).toHaveTextContent('Votre compte est connecté.')
+    expect(spy).not.toHaveBeenCalled()
   })
 
   it('hors d’une fenêtre ouverte par Forge : l’application, sans le paramètre', async () => {
@@ -1155,15 +1163,15 @@ describe('retour drive_export dans la fenêtre ouverte par Forge (spec 022, FR-1
 
   it('from « Applications » to the form of a server, filled (spec 055)', async () => {
     backend([{ ...ACME, role: 'admin' }], {
-      'GET /api/applications': json({ applications: [], keyed: [KEYED], planned: null }),
+      'GET /api/applications': json({ applications: [], pluggable: [PLUGGABLE], planned: null }),
       'GET /api/tool-servers/manage': json({
-        available: true, allowed_hosts: [KEYED.host], max_servers: 10, servers: [],
+        available: true, allowed_hosts: [PLUGGABLE.host], max_servers: 10, servers: [],
       }),
     })
     render(<App />)
     await userEvent.click(await screen.findByRole('tab', { name: 'Applications' }))
     await userEvent.click(await screen.findByRole('button', { name: /^Brancher.*Notion$/ }))
-    expect(await screen.findByLabelText('Adresse HTTPS')).toHaveValue(KEYED.url)
+    expect(await screen.findByLabelText('Adresse HTTPS')).toHaveValue(PLUGGABLE.url)
     expect(screen.getByRole('tab', { name: 'Serveurs MCP' })).toHaveAttribute('aria-selected', 'true')
   })
 })

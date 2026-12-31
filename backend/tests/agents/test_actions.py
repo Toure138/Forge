@@ -37,7 +37,7 @@ def test_the_list_is_closed_and_runs_nothing() -> None:
 def test_no_reserved_gesture_is_an_action_nor_a_capability() -> None:
     """AC-5: each permission that changes a right, a person, a limit, a rule or a setting."""
     words = ("manage", "administer", "rename", "delete", "leave")
-    own = {"drive:manage_own", "copilot:manage_own"}
+    own = {"drive:manage_own", "copilot:manage_own", "tools:manage_own"}
     gestures = {p for p in ORGANIZATION_PERMISSIONS if any(word in p for word in words)} - own
     assert gestures == RESERVED
     used = {one.permission for one in (*ACTIONS.values(), *CAPABILITIES.values())}

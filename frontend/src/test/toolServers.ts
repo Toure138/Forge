@@ -1,4 +1,4 @@
-import type { KeyedApplication, ToolServerAdmin } from '../lib/api'
+import type { PluggableApplication, ToolServerAdmin } from '../lib/api'
 
 /** A server of tools (specs 024 and 054), for the tests of the screens. */
 export const TOOL_SERVER: ToolServerAdmin = {
@@ -17,19 +17,24 @@ export const TOOL_SERVER: ToolServerAdmin = {
   prompt_count: null,
   registry: null,
   tools: [],
+  connection: null,
+  sign_in: 'shared',
+  scopes: [],
 }
 
-export const KEYED: KeyedApplication = {
+export const PLUGGABLE: PluggableApplication = {
   name: 'Notion',
   family: 'work',
   url: 'https://mcp.notion.com/mcp',
   host: 'mcp.notion.com',
   example: null,
-  guide: 'https://developers.notion.com/guides/mcp',
+  sign_ins: ['person', 'shared'],
+  key_guide: 'https://developers.notion.com/guides/mcp',
+  app_guide: null,
   state: 'verified',
 }
-export const keyedOne = (name: string, state: KeyedApplication['state']): KeyedApplication => ({
-  ...KEYED,
+export const pluggableOne = (name: string, state: PluggableApplication['state']): PluggableApplication => ({
+  ...PLUGGABLE,
   name,
   state,
   host: `${name.toLowerCase()}.example.com`,

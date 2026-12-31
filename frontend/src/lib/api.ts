@@ -1413,7 +1413,7 @@ export type StreamEvent =
     }
   | ({ type: 'external_call' } & ExternalCallEvent)
   | ({ type: 'confirmation' } & ConfirmationEvent)
-  | { type: 'notice'; code: 'external_tools_unavailable'; reason: 'removed' | 'not_allowed' | 'unreachable' }
+  | { type: 'notice'; code: 'external_tools_unavailable'; reason: 'removed' | 'not_allowed' | 'unreachable' | 'not_connected' }
   | { type: 'token'; text: string }
   /** `skipped` (spec 026): it answered with an error, and the assistant goes on. */
   | { type: 'tool'; name: string; status: 'start' | 'end' | 'skipped' }
@@ -3655,7 +3655,7 @@ function toNotice(payload: Record<string, unknown>): NoticeEvent | null {
       ? null : { type: 'notice', code, cause, doubtful: payload.doubtful === true }
   }
   if (code === 'external_tools_unavailable') {
-    return reason === 'removed' || reason === 'not_allowed' || reason === 'unreachable'
+    return reason === 'removed' || reason === 'not_allowed' || reason === 'unreachable' || reason === 'not_connected'
       ? { type: 'notice', code, reason } : null
   }
   if (code === 'drive_excluded') {
@@ -6183,6 +6183,10 @@ export type ToolUnusableReason =
   | 'description_too_long'
   | 'schema_too_long'
   | 'schema_unsupported'
+/** Spec 056: one key for everyone, or the account of each person. */
+export type ToolSignIn = 'shared' | 'person'
+/** Mine, at a server where each person connects. */
+export type ToolConnection = 'none' | 'connected' | 'reconnect'
 export interface ToolServerInput {
   name: string
   url: string
@@ -6190,8 +6194,12 @@ export interface ToolServerInput {
   secret?: string | null
   /** Found in the registry (spec 054): the server checks it against its entry. */
   registry_name?: string | null
+  sign_in?: ToolSignIn
+  /** The application declared at the publisher (spec 056), when it needs one. */
+  client_id?: string | null
+  client_secret?: string | null
 }
-export type ToolServerUpdate = Partial<Omit<ToolServerInput, 'secret' | 'registry_name'>> & {
+export type ToolServerUpdate = Partial<Pick<ToolServerInput, 'name' | 'url' | 'level'>> & {
   disabled?: boolean
 }
 /** Spec 054 (FR-10): computed by the server from its last real test. */
@@ -6222,6 +6230,8 @@ export interface ToolServerChoice {
   host: string
   level: ToolServerLevel
   tools: { name: string; description: string; kind: ToolKind }[]
+  /** null: one key serves everyone. */
+  connection: ToolConnection | null
 }
 export interface ToolServerAdmin extends Omit<ToolServerChoice, 'tools'> {
   url: string
@@ -6241,6 +6251,9 @@ export interface ToolServerAdmin extends Omit<ToolServerChoice, 'tools'> {
     version: string | null
     withdrawn: boolean
   } | null
+  sign_in: ToolSignIn
+  /** What each person is asked to agree to; untrusted. */
+  scopes: string[]
 }
 
 // --- The official MCP registry, copied (spec 054) ---
@@ -6292,6 +6305,8 @@ export interface ToolServersAdmin {
   available: boolean
   allowed_hosts: string[]
   max_servers: number
+  /** To copy at a publisher that needs an application. */
+  redirect_uri: string | null
   servers: ToolServerAdmin[]
 }
 export interface ToolServerChoices {
@@ -6306,6 +6321,14 @@ export function listToolServerChoices(orgId: string): Promise<ToolServerChoices>
 }
 export function createToolServer(orgId: string, body: ToolServerInput): Promise<ToolServerAdmin> {
   return requestJson('/tool-servers', { method: 'POST', orgId, body })
+}
+/** Goes to the publisher: the browser opens it once `startToolServerConnection` is done. */
+export const TOOL_SERVER_AUTHORIZE_URL = '/api/tool-servers/authorize'
+export function startToolServerConnection(orgId: string, serverId: string): Promise<void> {
+  return requestVoid(`/tool-servers/${id(serverId)}/authorizations`, { method: 'POST', orgId })
+}
+export function removeToolServerConnection(orgId: string, serverId: string): Promise<void> {
+  return requestVoid(`/tool-servers/${id(serverId)}/connection`, { method: 'DELETE', orgId })
 }
 export function updateToolServer(orgId: string, serverId: string, body: ToolServerUpdate): Promise<ToolServerAdmin> {
   return requestJson(`/tool-servers/${id(serverId)}`, { method: 'PATCH', orgId, body })
@@ -6826,7 +6849,7 @@ export type PlannedFamily =
   | 'communication'
   | 'work'
   | 'business'
-export type PlannedReason = 'next' | 'account' | 'person' | 'to_study'
+export type PlannedReason = 'next' | 'account' | 'to_study'
 export interface Application {
   key: ApplicationKey
   state: ApplicationState
@@ -6837,6 +6860,8 @@ export interface Application {
   server_id: string | null
   server_name: string | null
   server_host: string | null
+  /** I am there with my own account (spec 056). */
+  own_account: boolean
   /** Of a database (spec 052): one card for each that is open to me; its name is untrusted. */
   source_id: string | null
   source_name: string | null
@@ -6846,21 +6871,24 @@ export interface PlannedApplication {
   family: PlannedFamily
   reason: PlannedReason
 }
-/** An official MCP server that takes a key (spec 055): its address and its state, or, when each
- *  organization has its own, the shape of one. `guide`: how to make the key, at the publisher. */
-export interface KeyedApplication {
+/** An official MCP server (specs 055, 056): its address and its state, or, when each organization
+ *  has its own, the shape of one. The first of `sign_ins` is proposed. `key_guide`: how to make a
+ *  key; `app_guide`: how to declare an application, where Forge cannot declare itself. */
+export interface PluggableApplication {
   name: string
   family: PlannedFamily
   url: string | null
   host: string | null
   example: string | null
-  guide: string
+  sign_ins: ToolSignIn[]
+  key_guide: string | null
+  app_guide: string | null
   state: RegistryServerState | null
 }
-/** `keyed`, `planned`: null for whoever does not manage the servers of the organization. */
+/** `pluggable`, `planned`: null for whoever does not manage the servers of the organization. */
 export interface Applications {
   applications: Application[]
-  keyed: KeyedApplication[] | null
+  pluggable: PluggableApplication[] | null
   planned: PlannedApplication[] | null
 }
 export function getApplications(orgId: string): Promise<Applications> {

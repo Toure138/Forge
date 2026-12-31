@@ -263,7 +263,7 @@ from app.services.model_gateway import (
 )
 from app.services.personal_access import NOT_AUTHORIZED, SourceUnavailable, source_level_now
 from app.services.spending import PrepaidAccount, RunAccount, SpendingRefused
-from app.services.tool_servers import ToolServers
+from app.services.tool_servers import ToolServers, not_connected
 from app.services.workflow_runs import Run as WorkflowRun
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -890,7 +890,7 @@ class Decided:
 class ToolSelection:
     had_server: bool
     server: ToolServerAdmin | None = field(repr=False)
-    notice: Literal["removed", "not_allowed", "unreachable"] | None = None
+    notice: Literal["removed", "not_allowed", "unreachable", "not_connected"] | None = None
 
 
 @dataclass(frozen=True)
@@ -1493,9 +1493,11 @@ async def _tool_selection(
             raise ApiError(409, "tool_servers_unavailable", "External tools are not available.")
         if not server.is_on:
             raise ApiError(409, "tool_server_unavailable", "Tool server is not available.")
-    return ToolSelection(
-        True, server, None if service.available and server.is_on else "not_allowed"
-    )
+        if not server.is_ready:
+            raise not_connected()
+    if not service.available or not server.is_on:
+        return ToolSelection(True, server, "not_allowed")
+    return ToolSelection(True, server, None if server.is_ready else "not_connected")
 
 
 async def _decided(
@@ -3657,7 +3659,7 @@ async def decide_tool_confirmation(
         except ApiError as error:
             if error.code != "tool_server_not_found":
                 raise
-    permitted = server is not None and service.available and server.is_on
+    permitted = server is not None and service.available and server.is_ready
     if body.decision == "approve":
         valid = (
             permitted

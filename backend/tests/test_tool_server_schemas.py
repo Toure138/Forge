@@ -36,6 +36,16 @@ def test_administration_contract() -> None:
             "secret_set": True,
             "host_allowed": True,
             "tools": [],
+            "state": "connected",
+            "disabled": False,
+            "tested_at": None,
+            "test": None,
+            "resource_count": None,
+            "prompt_count": None,
+            "registry": None,
+            "sign_in": "shared",
+            "connection": None,
+            "scopes": [],
         }
     )
     assert "secret" not in view.model_dump()
@@ -46,6 +56,7 @@ def test_administration_contract() -> None:
             "host": "tools.example.com",
             "level": "standard",
             "tools": [],
+            "connection": None,
         }
     )
     assert "url" not in choice.model_dump()

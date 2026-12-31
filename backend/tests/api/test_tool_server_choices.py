@@ -44,6 +44,7 @@ def test_choices(world: World) -> None:
                 "host": allowed["host"],
                 "level": "standard",
                 "tools": [{"name": "search", "description": "Search tickets", "kind": "read"}],
+                "connection": None,
             }
         ],
     }

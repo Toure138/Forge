@@ -4,6 +4,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
+from tests.conftest import TEST_BASE_URL
 from tests.factories import Person, World
 from tests.fakes.mcp_server import HOST, URL, FakeMcpServer
 from tests.fakes.models import FakeModels
@@ -46,6 +47,7 @@ def test_unavailable_without_platform_list(world: World) -> None:
         "available": False,
         "allowed_hosts": [],
         "max_servers": 10,
+        "redirect_uri": f"{TEST_BASE_URL}/api/tool-servers/callback",
         "servers": [],
     }
     response = owner.post(SERVERS, json=INPUT)

@@ -258,6 +258,14 @@ const MESSAGES: Readonly<Record<string, string>> = {
   tool_server_unreachable: 'Forge n’a pas pu joindre ce serveur.',
   tool_server_incompatible: 'Le serveur n’utilise pas une version MCP compatible.',
   tool_server_unauthorized: 'Le serveur refuse l’autorisation. Vérifiez le secret.',
+  // Spec 056: with the account of each person.
+  tool_server_not_connected: 'Connectez-vous d’abord à cette application.',
+  tool_server_app_needed:
+    'Cet éditeur demande une application déclarée chez lui : donnez son identifiant.',
+  tool_server_login_host_not_allowed:
+    'Ce serveur envoie se connecter sur un hôte qui n’est pas autorisé.',
+  tool_server_login_unsupported: 'Ce serveur ne permet pas à chacun de se connecter.',
+  tool_server_signs_in: 'Impossible ici : chacun s’y connecte avec son compte. Ajoutez un autre serveur.',
   tool_changed: 'Cet outil a changé. Consultez sa nouvelle version.',
   tool_not_usable: 'Cet outil ne peut pas être utilisé.',
   too_many_open_tools: 'Le nombre maximal d’outils ouverts est atteint.',

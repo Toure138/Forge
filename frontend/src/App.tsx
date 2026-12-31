@@ -63,7 +63,7 @@ import type {
   ActiveOrganization,
   DriveCallbackResult,
   ForgeScreen,
-  KeyedApplication,
+  PluggableApplication,
   Permission,
   User,
 } from './lib/api'
@@ -98,8 +98,14 @@ export default function App() {
   )
 }
 
-type ReturnParam = 'drive_export' | 'drive' | PersonalAuthorization
-const RETURN_PARAMS: readonly ReturnParam[] = ['drive_export', 'mail', 'calendar', 'mail_sending']
+type ReturnParam = 'drive_export' | 'drive' | 'tool_server' | PersonalAuthorization
+const RETURN_PARAMS: readonly ReturnParam[] = [
+  'drive_export',
+  'mail',
+  'calendar',
+  'mail_sending',
+  'tool_server',
+]
 const GIVEN: Readonly<Record<ReturnParam, string>> = {
   drive_export:
     "L'autorisation est donnée : l'envoi reprend dans Forge. Vous pouvez fermer cette fenêtre.",
@@ -107,6 +113,7 @@ const GIVEN: Readonly<Record<ReturnParam, string>> = {
   mail: 'La lecture de vos courriels est autorisée. Vous pouvez fermer cette fenêtre.',
   calendar: 'La lecture de votre agenda est autorisée. Vous pouvez fermer cette fenêtre.',
   mail_sending: "L'envoi depuis votre Gmail est autorisé. Vous pouvez fermer cette fenêtre.",
+  tool_server: 'Votre compte est connecté. Vous pouvez fermer cette fenêtre.',
 }
 
 /**
@@ -121,7 +128,8 @@ function readExportReturn(): { result: 'connected' | 'failed'; param: ReturnPara
   // `drive` also comes back to « Mon Drive », in the page itself: only the name of the window tells.
   const names = window.name === AUTHORIZATION_WINDOW ? [...RETURN_PARAMS, 'drive' as const] : RETURN_PARAMS
   const param = names.findLast((name) => params.has(name))
-  if (param === undefined || !window.opener) return null
+  // Many publishers cut the window from the page that opened it (COOP): it must still be told.
+  if (param === undefined || (!window.opener && param !== 'tool_server')) return null
   return { result: params.get(param) === 'connected' ? 'connected' : 'failed', param }
 }
 
@@ -452,7 +460,7 @@ interface Visit {
   agents?: AgentsStart
   knowledgeBaseId?: string
   /** The application to plug in with a key (spec 055). */
-  plug?: KeyedApplication
+  plug?: PluggableApplication
 }
 
 const TAB_OF: Readonly<Record<ForgeScreen, TabId>> = {

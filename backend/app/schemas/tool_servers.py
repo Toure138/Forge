@@ -20,6 +20,12 @@ ToolKind = Literal["read", "action"]
 # Spec 054 (FR-10): computed from the last real test, never stored.
 ToolServerState = Literal["configured", "connected", "expired", "disabled"]
 ToolServerTest = Literal["connected", "unauthorized", "unreachable", "incompatible"]
+# Spec 056: one key for everyone, or the account of each person.
+ToolSignIn = Literal["shared", "person"]
+# Mine, at a server where each person connects.
+ToolConnection = Literal["none", "connected", "reconnect"]
+# What comes back from the publisher, through the browser.
+ToolConnectionResult = Literal["connected", "denied", "expired", "error"]
 ToolUnusableReason = Literal[
     "name_invalid", "name_reserved", "description_too_long", "schema_too_long", "schema_unsupported"
 ]
@@ -38,6 +44,7 @@ def _validate_secret(secret: SecretStr) -> SecretStr:
 
 
 SecretInput = Annotated[SecretStr, AfterValidator(_validate_secret)]
+ClientId = Annotated[str, StringConstraints(pattern=r"^[\x21-\x7e]{1,512}$")]
 
 
 class ToolServerInput(BaseModel):
@@ -49,6 +56,20 @@ class ToolServerInput(BaseModel):
     secret: SecretInput | None = None
     # Found in the registry (spec 054): checked against its entry.
     registry_name: RegistryName | None = None
+    sign_in: ToolSignIn = "shared"
+    # The application that the administrator declared at the publisher, when it needs one.
+    client_id: ClientId | None = None
+    client_secret: SecretInput | None = None
+
+    @model_validator(mode="after")
+    def _one_way(self) -> Self:
+        if self.sign_in == "person" and self.secret is not None:
+            raise ValueError("One key for everyone, or the account of each person.")
+        if self.sign_in == "shared" and self.client_id is not None:
+            raise ValueError("An application serves the account of each person only.")
+        if self.client_id is None and self.client_secret is not None:
+            raise ValueError("The secret of an application comes with its identifier.")
+        return self
 
 
 class ToolServerUpdate(BaseModel):
@@ -117,17 +138,28 @@ class ToolServerAdmin(BaseModel):
     resource_count: int | None
     prompt_count: int | None
     registry: ToolServerEntry | None
+    sign_in: ToolSignIn
+    # Of who asks, never of anyone else; null when one key serves everyone.
+    connection: ToolConnection | None
+    scopes: list[str]  # what each person is asked to agree to
 
     @property
     def is_on(self) -> bool:
         """Neither switched off here, nor on a host that the operator took back."""
         return self.host_allowed and not self.disabled
 
+    @property
+    def is_ready(self) -> bool:
+        """On, and the person who asks has what it needs from them (spec 056, FR-7)."""
+        return self.is_on and self.connection in (None, "connected")
+
 
 class ToolServersAdmin(BaseModel):
     available: bool
     allowed_hosts: list[str]
     max_servers: int = Field(gt=0)
+    # To copy at a publisher that needs an application; null when it is not configured.
+    redirect_uri: str | None
     servers: list[ToolServerAdmin]
 
 
@@ -143,6 +175,7 @@ class ToolServerChoice(BaseModel):
     host: str
     level: ToolServerLevel
     tools: list[ToolChoice]
+    connection: ToolConnection | None
 
 
 class ToolServerChoices(BaseModel):
@@ -209,4 +242,4 @@ class ConfirmationEvent(BaseModel):
 
 class ExternalToolsNotice(BaseModel):
     code: Literal["external_tools_unavailable"] = "external_tools_unavailable"
-    reason: Literal["removed", "not_allowed", "unreachable"]
+    reason: Literal["removed", "not_allowed", "unreachable", "not_connected"]

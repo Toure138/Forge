@@ -59,6 +59,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_052,
     ROUTES_ADDED_BY_053,
     ROUTES_ADDED_BY_054,
+    ROUTES_ADDED_BY_056,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -361,6 +362,10 @@ APP_PRIVILEGES = {
     "agent_guides": {"SELECT", "INSERT", "DELETE"},  # spec 049 (UPDATE: columns below)
     "agent_favorites": {"SELECT", "INSERT", "DELETE"},  # spec 050
     "tool_servers": {"SELECT", "INSERT", "DELETE"},
+    # Spec 056 (migration 0049; UPDATE: columns below).
+    "tool_server_logins": {"SELECT", "INSERT"},
+    "tool_server_connections": {"SELECT", "INSERT", "DELETE"},
+    "tool_server_authorizations": {"SELECT", "INSERT", "DELETE"},
     "registry_servers": {"SELECT"},  # spec 054
     "registry_state": {"SELECT"},
     # Spec 052 (migration 0046; UPDATE: columns below).
@@ -602,6 +607,11 @@ TOOL_SERVER_WRITES = {
         # Spec 054 (migration 0048).
         *("disabled", "tested_at", "test_outcome", "resource_count", "prompt_count"),
         *("registry_name", "registry_version"),
+    ),
+    # Spec 056: the tokens of a connection, never whose it is.
+    "tool_server_connections": (
+        *("connection_id", "tokens_ciphertext", "status", "lease_until"),
+        *("granted_at", "updated_at"),
     ),
     "registry_state": ("requested_at",),
     "tool_confirmations": ("status", "decided_at"),
@@ -1409,6 +1419,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_052
         | ROUTES_ADDED_BY_053
         | ROUTES_ADDED_BY_054
+        | ROUTES_ADDED_BY_056
     )
     api_sources = [
         path

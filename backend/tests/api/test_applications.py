@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from app.applications.catalog import DELIVERED, KEYED, PLANNED
+from app.applications.catalog import DELIVERED, PLANNED, PLUGGABLE, SIGN_INS
 from app.tool_servers.network import check_url
 from tests.api.test_tool_server_admin import ADMIN, SERVERS, browser
 from tests.conftest import REPO_ROOT
@@ -14,6 +14,8 @@ from tests.fakes.resolver import FakeResolver
 from tests.web.sites import FakeEngine
 
 PATH = "/api/applications"
+# They sign people in at the host of their server.
+ITS_OWN_PUBLISHER = ("GitLab", "HubSpot", "Notion", "Jira et Confluence", "Linear", "Zapier")
 MISSIONS = {"missions_enabled": True}
 
 
@@ -82,7 +84,7 @@ def test_what_is_not_delivered_is_for_administrators_only(world: World) -> None:
         planned = world.client_as(who, world.acme).get(PATH).json()["planned"]
         assert [one["name"] for one in planned] == [one.name for one in PLANNED]
     body = world.client_as(world.carole, world.acme).get(PATH)
-    assert body.json()["planned"] is None and "Slack" not in body.text
+    assert body.json()["planned"] is None and "Outlook" not in body.text
 
 
 def allow_notion(client: Any) -> None:
@@ -91,7 +93,7 @@ def allow_notion(client: Any) -> None:
 
 
 def keyed(client: Any) -> dict[str, Any]:
-    return {one["name"]: one for one in client.get(PATH).json()["keyed"]}
+    return {one["name"]: one for one in client.get(PATH).json()["pluggable"]}
 
 
 def test_what_takes_a_key_says_its_state(world: World) -> None:
@@ -99,7 +101,7 @@ def test_what_takes_a_key_says_its_state(world: World) -> None:
     fake = FakeMcpServer()
     client = browser(world, world.alice, fake)
     seen = keyed(client)
-    assert [one.name for one in KEYED] == list(seen)
+    assert [one.name for one in PLUGGABLE] == list(seen)
     assert (seen["GitHub"]["state"], seen["GitHub"]["host"]) == (
         "discovered",
         "api.githubcopilot.com",
@@ -123,23 +125,26 @@ def test_what_takes_a_key_is_for_the_administrators_of_one_organization(world: W
     fake = FakeMcpServer()
     client = browser(world, world.alice, fake)
     allow_notion(client)
-    url = next(one.url for one in KEYED if one.name == "Notion")
+    url = next(one.url for one in PLUGGABLE if one.name == "Notion")
     given = {"name": "Notion", "url": url, "level": "standard", "secret": "k"}
     assert client.post(SERVERS, json=given).status_code == 201
     assert client.get(ADMIN).json()["servers"]
     other = browser(world, world.gina, fake, org=world.globex)
     assert keyed(other)["Notion"]["state"] == "discovered"
     member = browser(world, world.carole, fake).get(PATH)
-    assert member.json()["keyed"] is None and "notion.com" not in member.text
+    assert member.json()["pluggable"] is None and "notion.com" not in member.text
 
 
-@pytest.mark.parametrize("one", KEYED, ids=lambda one: one.name)
+@pytest.mark.parametrize("one", PLUGGABLE, ids=lambda one: one.name)
 def test_each_address_is_one_that_forge_accepts(one: Any) -> None:
     """Spec 055 (AC-6): of the publisher, or the shape of one."""
     address = one.url or one.example
     host = address.split("/")[2]
     assert str(check_url(address, [host])) == address
-    assert one.guide.startswith("https://")
+    for guide in (one.key_guide, one.app_guide):
+        assert guide is None or guide.startswith("https://")
+    if "person" in one.sign_ins:  # spec 056: where it sends a person was read too
+        assert host in SIGN_INS or one.name in ITS_OWN_PUBLISHER
 
 
 def test_a_guest_has_none_and_another_organization_is_not_reached(world: World) -> None:
@@ -148,7 +153,7 @@ def test_a_guest_has_none_and_another_organization_is_not_reached(world: World) 
     assert world.client_as(world.gina, world.acme).get(PATH).status_code == 404
 
 
-@pytest.mark.parametrize("name", [*DELIVERED, *(one.name for one in (*KEYED, *PLANNED))])
+@pytest.mark.parametrize("name", [*DELIVERED, *(one.name for one in (*PLUGGABLE, *PLANNED))])
 def test_the_document_names_each_one(name: str) -> None:
     lines = (REPO_ROOT / "docs/connecteurs.md").read_text(encoding="utf-8").splitlines()
     assert any(line.startswith("| ") and name in line for line in lines)

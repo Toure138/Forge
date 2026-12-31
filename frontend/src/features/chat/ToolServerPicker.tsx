@@ -1,9 +1,14 @@
 import type { ToolServerChoice } from '../../lib/api'
+import { AuthorizeAt } from '../applications/Authorize'
+import { serverAuthorization } from '../tool-servers/serverAuthorization'
 
-export function ToolServerPicker({ servers, selected, onSelect, disabled }: {
+export function ToolServerPicker({ orgId, servers, selected, onSelect, onConnected, disabled }: {
+  orgId: string
   servers: ToolServerChoice[]
   selected: ToolServerChoice | null
   onSelect: (id: string | null) => void
+  /** My account has just been connected: the choices are read again. */
+  onConnected: () => void
   disabled: boolean
 }) {
   if (!servers.length) return null
@@ -19,6 +24,11 @@ export function ToolServerPicker({ servers, selected, onSelect, disabled }: {
     {selected && <div className="space-y-2 rounded-lg border border-line p-3 text-sm break-words">
       <p className="font-semibold">{selected.name}</p>
       <p>{selected.host}</p>
+      {(selected.connection === 'none' || selected.connection === 'reconnect') &&
+        <div className="flex flex-wrap items-center gap-2">
+          <AuthorizeAt key={selected.id} name={selected.name} state={selected.connection === 'none' ? 'to_connect' : 'reconnect'}
+            authorization={serverAuthorization(orgId, selected.id)} onReload={onConnected} />
+        </div>}
       <ul className="list-disc pl-5">{selected.tools.map((tool) =>
         <li key={tool.name}>{tool.name} — {tool.kind === 'action' ? 'demande votre accord' : 'lecture sans accord'}</li>)}</ul>
       <p>Ce que vous écrivez et ce que le serveur répond peuvent être envoyés à ce serveur et au modèle affiché.</p>

@@ -80,6 +80,8 @@ USER_PERMISSIONS = {
     "drive:manage_own",
     # spec 042: see and cut the browsers linked to oneself, whatever one's roles
     "copilot:manage_own",
+    # spec 056: come back from the publisher of a tool server, whatever one's roles
+    "tools:manage_own",
 }
 
 # Permissions inside a knowledge base (spec 004, plan « Permissions de base (FR-5) »).

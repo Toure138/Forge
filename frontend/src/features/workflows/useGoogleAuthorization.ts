@@ -13,13 +13,14 @@ import { AUTHORIZATIONS, type PersonalAuthorization } from '../../lib/personalSo
 /** To send to Google, to read my Drive (spec 053), or one of those that are given apart. */
 export type GoogleAuthorization = 'export' | 'drive' | PersonalAuthorization
 
-interface Calls {
+/** `authorizeUrl`: the fixed address of Forge that redirects to the publisher. */
+export interface Authorization {
   authorizeUrl: string
   start: () => Promise<void>
   isGiven: () => Promise<boolean>
 }
 
-function callsOf(kind: GoogleAuthorization): Calls {
+function callsOf(kind: GoogleAuthorization): Authorization {
   if (kind === 'export') {
     return {
       authorizeUrl: DRIVE_EXPORT_AUTHORIZE_URL,
@@ -59,13 +60,20 @@ const AT_MOST_MS = 5 * 60_000
  * 2 seconds, 5 minutes at most; once given, `onAuthorized` is called once. Leaving stops it.
  */
 export function useGoogleAuthorization(kind: GoogleAuthorization, onAuthorized: () => void) {
+  return useAuthorization(callsOf(kind), onAuthorized)
+}
+
+/** The same at any publisher (spec 056). */
+export function useAuthorization(authorization: Authorization, onAuthorized: () => void) {
   const [state, setState] = useState<GoogleAuthorizationState>({ status: 'idle' })
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** Each start, cancel or departure makes the previous reading obsolete. */
   const round = useRef(0)
   const latest = useRef(onAuthorized)
+  const calls = useRef(authorization)
   useEffect(() => {
     latest.current = onAuthorized
+    calls.current = authorization
   })
 
   const stop = useCallback(() => {
@@ -80,7 +88,7 @@ export function useGoogleAuthorization(kind: GoogleAuthorization, onAuthorized: 
     stop()
     const mine = round.current
     setState({ status: 'starting' })
-    const { authorizeUrl, start: prepare, isGiven } = callsOf(kind)
+    const { authorizeUrl, start: prepare, isGiven } = calls.current
     try {
       await prepare()
     } catch (error) {
@@ -113,7 +121,7 @@ export function useGoogleAuthorization(kind: GoogleAuthorization, onAuthorized: 
       }, EVERY_MS)
     }
     poll()
-  }, [stop, kind])
+  }, [stop])
 
   const cancel = useCallback(() => {
     stop()

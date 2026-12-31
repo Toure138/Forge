@@ -17,5 +17,5 @@ export function useToolServerChoices(orgId: string, enabled: boolean) {
   }, [orgId, enabled, version])
   const servers = data?.available ? data.servers : []
   return { servers, selected: servers.find((item) => item.id === selectedId) ?? null,
-    select: setSelectedId, reset: () => { setSelectedId(null); setVersion((v) => v + 1) } }
+    select: setSelectedId, reload: () => setVersion((v) => v + 1), reset: () => { setSelectedId(null); setVersion((v) => v + 1) } }
 }

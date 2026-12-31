@@ -1,4 +1,4 @@
-"""Verify DNS once, then pin every MCP request to a verified public IP (spec 024 P2)."""
+"""Verify DNS once, then pin every request to a verified public IP (spec 024 P2)."""
 
 import asyncio
 import ipaddress
@@ -26,6 +26,7 @@ ToolServerErrorKind = Literal[
     "incompatible",
     "unauthorized",
 ]
+Method = Literal["GET", "POST"]
 Resolver = Callable[[str], Awaitable[Sequence[str]]]
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 LOGGER = logging.getLogger("forge.tool_servers")
@@ -115,13 +116,16 @@ class RejectCookies(DefaultCookiePolicy):
 
 
 class PinnedTransport(httpx.AsyncBaseTransport):
-    def __init__(self, url: httpx.URL, address: str, inner: httpx.AsyncBaseTransport) -> None:
+    def __init__(
+        self, url: httpx.URL, address: str, inner: httpx.AsyncBaseTransport, method: Method = "POST"
+    ) -> None:
         self._url = url
+        self._method = method
         self._address = address
         self._inner = inner
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        if request.url != self._url or request.method != "POST":
+        if request.url != self._url or request.method != self._method:
             raise ToolServerError("refused")
         host = self._url.raw_host.decode("ascii")
         request.url = request.url.copy_with(host=self._address)
@@ -148,6 +152,7 @@ async def open_pinned_client(
     value: str,
     allowed_hosts: Sequence[str],
     *,
+    method: Method = "POST",
     resolver: Resolver = resolve_host,
     inner: httpx.AsyncBaseTransport | None = None,
 ) -> AsyncIterator[httpx.AsyncClient]:
@@ -164,7 +169,7 @@ async def open_pinned_client(
         inner = httpx.AsyncHTTPTransport(
             verify=ssl.create_default_context(), trust_env=False, retries=0
         )
-    transport = PinnedTransport(url, str(ipaddress.ip_address(addresses[0])), inner)
+    transport = PinnedTransport(url, str(ipaddress.ip_address(addresses[0])), inner, method)
     async with httpx.AsyncClient(
         transport=transport,
         follow_redirects=False,

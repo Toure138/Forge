@@ -7,9 +7,10 @@ not in it. The words of each one are in the interface; the server says its real 
 from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.registry import RegistryServerState
+from app.schemas.tool_servers import ToolSignIn
 
 ApplicationKey = Literal[
     "files",  # reading and calculating on a file of the person
@@ -31,9 +32,8 @@ ApplicationState = Literal["ready", "to_connect", "reconnect", "ask_admin"]
 # Where an administrator settles it; `operator`: in the configuration of the installation.
 ApplicationFix = Literal["organization", "databases", "operator"]
 PlannedFamily = Literal["databases", "public_data", "files", "communication", "work", "business"]
-# `next`: planned. `account`: an account or a license is needed. `person`: each person must connect
-# with their own account, which Forge cannot do yet. `to_study`: not looked at yet.
-PlannedReason = Literal["next", "account", "person", "to_study"]
+# `next`: planned. `account`: an account or a license is needed. `to_study`: not looked at yet.
+PlannedReason = Literal["next", "account", "to_study"]
 
 
 class Application(BaseModel):
@@ -46,6 +46,7 @@ class Application(BaseModel):
     server_id: UUID | None = None
     server_name: str | None = None
     server_host: str | None = None
+    own_account: bool = False  # the person is there with their own account (spec 056)
     # Of a database open to the person, whose name an administrator wrote.
     source_id: UUID | None = None
     source_name: str | None = None
@@ -69,16 +70,19 @@ class PlannedApplication(BaseModel):
     reason: PlannedReason
 
 
-class KeyedApplication(BaseModel):
-    """An official MCP server that takes a key (spec 055). `url`: the address of the publisher;
-    null when each organization has its own, whose shape is `example`. `state`: of the former."""
+class PluggableApplication(BaseModel):
+    """An official MCP server (specs 055, 056). `url`: the address of the publisher; null when each
+    organization has its own, whose shape is `example`. `state`: of the former. `sign_ins`: with
+    one key, or the account of each person; the first one is proposed."""
 
     name: str
     family: PlannedFamily
     url: str | None
     host: str | None
     example: str | None
-    guide: str  # the page of the publisher that says how to make the key
+    sign_ins: list[ToolSignIn] = Field(min_length=1)
+    key_guide: str | None  # the page of the publisher that says how to make the key
+    app_guide: str | None  # how to declare an application, where Forge cannot declare itself
     state: RegistryServerState | None
 
     @model_validator(mode="after")
@@ -87,12 +91,14 @@ class KeyedApplication(BaseModel):
             self.state is None and self.host is None
         ):
             raise ValueError("an address with its state, or the shape of one")
+        if ("shared" in self.sign_ins) != (self.key_guide is not None):
+            raise ValueError("how to make a key exactly where one is taken")
         return self
 
 
 class Applications(BaseModel):
-    """`keyed`, `planned`: null for who does not manage the servers of the organization (FR-5)."""
+    """`pluggable`, `planned`: null for who does not manage the servers (FR-5)."""
 
     applications: list[Application]
-    keyed: list[KeyedApplication] | None
+    pluggable: list[PluggableApplication] | None
     planned: list[PlannedApplication] | None

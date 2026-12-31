@@ -146,6 +146,9 @@ SECURITY: Final = (
     "api/test_tool_server_addresses.py",
     "api/test_tool_server_secrets.py",
     "api/test_tool_server_logs.py",
+    # Spec 056.
+    "services/test_tool_server_oauth.py",
+    "api/test_tool_server_people.py",
     "services/test_drive_access.py",
     "services/test_drive_log.py",
     "services/test_drive_tokens.py",

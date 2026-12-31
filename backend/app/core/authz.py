@@ -78,6 +78,9 @@ UserPermission = Literal[
     # Spec 042 (FR-18): see and cut the browsers linked to one's copilot, still possible once one
     # may no longer use it.
     "copilot:manage_own",
+    # Spec 056 (FR-3): bring back one's own agreement from the publisher of a tool server; whether
+    # one may use the servers of the organization is asked again there.
+    "tools:manage_own",
 ]
 
 # Granted by a role, inside the active organization only (obtained through a membership).

@@ -1301,6 +1301,8 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/tool-servers/{server_id}/secret"),
         ("POST", "/api/tool-servers/{server_id}/refresh"),
         ("PUT", "/api/tool-servers/{server_id}/tools/{tool_name}"),
+        ("POST", "/api/tool-servers/{server_id}/authorizations"),  # spec 056
+        ("DELETE", "/api/tool-servers/{server_id}/connection"),
         ("POST", "/api/tool-confirmations/{confirmation_id}"),
         ("POST", "/api/conversations/list"),
         ("POST", "/api/conversations/{conversation_id}/attachments"),
@@ -1529,11 +1531,21 @@ def test_no_route_mutates_audit() -> None:
 
 
 def test_tool_server_admin_routes_declare_expected_permissions() -> None:
-    expected = {
+    # Spec 056: each person, with their own account.
+    of_everyone = {
+        ("GET", "/api/tool-servers"): {"agents:use"},
+        ("POST", "/api/tool-servers/{server_id}/authorizations"): {
+            "agents:use",
+            "tools:manage_own",
+        },
+        ("DELETE", "/api/tool-servers/{server_id}/connection"): {"agents:use"},
+        ("GET", "/api/tool-servers/authorize"): {"tools:manage_own"},
+        ("GET", "/api/tool-servers/callback"): {"tools:manage_own"},
+    }
+    expected = of_everyone.keys() | {
         ("GET", "/api/tool-servers/registry"),
         ("POST", "/api/tool-servers/registry/update"),
         ("GET", "/api/tool-servers/manage"),
-        ("GET", "/api/tool-servers"),
         ("POST", "/api/tool-servers"),
         ("PATCH", "/api/tool-servers/{server_id}"),
         ("DELETE", "/api/tool-servers/{server_id}"),
@@ -1547,12 +1559,8 @@ def test_tool_server_admin_routes_declare_expected_permissions() -> None:
         if route.path.startswith("/api/tool-servers"):
             for method in route.methods:
                 found.add((method, route.path))
-                permission = (
-                    "agents:use"
-                    if (method, route.path) == ("GET", "/api/tool-servers")
-                    else "tool_servers:manage"
-                )
-                assert declared_permissions(route.dependant) == {permission}
+                needed = of_everyone.get((method, route.path), {"tool_servers:manage"})
+                assert declared_permissions(route.dependant) == needed
     assert found == expected
 
 

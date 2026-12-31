@@ -1,0 +1,15 @@
+# Tâches de la spec 056
+
+- [x] T001 Migration 0049, tables, droits, isolation, retour arrière (AC-4, AC-11)
+- [x] T002 Chiffreurs des jetons et du secret d'application (AC-5)
+- [x] T003 Client épinglé en GET ; découverte, hôtes, déclaration (AC-1, AC-9)
+- [x] T004 Accord, échange, renouvellement, annulation (AC-3, AC-5)
+- [x] T005 Service des connexions : demande, bail, états, déconnexion (AC-3, AC-6, AC-8)
+- [x] T006 `ToolServers` : ajout, relecture, exécution, choix (AC-1, AC-2, AC-7, AC-10)
+- [x] T007 Routes, permissions, journaux, inventaires (AC-2 à AC-5)
+- [x] T008 Discussion et missions sans connexion (AC-7)
+- [x] T009 Liste des applications, `GET /applications`, document (FR-12)
+- [x] T010 `api.ts`, fenêtre d'autorisation, retour (AC-2)
+- [x] T011 Formulaire et carte de serveur (AC-1, AC-12)
+- [x] T012 « Applications » et choix dans la discussion (AC-7, AC-12)
+- [x] T013 Parcours de démonstration, documents, `review.md` (AC-12)

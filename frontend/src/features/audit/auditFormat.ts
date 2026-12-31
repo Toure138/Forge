@@ -1012,7 +1012,7 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (action === 'organization.deletion_cancelled') return new Set()
   if (action.startsWith('support.')) return new Set(['hours', 'part', 'reason', 'user_id'])
   if (action.startsWith('data_source.')) return new Set(['kind', 'level', 'audience', 'renamed', 'people', 'other_database', 'opened', 'closed', 'tables', 'table_id', 'rows', 'summary'])
-  if (action.startsWith('tool_server.')) return new Set(['name', 'host', 'level', 'name_before', 'name_after', 'host_before', 'host_after', 'level_before', 'level_after', 'address_changed', 'disabled', 'tool', 'kind_before', 'kind_after'])
+  if (action.startsWith('tool_server.')) return new Set(['name', 'host', 'level', 'name_before', 'name_after', 'host_before', 'host_after', 'level_before', 'level_after', 'address_changed', 'disabled', 'sign_in', 'tool', 'kind_before', 'kind_after'])
   return isDriveAction(action) ? DRIVE_KEYS : null
 }
 

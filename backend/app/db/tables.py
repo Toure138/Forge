@@ -2508,11 +2508,99 @@ tool_servers = Table(
     Column("prompt_count", Integer),
     Column("registry_name", Text),
     Column("registry_version", Text),
+    # Spec 056 (migration 0049): one key for everyone, or the account of each person.
+    Column("sign_in", Text, nullable=False, server_default=text("'shared'")),
     UniqueConstraint("organization_id", "id"),
+    CheckConstraint(_in("sign_in", ("shared", "person")), name="sign_in"),
+    CheckConstraint("sign_in = 'shared' OR secret_ciphertext IS NULL", name="one_way"),
     CheckConstraint(_in("level", ("standard", "confidential")), name="level"),
     CheckConstraint(
         _in("test_outcome", ("connected", "unauthorized", "unreachable", "incompatible")),
         name="test_outcome",
+    ),
+)
+
+# Spec 056 (migration 0049, ADR-0044): what the publisher said of its connection, and Forge as it
+# knows it; the tokens of each person, readable by them only; a connection in progress.
+tool_server_logins = Table(
+    "tool_server_logins",
+    metadata,
+    Column("organization_id", Uuid, primary_key=True),
+    Column("server_id", Uuid, primary_key=True),
+    Column("issuer", Text, nullable=False),
+    Column("resource", Text, nullable=False),
+    Column("authorization_url", Text, nullable=False),
+    Column("token_url", Text, nullable=False),
+    Column("revocation_url", Text),
+    Column("scopes", Text, nullable=False),
+    Column("says_issuer", Boolean, nullable=False),
+    Column("client_id", Text, nullable=False),
+    Column("client_secret_ciphertext", LargeBinary),
+    Column("auth_method", Text, nullable=False),
+    _ts("created_at"),
+    ForeignKeyConstraint(
+        ["organization_id", "server_id"],
+        ["tool_servers.organization_id", "tool_servers.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(
+        _in("auth_method", ("none", "client_secret_post", "client_secret_basic")),
+        name="auth_method",
+    ),
+    CheckConstraint("(auth_method = 'none') = (client_secret_ciphertext IS NULL)", name="secret"),
+)
+
+tool_server_connections = Table(
+    "tool_server_connections",
+    metadata,
+    Column("organization_id", Uuid, primary_key=True),
+    Column("server_id", Uuid, primary_key=True),
+    Column("user_id", Uuid, primary_key=True),
+    Column("connection_id", Uuid, nullable=False, unique=True),
+    Column("tokens_ciphertext", LargeBinary, nullable=False),
+    Column("status", Text, nullable=False),
+    _ts("lease_until", nullable=True),
+    _ts("granted_at"),
+    _ts("updated_at"),
+    ForeignKeyConstraint(
+        ["organization_id", "server_id"],
+        ["tool_servers.organization_id", "tool_servers.id"],
+        ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id"],
+        ["memberships.organization_id", "memberships.user_id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(_in("status", ("connected", "reconnect_required")), name="status"),
+)
+Index(
+    "ix_tool_server_connections_user_id",
+    tool_server_connections.c.organization_id,
+    tool_server_connections.c.user_id,
+)
+
+tool_server_authorizations = Table(
+    "tool_server_authorizations",
+    metadata,
+    Column("token_hash", LargeBinary, primary_key=True),
+    Column("user_id", Uuid, nullable=False, index=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("server_id", Uuid, nullable=False),
+    Column("session_token_hash", LargeBinary, nullable=False),
+    Column("state", Text, nullable=False),
+    Column("code_verifier", Text, nullable=False),
+    _ts("created_at"),
+    _ts("expires_at"),
+    ForeignKeyConstraint(
+        ["organization_id", "server_id"],
+        ["tool_servers.organization_id", "tool_servers.id"],
+        ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id"],
+        ["memberships.organization_id", "memberships.user_id"],
+        ondelete="CASCADE",
     ),
 )
 

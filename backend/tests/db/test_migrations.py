@@ -134,6 +134,10 @@ EXPECTED_TABLES = {
     # Spec 054 (migration 0048).
     "registry_servers",
     "registry_state",
+    # Spec 056 (migration 0049).
+    "tool_server_logins",
+    "tool_server_connections",
+    "tool_server_authorizations",
 }
 TABLES_ADDED_BY_0008 = {"search_backfill"}
 TABLES_ADDED_BY_0010 = {
@@ -163,6 +167,11 @@ TABLES_ADDED_BY_0043 = {"agent_guides"}
 TABLES_ADDED_BY_0044 = {"agent_favorites"}
 TABLES_ADDED_BY_0046 = {"data_sources", "data_source_people", "data_source_tables"}
 TABLES_ADDED_BY_0048 = {"registry_servers", "registry_state"}
+TABLES_ADDED_BY_0049 = {
+    "tool_server_logins",
+    "tool_server_connections",
+    "tool_server_authorizations",
+}
 TABLES_ADDED_SINCE_0028 = (
     TABLES_ADDED_BY_0028
     | TABLES_ADDED_BY_0036
@@ -173,6 +182,7 @@ TABLES_ADDED_SINCE_0028 = (
     | TABLES_ADDED_BY_0044
     | TABLES_ADDED_BY_0046
     | TABLES_ADDED_BY_0048
+    | TABLES_ADDED_BY_0049
 )
 TABLES_ADDED_SINCE_0027 = TABLES_ADDED_BY_0027 | TABLES_ADDED_SINCE_0028
 TABLES_ADDED_SINCE_0026 = {"erased_organizations"} | TABLES_ADDED_SINCE_0027

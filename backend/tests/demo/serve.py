@@ -2,7 +2,7 @@
 
     uv run python -m tests.demo.serve <port> <origin> <world file>    (from backend/)
 
-Its database is made here, `forge_tmp_demo`, and dropped at the end: never `forge`, nor
+Its database is made here, `forge_tmp_demo_<port>`, and dropped at the end: never `forge`, nor
 `forge_test`. The models, Google, data.gouv.fr, the MCP registry and the MCP servers are those of
 the tests: nothing leaves this computer. The world file gives the browser the sessions of made-up
 people. The end of the standard input stops it. `scripts/demo.ps1` starts it."""
@@ -17,7 +17,9 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import parse_qsl
 
+import httpx
 import uvicorn
 from alembic import command
 from cryptography.fernet import Fernet
@@ -27,6 +29,7 @@ from app.core.aio import selector_loop_factory
 from app.core.llm import PLATFORM_CATALOG
 from app.registry.sync import run_if_due
 from app.services.storage import OriginalStore
+from app.tool_servers.oauth import LoginClient
 from tests import conftest
 from tests.agents.missions import called
 from tests.factories import World
@@ -34,14 +37,15 @@ from tests.fakes.clock import FakeClock
 from tests.fakes.google import FakeGoogle
 from tests.fakes.mcp_server import FakeMcpServer
 from tests.fakes.models import FakeModels, Reply
+from tests.fakes.oauth_provider import FakePublisher
 from tests.fakes.registry import FakeRegistry, entry
 from tests.fakes.resolver import FakeResolver
 from tests.missions.campaign import free_reply, free_usage
 from tests.run_parts import _create, _drop, _environment
 
-DATABASE: Final = "forge_tmp_demo"
 HOST: Final = "tools.example.com"
 NOTION: Final = "mcp.notion.com"  # its address; a fake server answers
+LINEAR: Final = "mcp.linear.app"
 FIRST: Final = "Qu'est-ce que j'ai vendu cette semaine ?"
 QUESTIONS: Final = {
     1: ("Où notez-vous vos ventes ?", ["Dans un cahier", "Dans un tableau Excel"]),
@@ -134,13 +138,34 @@ async def _copies(clock: FakeClock, fake: FakeRegistry) -> None:
         await engine.dispose()
 
 
+class Publisher(FakePublisher):
+    """The page where a person agrees is that of the journey: its code says what was asked."""
+
+    def _token(self, form: dict[str, str]) -> httpx.Response:
+        if "code" in form:
+            self.codes[form["code"]] = dict(parse_qsl(form["code"]))
+        return super()._token(form)
+
+
 class Server(uvicorn.Server):
     async def startup(self, sockets: Any = None) -> None:
         """The service of the MCP servers is made when the application starts."""
         await super().startup(sockets)
         service = self.config.app.state.tool_servers  # type: ignore[union-attr]
-        service.resolver = FakeResolver({HOST: ["8.8.8.8"], NOTION: ["8.8.4.4"]})
-        service.transport_factory = FakeMcpServer(resources=[["Tickets ouverts"]]).transport
+        service.resolver = FakeResolver(
+            {HOST: ["8.8.8.8"], NOTION: ["8.8.4.4"], LINEAR: ["8.8.4.4"]}
+        )
+        shared = FakeMcpServer(resources=[["Tickets ouverts"]])
+        linear = Publisher(url=f"https://{LINEAR}/mcp/readonly", login_host=LINEAR)
+
+        async def answer(request: httpx.Request) -> httpx.Response:
+            return await (linear if request.headers["Host"] == LINEAR else shared).handle(request)
+
+        def transport() -> httpx.MockTransport:
+            return httpx.MockTransport(answer)
+
+        service.transport_factory = transport
+        service.connections.client = LoginClient(service.resolver, transport)
 
 
 async def _serve(server: Server, clock: FakeClock) -> None:
@@ -170,7 +195,7 @@ def _application(world: World, clock: FakeClock, origin: str) -> Any:
         cookie_secure=False,
         app_base_url=origin,
         cors_origins=[origin],
-        mcp_allowed_hosts=[HOST, NOTION],
+        mcp_allowed_hosts=[HOST, NOTION, LINEAR],
         drive_token_encryption_key=Fernet.generate_key().decode(),
     )
 
@@ -195,9 +220,10 @@ def main(port: int, origin: str, world_file: Path) -> None:
 
 
 if __name__ == "__main__":
-    _create(DATABASE)
-    os.environ.update(_environment(DATABASE))
+    database = f"forge_tmp_demo_{int(sys.argv[1])}"  # two demonstrations may run together
+    _create(database)
+    os.environ.update(_environment(database))
     try:
         main(int(sys.argv[1]), sys.argv[2], Path(sys.argv[3]))
     finally:
-        _drop(DATABASE)
+        _drop(database)

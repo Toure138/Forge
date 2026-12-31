@@ -47,6 +47,16 @@ def server(tools: list[ToolView]) -> ToolServerAdmin:
         secret_set=False,
         host_allowed=True,
         tools=tools,
+        state="connected",
+        disabled=False,
+        tested_at=None,
+        test=None,
+        resource_count=None,
+        prompt_count=None,
+        registry=None,
+        sign_in="shared",
+        connection=None,
+        scopes=[],
     )
 
 

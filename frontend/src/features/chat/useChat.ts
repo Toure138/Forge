@@ -71,7 +71,7 @@ export type ChatMessage =
       notice: AnswerNotice | null
       ending: AnswerEnding | null
       externalCalls?: ExternalCallEvent[]
-      externalUnavailable?: boolean
+      externalUnavailable?: 'not_connected' | 'other'
       stoppedAction?: boolean
       toolServer?: ToolServerMetadata | null
     }
@@ -215,7 +215,7 @@ function applyAssistantEvent(m: AssistantMessage, ev: StreamEvent): AssistantMes
         : [...calls, ev] }
     }
     case 'notice':
-      if (ev.code === 'external_tools_unavailable') return { ...m, externalUnavailable: true }
+      if (ev.code === 'external_tools_unavailable') return { ...m, externalUnavailable: ev.reason === 'not_connected' ? 'not_connected' : 'other' }
       return ev.code === 'spending_limit_reached' || ev.code === 'answer_truncated'
         ? { ...m, notice: ev }
         : m

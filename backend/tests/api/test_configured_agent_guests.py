@@ -116,6 +116,8 @@ OPEN_TO_GUESTS = {
     "disconnect_drive",
     "authorize_drive",  # both need a request that `start_drive_authorization` alone creates
     "drive_callback",
+    "authorize_tool_server",  # spec 056: likewise, `start_tool_server_authorization`
+    "tool_server_callback",
     # the active organization: its name, and their role in it
     "list_copilot_links",  # spec 042: the browsers linked to themselves
     "revoke_copilot_link",

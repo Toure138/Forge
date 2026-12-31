@@ -65,6 +65,10 @@ def test_security_event_has_closed_field_list(caplog: pytest.LogCaptureFixture) 
         "support_code_unknown",  # spec 031: never the code
         "calendar_connect_denied",  # spec 029
         "mail_send_connect_denied",  # spec 041
+        "tool_connected",  # spec 056, and the three below
+        "tool_disconnected",
+        "tool_callback_rejected",
+        "tool_revocation_failed",
     }
     assert set(get_args(LoginFailureReason)) == {
         "email_not_verified",

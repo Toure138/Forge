@@ -80,7 +80,7 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 ## Tests du registre MCP et de la démonstration (spec 054)
 
 - **Rien ne sort** : `FakeRegistry` (`tests/fakes/registry.py`) sert des pages de la forme du vrai registre ; `asked()` dit ce qui a été demandé. Sans `registry=`, un worker de test ne l'appelle jamais.
-- **Démonstration** : `tests/demo/serve.py` sert la vraie application sur `forge_tmp_demo`, une base créée puis détruite. Ce n'est pas un test de `pytest` ; `scripts/demo.ps1` la lance.
+- **Démonstration** : `tests/demo/serve.py` sert la vraie application sur `forge_tmp_demo_<port>`, une base créée puis détruite. Ce n'est pas un test de `pytest` ; `scripts/demo.ps1` la lance.
 
 ## Tests des services d'une Mission (spec 044)
 - **Rien ne sort** : sans l'API, `tests/agents/services.py` donne une boîte et un serveur qui n'existent pas ; par l'API, `ServiceDesk` (`tests/api/services.py`), avec le faux Google et un faux serveur MCP. `sent`, `calls` et `emails_read` disent ce qui est vraiment parti ou a été lu.

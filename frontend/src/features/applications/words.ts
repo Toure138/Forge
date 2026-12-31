@@ -167,6 +167,5 @@ export const FAMILY_LABELS: Readonly<Record<PlannedFamily, string>> = {
 export const REASON_LABELS: Readonly<Record<PlannedReason, string>> = {
   next: 'Prévue ensuite',
   account: 'Demande un compte ou une licence',
-  person: 'Demande une connexion personnelle, pas encore possible',
   to_study: 'À étudier',
 }

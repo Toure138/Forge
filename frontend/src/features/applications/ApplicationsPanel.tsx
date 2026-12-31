@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   DRIVE_AUTHORIZE_URL,
   DRIVE_EXPORT_AUTHORIZE_URL,
@@ -6,20 +6,23 @@ import {
   type ApplicationKey,
   type Applications,
   type ForgeScreen,
-  type KeyedApplication,
+  type PluggableApplication,
   type PlannedApplication,
   type PlannedReason,
   getApplications,
   getPublicDataStatus,
+  removeToolServerConnection,
 } from '../../lib/api'
-import { errorMessage, messageFor } from '../../lib/errors'
+import { errorMessage } from '../../lib/errors'
 import { ACCEPT_ATTRIBUTE } from '../../lib/knowledgeBases'
 import { AUTHORIZATIONS } from '../../lib/personalSources'
 import { BADGE, BUTTON, FIELD, QUIET_BUTTON, SMALL_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
 import { State as ServerState } from '../tool-servers/RegistryCatalogue'
 import type { Picking } from '../chat/useAttachments'
-import { type GoogleAuthorization, useGoogleAuthorization } from '../workflows/useGoogleAuthorization'
+import type { GoogleAuthorization } from '../workflows/useGoogleAuthorization'
+import { serverAuthorization } from '../tool-servers/serverAuthorization'
+import { Authorize, AuthorizeAt, ConnectButton } from './Authorize'
 import { FAMILY_LABELS, REASON_LABELS, isAbout, isNamed, wordsOf } from './words'
 
 /** What a discussion opens with. */
@@ -35,8 +38,8 @@ interface Props {
   /** Opens a new discussion. */
   onChat: (wish: Wish) => void
   onScreen: (screen: ForgeScreen) => void
-  /** To the form of a server, whose key is given there (spec 055). */
-  onPlug: (application: KeyedApplication) => void
+  /** To the form of a server (spec 055). */
+  onPlug: (application: PluggableApplication) => void
 }
 
 type Loaded =
@@ -105,8 +108,8 @@ export function ApplicationsPanel({ orgId, onChat, onScreen, onPlug }: Props) {
       </div>
     )
   }
-  const { applications, keyed, planned } = loaded.found
-  const plugged = keyed?.filter(({ name }) => isNamed(query, name)) ?? []
+  const { applications, pluggable, planned } = loaded.found
+  const plugged = pluggable?.filter(({ name }) => isNamed(query, name)) ?? []
   const shown = applications.filter((one) => isAbout(query, one))
   return (
     <div className="space-y-5">
@@ -130,6 +133,7 @@ export function ApplicationsPanel({ orgId, onChat, onScreen, onPlug }: Props) {
           {shown.map((one) => (
             <Card
               key={one.server_id ?? one.source_id ?? one.key}
+              orgId={orgId}
               application={one}
               answers={one.key === 'public_data' ? answers : 'yes'}
               onReload={reload}
@@ -140,7 +144,7 @@ export function ApplicationsPanel({ orgId, onChat, onScreen, onPlug }: Props) {
         </ul>
       )}
       {plugged.length > 0 && (
-        <Keyed applications={plugged} onPlug={onPlug} onManage={() => onScreen('tool_servers')} />
+        <Pluggable applications={plugged} onPlug={onPlug} onManage={() => onScreen('tool_servers')} />
       )}
       {planned !== null && planned.length > 0 && <Planned applications={planned} />}
     </div>
@@ -148,19 +152,21 @@ export function ApplicationsPanel({ orgId, onChat, onScreen, onPlug }: Props) {
 }
 
 function Card({
+  orgId,
   application,
   answers,
   onReload,
   onChat,
   onScreen,
 }: {
+  orgId: string
   application: Application
   answers: Answers
   onReload: () => void
   onChat: Props['onChat']
   onScreen: Props['onScreen']
 }) {
-  const { key, state, account, fix } = application
+  const { state, account, fix, server_id, own_account } = application
   const { name, publisher, icon, use, rights } = wordsOf(application)
   const isReady = state === 'ready'
   return (
@@ -199,13 +205,23 @@ function Card({
           <UseIt application={application} name={name} onChat={onChat} onScreen={onScreen} />
         )}
         {(state === 'to_connect' || state === 'reconnect') && (
-          <Connect application={key} name={name} state={state} onReload={onReload} onScreen={onScreen} />
+          <Connect
+            orgId={orgId}
+            application={application}
+            name={name}
+            state={state}
+            onReload={onReload}
+            onScreen={onScreen}
+          />
         )}
         {isReady && account !== null && (
           <button type="button" onClick={() => onScreen('drive')} className={QUIET_BUTTON}>
             Gérer
             <span className="sr-only"> : {name}</span>
           </button>
+        )}
+        {isReady && own_account && server_id !== null && (
+          <Disconnect orgId={orgId} serverId={server_id} name={name} onReload={onReload} />
         )}
         {fix === 'organization' && (
           <button type="button" onClick={() => onScreen('organization')} className={SMALL_BUTTON}>
@@ -325,135 +341,89 @@ const AUTHORIZED: Readonly<
 }
 
 interface ConnectProps {
-  application: ApplicationKey
+  orgId: string
+  application: Application
   name: string
   state: 'to_connect' | 'reconnect'
   onReload: () => void
   onScreen: Props['onScreen']
 }
 
-/** At Google, in a window apart. */
-function Connect(props: ConnectProps) {
-  const authorized = AUTHORIZED[props.application]
+/** In a window apart. */
+function Connect({ orgId, application: { key, server_id }, onScreen, ...props }: ConnectProps) {
+  const authorized = AUTHORIZED[key]
   if (authorized !== undefined) return <Authorize {...props} {...authorized} />
-  return (
-    <ConnectButton {...props} onClick={() => props.onScreen('drive')} disabled={false} />
-  )
+  if (server_id !== null) {
+    return <AuthorizeAt {...props} authorization={serverAuthorization(orgId, server_id)} />
+  }
+  return <ConnectButton {...props} onClick={() => onScreen('drive')} />
 }
 
-function ConnectButton({
+/** From a server where I am with my own account (spec 056). */
+function Disconnect({
+  orgId,
+  serverId,
   name,
-  state,
-  onClick,
-  disabled,
-}: Pick<ConnectProps, 'name' | 'state'> & { onClick: () => void; disabled: boolean }) {
-  return (
-    <button type="button" onClick={onClick} disabled={disabled} className={SMALL_BUTTON}>
-      {state === 'reconnect' ? 'Reconnecter' : 'Connecter'}
-      <span className="sr-only"> : {name}</span>
-    </button>
-  )
-}
-
-export function Authorize({
-  kind,
-  url,
   onReload,
-  ...button
-}: Pick<ConnectProps, 'name' | 'state' | 'onReload'> & {
-  kind: GoogleAuthorization
-  url: string
+}: {
+  orgId: string
+  serverId: string
+  name: string
+  onReload: () => void
 }) {
-  const { state, start, cancel } = useGoogleAuthorization(kind, onReload)
-  const isWaiting = state.status === 'waiting' || state.status === 'starting'
+  const [step, setStep] = useState<'idle' | 'leaving' | 'failed'>('idle')
   return (
     <>
-      <ConnectButton {...button} onClick={() => void start()} disabled={isWaiting} />
-      {isWaiting && (
-        <button type="button" onClick={cancel} className={QUIET_BUTTON}>
-          Annuler
-        </button>
+      <button
+        type="button"
+        disabled={step === 'leaving'}
+        onClick={() => {
+          setStep('leaving')
+          removeToolServerConnection(orgId, serverId).then(onReload, () => setStep('failed'))
+        }}
+        className={QUIET_BUTTON}
+      >
+        Se déconnecter
+        <span className="sr-only"> : {name}</span>
+      </button>
+      {step === 'failed' && (
+        <p role="alert" className="basis-full text-sm text-danger">
+          La déconnexion a échoué. Réessayez.
+        </p>
       )}
-      <Said state={state} url={url} />
     </>
   )
 }
 
-function Said({
-  state,
-  url,
-}: {
-  state: ReturnType<typeof useGoogleAuthorization>['state']
-  url: string
-}): ReactNode {
-  switch (state.status) {
-    case 'waiting':
-      return (
-        <p role="status" className="basis-full text-sm">
-          Autorisation en attente.{' '}
-          {state.blocked && (
-            <a href={url} target="_blank" rel="noreferrer" className="underline">
-              Ouvrir Google
-            </a>
-          )}
-        </p>
-      )
-    case 'expired':
-      return (
-        <p role="alert" className="basis-full text-sm text-warn">
-          L'autorisation n'a pas été donnée à temps.
-        </p>
-      )
-    case 'failed':
-      return (
-        <p role="alert" className="basis-full text-sm text-danger">
-          {messageFor(state.code)}
-        </p>
-      )
-    default:
-      return null
-  }
-}
-
-/** Spec 055: administrators only. The key is made at the publisher, then given in the form. */
-function Keyed({
+/** Specs 055 and 056: administrators only. The form says what each publisher wants. */
+function Pluggable({
   applications,
   onPlug,
   onManage,
 }: {
-  applications: readonly KeyedApplication[]
+  applications: readonly PluggableApplication[]
   onPlug: Props['onPlug']
   onManage: () => void
 }) {
   return (
-    <section aria-labelledby="keyed-title" className="border-t border-line pt-4">
-      <h3 id="keyed-title" className="font-semibold">
-        À brancher avec une clé
+    <section aria-labelledby="pluggable-title" className="border-t border-line pt-4">
+      <h3 id="pluggable-title" className="font-semibold">
+        À brancher
       </h3>
-      <ul aria-labelledby="keyed-title" className="mt-1 grid gap-x-8 split:grid-cols-2">
+      <ul aria-labelledby="pluggable-title" className="mt-1 grid gap-x-8 split:grid-cols-2">
         {applications.map((one) => {
-          const { name, host, guide, state } = one
+          const { name, host, state } = one
           return (
             <li
               key={name}
               className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line py-2.5"
             >
-              <div className="min-w-0 leading-snug">
-                <p className="flex flex-wrap items-center gap-2 font-medium">
-                  {name}
-                  {state !== null && state !== 'discovered' && state !== 'verified' && (
-                    <ServerState state={state} />
-                  )}
-                </p>
-                <a
-                  href={guide}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-block py-1 text-sm underline pointer-coarse:py-3"
-                >
-                  Créer la clé<span className="sr-only"> : {name}</span>
-                </a>
-              </div>
+              <p className="flex min-w-0 flex-wrap items-center gap-2 leading-snug font-medium">
+                {name}
+                {state !== null && state !== 'discovered' && state !== 'verified' && (
+                  <ServerState state={state} />
+                )}
+              </p>
               {state === 'discovered' ? (
                 <p className="min-w-0 text-sm wrap-anywhere text-muted">{`Hôte à permettre : ${host}`}</p>
               ) : state === null || state === 'verified' ? (

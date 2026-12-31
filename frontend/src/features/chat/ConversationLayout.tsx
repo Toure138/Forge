@@ -137,7 +137,9 @@ export const Message = memo(function Message({
             </div>
           )}
           {message.externalCalls?.map((call) => <ExternalCall key={call.call_id} call={call} server={message.toolServer} />)}
-          {message.externalUnavailable && <p role="status" className="text-warn">Les outils externes sont indisponibles pour cette conversation.</p>}
+          {message.externalUnavailable && <p role="status" className="text-warn">{message.externalUnavailable === 'not_connected'
+            ? 'Vous n’êtes plus connecté à cette application. Reconnectez-vous depuis « Applications ».'
+            : 'Les outils externes sont indisponibles pour cette conversation.'}</p>}
           {message.content !== '' ? (
             <Answer text={message.content} inProgress={pending} />
           ) : (

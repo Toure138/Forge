@@ -55,7 +55,7 @@ src/
 ├── features/drive/               useDriveConnection + MyDrivePanel (« Mon Drive »), useDriveResult (retour `?drive=`),
 │                                 OpenInDrive, DriveNoticeBanner, ConfirmDialog, DriveErrorAlert ; spec 053 : DriveFiles (fenêtre :
 │                                 lieux, dossiers, nom, niveau, prendre)
-├── features/tool-servers/        spec 024 : ToolServersPanel (cartes), ToolServerForm, ToolList ; spec 054 : RegistryCatalogue
+├── features/tool-servers/        spec 024 : ToolServersPanel (cartes), ToolServerForm, ToolList ; spec 054 : RegistryCatalogue ; spec 056 : serverAuthorization (l'accord de la personne)
 │                                 (registre officiel), serverWords (états)
 ├── features/spending/            useSpending, SpendingPanel : MySpending (la mienne) et, avec spending:manage, SpendingLimits
 │                                 (limites de l'organisation) + PeopleSpending (par personne et par mois, limite particulière)
@@ -97,7 +97,8 @@ src/
 │                                 charts/, chargé à la demande : Chart (cadre), Bars, Curve, Indicators, scale, signs, parts
 ├── features/files/               spec 036 : ResultFiles (boutons Word et PowerPoint sous un résultat), ResultFileDialog (titre,
 │                                 sources, niveau), allowed (contexte : permission et réglage, posé par App, suivi par l'Excel)
-├── features/applications/        spec 051 : ApplicationsPanel (fiches, états, « À brancher avec une clé » (spec 055), « À l'étude »), words (nom, but, droits de chacune),
+├── features/applications/        spec 051 : ApplicationsPanel (fiches, états, « À brancher » (spec 055), « À l'étude »), words (nom, but, droits de chacune),
+│                                 Authorize (« Connecter », dans une fenêtre à part, chez Google ou un éditeur, spec 056),
 │                                 PublicData (fenêtre : mots, jeu, aperçu, prendre), Origin et originWords (provenance), allowed
 │                                 (contexte : permission et réglage, posé par App)
 ├── features/data-sources/        spec 052 : DataSourcesPanel (écran « Bases de données »), SourceForm, TablesForm ; CompanyData,

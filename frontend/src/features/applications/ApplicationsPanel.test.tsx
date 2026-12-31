@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Application, type Applications, setCsrfToken } from '../../lib/api'
 import { apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
-import { KEYED, keyedOne } from '../../test/toolServers'
+import { PLUGGABLE, pluggableOne } from '../../test/toolServers'
 import { ApplicationsPanel } from './ApplicationsPanel'
 
 const APPLICATIONS = 'GET /api/applications'
@@ -19,6 +19,7 @@ const one = (key: Application['key'], changes: Partial<Application> = {}): Appli
   server_host: null,
   source_id: null,
   source_name: null,
+  own_account: false,
   ...changes,
 })
 const ALL = [
@@ -38,7 +39,7 @@ function open(
   const onScreen = vi.fn()
   const onPlug = vi.fn()
   const spy = mockFetch({
-    [APPLICATIONS]: json({ applications: ALL, keyed: null, planned: null, ...found }),
+    [APPLICATIONS]: json({ applications: ALL, pluggable: null, planned: null, ...found }),
     [STATUS]: json({ answers: true }),
     ...routes,
   })
@@ -144,15 +145,14 @@ describe('Applications (spec 051)', () => {
     expect(within(planned).queryByRole('button')).not.toBeInTheDocument()
   })
 
-  it('à brancher avec une clé : chacune selon son état (spec 055, AC-1, AC-4)', async () => {
+  it('à brancher : chacune selon son état (spec 055, AC-1, AC-4)', async () => {
     const { onPlug, onScreen } = open({
-      keyed: [KEYED, keyedOne('GitHub', 'discovered'), keyedOne('Linear', 'expired')],
+      pluggable: [PLUGGABLE, pluggableOne('GitHub', 'discovered'), pluggableOne('Linear', 'expired')],
     })
-    const list = within(await screen.findByRole('list', { name: 'À brancher avec une clé' }))
+    const list = within(await screen.findByRole('list', { name: 'À brancher' }))
     const row = (name: string) => within(list.getByText(name).closest('li')!)
-    expect(row('Notion').getByRole('link')).toHaveAttribute('href', KEYED.guide)
     await userEvent.click(row('Notion').getByRole('button', { name: /^Brancher.*Notion$/ }))
-    expect(onPlug).toHaveBeenCalledExactlyOnceWith(KEYED)
+    expect(onPlug).toHaveBeenCalledExactlyOnceWith(PLUGGABLE)
 
     expect(row('GitHub').getByText('Hôte à permettre : github.example.com')).toBeVisible()
     expect(row('GitHub').queryByRole('button')).not.toBeInTheDocument()
@@ -164,6 +164,28 @@ describe('Applications (spec 051)', () => {
     await userEvent.type(screen.getByLabelText('Rechercher une application'), 'notion')
     expect(list.getAllByRole('listitem')).toHaveLength(1)
     expect(screen.queryByText('Aucune application ne correspond.')).not.toBeInTheDocument()
+  })
+
+  it('mon compte sur un serveur se connecte et se déconnecte (spec 056, AC-2, AC-7)', async () => {
+    const CONNECTION = '/api/tool-servers/notion/connection'
+    const mine = (state: Application['state']) =>
+      one('tool_server', { state, own_account: true, server_id: 'notion', server_name: 'Notion' })
+    const { spy } = open(
+      {},
+      {
+        [APPLICATIONS]: [
+          json({ applications: [mine('ready')], pluggable: null, planned: null }),
+          json({ applications: [mine('to_connect')], pluggable: null, planned: null }),
+        ],
+        [`DELETE ${CONNECTION}`]: () => new Response(null, { status: 204 }),
+        'POST /api/tool-servers/notion/authorizations': apiError(502, 'tool_server_unreachable'),
+      },
+    )
+    await userEvent.click((await card('Notion')).getByRole('button', { name: /Se déconnecter/ }))
+    const connect = await screen.findByRole('button', { name: /^Connecter.*Notion$/ })
+    expect(callsTo(spy, `DELETE ${CONNECTION}`)).toHaveLength(1)
+    await userEvent.click(connect)
+    expect(await (await card('Notion')).findByRole('alert')).toBeVisible()
   })
 
   it('sans la liste du serveur, rien n’est dit à l’étude (AC-4)', async () => {

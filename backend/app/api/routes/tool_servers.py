@@ -1,15 +1,30 @@
-"""Organization MCP administration routes (spec 024 P12)."""
+"""Organization MCP administration routes (spec 024 P12), and the connection of each person to a
+server with their own account (spec 056, P5).
+
+POST   /tool-servers/{id}/authorizations -> 204 + cookie `forge_tool_auth`
+GET    /tool-servers/authorize           -> 302 to the publisher
+GET    /tool-servers/callback            -> 302 to the interface, `?tool_server=<result>`
+DELETE /tool-servers/{id}/connection     -> 204
+
+As for Drive, the interface first POSTs (CSRF), then opens the fixed address, which redirects. The
+two addresses of the browser belong to the person: none reads `X-Organization-Id`.
+"""
 
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import RedirectResponse
 
-from app.core.authz import OrgContext, require
+from app.api.dependencies import SettingsDep
+from app.auth.people import SessionPrincipal
+from app.core.authz import OrgContext, require, require_authenticated
+from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db.context import RequestDbDep
 from app.schemas.registry import RegistryServers
 from app.schemas.tool_servers import (
+    ToolConnectionResult,
     ToolServerAdmin,
     ToolServerChoices,
     ToolServerInput,
@@ -19,6 +34,7 @@ from app.schemas.tool_servers import (
     ToolSetting,
 )
 from app.services import registry
+from app.services.tool_connections import AUTHORIZATION_TTL
 from app.services.tool_servers import ToolServers
 
 router = APIRouter(tags=["tool-servers"])
@@ -31,6 +47,90 @@ def _service(request: Request) -> ToolServers:
 
 
 ToolServersDep = Annotated[ToolServers, Depends(_service)]
+Person = Annotated[SessionPrincipal, require_authenticated("tools:manage_own")]
+AUTH_COOKIE = "forge_tool_auth"
+AUTH_COOKIE_PATH = "/api/tool-servers"
+
+
+def _to_application(settings: Settings, result: ToolConnectionResult) -> RedirectResponse:
+    """Back to the interface, with a result of the closed list and nothing of the publisher."""
+    base = (settings.app_base_url or "").rstrip("/")
+    return RedirectResponse(f"{base}/?tool_server={result}", status_code=302)
+
+
+@router.get("/tool-servers/authorize", response_class=RedirectResponse, status_code=302)
+async def authorize_tool_server(
+    request: Request, principal: Person, service: ToolServersDep, settings: SettingsDep
+) -> RedirectResponse:
+    """Send the browser that started to the page of the publisher."""
+    url = await service.connections.consent(principal, request.cookies.get(AUTH_COOKIE))
+    if url is None:
+        return _to_application(settings, "expired")
+    return RedirectResponse(url, status_code=302)
+
+
+@router.get("/tool-servers/callback", response_class=RedirectResponse, status_code=302)
+async def tool_server_callback(
+    request: Request,
+    principal: Person,
+    service: ToolServersDep,
+    settings: SettingsDep,
+    code: str | None = None,
+    state: str | None = None,
+    iss: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    result = await service.connections.complete(
+        principal,
+        request.cookies.get(AUTH_COOKIE),
+        code=code,
+        state=state,
+        issuer=iss,
+        error=error,
+    )
+    response = _to_application(settings, result)
+    response.delete_cookie(
+        AUTH_COOKIE,
+        path=AUTH_COOKIE_PATH,
+        secure=settings.cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )
+    return response
+
+
+@router.post("/tool-servers/{server_id}/authorizations", status_code=204)
+async def start_tool_server_authorization(
+    server_id: UUID,
+    principal: Person,
+    _: Annotated[OrgContext, require("agents:use")],
+    db: RequestDbDep,
+    service: ToolServersDep,
+    settings: SettingsDep,
+) -> Response:
+    token = await service.start_connection(db, principal, server_id)
+    response = Response(status_code=204)
+    response.set_cookie(
+        AUTH_COOKIE,
+        token,
+        max_age=int(AUTHORIZATION_TTL.total_seconds()),
+        path=AUTH_COOKIE_PATH,
+        secure=settings.cookie_secure,
+        httponly=True,
+        samesite="lax",
+    )
+    return response
+
+
+@router.delete("/tool-servers/{server_id}/connection", status_code=204)
+async def remove_tool_server_connection(
+    server_id: UUID,
+    _: Annotated[OrgContext, require("agents:use")],
+    db: RequestDbDep,
+    service: ToolServersDep,
+) -> Response:
+    await service.disconnect(db, server_id)
+    return Response(status_code=204)
 
 
 @router.get("/tool-servers/manage", response_model=ToolServersAdmin)
