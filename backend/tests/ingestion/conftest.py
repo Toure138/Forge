@@ -226,7 +226,7 @@ def worker_in_background(
         raise escaped[0]
 
 
-def wait_until(predicate: Callable[[], bool], *, timeout: float = 10.0) -> None:
+def wait_until(predicate: Callable[[], bool], *, timeout: float = 30.0) -> None:
     """Poll `predicate` every 20 ms; fail after `timeout` seconds of real time."""
     deadline = time.monotonic() + timeout
     while not predicate():

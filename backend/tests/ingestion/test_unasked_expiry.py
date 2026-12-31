@@ -18,6 +18,12 @@ def conversations(world: World) -> dict[str, tuple[str | None, datetime | None]]
     return {str(row[0]): (row[1], row[2]) for row in rows}
 
 
+def all_read(world: World) -> bool:
+    """Nothing is left to read. A conversation that ends while its file is read may have to wait for
+    the next pass, an hour later, on a clock that only the test moves."""
+    return not world.worker_query(world.acme, "SELECT document_id FROM ingestion_jobs")
+
+
 def test_unasked_conversation_lasts_a_day(kb_world: World) -> None:
     world = kb_world
     client = world.client_as(world.carole, world.acme, settings={"session_idle_timeout_hours": 100})
@@ -44,8 +50,10 @@ def test_unasked_conversation_lasts_a_day(kb_world: World) -> None:
 
     texts = {b"Alone.": "Alone.", b"Asked.": "Asked.", b"Pushed back.": "Pushed", b"More.": "More"}
     with worker_in_background(world, reader=reader(texts)):
+        wait_until(lambda: all_read(world))
         world.clock.advance(hours=20)
         add(client, b"More.", "more.txt", ids["pushed"])
+        wait_until(lambda: all_read(world))
         world.clock.advance(hours=5)
         wait_until(lambda: ids["alone"] not in conversations(world))
         assert set(conversations(world)) == {ids["asked"], ids["pushed"]}

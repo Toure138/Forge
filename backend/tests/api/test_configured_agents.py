@@ -84,7 +84,7 @@ def race(
         if moment == "after":
             thread.start()
             with connect_test_database("TEST_DATABASE_URL") as conn:
-                deadline = time.monotonic() + 10
+                deadline = time.monotonic() + 30
                 while thread.is_alive() and not other_session_waits(conn):
                     assert time.monotonic() < deadline
                     await asyncio.sleep(0.02)

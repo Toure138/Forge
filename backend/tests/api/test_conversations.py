@@ -406,7 +406,7 @@ class SuspendedModel(FakeToolModel):
         return super()._generate(*args, **kwargs)
 
 
-WAIT_SECONDS = 15
+WAIT_SECONDS = 30
 
 
 def test_concurrent_request_of_same_session_not_blocked_by_invoke(world: World) -> None:

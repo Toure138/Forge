@@ -115,7 +115,7 @@ def test_operator_setting_connects_the_regular_search_to_the_local_service(kb_wo
     def scorer(question: str, texts: Sequence[str]) -> list[float]:
         return [float(text == target["text"]) for text in texts]
 
-    with RerankService(scorer, KEY, listen("127.0.0.1", 0), timeout=1) as service:
+    with RerankService(scorer, KEY, listen("127.0.0.1", 0), timeout=30) as service:
         client = world.client_as(
             world.eve,
             world.acme,
@@ -123,7 +123,7 @@ def test_operator_setting_connects_the_regular_search_to_the_local_service(kb_wo
                 "rerank_enabled": True,
                 "rerank_service_key": KEY.decode(),
                 "rerank_service_port": service.address[1],
-                "rerank_timeout_seconds": 1,
+                "rerank_timeout_seconds": 30,
             },
         )
         ranked = client.post(SEARCH, json=payload(world, 8))

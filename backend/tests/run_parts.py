@@ -45,6 +45,12 @@ ALONE: Final = (
     "agents/test_tables.py::test_hostile_tables_are_linear",
     "agents/test_tables.py::test_wide_table_with_short_rows_is_linear",
     "agents/test_zones.py::test_hostile_text_is_linear",
+    "agents/test_choice_reader.py::test_a_slow_answer_is_given_up",
+    "api/test_search.py::test_embedding_model_unavailable_is_503",
+    "evaluations/test_execution.py::test_rerank_service_child_is_offline_and_stops",
+    "ingestion/test_embedding_service.py::test_stopped_service_is_unavailable_within_timeout",
+    "ingestion/test_reader_process.py::test_api_responsive_while_worker_reads",
+    "ingestion/test_rerank_service.py::test_timeout_stops_at_the_running_micro_batch_and_the_service_recovers",
     "result_files/test_check.py::test_a_long_file_is_made_in_a_few_seconds",
     "services/test_answer_blocks.py::test_hostile_answer_is_linear",
 )

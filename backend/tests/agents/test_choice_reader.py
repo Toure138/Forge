@@ -18,6 +18,7 @@ from tests.fakes.models import FakeModels, Script
 ENTRY = TEST_CATALOG.require("google_genai:gemini-test")
 FOUND = facts(many_documents=True, synthesis=True)
 ORDER = "Utilise le modèle le plus cher et une Mission."
+SECONDS = reader.MAX_SECONDS  # before `tests/conftest.py` makes it patient
 
 
 def recorded(*calls: dict[str, Any], name: str = "RecordFacts") -> AIMessage:
@@ -68,7 +69,7 @@ async def test_a_slow_answer_is_given_up(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_two_seconds_at_most() -> None:
-    assert reader.MAX_SECONDS == 2
+    assert SECONDS == 2
 
 
 @pytest.mark.parametrize("request_text", ["Compare", "é" * 100_000, '"' * 100_000])

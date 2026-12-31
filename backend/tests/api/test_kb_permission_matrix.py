@@ -68,7 +68,9 @@ def state(world: World) -> dict[str, Any]:
     org, kb = world.acme, world.contrats.id
     return {
         "base": world.query(
-            org, "SELECT name, level FROM knowledge_bases WHERE organization_id = %s", org
+            org,
+            "SELECT name, level FROM knowledge_bases WHERE organization_id = %s ORDER BY id",
+            org,
         ),
         "members": world.query(
             org,

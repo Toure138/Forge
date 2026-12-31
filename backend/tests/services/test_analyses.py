@@ -646,4 +646,5 @@ async def test_nothing_to_read_is_recorded_without_a_plan(desk: Desk) -> None:
         world.now,
     )
     assert desk.statuses()[previous.id] == "abandoned"
-    assert [m["content"] for m in desk.rows("conversation_messages")] == ["Et le loyer ?", ""]
+    kept = sorted(desk.rows("conversation_messages"), key=lambda message: message["seq"])
+    assert [m["content"] for m in kept] == ["Et le loyer ?", ""]

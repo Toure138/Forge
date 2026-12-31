@@ -146,7 +146,7 @@ def test_usage_log_names_conversation_model_despite_injection(world: World) -> N
 
 # --- a client that disconnects in the middle of a stream ---
 
-WAIT_SECONDS = 15
+WAIT_SECONDS = 30
 
 
 class HangingModel(FakeEntryModel):

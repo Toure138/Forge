@@ -1349,7 +1349,7 @@ def test_backfill_state_is_hidden_from_the_api(
         "SELECT organization_id, remaining, completed_at FROM app_search_backfill_status()"
     ).fetchall()
     pg_worker.rollback()
-    assert state == sorted([(two_orgs.acme, 3, None), (two_orgs.globex, 3, None)])
+    assert sorted(state) == sorted([(two_orgs.acme, 3, None), (two_orgs.globex, 3, None)])
 
 
 # --- Spec 013, T001: the total of the platform, out of the API's reach (ADR-0015) --------------

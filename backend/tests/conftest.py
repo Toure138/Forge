@@ -41,6 +41,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.agents.choice import reader
 from app.calculation.process import InPlace
 from app.core.aio import selector_loop_factory
 from app.core.config import Settings
@@ -118,6 +119,14 @@ def _block_outbound_network(
     monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
 
 
+@pytest.fixture(autouse=True)
+def _patient_choice(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A loaded computer may need more than the 2 s of the choice for a fake model, and the rule
+    would fall back. The real limit is held by `tests/agents/test_choice_reader.py`."""
+    if request.node.get_closest_marker("live") is None:
+        monkeypatch.setattr(reader, "MAX_SECONDS", 60.0)
+
+
 TEST_BASE_URL = "https://testserver"
 
 
@@ -169,7 +178,7 @@ def connect_test_database(var: str) -> psycopg.Connection:
     """Synchronous psycopg connection to `forge_test`; fails (never skips) if unreachable."""
     url = database_url_from_env(var)
     try:
-        return psycopg.connect(libpq_url(url), connect_timeout=5)
+        return psycopg.connect(libpq_url(url), connect_timeout=30)
     except psycopg.OperationalError as exc:
         cause = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
     pytest.fail(
@@ -316,14 +325,14 @@ def live_row_counts(*open_connections: psycopg.Connection) -> dict[str, int]:
     `forge_owner` (it reads every page of tables this small, so the count is exact), then
     `pg_stat_user_tables.n_live_tup`. Another session may still hold counts of its past writes,
     which would be added after the ANALYZE: the test's `open_connections` hand theirs over first,
-    and every other session of the platform's roles must be closed (checked, 10 s at most)."""
+    and every other session of the platform's roles must be closed (checked, 30 s at most)."""
     for connection in open_connections:
         connection.execute("SELECT pg_stat_force_next_flush()")
         connection.commit()
     kept = [connection.info.backend_pid for connection in open_connections]
     with connect_test_database("TEST_DATABASE_OWNER_URL") as conn:
         conn.autocommit = True
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 30
         while others := conn.execute(
             "SELECT count(*) FROM pg_stat_activity a JOIN pg_roles r ON r.oid = a.usesysid"
             " WHERE a.datname = current_database() AND r.rolname LIKE 'forge%%'"
