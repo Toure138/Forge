@@ -300,6 +300,7 @@ def test_a_suspended_organization_closes_everything(support: Support) -> None:
     world, code = support.world, support.code()
     request = support.opened()
     nina = world.add_person("nina", "Nina", "nina@forge.test")
+    world.clock.advance(seconds=1)
     assert support.ask(code, by=support.client(nina)).status_code == 202
     waiting = support.last()["id"]
     schedule(world)
