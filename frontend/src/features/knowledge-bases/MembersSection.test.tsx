@@ -157,11 +157,10 @@ describe('MembersSection', () => {
     expect(within(add).getByLabelText('Email de la personne à ajouter')).toHaveValue('')
     expect(onChanged).toHaveBeenCalledTimes(1)
 
-    // Change of role: the button waits for another role.
-    const changeBob = within(row('Bob')).getByRole('button', { name: 'Changer le rôle de Bob' })
-    expect(changeBob).toBeDisabled()
+    // Change of role: the button comes with another role (spec 046, FR-9).
+    expect(screen.queryByRole('button', { name: /^Changer le rôle/ })).not.toBeInTheDocument()
     await userEvent.selectOptions(within(row('Bob')).getByLabelText('Rôle de Bob'), 'editor')
-    await userEvent.click(changeBob)
+    await userEvent.click(within(row('Bob')).getByRole('button', { name: 'Changer le rôle de Bob' }))
 
     await vi.waitFor(() => expect(row('Bob')).toHaveTextContent('Bob'))
     await vi.waitFor(() => expect(callsTo(spy, MEMBERS)).toHaveLength(3))

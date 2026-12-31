@@ -30,7 +30,7 @@ import { KnowledgeBasesPanel } from './features/knowledge-bases/KnowledgeBasesPa
 import { LeaveUploadsDialog } from './features/knowledge-bases/LeaveUploadsDialog'
 import { AppFrame } from './features/layout/AppFrame'
 import { Brand, Icon, type IconName } from './features/layout/Icon'
-import { PageHeader } from './features/layout/PageHeader'
+import { PageHeader, PageTitle } from './features/layout/PageHeader'
 import { useAppMenu } from './features/layout/useAppMenu'
 import { MembersPanel } from './features/members/MembersPanel'
 import { ModelsPanel } from './features/models/ModelsPanel'
@@ -357,8 +357,8 @@ type TabId =
   | 'models'
   | 'organization'
 
-/** The screens with their own header; the others have the name of the organization. */
-const OWN_HEADER: ReadonlySet<TabId> = new Set(['chat', 'history', 'agents', 'spending', 'tool-servers'])
+/** The screens with their own header; the others have their name in the menu (spec 046, FR-1). */
+const OWN_HEADER: ReadonlySet<TabId> = new Set(['chat', 'agents', 'spending'])
 
 interface Tab {
   id: TabId
@@ -376,7 +376,7 @@ const TAB_GROUPS: readonly { label: string; tabs: readonly Tab[] }[] = [
     label: 'Travailler',
     tabs: [
       { id: 'chat', label: 'Chat', icon: 'chat', permission: null },
-      { id: 'history', label: 'Historique', icon: 'journal', permission: 'conversations:manage_own' },
+      { id: 'history', label: 'Historique', icon: 'history', permission: 'conversations:manage_own' },
       // Spec 009 (T023): whoever may create agents; a Guest only uses them, in the chat.
       { id: 'agents', label: 'Agents', icon: 'agents', permission: 'configured_agents:create' },
       // Spec 004 (FR-68, AC-82): whoever may use knowledge bases; a Guest does not see it.
@@ -398,7 +398,7 @@ const TAB_GROUPS: readonly { label: string; tabs: readonly Tab[] }[] = [
     label: 'Administrer',
     tabs: [
       { id: 'members', label: 'Membres', icon: 'members', permission: 'members:read' },
-      { id: 'tool-servers', label: 'Serveurs MCP', icon: 'models', permission: 'tool_servers:manage' },
+      { id: 'tool-servers', label: 'Serveurs MCP', icon: 'servers', permission: 'tool_servers:manage' },
       { id: 'audit', label: 'Journal', icon: 'journal', permission: 'audit:read' },
       // FR-31: the Models screen, for whoever may manage the organization's models.
       { id: 'models', label: 'Modèles', icon: 'models', permission: 'models:manage' },
@@ -578,7 +578,7 @@ function OrganizationShell({
       aria-label="Sections de l'organisation"
       aria-orientation="vertical"
       onKeyDown={onKeyDown}
-      className="flex flex-col gap-5.5"
+      className="flex flex-col gap-4"
     >
       {groups.map((group) => (
         <div key={group.label} role="presentation" className="flex flex-col gap-0.5">
@@ -605,7 +605,7 @@ function OrganizationShell({
                 select(t.id)
                 menu?.close()
               }}
-              className={`flex min-h-11 cursor-pointer items-center gap-2.75 rounded-lg px-3 text-left ${
+              className={`flex min-h-11 cursor-pointer items-center gap-2.75 rounded-lg px-3 text-left wide:pointer-fine:min-h-9 ${
                 t.id === current ? 'bg-control font-semibold' : 'hover:bg-control/50'
               }`}
             >
@@ -646,12 +646,10 @@ function OrganizationShell({
       )}
       {!OWN_HEADER.has(current) && (
         <PageHeader>
-          <h1
-            tabIndex={-1}
-            className="min-w-0 truncate text-xl leading-tight font-bold outline-none"
-          >
-            {organization.name}
-          </h1>
+          <PageTitle
+            title={tabs.find((t) => t.id === current)?.label ?? ''}
+            organization={organization.name}
+          />
         </PageHeader>
       )}
       {pending !== null &&
@@ -677,7 +675,7 @@ function OrganizationShell({
           OWN_HEADER.has(current)
             ? ''
             : // `relative`: what they position (hidden labels) must scroll with them, not with the page.
-              'relative overflow-y-auto p-4 *:max-w-6xl split:p-7'
+              'relative overflow-y-auto p-4 *:mx-auto *:max-w-5xl split:p-7'
         }`}
       >
         <ResultFilesAllowed value={mayDownloadFiles(organization)}>

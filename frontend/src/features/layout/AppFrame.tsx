@@ -19,7 +19,7 @@ function focus(ref: RefObject<HTMLElement | null>): void {
  * `wide`, the menu opens over the screen, which is inert meanwhile; Escape, its « Fermer »
  * button, the backdrop or a choice closes it, and the focus goes back to the button that opened it.
  * `account` comes before the sections in the page, though shown below them: Tab goes from the
- * selected section to its content (WAI-ARIA tabs).
+ * selected section to its content (WAI-ARIA tabs). Only the middle scrolls (spec 046, FR-2).
  */
 export function AppFrame({ switcher, account, children }: Props) {
   const [open, setOpen] = useState(false)
@@ -68,7 +68,7 @@ export function AppFrame({ switcher, account, children }: Props) {
       <div className="flex h-dvh overflow-hidden">
         <nav
           aria-label="Menu principal"
-          className={`theme-dark flex w-64 shrink-0 flex-col gap-5.5 overflow-y-auto bg-menu px-3.5 py-5 text-[0.9375rem] leading-tight text-ink max-wide:fixed max-wide:inset-y-0 max-wide:left-0 max-wide:z-30 max-wide:w-[min(18.75rem,86vw)] ${open ? '' : 'max-wide:hidden'}`}
+          className={`theme-dark flex w-64 shrink-0 flex-col bg-menu px-3.5 pt-5 pb-3 text-[0.9375rem] leading-tight text-ink max-wide:fixed max-wide:inset-y-0 max-wide:left-0 max-wide:z-30 max-wide:w-[min(18.75rem,86vw)] ${open ? '' : 'max-wide:hidden'}`}
         >
           <div className="flex items-center justify-between pl-2.5">
             <Brand />
@@ -84,9 +84,13 @@ export function AppFrame({ switcher, account, children }: Props) {
               </button>
             )}
           </div>
-          {switcher}
-          <div className="order-last mt-auto border-t border-ink/25 pt-3">{account}</div>
-          <div ref={setSections} className="flex flex-col gap-5.5" />
+          <div className="pt-5 pb-3">{switcher}</div>
+          <div className="order-last border-t border-ink/25 pt-2">{account}</div>
+          {/* The negative margins leave room for the outline of what has the focus. */}
+          <div
+            ref={setSections}
+            className="-mx-1.5 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1.5 py-1 [scrollbar-width:thin]"
+          />
         </nav>
         {open && (
           <div

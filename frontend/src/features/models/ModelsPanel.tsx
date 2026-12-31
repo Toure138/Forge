@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { DataDestination, OrganizationModel, ProviderState, Strength } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import {
@@ -12,8 +12,11 @@ import {
 import { STRENGTH_LABELS } from '../../lib/choice'
 import { MoreAbout } from '../layout/MoreAbout'
 import { type Draft, type DraftProblem, STRENGTHS, useOrganizationModels } from './useOrganizationModels'
+import { BADGE, CONFIRM_BUTTON, MAIN_BUTTON, SMALL_BUTTON } from '../agents/styles'
 
-const cell = 'px-3 py-2 text-left align-top'
+const cell = 'px-3 py-2.5 text-left align-top'
+const choiceCell = 'px-2 py-2.5 text-center align-top'
+const box = 'size-4.5 cursor-pointer disabled:cursor-default pointer-coarse:size-6'
 
 const PROBLEMS: Readonly<Record<DraftProblem, string>> = {
   none_allowed: 'Autorisez au moins un modèle.',
@@ -61,6 +64,12 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
     state.status === 'ready' && pending !== null
       ? state.data.models.find((m) => m.id === pending)
       : undefined
+  const [showsWithdrawn, setShowsWithdrawn] = useState(false)
+  const models = state.status === 'ready' ? state.data.models : []
+  /** Withdrawn and allowed by nobody: nothing to decide (spec 046, FR-11). An allowed one is shown. */
+  const isHidden = (model: OrganizationModel) => model.status === 'retired' && !model.allowed
+  const withdrawn = models.filter(isHidden).length
+  const shown = showsWithdrawn ? models : models.filter((model) => !isHidden(model))
   const closeWarning = (confirm: boolean) => {
     const modelId = pending
     if (confirm) confirmConfidential()
@@ -70,7 +79,6 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
 
   return (
     <section className="space-y-4">
-      <h2 className="text-lg font-semibold">Modèles</h2>
       {state.status === 'loading' && (
         <p className="text-sm text-muted">Chargement des modèles…</p>
       )}
@@ -92,19 +100,19 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
               <thead className="border-b border-line text-muted">
                 <tr>
                   <th className={cell}>Modèle</th>
-                  <th className={cell}>Fournisseur</th>
-                  <th className={cell}>État</th>
-                  <th className={cell}>Capacités</th>
-                  <th className={cell}>Contexte</th>
-                  <th className={cell}>Coût indicatif</th>
-                  <th className={cell}>Destination des données</th>
-                  <th className={cell}>Autorisé</th>
-                  <th className={cell}>Par défaut</th>
-                  <th className={cell}>Permis pour les bases confidentielles</th>
+                  <th className={`${cell} max-split:hidden`}>Coût indicatif</th>
+                  <th className={choiceCell}>Autorisé</th>
+                  <th className={choiceCell}>Par défaut</th>
+                  <th className={`${choiceCell} max-w-32`}>
+                    <span className="max-split:sr-only">Permis pour les bases confidentielles</span>
+                    <span aria-hidden="true" className="split:hidden">
+                      Confid.
+                    </span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {state.data.models.map((model) => (
+                {shown.map((model) => (
                   <ModelRow
                     key={model.id}
                     model={model}
@@ -123,6 +131,16 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
               </tbody>
             </table>
           </div>
+          {withdrawn > 0 && (
+            <button
+              type="button"
+              aria-expanded={showsWithdrawn}
+              onClick={() => setShowsWithdrawn(!showsWithdrawn)}
+              className={SMALL_BUTTON}
+            >
+              {showsWithdrawn ? 'Masquer les modèles retirés' : `Afficher les modèles retirés (${withdrawn})`}
+            </button>
+          )}
           {pendingModel !== undefined && pendingModel.data_destination !== 'platform' && (
             <ConfidentialWarning
               name={pendingModel.display_name}
@@ -148,13 +166,12 @@ export function ModelsPanel({ orgId }: { orgId: string }) {
               Règles enregistrées.
             </p>
           )}
-          <button
-            type="submit"
-            disabled={!dirty || saving}
-            className="rounded-lg bg-ink px-4 py-2 text-page disabled:opacity-50"
-          >
-            Enregistrer
-          </button>
+          {/* In sight whatever the length of the catalog. */}
+          <div className="sticky -bottom-4 z-10 -mx-4 flex justify-end border-t border-line bg-page px-4 py-3 split:-bottom-7">
+            <button type="submit" disabled={!dirty || saving} className={MAIN_BUTTON}>
+              Enregistrer
+            </button>
+          </div>
         </form>
       )}
       {state.status === 'ready' && <Providers providers={state.data.providers} />}
@@ -180,7 +197,7 @@ function Ranks({
   const allowed = models.filter((model) => draft.allowed.has(model.id))
   return (
     <fieldset disabled={disabled} className="space-y-2">
-      <legend className="font-semibold">Choix automatique</legend>
+      <legend className="pt-2 font-semibold">Choix automatique</legend>
       <div className="flex flex-wrap gap-4">
         {STRENGTHS.map((strength) => (
           <label key={strength} className="min-w-0 text-sm">
@@ -240,22 +257,33 @@ function ModelRow({
     <tr className="border-b border-line">
       <td className={cell}>
         <div className="font-medium">{name}</div>
-        <div className="text-muted">{model.description}</div>
+        <div className="text-muted">
+          {PROVIDER_LABELS[model.provider]}
+          {' · '}
+          <span className={available ? undefined : 'text-warn'}>{STATUS_LABELS[model.status]}</span>
+        </div>
+        <div className="text-muted split:hidden">{formatCost(model)}</div>
         {anomaly && (
-          <div className="mt-1 inline-block rounded bg-control px-1.5 py-0.5 text-xs text-warn">
+          <div className={`${BADGE} mt-1 text-warn max-split:whitespace-normal`}>
             {model.is_default
               ? 'Autorisé mais indisponible, modèle par défaut'
               : 'Autorisé mais indisponible'}
           </div>
         )}
+        <details className="text-muted">
+          <summary className="w-fit cursor-pointer underline underline-offset-3">
+            Détails<span className="sr-only"> : {name}</span>
+          </summary>
+          <div className="space-y-0.5 pt-1">
+            <p>{model.description}</p>
+            <p>{model.capabilities.map((c) => CAPABILITY_LABELS[c]).join(', ')}</p>
+            <p>{formatContextWindow(model.context_window)}</p>
+            <p>{DESTINATION_SENTENCES[model.data_destination]}</p>
+          </div>
+        </details>
       </td>
-      <td className={cell}>{PROVIDER_LABELS[model.provider]}</td>
-      <td className={cell}>{STATUS_LABELS[model.status]}</td>
-      <td className={cell}>{model.capabilities.map((c) => CAPABILITY_LABELS[c]).join(', ')}</td>
-      <td className={`${cell} whitespace-nowrap`}>{formatContextWindow(model.context_window)}</td>
-      <td className={cell}>{formatCost(model)}</td>
-      <td className={cell}>{DESTINATION_SENTENCES[model.data_destination]}</td>
-      <td className={cell}>
+      <td className={`${cell} text-muted max-split:hidden`}>{formatCost(model)}</td>
+      <td className={choiceCell}>
         <input
           type="checkbox"
           aria-label={`Autoriser ${name}`}
@@ -263,9 +291,10 @@ function ModelRow({
           // Only an available model may be allowed (FR-11); an allowed one may always be removed.
           disabled={disabled || (!available && !model.allowed)}
           onChange={onToggle}
+          className={box}
         />
       </td>
-      <td className={cell}>
+      <td className={choiceCell}>
         {allowed && (
           <input
             type="radio"
@@ -275,10 +304,11 @@ function ModelRow({
             // A new default must be available; the current one may stay (FR-24).
             disabled={disabled || (!available && !model.is_default)}
             onChange={onDefault}
+            className={box}
           />
         )}
       </td>
-      <td className={cell}>
+      <td className={choiceCell}>
         {/* Spec 004 (FR-71): an allowed model only; it leaves the list with the allowed ones. */}
         {allowed && (
           <input
@@ -288,6 +318,7 @@ function ModelRow({
             checked={draft.confidential.has(model.id)}
             disabled={disabled}
             onChange={onConfidential}
+            className={box}
           />
         )}
       </td>
@@ -325,7 +356,7 @@ function ConfidentialWarning({
       onKeyDown={(e) => {
         if (e.key === 'Escape') onCancel()
       }}
-      className="space-y-2 rounded border border-warn bg-control p-3 text-sm"
+      className="space-y-3 rounded-lg border border-warn bg-page p-4 text-sm"
     >
       <p id={textId} className="font-medium text-warn">
         {`Les passages des documents des bases confidentielles seront envoyés à ${recipient} à chaque question posée avec ${name}. Ils quitteront l'infrastructure de la plateforme.`}
@@ -335,14 +366,14 @@ function ConfidentialWarning({
           type="button"
           disabled={disabled}
           onClick={onConfirm}
-          className="rounded bg-warn px-2 py-1 text-page disabled:opacity-50"
+          className={CONFIRM_BUTTON}
         >
           Permettre pour les bases confidentielles
         </button>
         <button
           type="button"
           onClick={onCancel}
-          className="rounded border border-edge px-2 py-1"
+          className={SMALL_BUTTON}
         >
           Annuler
         </button>

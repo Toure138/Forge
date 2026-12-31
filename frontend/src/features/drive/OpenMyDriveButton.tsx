@@ -1,4 +1,5 @@
 import { useOpenMyDrive } from '../../lib/driveNavigation'
+import { SMALL_BUTTON } from '../agents/styles'
 
 /** Direct access to « Mon Drive » (FR-43), to connect a Drive or renew its connection. */
 export function OpenMyDriveButton() {
@@ -8,7 +9,7 @@ export function OpenMyDriveButton() {
     <button
       type="button"
       onClick={openMyDrive}
-      className="rounded border border-edge bg-field px-2 py-1 text-sm text-ink"
+      className={SMALL_BUTTON}
     >
       Ouvrir Mon Drive
     </button>

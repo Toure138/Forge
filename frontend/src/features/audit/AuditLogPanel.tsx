@@ -9,21 +9,24 @@ import {
   isHighlighted,
   targetLabel,
 } from './auditFormat'
+import { SMALL_BUTTON } from '../agents/styles'
 import { useAuditLog } from './useAuditLog'
 
-const cell = 'px-3 py-2 text-left align-top'
+const cell = 'px-3 py-2.5 text-left align-top'
+/** Up to this many, the details are shown: opening them would only cost a press. */
+const FEW_LINES = 1
 
 /**
  * Read-only audit log of the active organization (FR-40, AC-48). Spec 004: the actions on the
  * knowledge bases and the usage log (FR-66, FR-67); an admin access to a base is highlighted
- * (FR-12). Every value is rendered as React text.
+ * (FR-12). Every value is rendered as React text. The details of an entry are opened on demand
+ * (spec 046, FR-10): nothing is left out nor summed up.
  */
 export function AuditLogPanel({ orgId }: { orgId: string }) {
   const { state, loadOlder } = useAuditLog(orgId)
 
   return (
     <section className="space-y-3">
-      <h2 className="text-lg font-semibold">Journal d'audit</h2>
       {state.status === 'loading' && (
         <p className="text-sm text-muted">Chargement du journal…</p>
       )}
@@ -91,9 +94,7 @@ export function AuditLogPanel({ orgId }: { orgId: string }) {
                     </span>
                   </td>
                   <td className={`${cell} wrap-anywhere`}>
-                    {detailLines(event).map((line) => (
-                      <div key={line}>{line}</div>
-                    ))}
+                    <Details lines={detailLines(event)} />
                   </td>
                 </tr>
               ))}
@@ -111,11 +112,24 @@ export function AuditLogPanel({ orgId }: { orgId: string }) {
           type="button"
           disabled={state.loadingMore}
           onClick={() => void loadOlder()}
-          className="rounded-lg border border-edge px-4 py-2 text-sm disabled:opacity-50"
+          className={SMALL_BUTTON}
         >
           Plus ancien
         </button>
       )}
     </section>
+  )
+}
+
+function Details({ lines }: { lines: readonly string[] }) {
+  const list = lines.map((line) => <div key={line}>{line}</div>)
+  if (lines.length <= FEW_LINES) return list
+  return (
+    <details>
+      <summary className="w-fit cursor-pointer text-muted underline underline-offset-3">
+        {lines.length} détails
+      </summary>
+      <div className="pt-1.5">{list}</div>
+    </details>
   )
 }

@@ -18,7 +18,7 @@ export function RecentConversations({ entries, openedId, onOpen }: Props) {
   const listId = useId()
   if (entries.length === 0) return null
   return (
-    <section>
+    <section className="border-t border-ink/15 pt-3">
       <h2>
         <button
           type="button"
@@ -40,7 +40,7 @@ export function RecentConversations({ entries, openedId, onOpen }: Props) {
                 title={title}
                 aria-current={id === openedId ? 'true' : undefined}
                 onClick={() => onOpen(id)}
-                className="block min-h-11 w-full cursor-pointer truncate rounded-lg px-3 text-left hover:bg-control/50 aria-[current]:bg-control aria-[current]:font-semibold wide:min-h-9"
+                className="block min-h-11 w-full cursor-pointer truncate rounded-lg px-3 text-left text-sm hover:bg-control/50 aria-[current]:bg-control aria-[current]:font-semibold wide:pointer-fine:min-h-8"
               >
                 {title}
               </button>

@@ -6,6 +6,7 @@ import { OpenInDrive } from '../drive/OpenInDrive'
 import { OpenMyDriveButton } from '../drive/OpenMyDriveButton'
 import { MoreAbout } from '../layout/MoreAbout'
 import { useDriveFiles } from './useDriveFiles'
+import { SMALL_BUTTON } from '../agents/styles'
 
 interface Props {
   orgId: string
@@ -20,7 +21,6 @@ interface Props {
 }
 
 const cell = 'px-3 py-2 text-left align-top'
-const button = 'rounded border border-edge px-2 py-1 text-sm disabled:opacity-50'
 
 /**
  * The files of a mounted folder that I can open in Drive now (FR-61): name, path, status and « open
@@ -106,7 +106,7 @@ export function DriveFilesList({
             type="button"
             disabled={previous === null}
             onClick={previous ?? undefined}
-            className={button}
+            className={SMALL_BUTTON}
           >
             Fichiers précédents
           </button>
@@ -114,7 +114,7 @@ export function DriveFilesList({
             type="button"
             disabled={next === null}
             onClick={next ?? undefined}
-            className={button}
+            className={SMALL_BUTTON}
           >
             Fichiers suivants
           </button>

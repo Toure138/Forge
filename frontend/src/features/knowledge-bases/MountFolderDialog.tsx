@@ -4,6 +4,7 @@ import { formatDrivePath, parseFolderInput } from '../../lib/drive'
 import { DriveErrorAlert } from '../drive/DriveErrorAlert'
 import type { MountResult } from './useDriveMounts'
 import { type DriveRoot, useDriveFolders } from './useDriveFolders'
+import { MAIN_BUTTON, SMALL_BUTTON } from '../agents/styles'
 
 interface Props {
   onMount: (folderId: DriveId) => Promise<MountResult>
@@ -24,7 +25,6 @@ interface Chosen {
   name: string | null
 }
 
-const button = 'rounded border border-edge bg-field px-2 py-1 text-sm disabled:opacity-50'
 
 /**
  * Mounting a Drive folder (FR-60): the folder is picked among those I can open, or given by its
@@ -103,7 +103,7 @@ function FolderPicker({
             type="button"
             aria-pressed={place.root === root}
             onClick={() => folders.openRoot(root)}
-            className={`${button} ${place.root === root ? 'border-ink font-semibold text-ink' : ''}`}
+            className={`${SMALL_BUTTON} ${place.root === root ? 'border-ink font-semibold text-ink' : ''}`}
           >
             {ROOT_LABELS[root]}
           </button>
@@ -113,7 +113,7 @@ function FolderPicker({
         {formatDrivePath([ROOT_LABELS[place.root], ...place.trail.map((folder) => folder.name)])}
       </p>
       {place.trail.length > 0 && (
-        <button type="button" onClick={() => move(folders.openParent)} className={button}>
+        <button type="button" onClick={() => move(folders.openParent)} className={SMALL_BUTTON}>
           Dossier parent
         </button>
       )}
@@ -121,7 +121,7 @@ function FolderPicker({
       {state.status === 'error' && (
         <div className="space-y-2">
           <DriveErrorAlert error={state.error} />
-          <button type="button" onClick={folders.retry} className={button}>
+          <button type="button" onClick={folders.retry} className={SMALL_BUTTON}>
             Réessayer
           </button>
         </div>
@@ -142,7 +142,7 @@ function FolderPicker({
         </ul>
       )}
       <PastedLink onChoose={(id) => onChoose({ id, name: null })} />
-      <button type="button" onClick={onCancel} className={button}>
+      <button type="button" onClick={onCancel} className={SMALL_BUTTON}>
         Annuler
       </button>
     </>
@@ -165,7 +165,7 @@ function FolderRow({
         type="button"
         onClick={onOpen}
         aria-label={`Ouvrir ${folder.name}`}
-        className={button}
+        className={SMALL_BUTTON}
       >
         Ouvrir
       </button>
@@ -175,7 +175,7 @@ function FolderRow({
           type="button"
           onClick={onChoose}
           aria-label={`Choisir ${folder.name}`}
-          className={button}
+          className={SMALL_BUTTON}
         >
           Choisir
         </button>
@@ -214,7 +214,7 @@ function PastedLink({ onChoose }: { onChoose: (id: DriveId) => void }) {
           aria-describedby={invalid ? errorId : undefined}
           className="w-full max-w-md rounded border border-edge bg-field px-2 py-1"
         />
-        <button type="submit" className={button}>
+        <button type="submit" className={SMALL_BUTTON}>
           Utiliser ce dossier
         </button>
       </div>
@@ -275,11 +275,11 @@ function MountConfirm({
           disabled={submitting}
           aria-describedby={warningId}
           onClick={() => void onConfirm()}
-          className="rounded bg-ink px-3 py-1.5 text-page disabled:opacity-50"
+          className={MAIN_BUTTON}
         >
           Brancher ce dossier
         </button>
-        <button type="button" disabled={submitting} onClick={onBack} className={button}>
+        <button type="button" disabled={submitting} onClick={onBack} className={SMALL_BUTTON}>
           Choisir un autre dossier
         </button>
       </div>

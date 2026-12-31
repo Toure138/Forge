@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from 'react'
+import { CONFIRM_BUTTON, SMALL_BUTTON } from '../agents/styles'
 
 export const LEAVE_UPLOADS_WARNING =
   'Des dépôts sont en cours. Quitter maintenant annule les fichiers qui ne sont pas encore envoyés.'
@@ -30,7 +31,7 @@ export function LeaveUploadsDialog({ onStay, onLeave }: Props) {
         e.stopPropagation()
         onStay()
       }}
-      className="space-y-2 rounded border border-warn bg-control p-3 text-sm"
+      className="space-y-3 rounded-lg border border-warn bg-page p-4 text-sm"
     >
       <p id={textId} className="font-medium text-warn">
         {LEAVE_UPLOADS_WARNING}
@@ -40,14 +41,14 @@ export function LeaveUploadsDialog({ onStay, onLeave }: Props) {
           ref={stay}
           type="button"
           onClick={onStay}
-          className="rounded bg-ink px-2 py-1 text-page"
+          className={CONFIRM_BUTTON}
         >
           Rester
         </button>
         <button
           type="button"
           onClick={onLeave}
-          className="rounded border border-edge px-2 py-1"
+          className={SMALL_BUTTON}
         >
           Quitter quand même
         </button>

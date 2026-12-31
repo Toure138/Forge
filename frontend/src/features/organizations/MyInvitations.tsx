@@ -4,6 +4,7 @@ import { messageFor } from '../../lib/errors'
 import { formatDate } from '../../lib/format'
 import { ROLE_LABELS } from '../../lib/roles'
 import { useMyInvitations } from './useMyInvitations'
+import { MAIN_BUTTON } from '../agents/styles'
 
 interface Props {
   /** Called once the user has joined the organization of an accepted invitation. */
@@ -95,7 +96,7 @@ function InvitationItem({
           disabled={busy}
           onClick={onAccept}
           aria-label={`Accepter l'invitation à ${name}`}
-          className="rounded-lg bg-ink px-3 py-1.5 text-sm text-page disabled:opacity-50"
+          className={MAIN_BUTTON}
         >
           Accepter
         </button>

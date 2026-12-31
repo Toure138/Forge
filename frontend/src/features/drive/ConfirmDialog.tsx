@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useId, useRef } from 'react'
+import { CONFIRM_DANGER, SMALL_BUTTON } from '../agents/styles'
 
 interface Props {
   /** Accessible name; a name that comes from Drive stays React text (FR-63). */
@@ -28,7 +29,7 @@ export function ConfirmDialog({ label, children, confirmLabel, busy, onConfirm, 
         e.stopPropagation()
         onCancel()
       }}
-      className="space-y-2 rounded border border-danger bg-control p-3 text-sm"
+      className="space-y-3 rounded-lg border border-danger bg-page p-4 text-sm"
     >
       <p id={textId} className="break-words">
         {children}
@@ -38,7 +39,7 @@ export function ConfirmDialog({ label, children, confirmLabel, busy, onConfirm, 
           type="button"
           disabled={busy}
           onClick={onConfirm}
-          className="rounded bg-danger px-2 py-1 text-page disabled:opacity-50"
+          className={CONFIRM_DANGER}
         >
           {confirmLabel}
         </button>
@@ -46,7 +47,7 @@ export function ConfirmDialog({ label, children, confirmLabel, busy, onConfirm, 
           ref={cancel}
           type="button"
           onClick={onCancel}
-          className="rounded border border-edge px-2 py-1"
+          className={SMALL_BUTTON}
         >
           Annuler
         </button>

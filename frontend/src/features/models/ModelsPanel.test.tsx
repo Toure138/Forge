@@ -138,6 +138,21 @@ describe('ModelsPanel', () => {
     expect(screen.queryByText(/clé|key|sk-/i)).not.toBeInTheDocument()
   })
 
+  it('masque un modèle retiré que personne n’autorise, et le montre à la demande (spec 046)', async () => {
+    const gone = { ...GPT, status: 'retired', allowed: false } as const
+    const kept = { ...GEMINI, status: 'retired', allowed: true } as const
+    mockFetch({ 'GET /api/organization/models': json(rules([OPUS, kept, gone], OPUS.id)) })
+    render(<ModelsPanel orgId={ORG} />)
+    await screen.findByRole('table', { name: 'Catalogue des modèles' })
+
+    expect(allow(GEMINI.display_name)).toBeChecked()
+    expect(screen.queryByText(GPT.display_name)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Afficher les modèles retirés (1)' }))
+    expect(allow(GPT.display_name)).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Masquer les modèles retirés' }))
+    expect(screen.queryByText(GPT.display_name)).not.toBeInTheDocument()
+  })
+
   it('anomalie autorisé mais indisponible, modèle par défaut', async () => {
     // AC-26: the default (Gemini) was retired; the rules are unchanged.
     const retired = { ...GEMINI, status: 'retired', allowed: true, is_default: true } as const

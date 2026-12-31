@@ -11,9 +11,11 @@ import { MOUNT_STATUS_LABELS } from '../../lib/drive'
 import { messageFor } from '../../lib/errors'
 import { formatBytes, formatDate } from '../../lib/format'
 import { KB_ROLE_LABELS, LEVEL_LABELS } from '../../lib/knowledgeBases'
+import { Icon } from '../layout/Icon'
 import { MoreAbout } from '../layout/MoreAbout'
 import type { CurrentUser } from './KnowledgeBasesPanel'
 import { normalizeEmail, useAdminKnowledgeBases } from './useAdminKnowledgeBases'
+import { BADGE, CONFIRM_BUTTON, CONFIRM_DANGER, QUIET_DANGER, SMALL_BUTTON, SMALL_FIELD } from '../agents/styles'
 
 interface Props {
   orgId: string
@@ -35,7 +37,6 @@ const isLevel = (value: string): value is KnowledgeBaseLevel =>
 const isKbRole = (value: string): value is KnowledgeBaseRole =>
   (SELF_ROLES as readonly string[]).includes(value)
 
-const button = 'rounded border border-edge px-2 py-1 text-sm disabled:opacity-50'
 
 /**
  * Administration of every base of the organization (FR-10, FR-11, FR-12, FR-68), for whoever has
@@ -48,8 +49,8 @@ export function AdminKnowledgeBasesPanel({ orgId, currentUser, onChanged }: Prop
   const headingId = useId()
 
   return (
-    <section className="space-y-3">
-      <h2 id={headingId} className="text-lg font-semibold">
+    <section className="space-y-4">
+      <h2 id={headingId} className="sr-only">
         Toutes les bases de l'organisation
       </h2>
       <MoreAbout about="la gestion des bases">
@@ -80,7 +81,7 @@ export function AdminKnowledgeBasesPanel({ orgId, currentUser, onChanged }: Prop
         <p className="text-sm text-muted">Aucune base dans l'organisation pour l'instant.</p>
       )}
       {state.status === 'ready' && state.items.length > 0 && (
-        <ul aria-labelledby={headingId} className="space-y-4">
+        <ul aria-labelledby={headingId} className="divide-y divide-line border-y border-line">
           {state.items.map((item) => (
             <AdminBase
               // New data from the server resets the card's local choices (level, forms).
@@ -144,17 +145,20 @@ function AdminBase({
   }
 
   return (
-    <li aria-labelledby={headingId} className="space-y-3 rounded-lg border border-line p-4">
-      <div className="flex flex-wrap items-baseline gap-2">
+    <li aria-labelledby={headingId}>
+      <details className="group">
+      <summary className="flex cursor-pointer list-none items-center gap-3 rounded-lg px-3 py-3 hover:bg-control/60 [&::-webkit-details-marker]:hidden">
+      <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-center gap-2">
         {/* Untrusted (FR-59): React text only. */}
-        <h3 id={headingId} className="font-semibold">
+        <h3 id={headingId} className="font-medium wrap-anywhere">
           {name}
         </h3>
-        <span className="rounded bg-control px-1.5 py-0.5 text-xs text-muted">
+        <span className={`${BADGE} ${item.level === 'confidential' ? 'text-warn' : 'text-muted'}`}>
           {LEVEL_LABELS[item.level]}
         </span>
         {item.ownerless && (
-          <span className="rounded bg-control px-1.5 py-0.5 text-xs font-medium text-warn">
+          <span className={`${BADGE} text-warn`}>
             Sans propriétaire
           </span>
         )}
@@ -162,6 +166,10 @@ function AdminBase({
       <p className="text-sm text-muted">
         {`${documentCount(item.document_count)} · ${formatBytes(item.size_bytes)} · Créée le ${formatDate(item.created_at)}`}
       </p>
+      </div>
+      <Icon name="down" className="size-4 text-muted group-open:rotate-180" />
+      </summary>
+      <div className="space-y-4 px-3 pt-1 pb-5">
       <p className="text-sm text-muted">{driveMounts(item.drive_mounts)}</p>
       <MemberList name={name} members={item.members} />
 
@@ -178,7 +186,7 @@ function AdminBase({
               value={level}
               disabled={busy}
               onChange={(e) => isLevel(e.target.value) && setLevel(e.target.value)}
-              className="rounded border border-edge bg-field px-2 py-1 text-sm"
+              className={SMALL_FIELD}
             >
               {LEVELS.map((value) => (
                 <option key={value} value={value}>
@@ -191,7 +199,7 @@ function AdminBase({
               disabled={busy || level === item.level}
               onClick={() => void admin.changeLevel(item, level)}
               aria-label={`Changer le niveau de ${name}`}
-              className={button}
+              className={SMALL_BUTTON}
             >
               Changer le niveau
             </button>
@@ -202,7 +210,7 @@ function AdminBase({
           <label htmlFor={emailId} className="text-sm font-medium">
             Email du Propriétaire de base à désigner
           </label>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <input
               id={emailId}
               type="text"
@@ -211,9 +219,9 @@ function AdminBase({
               maxLength={320}
               value={ownerEmail}
               onChange={(e) => setOwnerEmail(e.target.value)}
-              className="rounded border border-edge px-2 py-1 text-sm"
+              className={SMALL_FIELD}
             />
-            <button type="submit" disabled={busy} className={button}>
+            <button type="submit" disabled={busy} className={SMALL_BUTTON}>
               Désigner Propriétaire de base
             </button>
           </div>
@@ -227,7 +235,7 @@ function AdminBase({
             disabled={busy}
             onClick={() => setPending({ kind: 'self', role: 'reader' })}
             aria-label={`M'ajouter à la base ${name}`}
-            className={button}
+            className={SMALL_BUTTON}
           >
             M'ajouter à cette base
           </button>
@@ -237,7 +245,7 @@ function AdminBase({
           disabled={busy}
           onClick={() => setPending({ kind: 'delete' })}
           aria-label={`Supprimer la base ${name}`}
-          className="rounded border border-danger px-2 py-1 text-sm text-danger disabled:opacity-50"
+          className={QUIET_DANGER}
         >
           Supprimer la base
         </button>
@@ -259,7 +267,7 @@ function AdminBase({
         <div
           role="alertdialog"
           aria-label={`Supprimer la base ${name}`}
-          className="space-y-2 rounded border border-danger bg-control p-3 text-sm"
+          className="space-y-3 rounded-lg border border-danger bg-page p-4 text-sm"
         >
           <p>{deletionWarning(name, item.document_count)}</p>
           <div className="flex gap-2">
@@ -267,16 +275,18 @@ function AdminBase({
               type="button"
               disabled={busy}
               onClick={() => void admin.remove(item)}
-              className="rounded bg-danger px-2 py-1 text-page disabled:opacity-50"
+              className={CONFIRM_DANGER}
             >
               Confirmer la suppression
             </button>
-            <button type="button" onClick={() => setPending({ kind: 'none' })} className={button}>
+            <button type="button" onClick={() => setPending({ kind: 'none' })} className={SMALL_BUTTON}>
               Annuler
             </button>
           </div>
         </div>
       )}
+      </div>
+      </details>
     </li>
   )
 }
@@ -305,7 +315,7 @@ function SelfAdditionConfirm({
       role="alertdialog"
       aria-label={roleFixed ? `Me désigner Propriétaire de base de ${name}` : `M'ajouter à la base ${name}`}
       aria-describedby={warningId}
-      className="space-y-2 rounded border border-warn bg-control p-3 text-sm"
+      className="space-y-3 rounded-lg border border-warn bg-page p-4 text-sm"
     >
       <p id={warningId} className="font-medium text-warn">
         {SELF_ADDITION_WARNING}
@@ -317,7 +327,7 @@ function SelfAdditionConfirm({
             id={roleId}
             value={role}
             onChange={(e) => isKbRole(e.target.value) && onRole(e.target.value)}
-            className="rounded border border-edge bg-field px-2 py-1"
+            className={SMALL_FIELD}
           >
             {SELF_ROLES.map((value) => (
               <option key={value} value={value}>
@@ -332,11 +342,11 @@ function SelfAdditionConfirm({
           type="button"
           disabled={busy}
           onClick={onConfirm}
-          className="rounded bg-ink px-2 py-1 text-page disabled:opacity-50"
+          className={CONFIRM_BUTTON}
         >
           Confirmer mon ajout
         </button>
-        <button type="button" onClick={onCancel} className={button}>
+        <button type="button" onClick={onCancel} className={SMALL_BUTTON}>
           Annuler
         </button>
       </div>

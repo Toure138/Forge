@@ -20,6 +20,7 @@ import { WebSettings } from '../web/WebSettings'
 import { ORGANIZATION_NAME_MAX } from './CreateOrganizationForm'
 import { DeleteOrganization } from './DeleteOrganization'
 import { LeaveOrganization } from './LeaveOrganization'
+import { BUTTON, FIELD } from '../agents/styles'
 
 interface Props {
   organization: ActiveOrganization
@@ -31,6 +32,13 @@ interface Props {
 }
 
 const nothing = () => undefined
+
+/**
+ * Spec 046 (FR-12): a line between two settings; on a large screen, the title of each one is on the
+ * left, everything else on the right. Said here once, for sections written in several features.
+ */
+const SETTINGS =
+  '-mt-6 divide-y divide-line [&>section]:py-6 split:[&>section]:grid split:[&>section]:grid-cols-[15rem_minmax(0,1fr)] split:[&>section]:gap-x-8 split:[&>section]:gap-y-2 split:[&>section>*]:col-start-2 split:[&>section>*]:my-0 split:[&>section>button]:justify-self-start split:[&>section>h3]:col-start-1 split:[&>section>h3]:row-start-1'
 
 /** The active organization: what it is, its settings, then leaving or deleting it. */
 export function OrganizationSettings({
@@ -45,9 +53,10 @@ export function OrganizationSettings({
   const canManageExport = organization.permissions.includes('results:manage_export')
 
   return (
-    <div className="space-y-8">
+    <div className={SETTINGS}>
+      <h2 className="sr-only">Réglages</h2>
       <section className="space-y-2">
-        <h2 className="text-lg font-semibold">Organisation</h2>
+        <h3 className="font-semibold">Organisation</h3>
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted">Nom</dt>
           <dd>{organization.name}</dd>
@@ -167,19 +176,19 @@ function RenameForm({
         <label htmlFor={inputId} className="block text-sm font-medium">
           Nouveau nom
         </label>
-        <div className="flex gap-2">
+        <div className="flex max-w-xl gap-2">
           <input
             id={inputId}
             value={name}
             maxLength={ORGANIZATION_NAME_MAX}
             onChange={(e) => setName(e.target.value)}
             aria-invalid={error !== null}
-            className="flex-1 rounded-lg border border-edge px-3 py-2"
+            className={FIELD}
           />
           <button
             type="submit"
             disabled={submitting}
-            className="rounded-lg bg-ink px-4 py-2 text-page disabled:opacity-50"
+            className={BUTTON}
           >
             Renommer
           </button>

@@ -1,6 +1,7 @@
-import { type DragEvent, useId, useState } from 'react'
+import { type DragEvent, useState } from 'react'
 import { ACCEPT_ATTRIBUTE } from '../../lib/knowledgeBases'
 import { useLeaveGuard } from '../../lib/leaveGuard'
+import { SMALL_BUTTON } from '../agents/styles'
 import { MoreAbout } from '../layout/MoreAbout'
 import {
   type UploadResult,
@@ -24,20 +25,16 @@ const STATUS_TEXT: Readonly<Record<Exclude<UploadStatus, 'refused'>, string>> = 
   uploaded: 'déposé, en attente de lecture.',
 }
 
-const picker =
-  'block text-sm text-muted file:mr-3 file:rounded file:border file:border-edge file:bg-field file:px-3 file:py-1.5 file:text-sm file:text-ink disabled:opacity-50'
-
 /**
  * Upload of files and folders (FR-14, FR-69, NFR Accessibilité): drag and drop of files AND
  * folders (walked recursively), doubled by a file picker and a folder picker (`webkitdirectory`),
- * both native controls usable with the keyboard. The result of each file is announced politely.
+ * both native controls usable with the keyboard, under a label of our own: the browser would write
+ * theirs in its own language (spec 046, FR-8). The result of each file is announced politely.
  * While files are on their way, leaving is guarded (`useLeaveGuard`, T083).
  */
 export function UploadZone({ orgId, kbId, onUploaded }: Props) {
   const { state, upload } = useUpload(orgId, kbId, onUploaded)
   const [over, setOver] = useState(false)
-  const filesId = useId()
-  const folderId = useId()
   const running = state.status === 'running'
   // T083: leaving now would cancel the files not sent yet (native warning, in-app confirmation).
   useLeaveGuard(running)
@@ -69,51 +66,14 @@ export function UploadZone({ orgId, kbId, onUploaded }: Props) {
         onDragOver={onDragOver}
         onDragLeave={() => setOver(false)}
         onDrop={onDrop}
-        className={`space-y-3 rounded-lg border-2 border-dashed p-4 ${
+        className={`flex flex-wrap items-center gap-x-6 gap-y-3 rounded-xl border border-dashed p-4 ${
           over ? 'border-ink bg-control' : 'border-edge'
         }`}
       >
-        <p className="text-sm text-muted">
-          Glissez-déposez des fichiers ou des dossiers.
-        </p>
-        <div className="flex flex-wrap gap-6">
-          <div className="flex flex-col gap-1">
-            <label htmlFor={filesId} className="text-sm font-medium">
-              Choisir des fichiers
-            </label>
-            <input
-              id={filesId}
-              type="file"
-              multiple
-              accept={ACCEPT_ATTRIBUTE}
-              disabled={running}
-              onChange={(e) => {
-                const input = e.currentTarget
-                if (input.files !== null) void upload(fromFileList(input.files))
-                input.value = ''
-              }}
-              className={picker}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label htmlFor={folderId} className="text-sm font-medium">
-              Choisir un dossier
-            </label>
-            <input
-              id={folderId}
-              type="file"
-              multiple
-              // Not in React's types: the attribute, which browsers reflect as `webkitdirectory`.
-              ref={(el) => el?.setAttribute('webkitdirectory', '')}
-              disabled={running}
-              onChange={(e) => {
-                const input = e.currentTarget
-                if (input.files !== null) void upload(fromFileList(input.files))
-                input.value = ''
-              }}
-              className={picker}
-            />
-          </div>
+        <p className="text-sm text-muted">Glissez-déposez des fichiers ou des dossiers.</p>
+        <div className="flex flex-wrap gap-2">
+          <Picker label="Choisir des fichiers" accept={ACCEPT_ATTRIBUTE} disabled={running} onPick={upload} />
+          <Picker label="Choisir un dossier" folder disabled={running} onPick={upload} />
         </div>
         <MoreAbout about="le dépôt" label="Formats acceptés">
           <p>
@@ -131,6 +91,44 @@ export function UploadZone({ orgId, kbId, onUploaded }: Props) {
         <Results results={state.results} done={state.status === 'done'} />
       )}
     </section>
+  )
+}
+
+function Picker({
+  label,
+  folder = false,
+  accept,
+  disabled,
+  onPick,
+}: {
+  label: string
+  folder?: boolean
+  accept?: string
+  disabled: boolean
+  onPick: ReturnType<typeof useUpload>['upload']
+}) {
+  return (
+    <label
+      className={`${SMALL_BUTTON} relative has-disabled:cursor-default has-disabled:text-muted has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink`}
+    >
+      {label}
+      <input
+        type="file"
+        multiple
+        accept={accept}
+        // Not in React's types: the attribute, which browsers reflect as `webkitdirectory`.
+        ref={(el) => {
+          if (folder) el?.setAttribute('webkitdirectory', '')
+        }}
+        disabled={disabled}
+        onChange={(e) => {
+          const input = e.currentTarget
+          if (input.files !== null) void onPick(fromFileList(input.files))
+          input.value = ''
+        }}
+        className="sr-only"
+      />
+    </label>
   )
 }
 

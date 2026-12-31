@@ -1,5 +1,5 @@
 import type { ActiveOrganization } from '../../lib/api'
-import { PageHeader } from '../layout/PageHeader'
+import { PageHeader, PageTitle } from '../layout/PageHeader'
 import { Loaded } from './Loaded'
 import { MySpending } from './MySpending'
 import { PeopleSpending } from './PeopleSpending'
@@ -18,16 +18,11 @@ export function SpendingPanel({ organization }: { organization: ActiveOrganizati
   return (
     <div className="flex h-full flex-col">
       <PageHeader>
-        <div className="min-w-0">
-          <h1 tabIndex={-1} className="truncate text-xl leading-tight font-bold outline-none">
-            Dépenses
-          </h1>
-          <p className="truncate text-sm text-muted">{organization.name}</p>
-        </div>
+        <PageTitle title="Dépenses" organization={organization.name} />
       </PageHeader>
       {/* `relative`: a hidden text must scroll with this part, not with the page. */}
       <div className="relative min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-215 space-y-12 px-4 pt-7 pb-12 split:px-7">
+        <div className="mx-auto max-w-5xl space-y-12 p-4 pb-12 split:p-7">
           <MySpending
             state={spending.mine}
             usesWorkflows={organization.permissions.includes('workflows:use')}

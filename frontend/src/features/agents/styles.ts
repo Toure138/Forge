@@ -1,4 +1,4 @@
-/** Classes shared by the screens of the agents (spec 009, P7): the theme's colours only. */
+/** Classes shared by the screens (spec 009, P7, then spec 046, P1): the theme's colours only. */
 
 const PILL =
   'inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full px-4 text-[0.9375rem] whitespace-nowrap disabled:cursor-default'
@@ -12,6 +12,30 @@ export const MAIN_BUTTON = `${PILL} bg-brand font-semibold text-on-brand hover:b
 
 /** The decision asked in the middle of a conversation, apart from « Envoyer ». */
 export const DARK_BUTTON = `${PILL} bg-ink font-semibold text-page hover:bg-muted disabled:bg-control disabled:text-muted`
+
+const SMALL =
+  'inline-flex min-h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 text-sm font-medium whitespace-nowrap disabled:cursor-default pointer-coarse:min-h-11'
+
+/** In a row, a table or a confirmation: as high as a finger needs on a touch screen only. */
+export const SMALL_BUTTON = `${SMALL} bg-control hover:bg-control-hover disabled:text-muted disabled:hover:bg-control`
+
+/** Beside something to read, as « Copier » under an answer. */
+export const QUIET_BUTTON = `${SMALL} text-muted hover:bg-control hover:text-ink`
+
+/** What takes something away, asked for a first time: seen, never the loudest of its row. */
+export const QUIET_DANGER = `${SMALL} text-danger hover:bg-control disabled:text-muted`
+
+/** The same, confirmed. */
+export const CONFIRM_DANGER = `${SMALL} bg-danger text-page disabled:opacity-50`
+
+/** Any other decision to confirm. */
+export const CONFIRM_BUTTON = `${SMALL} bg-ink text-page hover:bg-muted disabled:opacity-50`
+
+export const SMALL_FIELD =
+  'min-h-9 min-w-0 rounded-md border border-edge bg-field px-2.5 text-sm disabled:text-muted pointer-coarse:min-h-11'
+
+export const BADGE =
+  'inline-block shrink-0 rounded-full bg-control px-2 py-0.5 text-xs font-medium whitespace-nowrap'
 
 export const ROUND_BUTTON =
   'grid size-11 shrink-0 cursor-pointer place-items-center rounded-full bg-control hover:bg-control-hover'

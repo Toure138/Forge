@@ -7,6 +7,7 @@ import { ConfirmDialog } from './ConfirmDialog'
 import { ExportAuthorizationRow } from './ExportAuthorizationRow'
 import { PersonalAuthorizationRow } from './PersonalAuthorizationRow'
 import type { MyDrive } from './useDriveConnection'
+import { MAIN_BUTTON, QUIET_DANGER, SMALL_BUTTON } from '../agents/styles'
 
 interface Props {
   drive: MyDrive
@@ -16,7 +17,6 @@ interface Props {
   onAction: () => void
 }
 
-const button = 'rounded border border-edge px-3 py-1.5 text-sm disabled:opacity-50'
 
 /**
  * « Mon Drive » (FR-59): the status of my own connection, the address of its account, and the
@@ -56,9 +56,9 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
       : null
 
   return (
-    <section className="max-w-2xl space-y-4">
+    <section className="space-y-4">
       <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold focus:outline-none">
-        Mon Drive
+        Google Drive
       </h2>
       <MoreAbout about="la connexion de votre Drive">
         <p>
@@ -85,7 +85,7 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
           <p role="alert" className="text-sm text-danger">
             {messageFor(state.code)}
           </p>
-          <button type="button" onClick={() => void drive.reload()} className={button}>
+          <button type="button" onClick={() => void drive.reload()} className={SMALL_BUTTON}>
             Réessayer
           </button>
         </div>
@@ -104,7 +104,7 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
                 disabled={busy}
                 aria-describedby={hintId}
                 onClick={onConnect}
-                className="rounded-lg bg-ink px-4 py-2 text-sm text-page disabled:opacity-50"
+                className={MAIN_BUTTON}
               >
                 {state.connection.state === 'not_connected'
                   ? 'Connecter mon Drive'
@@ -119,7 +119,7 @@ export function MyDrivePanel({ drive, result, onAction }: Props) {
                 type="button"
                 disabled={busy}
                 onClick={() => setConfirming(true)}
-                className="rounded border border-danger px-3 py-1.5 text-sm text-danger disabled:opacity-50"
+                className={QUIET_DANGER}
               >
                 Déconnecter mon Drive
               </button>

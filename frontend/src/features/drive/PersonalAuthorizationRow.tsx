@@ -4,6 +4,7 @@ import { errorMessage, messageFor } from '../../lib/errors'
 import { AUTHORIZATIONS, type PersonalAuthorization } from '../../lib/personalSources'
 import { MoreAbout } from '../layout/MoreAbout'
 import { useGoogleAuthorization } from '../workflows/useGoogleAuthorization'
+import { QUIET_DANGER, SMALL_BUTTON } from '../agents/styles'
 import { ConfirmDialog } from './ConfirmDialog'
 
 const STATUS: Readonly<Record<MailConnection['status'], string>> = {
@@ -59,14 +60,14 @@ export function PersonalAuthorizationRow({
         <p>{words.promise}</p>
       </MoreAbout>
       {connection !== null && <>
-        <p>{words.what} : {STATUS[connection.status]}</p>
-        {connection.google_email && <p className="break-all">Compte Google : {connection.google_email}</p>}
+        <p className="text-sm">{words.what} : {STATUS[connection.status]}</p>
+        {connection.google_email && <p className="text-sm break-all text-muted">Compte Google : {connection.google_email}</p>}
         {!connection.available && <p>{words.unavailable}</p>}
         {connection.available && connection.can_connect && connection.status !== 'active' && (
-          <button type="button" className="rounded border px-3 py-1.5" onClick={() => void authorization.start()}
+          <button type="button" className={SMALL_BUTTON} onClick={() => void authorization.start()}
             disabled={authorization.state.status === 'waiting' || authorization.state.status === 'starting'}>{words.authorize}</button>
         )}
-        {connection.status !== 'none' && <button ref={removeButton} type="button" className="rounded border px-3 py-1.5" onClick={() => setConfirming(true)}>{words.withdraw}</button>}
+        {connection.status !== 'none' && <button ref={removeButton} type="button" className={QUIET_DANGER} onClick={() => setConfirming(true)}>{words.withdraw}</button>}
       </>}
       {authorization.state.status === 'waiting' && <p role="status">Autorisation en attente. {authorization.state.blocked && <a href={words.authorizeUrl} target="_blank" rel="noreferrer">Ouvrir Google</a>}</p>}
       {authorization.state.status === 'expired' && <p role="alert">L'autorisation a expiré.</p>}

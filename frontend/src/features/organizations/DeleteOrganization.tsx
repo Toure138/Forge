@@ -7,7 +7,7 @@ import {
 } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { formatDate } from '../../lib/format'
-import { BUTTON, DANGER_BUTTON, FIELD } from '../agents/styles'
+import { BUTTON, DANGER_BUTTON, FIELD, QUIET_DANGER } from '../agents/styles'
 
 interface Props {
   organization: ActiveOrganization
@@ -46,7 +46,7 @@ export function DeleteOrganization({ organization, onScheduled }: Props) {
         hidden={preview !== null}
         aria-disabled={loading}
         onClick={() => void onOpen()}
-        className="rounded-lg border border-danger px-4 py-2 text-danger"
+        className={QUIET_DANGER}
       >
         Supprimer l'organisation
       </button>

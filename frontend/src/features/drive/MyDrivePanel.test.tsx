@@ -144,7 +144,7 @@ describe('MyDrivePanel', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Votre Drive est déconnecté.')
     expect(screen.queryByText(/carole@acme\.test/)).not.toBeInTheDocument()
     expect(callsTo(spy, DISCONNECT)).toHaveLength(1)
-    expect(screen.getByRole('heading', { name: 'Mon Drive' })).toHaveFocus()
+    expect(screen.getByRole('heading', { name: 'Google Drive' })).toHaveFocus()
   })
 
   it('Invité : pas de connexion proposée', async () => {

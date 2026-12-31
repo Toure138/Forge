@@ -57,13 +57,14 @@ it('shows private titles as text, the retention period and the next page', async
 it('gives the focus to the search field when the last conversation is deleted', async () => {
   const user = userEvent.setup()
   render(<HistoryPanel orgId="org-acme" />)
-  await user.click(await screen.findByRole('button', { name: 'Supprimer' }))
+  await user.click(await screen.findByRole('button', { name: /^Actions sur/ }))
+  await user.click(screen.getByRole('button', { name: 'Supprimer' }))
   vi.mocked(listHistory).mockResolvedValue({ ...first, entries: [], next: null, deletable_count: 0 })
   await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Supprimer' }))
   expect(await screen.findByText('Conversation supprimée.')).toBeInTheDocument()
   await waitFor(() =>
     expect(screen.getByRole('textbox', { name: 'Rechercher dans les titres' })).toHaveFocus())
-  expect(screen.queryByRole('list', { name: 'Conversations' })).toBeNull()
+  expect(screen.queryByRole('group', { name: 'Conversations' })).toBeNull()
 })
 
 it('sends search terms in the list request body and offers a retry', async () => {
@@ -86,6 +87,6 @@ it('opens a listed conversation', async () => {
   const onOpen = vi.fn()
   render(<HistoryPanel orgId="org-acme" onOpen={onOpen} />)
   await screen.findByText(/Agent non accessible/)
-  await user.click(screen.getByRole('button', { name: 'Ouvrir' }))
+  await user.click(screen.getByRole('button', { name: first.entries[0].title }))
   expect(onOpen).toHaveBeenCalledWith('one')
 })

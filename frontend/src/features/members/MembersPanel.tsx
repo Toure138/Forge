@@ -5,6 +5,8 @@ import { formatDate } from '../../lib/format'
 import { ROLES, ROLE_LABELS, canManageRole, isRole } from '../../lib/roles'
 import { InviteForm } from './InviteForm'
 import { useMembers } from './useMembers'
+import { CONFIRM_BUTTON, CONFIRM_DANGER, QUIET_DANGER, SMALL_BUTTON, SMALL_FIELD } from '../agents/styles'
+import { Icon } from '../layout/Icon'
 
 interface Props {
   organization: ActiveOrganization
@@ -13,7 +15,8 @@ interface Props {
   onOwnRoleChanged?: () => void
 }
 
-const cell = 'px-3 py-2 text-left align-middle'
+const cell = 'px-2 py-2.5 split:px-3 text-left align-middle'
+const wideCell = `${cell} max-split:hidden`
 
 /**
  * Members and pending invitations. What is offered follows the permissions (FR-44): roles the user
@@ -38,8 +41,10 @@ export function MembersPanel({ organization, currentUserId, onOwnRoleChanged }: 
           {messageFor(actionError)}
         </p>
       )}
-      <section className="space-y-3">
-        <h2 className="text-lg font-semibold">Membres</h2>
+      {permissions.includes('members:manage') && (
+        <InviteForm orgId={organization.id} permissions={permissions} onInvited={addInvitation} />
+      )}
+      <section>
         {state.status === 'loading' && (
           <p className="text-sm text-muted">Chargement des membres…</p>
         )}
@@ -54,9 +59,8 @@ export function MembersPanel({ organization, currentUserId, onOwnRoleChanged }: 
               <thead className="border-b border-line text-muted">
                 <tr>
                   <th className={cell}>Nom</th>
-                  <th className={cell}>Email</th>
                   <th className={cell}>Rôle</th>
-                  <th className={cell}>Membre depuis</th>
+                  <th className={wideCell}>Membre depuis</th>
                   <th className={cell}>
                     <span className="sr-only">Actions</span>
                   </th>
@@ -82,9 +86,6 @@ export function MembersPanel({ organization, currentUserId, onOwnRoleChanged }: 
       </section>
       <section className="space-y-3">
         <h2 className="text-lg font-semibold">Invitations en attente</h2>
-        {permissions.includes('members:manage') && (
-          <InviteForm orgId={organization.id} permissions={permissions} onInvited={addInvitation} />
-        )}
         {state.status === 'ready' &&
           (state.invitations.length === 0 ? (
             <p className="text-sm text-muted">Aucune invitation en attente.</p>
@@ -95,8 +96,8 @@ export function MembersPanel({ organization, currentUserId, onOwnRoleChanged }: 
                   <tr>
                     <th className={cell}>Email</th>
                     <th className={cell}>Rôle</th>
-                    <th className={cell}>Invité par</th>
-                    <th className={cell}>Expire le</th>
+                    <th className={wideCell}>Invité par</th>
+                    <th className={wideCell}>Expire le</th>
                     <th className={cell}>
                       <span className="sr-only">Actions</span>
                     </th>
@@ -142,23 +143,24 @@ function MemberRow({
   const { name } = member
 
   return (
-    <tr className="border-b border-line">
+    <>
+    <tr className={confirming ? '' : 'border-b border-line'}>
       <td className={cell}>
-        {name}
+        <span className="font-medium">{name}</span>
         {isSelf && <span className="text-muted"> (vous)</span>}
+        <span className="block text-muted wrap-anywhere">{member.email}</span>
       </td>
-      <td className={cell}>{member.email}</td>
       <td className={cell}>
         {choices.length === 0 ? (
           ROLE_LABELS[member.role]
         ) : (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <select
               aria-label={`Rôle de ${name}`}
               value={role}
               disabled={busy}
               onChange={(e) => isRole(e.target.value) && setRole(e.target.value)}
-              className="rounded border border-edge bg-field px-2 py-1"
+              className={`${SMALL_FIELD} max-split:w-28`}
             >
               {choices.map((r) => (
                 <option key={r} value={r}>
@@ -166,54 +168,57 @@ function MemberRow({
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              disabled={busy || role === member.role}
-              onClick={() => onChangeRole(role)}
-              aria-label={`Changer le rôle de ${name}`}
-              className="rounded border border-edge px-2 py-1 disabled:opacity-50"
-            >
-              Changer le rôle
-            </button>
-          </div>
-        )}
-      </td>
-      <td className={cell}>{formatDate(member.joined_at)}</td>
-      <td className={cell}>
-        {choices.length > 0 &&
-          !isSelf &&
-          (confirming ? (
-            <div className="flex gap-2">
+            {role !== member.role && (
               <button
                 type="button"
                 disabled={busy}
-                onClick={onRemove}
-                aria-label={`Confirmer le retrait de ${name}`}
-                className="rounded bg-danger px-2 py-1 text-page disabled:opacity-50"
+                onClick={() => onChangeRole(role)}
+                aria-label={`Changer le rôle de ${name}`}
+                className={CONFIRM_BUTTON}
               >
-                Confirmer le retrait
+                Changer le rôle
               </button>
-              <button
-                type="button"
-                onClick={() => setConfirming(false)}
-                className="rounded border border-edge px-2 py-1"
-              >
-                Annuler
-              </button>
-            </div>
-          ) : (
+            )}
+          </div>
+        )}
+      </td>
+      <td className={`${wideCell} text-muted`}>{formatDate(member.joined_at)}</td>
+      <td className={`${cell} text-right`}>
+        {choices.length > 0 && !isSelf && (
+          <button
+            type="button"
+            disabled={busy || confirming}
+            onClick={() => setConfirming(true)}
+            aria-label={`Retirer ${name}`}
+            className={QUIET_DANGER}
+          >
+            <Icon name="remove" className="size-4 split:hidden" />
+            <span className="max-split:hidden">Retirer</span>
+          </button>
+        )}
+      </td>
+    </tr>
+    {confirming && (
+      <tr className="border-b border-line">
+        <td colSpan={4} className="p-3">
+          <div className="flex flex-wrap justify-end gap-2">
             <button
               type="button"
               disabled={busy}
-              onClick={() => setConfirming(true)}
-              aria-label={`Retirer ${name}`}
-              className="rounded border border-danger px-2 py-1 text-danger disabled:opacity-50"
+              onClick={onRemove}
+              aria-label={`Confirmer le retrait de ${name}`}
+              className={CONFIRM_DANGER}
             >
-              Retirer
+              Confirmer le retrait
             </button>
-          ))}
-      </td>
-    </tr>
+            <button type="button" onClick={() => setConfirming(false)} className={SMALL_BUTTON}>
+              Annuler
+            </button>
+          </div>
+        </td>
+      </tr>
+    )}
+    </>
   )
 }
 
@@ -230,18 +235,18 @@ function InvitationRow({
 }) {
   return (
     <tr className="border-b border-line">
-      <td className={cell}>{invitation.email}</td>
+      <td className={`${cell} wrap-anywhere`}>{invitation.email}</td>
       <td className={cell}>{ROLE_LABELS[invitation.role]}</td>
-      <td className={cell}>{invitation.invited_by.name}</td>
-      <td className={cell}>{formatDate(invitation.expires_at)}</td>
-      <td className={cell}>
+      <td className={wideCell}>{invitation.invited_by.name}</td>
+      <td className={wideCell}>{formatDate(invitation.expires_at)}</td>
+      <td className={`${cell} text-right`}>
         {canRevoke && (
           <button
             type="button"
             disabled={busy}
             onClick={onRevoke}
             aria-label={`Révoquer l'invitation de ${invitation.email}`}
-            className="rounded border border-edge px-2 py-1 disabled:opacity-50"
+            className={SMALL_BUTTON}
           >
             Révoquer
           </button>

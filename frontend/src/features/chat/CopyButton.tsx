@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { BUTTON } from '../agents/styles'
+import { QUIET_BUTTON } from '../agents/styles'
 
 interface Props {
   /** Copied as it is. A function if it takes some work: asked only when it is copied. */
@@ -25,7 +25,7 @@ export function CopyButton({ text, label = 'Copier', subject }: Props) {
 
   return (
     <div className="flex flex-wrap items-center gap-y-1">
-      <button type="button" onClick={() => void copy()} className={`${BUTTON} relative`}>
+      <button type="button" onClick={() => void copy()} className={`${QUIET_BUTTON} relative`}>
         <span>
           {label} {subject !== undefined && <span className="sr-only">{subject}</span>}
         </span>

@@ -2,6 +2,7 @@ import { type FormEvent, useId, useState } from 'react'
 import { type Invitation, type Permission, type Role, createInvitation } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { ROLE_LABELS, isRole, manageableRoles } from '../../lib/roles'
+import { FIELD, MAIN_BUTTON, SMALL_FIELD } from '../agents/styles'
 
 /** Same check as `InvitationCreate.email` (backend). */
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/
@@ -64,7 +65,7 @@ export function InviteForm({ orgId, permissions, onInvited }: Props) {
             autoComplete="off"
             onChange={(e) => setEmail(e.target.value)}
             aria-invalid={error !== null}
-            className="rounded-lg border border-edge px-3 py-2"
+            className={FIELD}
           />
         </div>
         <div className="flex flex-col gap-1">
@@ -75,7 +76,7 @@ export function InviteForm({ orgId, permissions, onInvited }: Props) {
             id={roleId}
             value={role}
             onChange={(e) => isRole(e.target.value) && setRole(e.target.value)}
-            className="rounded-lg border border-edge bg-field px-2 py-2"
+            className={`${SMALL_FIELD} min-h-11 text-base`}
           >
             {roles.map((r) => (
               <option key={r} value={r}>
@@ -87,7 +88,7 @@ export function InviteForm({ orgId, permissions, onInvited }: Props) {
         <button
           type="submit"
           aria-disabled={submitting} // `disabled` would lose the focus
-          className="rounded-lg bg-ink px-4 py-2 text-page aria-disabled:opacity-50"
+          className={`${MAIN_BUTTON} aria-disabled:opacity-50`}
         >
           Inviter
         </button>

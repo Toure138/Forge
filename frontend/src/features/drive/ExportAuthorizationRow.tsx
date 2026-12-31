@@ -4,6 +4,7 @@ import { messageFor } from '../../lib/errors'
 import { MoreAbout } from '../layout/MoreAbout'
 import { ConfirmDialog } from './ConfirmDialog'
 import { useDriveExportConnection } from './useDriveExportConnection'
+import { QUIET_DANGER, SMALL_BUTTON } from '../agents/styles'
 
 const STATE_LABELS: Readonly<Record<DriveExportConnection['status'], string>> = {
   none: 'Non autorisé',
@@ -66,7 +67,7 @@ export function ExportAuthorizationRow() {
           <button
             type="button"
             onClick={() => void reload()}
-            className="rounded border border-edge px-3 py-1.5 text-sm"
+            className={SMALL_BUTTON}
           >
             Réessayer
           </button>
@@ -93,7 +94,7 @@ export function ExportAuthorizationRow() {
                 type="button"
                 disabled={busy}
                 onClick={() => setConfirming(true)}
-                className="rounded border border-danger px-3 py-1.5 text-sm text-danger disabled:opacity-50"
+                className={QUIET_DANGER}
               >
                 Retirer
               </button>

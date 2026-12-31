@@ -1,6 +1,9 @@
 import { type FormEvent, useRef, useState } from 'react'
 import { deleteConversations, deleteConversation, renameConversation, type HistoryEntry } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
+import { MENU_CHOICE, PopMenu } from '../agents/PopMenu'
+import { BUTTON, FIELD, MAIN_BUTTON, QUIET_DANGER } from '../agents/styles'
+import { Icon } from '../layout/Icon'
 
 type Action = 'rename' | 'delete' | 'all'
 interface Props {
@@ -15,10 +18,11 @@ export function ConversationActions({ orgId, entry, count, onDone }: Props) {
   const [title, setTitle] = useState(entry?.title ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const trigger = useRef<HTMLButtonElement>(null)
+  const trigger = useRef<HTMLElement>(null)
 
-  const open = (next: Action, button: HTMLButtonElement) => {
-    trigger.current = button
+  /** The focus is on what asked: « Tout supprimer », or the menu, which has just closed. */
+  const open = (next: Action) => {
+    trigger.current = document.activeElement as HTMLElement | null
     setTitle(entry?.title ?? '')
     setError('')
     setAction(next)
@@ -68,15 +72,29 @@ export function ConversationActions({ orgId, entry, count, onDone }: Props) {
   }
 
   return <>
-    {entry ? <div className="mt-3 flex flex-wrap gap-3">
-      <button type="button" aria-describedby={`title-${entry.id}`} className="min-h-11 underline" onClick={(event) => open('rename', event.currentTarget)}>
-        Renommer
+    {entry ? (
+      <PopMenu
+        button={<Icon name="more" className="size-4.5" />}
+        buttonLabel={`Actions sur « ${entry.title} »`}
+        buttonClass="grid size-9 cursor-pointer place-items-center rounded-full hover:bg-control-hover pointer-coarse:size-11"
+        label="Que voulez-vous faire ?"
+      >
+        {(choose) => (
+          <>
+            <button type="button" onClick={choose(() => open('rename'))} className={MENU_CHOICE}>
+              Renommer
+            </button>
+            <button type="button" onClick={choose(() => open('delete'))} className={`${MENU_CHOICE} text-danger`}>
+              Supprimer
+            </button>
+          </>
+        )}
+      </PopMenu>
+    ) : (
+      <button type="button" className={QUIET_DANGER} onClick={() => open('all')}>
+        Tout supprimer
       </button>
-      <button type="button" aria-describedby={`title-${entry.id}`} className="min-h-11 underline" onClick={(event) => open('delete', event.currentTarget)}>
-        Supprimer
-      </button>
-    </div> : <button type="button" className="min-h-11 rounded-lg border border-line px-4"
-      onClick={(event) => open('all', event.currentTarget)}>Tout supprimer</button>}
+    )}
     {action && <div role="alertdialog" aria-modal="true" aria-labelledby="history-action-title"
       aria-describedby={action === 'rename' ? undefined : 'history-action-text'}
       className="fixed inset-0 z-50 grid place-items-center bg-black/65 p-4">
@@ -88,7 +106,7 @@ export function ConversationActions({ orgId, entry, count, onDone }: Props) {
         {action === 'rename' ? <>
           <label htmlFor="history-title">Nouveau titre</label>
           <input id="history-title" value={title} onChange={(event) => setTitle(event.target.value)}
-            maxLength={100} className="min-h-11 w-full rounded-lg border border-line px-3" />
+            maxLength={100} className={FIELD} />
         </> : <p id="history-action-text">
           {action === 'all'
             ? count === 1
@@ -98,10 +116,10 @@ export function ConversationActions({ orgId, entry, count, onDone }: Props) {
         </p>}
         {error && <p role="alert" className="text-danger">{error}</p>}
         <div className="flex flex-wrap justify-end gap-3">
-          <button type="button" autoFocus onClick={() => close()} className="min-h-11 rounded-lg border border-line px-4">Annuler</button>
+          <button type="button" autoFocus onClick={() => close()} className={BUTTON}>Annuler</button>
           <button type="submit" aria-disabled={busy}
             disabled={action === 'rename' && (title.trim().length === 0 || title.trim().length > 100)}
-            className="min-h-11 rounded-lg bg-brand px-4 text-on-brand">
+            className={MAIN_BUTTON}>
             {busy ? 'En cours...' : action === 'rename' ? 'Enregistrer' : 'Supprimer'}
           </button>
         </div>

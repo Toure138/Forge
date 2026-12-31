@@ -1,6 +1,7 @@
 import { type FormEvent, useId, useState } from 'react'
 import { type OrganizationSummary, createOrganization } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
+import { MAIN_BUTTON } from '../agents/styles'
 
 /** Same bounds as `OrganizationCreate.name` (backend, after stripping spaces). */
 export const ORGANIZATION_NAME_MAX = 100
@@ -54,7 +55,7 @@ export function CreateOrganizationForm({
         <button
           type="submit"
           disabled={submitting}
-          className="rounded-lg bg-ink px-4 py-2 text-page disabled:opacity-50"
+          className={MAIN_BUTTON}
         >
           Créer l'organisation
         </button>

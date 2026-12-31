@@ -33,11 +33,18 @@ beforeEach(() => {
   vi.mocked(deleteConversations).mockResolvedValue({ deleted: 2 })
 })
 
+const user = userEvent.setup()
+const actions = () => screen.getByRole('button', { name: 'Actions sur « Premier titre »' })
+/** By the menu of the conversation (spec 046, FR-5). */
+const choose = async (name: string) => {
+  await user.click(actions())
+  await user.click(screen.getByRole('button', { name }))
+}
+
 it('renames with a 100 character limit and presents mapped API errors', async () => {
-  const user = userEvent.setup()
   const onDone = vi.fn().mockResolvedValue(undefined)
   render(<ConversationActions orgId="org" entry={entry} onDone={onDone} />)
-  await user.click(screen.getByRole('button', { name: 'Renommer' }))
+  await choose('Renommer')
   const dialog = screen.getByRole('alertdialog')
   const title = within(dialog).getByRole('textbox', { name: 'Nouveau titre' })
   const save = within(dialog).getByRole('button', { name: 'Enregistrer' })
@@ -56,10 +63,9 @@ it('renames with a 100 character limit and presents mapped API errors', async ()
 })
 
 it('defaults to cancel and confirms individual deletion with the exact warning', async () => {
-  const user = userEvent.setup()
   const onDone = vi.fn().mockResolvedValue(undefined)
   render(<ConversationActions orgId="org" entry={entry} onDone={onDone} />)
-  await user.click(screen.getByRole('button', { name: 'Supprimer' }))
+  await choose('Supprimer')
   const dialog = screen.getByRole('alertdialog')
   expect(dialog).toHaveTextContent('Supprimer d\u00e9finitivement cette conversation ? Elle ne pourra pas \u00eatre r\u00e9cup\u00e9r\u00e9e.')
   const cancel = within(dialog).getByRole('button', { name: 'Annuler' })
@@ -69,18 +75,17 @@ it('defaults to cancel and confirms individual deletion with the exact warning',
   await user.tab()
   expect(cancel).toHaveFocus()
   await user.keyboard('{Escape}')
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Supprimer' })).toHaveFocus())
-  await user.click(screen.getByRole('button', { name: 'Supprimer' }))
+  await waitFor(() => expect(actions()).toHaveFocus())
+  await choose('Supprimer')
   await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Annuler' }))
   expect(deleteConversation).not.toHaveBeenCalled()
-  await user.click(screen.getByRole('button', { name: 'Supprimer' }))
+  await choose('Supprimer')
   await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Supprimer' }))
   await waitFor(() => expect(deleteConversation).toHaveBeenCalledWith('org', 'one'))
   expect(onDone).toHaveBeenCalledWith('Conversation supprim\u00e9e.')
 })
 
 it('confirms the count for all conversations, then gives the focus to the search field', async () => {
-  const user = userEvent.setup()
   vi.mocked(listHistory).mockResolvedValueOnce(page).mockResolvedValueOnce({
     entries: [], next: null, retention_days: 365, deletable_count: 0,
   })

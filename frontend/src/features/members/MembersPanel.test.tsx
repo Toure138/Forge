@@ -79,6 +79,8 @@ describe('MembersPanel', () => {
     })
     render(<MembersPanel organization={AS_ADMIN} currentUserId={BOB.user_id} />)
     const select = await screen.findByRole('combobox', { name: 'Rôle de Carole' })
+    // Spec 046 (AC-6): nothing to press before another choice.
+    expect(screen.queryByRole('button', { name: /^Changer le rôle/ })).not.toBeInTheDocument()
 
     await userEvent.selectOptions(select, 'Invité')
     await userEvent.click(screen.getByRole('button', { name: 'Changer le rôle de Carole' }))

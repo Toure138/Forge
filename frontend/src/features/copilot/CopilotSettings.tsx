@@ -52,8 +52,10 @@ export function CopilotSettings({ organization, onSet }: Props) {
 
   return (
     <section className="space-y-2">
-      <fieldset className="space-y-2">
-        <legend className="mb-2 font-semibold">Copilote du navigateur</legend>
+      <h3 id="copilot-access" className="font-semibold">
+        Copilote du navigateur
+      </h3>
+      <fieldset aria-labelledby="copilot-access" className="space-y-2">
         {CHOICES.map(([value, label]) => (
           <label key={value} className="flex items-center gap-2 text-sm">
             <input

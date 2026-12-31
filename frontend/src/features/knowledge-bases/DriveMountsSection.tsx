@@ -8,6 +8,7 @@ import { DriveErrorAlert } from '../drive/DriveErrorAlert'
 import { DriveFilesList } from './DriveFilesList'
 import { MountFolderDialog } from './MountFolderDialog'
 import { type DriveMountNotice, useDriveMounts } from './useDriveMounts'
+import { QUIET_DANGER, SMALL_BUTTON } from '../agents/styles'
 
 interface Props {
   orgId: string
@@ -16,7 +17,6 @@ interface Props {
   permissions: KnowledgeBasePermission[]
 }
 
-const button = 'rounded border border-edge px-2 py-1 text-sm disabled:opacity-50'
 
 const NOTICES: Readonly<Record<DriveMountNotice, string>> = {
   sync_requested: 'Synchronisation demandée.',
@@ -70,7 +70,7 @@ export function DriveMountsSection({ orgId, kbId, permissions }: Props) {
                 type="button"
                 aria-expanded={mounting}
                 onClick={() => setMounting(true)}
-                className={button}
+                className={SMALL_BUTTON}
               >
                 Brancher un dossier
               </button>
@@ -191,7 +191,7 @@ function Mount({
         aria-controls={showFiles ? filesId : undefined}
         aria-label={`${showFiles ? 'Fermer' : 'Voir'} les fichiers de ${name}`}
         onClick={() => setShowFiles((shown) => !shown)}
-        className={button}
+        className={SMALL_BUTTON}
       >
         {showFiles ? 'Fermer les fichiers' : 'Voir les fichiers'}
       </button>
@@ -215,7 +215,7 @@ function Mount({
               disabled={busy}
               onClick={onTakeOver}
               aria-label={`Reprendre ${name}`}
-              className={button}
+              className={SMALL_BUTTON}
             >
               Reprendre
             </button>
@@ -225,7 +225,7 @@ function Mount({
               disabled={busy}
               onClick={onSync}
               aria-label={`Resynchroniser ${name}`}
-              className={button}
+              className={SMALL_BUTTON}
             >
               Resynchroniser
             </button>
@@ -236,7 +236,7 @@ function Mount({
             disabled={busy}
             onClick={() => setConfirming(true)}
             aria-label={`Débrancher ${name}`}
-            className="rounded border border-danger px-2 py-1 text-sm text-danger disabled:opacity-50"
+            className={QUIET_DANGER}
           >
             Débrancher
           </button>

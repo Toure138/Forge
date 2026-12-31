@@ -8,7 +8,9 @@ import type {
 import { PROCESSING_ERROR_MESSAGES, messageFor } from '../../lib/errors'
 import { formatBytes, formatDateTime } from '../../lib/format'
 import { DOCUMENT_STATUS_LABELS, MEDIA_TYPE_LABELS } from '../../lib/knowledgeBases'
+import { Icon } from '../layout/Icon'
 import { useDocuments } from './useDocuments'
+import { BADGE, CONFIRM_DANGER, SMALL_BUTTON } from '../agents/styles'
 
 interface Props {
   orgId: string
@@ -19,8 +21,9 @@ interface Props {
   refreshToken?: number
 }
 
-const cell = 'px-3 py-2 text-left align-top'
-const button = 'rounded border border-edge px-2 py-1 text-sm disabled:opacity-50'
+const cell = 'px-3 py-2.5 text-left align-middle'
+/** On a phone, the name, the status and the actions only. */
+const wideCell = `${cell} max-split:hidden`
 
 /** Order of the counts: done first, then what is still coming, then the failures. */
 const COUNT_ORDER: readonly DocumentStatus[] = ['indexed', 'processing', 'pending', 'error']
@@ -72,11 +75,10 @@ export function DocumentList({ orgId, kbId, permissions, refreshToken = 0 }: Pro
                 <thead className="border-b border-line text-muted">
                   <tr>
                     <th className={cell}>Nom</th>
-                    <th className={cell}>Type</th>
-                    <th className={cell}>Taille</th>
+                    <th className={wideCell}>Type</th>
+                    <th className={wideCell}>Taille</th>
                     <th className={cell}>Statut</th>
-                    <th className={cell}>Ajouté le</th>
-                    <th className={cell}>Origine</th>
+                    <th className={wideCell}>Ajouté le</th>
                     {canDelete && (
                       <th className={cell}>
                         <span className="sr-only">Actions</span>
@@ -104,7 +106,7 @@ export function DocumentList({ orgId, kbId, permissions, refreshToken = 0 }: Pro
                 type="button"
                 disabled={state.newer.length === 0}
                 onClick={newer}
-                className={button}
+                className={SMALL_BUTTON}
               >
                 Documents plus récents
               </button>
@@ -112,7 +114,7 @@ export function DocumentList({ orgId, kbId, permissions, refreshToken = 0 }: Pro
                 type="button"
                 disabled={state.page.next_before === null}
                 onClick={older}
-                className={button}
+                className={SMALL_BUTTON}
               >
                 Documents plus anciens
               </button>
@@ -123,9 +125,6 @@ export function DocumentList({ orgId, kbId, permissions, refreshToken = 0 }: Pro
     </section>
   )
 }
-
-/** Spec 006, FR-61: the documents of Drive are listed under their folder (`DriveFilesList`). */
-const SOURCE_LABELS: Readonly<Record<Document['source'], string>> = { upload: 'Déposé' }
 
 /** The counts of the whole base, announced politely when a status changes (screen readers). */
 function Counts({ page }: { page: DocumentPage }) {
@@ -146,6 +145,13 @@ function Counts({ page }: { page: DocumentPage }) {
   )
 }
 
+const STATUS_COLOURS: Readonly<Record<DocumentStatus, string>> = {
+  indexed: 'text-ok',
+  processing: 'text-warn',
+  pending: 'text-muted',
+  error: 'text-danger',
+}
+
 function DocumentRow({
   document,
   canDelete,
@@ -161,64 +167,69 @@ function DocumentRow({
   const { name } = document
 
   return (
-    <tr className="border-b border-line">
+    <>
+    <tr className={confirming ? '' : 'border-b border-line'}>
       {/* Untrusted (FR-19): plain React text, never a path nor markup. */}
-      <td className={`${cell} break-all`}>{name}</td>
-      <td className={cell}>{MEDIA_TYPE_LABELS[document.media_type]}</td>
-      <td className={`${cell} whitespace-nowrap`}>{formatBytes(document.size_bytes)}</td>
+      <td className={`${cell} min-w-40 font-medium break-words`}>{name}</td>
+      <td className={`${wideCell} text-muted`}>{MEDIA_TYPE_LABELS[document.media_type]}</td>
+      <td className={`${wideCell} whitespace-nowrap text-muted`}>{formatBytes(document.size_bytes)}</td>
       <td className={cell}>
-        <span className={document.status === 'error' ? 'font-medium text-danger' : undefined}>
+        <span className={`${BADGE} ${STATUS_COLOURS[document.status]}`}>
           {DOCUMENT_STATUS_LABELS[document.status]}
         </span>
         {document.status === 'error' && document.error_reason !== null && (
-          <span className="block text-muted">
+          <span className="mt-1 block text-pretty text-muted">
             {PROCESSING_ERROR_MESSAGES[document.error_reason]}
           </span>
         )}
       </td>
-      <td className={`${cell} whitespace-nowrap`}>
+      <td className={`${wideCell} whitespace-nowrap text-muted`}>
         <time dateTime={document.created_at}>{formatDateTime(document.created_at)}</time>
       </td>
-      <td className={cell}>{SOURCE_LABELS[document.source]}</td>
       {canDelete && (
-        <td className={cell}>
-          {confirming ? (
-            <div
-              role="alertdialog"
-              aria-label={`Supprimer ${name}`}
-              className="space-y-2 rounded border border-danger bg-control p-2"
-            >
-              <p>{`Le document « ${name} », son original et ses passages seront supprimés définitivement.`}</p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setConfirming(false)
-                    onDelete()
-                  }}
-                  className="rounded bg-danger px-2 py-1 text-page disabled:opacity-50"
-                >
-                  Confirmer la suppression
-                </button>
-                <button type="button" onClick={() => setConfirming(false)} className={button}>
-                  Annuler
-                </button>
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirming(true)}
-              aria-label={`Supprimer ${name}`}
-              className="rounded border border-danger px-2 py-1 text-danger disabled:opacity-50"
-            >
-              Supprimer
-            </button>
-          )}
+        <td className={`${cell} text-right`}>
+          <button
+            type="button"
+            disabled={busy || confirming}
+            onClick={() => setConfirming(true)}
+            aria-label={`Supprimer ${name}`}
+            title="Supprimer"
+            className="inline-grid size-9 cursor-pointer place-items-center rounded-full text-muted hover:bg-control hover:text-danger disabled:cursor-default disabled:opacity-50 pointer-coarse:size-11"
+          >
+            <Icon name="remove" />
+          </button>
         </td>
       )}
     </tr>
+    {confirming && (
+      <tr className="border-b border-line">
+        <td colSpan={6} className="p-3">
+          <div
+            role="alertdialog"
+            aria-label={`Supprimer ${name}`}
+            className="space-y-3 rounded-lg border border-danger p-4"
+          >
+            <p>{`Le document « ${name} », son original et ses passages seront supprimés définitivement.`}</p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setConfirming(false)
+                  onDelete()
+                }}
+                className={CONFIRM_DANGER}
+              >
+                Confirmer la suppression
+              </button>
+              <button type="button" onClick={() => setConfirming(false)} className={SMALL_BUTTON}>
+                Annuler
+              </button>
+            </div>
+          </div>
+        </td>
+      </tr>
+    )}
+    </>
   )
 }

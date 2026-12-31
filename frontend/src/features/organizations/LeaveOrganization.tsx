@@ -2,6 +2,7 @@ import { type ReactNode, useState } from 'react'
 import { leaveOrganization } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
 import { ConfirmBox } from '../agents/ConfirmBox'
+import { QUIET_DANGER } from '../agents/styles'
 
 interface Props {
   organization: { id: string; name: string }
@@ -36,7 +37,7 @@ export function LeaveOrganization({ organization, onLeft, children }: Props) {
         type="button"
         hidden={confirming}
         onClick={() => setConfirming(true)}
-        className="rounded-lg border border-danger px-4 py-2 text-danger"
+        className={QUIET_DANGER}
       >
         Quitter l'organisation
       </button>

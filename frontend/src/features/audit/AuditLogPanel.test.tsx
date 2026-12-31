@@ -53,6 +53,23 @@ const row = (text: RegExp) => within(table()).getByRole('row', { name: text })
 afterEach(() => vi.restoreAllMocks())
 
 describe('AuditLogPanel', () => {
+  it('ferme les détails, complets une fois ouverts (spec 046, AC-7)', async () => {
+    const mission = event(61, {
+      action: 'agent.run',
+      target_type: 'agent',
+      target_id: 'mission',
+      details: { stage: 'mission', tasks: 5, dependencies: 6, revisions: 2 },
+    })
+    mockFetch({ 'GET /api/organization/audit': json({ items: [mission], next_before_id: null }) })
+    render(<AuditLogPanel orgId="org-acme" />)
+    const summary = await screen.findByText(/^\d+ détails$/)
+    const details = summary.closest('details')
+    expect(details).not.toHaveAttribute('open')
+    await userEvent.click(summary)
+    expect(details).toHaveAttribute('open')
+    expect(details?.querySelectorAll('div > div')).toHaveLength(parseInt(summary.textContent, 10))
+  })
+
   it('renders events with actor, action, target, date and outcome', async () => {
     const spy = mockFetch({
       'GET /api/organization/audit': json({

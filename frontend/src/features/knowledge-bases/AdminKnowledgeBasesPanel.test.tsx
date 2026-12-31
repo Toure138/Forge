@@ -432,6 +432,7 @@ describe('AdminKnowledgeBasesPanel', () => {
     expect(
       screen.queryByRole('heading', { name: "Toutes les bases de l'organisation" }),
     ).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Gestion' })).not.toBeInTheDocument()
     expect(callsTo(spy, 'GET /api/knowledge-bases/administration')).toHaveLength(0)
     unmount()
     vi.restoreAllMocks()
@@ -453,6 +454,7 @@ describe('AdminKnowledgeBasesPanel', () => {
       'POST /api/knowledge-bases/kb-archives/members': json(BOB_IN_ARCHIVES, 201),
     })
     render(<KnowledgeBasesPanel organization={AS_ADMIN} currentUser={BOB_USER} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Gestion' }))
     expect(
       await screen.findByRole('heading', { name: "Toutes les bases de l'organisation" }),
     ).toBeInTheDocument()
@@ -461,6 +463,7 @@ describe('AdminKnowledgeBasesPanel', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: 'Confirmer mon ajout' }))
 
+    await userEvent.click(screen.getByRole('button', { name: 'Mes bases' }))
     const mine = await screen.findByRole('table', { name: 'Mes bases' })
     expect(within(mine).getByRole('row', { name: /Archives/ })).toHaveTextContent('Lecteur')
     expect(callsTo(adminSpy, 'GET /api/knowledge-bases')).toHaveLength(2)

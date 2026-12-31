@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, type KnowledgeBaseDetail, getKnowledgeBase } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
-import { KB_ROLE_LABELS } from '../../lib/knowledgeBases'
+import { KB_ROLE_LABELS, LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { LeaveGuardProvider, useLeaveGuardScope } from '../../lib/leaveGuard'
 import { DocumentList } from './DocumentList'
 import { DriveMountsSection } from './DriveMountsSection'
@@ -9,6 +9,9 @@ import { LeaveUploadsDialog } from './LeaveUploadsDialog'
 import { MembersSection } from './MembersSection'
 import { SearchPanel } from './SearchPanel'
 import { UploadZone } from './UploadZone'
+import { BADGE, ROUND_BUTTON } from '../agents/styles'
+import { Icon } from '../layout/Icon'
+import { Views } from '../layout/Views'
 
 type ViewState =
   | { status: 'loading' }
@@ -28,6 +31,13 @@ interface Props {
   onLeft: (name: string) => void
 }
 
+type View = 'documents' | 'search' | 'members'
+const VIEWS: readonly { id: View; label: string }[] = [
+  { id: 'documents', label: 'Documents' },
+  { id: 'search', label: 'Recherche' },
+  { id: 'members', label: 'Membres et niveau' },
+]
+
 /** The base is gone, or no longer mine: nothing on this screen can be shown any more. */
 function isGone(error: unknown): error is ApiError {
   return (
@@ -36,7 +46,6 @@ function isGone(error: unknown): error is ApiError {
   )
 }
 
-const button = 'rounded border border-edge px-3 py-1.5 text-sm'
 
 /**
  * The screen of one base (FR-69). What it offers follows the base's `permissions` returned by the
@@ -45,10 +54,13 @@ const button = 'rounded border border-edge px-3 py-1.5 text-sm'
  * `kb:manage` (inside `MembersSection`). The base is read again after a change of its members or
  * of its level (my permissions may have changed); if it is gone, `onGone` takes the screen back to
  * the list. While an upload is on its way, « Retour à mes bases » asks first (T083).
+ * Spec 046 (FR-7): three views. All stay mounted, those not shown are hidden: an upload goes on,
+ * and what was typed is kept.
  */
 export function KnowledgeBaseView({ orgId, kbId, currentUserId, onBack, onGone, onLeft }: Props) {
   const [state, setState] = useState<ViewState>({ status: 'loading' })
   const [uploads, setUploads] = useState(0)
+  const [view, setView] = useState<View>('documents')
   /** T083: « Retour à mes bases » asked while files were on their way. */
   const [confirmingBack, setConfirmingBack] = useState(false)
   const guard = useLeaveGuardScope()
@@ -102,10 +114,11 @@ export function KnowledgeBaseView({ orgId, kbId, currentUserId, onBack, onGone, 
     <button
       ref={backRef}
       type="button"
+      aria-label="Retour à mes bases"
       onClick={() => (guard.blocked ? setConfirmingBack(true) : onBack())}
-      className={button}
+      className={ROUND_BUTTON}
     >
-      Retour à mes bases
+      <Icon name="back" />
     </button>
   )
 
@@ -126,16 +139,21 @@ export function KnowledgeBaseView({ orgId, kbId, currentUserId, onBack, onGone, 
   const { permissions } = base
   return (
     <LeaveGuardProvider value={guard.report}>
-      <div className="space-y-8">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
+      <div className="space-y-6">
+        <div className="flex items-center gap-3">
+          {back}
+          <div className="min-w-0">
             {/* Untrusted (FR-59): React text only. */}
-            <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold focus:outline-none">
+            <h2 ref={headingRef} tabIndex={-1} className="text-lg leading-tight font-semibold wrap-anywhere focus:outline-none">
               {base.name}
             </h2>
             <p className="text-sm text-muted">{`Mon rôle : ${KB_ROLE_LABELS[base.my_role]}`}</p>
           </div>
-          {back}
+          <span
+            className={`${BADGE} ml-auto ${base.level === 'confidential' ? 'text-warn' : 'text-muted'}`}
+          >
+            {LEVEL_LABELS[base.level]}
+          </span>
         </div>
         {confirmingBack && (
           <LeaveUploadsDialog
@@ -146,31 +164,38 @@ export function KnowledgeBaseView({ orgId, kbId, currentUserId, onBack, onGone, 
             onLeave={onBack}
           />
         )}
-        {permissions.includes('kb:write') && (
-          <UploadZone orgId={orgId} kbId={kbId} onUploaded={() => setUploads((n) => n + 1)} />
-        )}
-        <DocumentList
-          orgId={orgId}
-          kbId={kbId}
-          permissions={permissions}
-          refreshToken={uploads}
-        />
-        {permissions.includes('kb:read') && (
-          <DriveMountsSection orgId={orgId} kbId={kbId} permissions={permissions} />
-        )}
-        {permissions.includes('kb:read') && (
-          <SearchPanel orgId={orgId} knowledgeBaseIds={[kbId]} />
-        )}
-        <MembersSection
-          orgId={orgId}
-          kbId={kbId}
-          baseName={base.name}
-          level={base.level}
-          permissions={permissions}
-          currentUserId={currentUserId}
-          onChanged={() => void reload()}
-          onLeft={() => onLeft(base.name)}
-        />
+        <Views label="Vues de la base" views={VIEWS} shown={view} onShow={setView} />
+        <div hidden={view !== 'documents'} className="space-y-8">
+          {permissions.includes('kb:write') && (
+            <UploadZone orgId={orgId} kbId={kbId} onUploaded={() => setUploads((n) => n + 1)} />
+          )}
+          <DocumentList
+            orgId={orgId}
+            kbId={kbId}
+            permissions={permissions}
+            refreshToken={uploads}
+          />
+          {permissions.includes('kb:read') && (
+            <DriveMountsSection orgId={orgId} kbId={kbId} permissions={permissions} />
+          )}
+        </div>
+        <div hidden={view !== 'search'}>
+          {permissions.includes('kb:read') && (
+            <SearchPanel orgId={orgId} knowledgeBaseIds={[kbId]} />
+          )}
+        </div>
+        <div hidden={view !== 'members'}>
+          <MembersSection
+            orgId={orgId}
+            kbId={kbId}
+            baseName={base.name}
+            level={base.level}
+            permissions={permissions}
+            currentUserId={currentUserId}
+            onChanged={() => void reload()}
+            onLeft={() => onLeft(base.name)}
+          />
+        </div>
       </div>
     </LeaveGuardProvider>
   )

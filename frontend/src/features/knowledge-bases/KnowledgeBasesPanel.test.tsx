@@ -105,6 +105,10 @@ describe('KnowledgeBasesPanel', () => {
     })
     renderPanel()
     await screen.findByRole('table', { name: 'Mes bases' })
+    // Spec 046 (FR-6): the list first, the form on demand.
+    expect(screen.queryByLabelText('Nom de la base')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Créer une base' }))
+    expect(screen.getByLabelText('Nom de la base')).toHaveFocus()
 
     const level = screen.getByRole('group', { name: 'Niveau' })
     const standard = within(level).getByRole('radio', { name: /Standard/ })
@@ -142,10 +146,15 @@ describe('KnowledgeBasesPanel', () => {
     ])
     expect(screen.getByRole('status')).toHaveTextContent('Base « Fournisseurs » créée.')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    // The form is empty again: the next base gets no level by default either.
+    // The form is closed, then empty again: the next base gets no level by default either.
+    expect(screen.queryByLabelText('Nom de la base')).not.toBeInTheDocument()
+    const again = screen.getByRole('button', { name: 'Créer une base' })
+    await waitFor(() => expect(again).toHaveFocus())
+    await userEvent.click(again)
     expect(screen.getByLabelText('Nom de la base')).toHaveValue('')
-    expect(standard).not.toBeChecked()
-    expect(confidential).not.toBeChecked()
+    for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked()
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByLabelText('Nom de la base')).not.toBeInTheDocument()
   })
 
   it('niveau choisi au clavier', async () => {
@@ -209,6 +218,7 @@ describe('KnowledgeBasesPanel', () => {
     })
     renderPanel()
     await screen.findByRole('table', { name: 'Mes bases' })
+    await userEvent.click(screen.getByRole('button', { name: 'Créer une base' }))
 
     await userEvent.type(screen.getByLabelText('Nom de la base'), 'Fournisseurs')
     await userEvent.click(screen.getByRole('radio', { name: /Standard/ }))

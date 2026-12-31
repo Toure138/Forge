@@ -694,7 +694,8 @@ describe('App', () => {
     await vi.waitFor(() => expect(titles()).toEqual(['Bonjour', 'Bail de Lyon', 'Congés']))
 
     await userEvent.click(screen.getByRole('tab', { name: 'Historique' }))
-    await userEvent.click((await screen.findAllByRole('button', { name: 'Renommer' }))[1])
+    await userEvent.click((await screen.findAllByRole('button', { name: /^Actions sur/ }))[1])
+    await userEvent.click(screen.getByRole('button', { name: 'Renommer' }))
     await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await vi.waitFor(() => expect(titles()).toEqual(['Bonjour', 'Bail 2027', 'Congés']))
 
@@ -731,7 +732,8 @@ describe('App', () => {
     render(<App />)
     await screen.findByRole('heading', { level: 1, name: 'Acme' })
     await user.click(screen.getByRole('tab', { name: 'Historique' }))
-    await user.click(await screen.findByRole('button', { name: 'Ouvrir' }))
+    const past = await screen.findByRole('group', { name: 'Conversations' })
+    await user.click(within(past).getAllByRole('button')[0])
     expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('Une question pass\u00e9e')).toBeInTheDocument()
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Bonjour{Enter}')
@@ -740,6 +742,23 @@ describe('App', () => {
     ])
     await user.click(screen.getByRole('button', { name: 'Nouveau' }))
     expect(await screen.findByRole('combobox', { name: 'Agent' })).toBeInTheDocument()
+  })
+
+  it('chaque écran porte son nom dans le menu, avec une icône à lui (spec 046, AC-1, AC-2)', async () => {
+    backend([ACME])
+    render(<App />)
+    await screen.findByRole('heading', { level: 1, name: 'Acme' })
+    const tabs = screen.getAllByRole('tab')
+    const icons = tabs.map((tab) => tab.querySelector('path')?.getAttribute('d'))
+    expect(new Set(icons).size).toBe(tabs.length)
+    const scrolled = screen.getByRole('tablist').parentElement
+    expect(scrolled).not.toContainElement(screen.getByRole('button', { name: 'Déconnexion' }))
+    for (const tab of tabs.slice(1)) {
+      await userEvent.click(tab)
+      expect(
+        await screen.findByRole('heading', { level: 1, name: tab.textContent ?? '' }),
+      ).toBeInTheDocument()
+    }
   })
 
   it('tabs are keyboard reachable', async () => {

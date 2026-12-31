@@ -14,6 +14,18 @@ export function PageHeader({ children, className = '' }: { children: ReactNode; 
   )
 }
 
+/** The name of the screen, as in the menu, and the organization it is about (spec 046, FR-1). */
+export function PageTitle({ title, organization }: { title: string; organization: string }) {
+  return (
+    <div className="min-w-0">
+      <h1 tabIndex={-1} className="truncate text-xl leading-tight font-bold outline-none">
+        {title}
+      </h1>
+      <p className="truncate text-sm text-muted">{organization}</p>
+    </div>
+  )
+}
+
 function MenuButton() {
   const menu = useAppMenu()
   if (menu === null) return null

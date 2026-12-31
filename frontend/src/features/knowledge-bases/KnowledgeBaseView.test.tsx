@@ -118,19 +118,26 @@ const as = (
 const READER: KnowledgeBasePermission[] = ['kb:read']
 const EDITOR: KnowledgeBasePermission[] = ['kb:read', 'kb:write']
 
-/** What is offered on the screen of a base, read from its roles and labels. */
+/** The three views (spec 046, FR-7). */
+const show = (view: 'Documents' | 'Recherche' | 'Membres et niveau') =>
+  userEvent.click(screen.getByRole('button', { name: view }))
+
+/** All the views stay mounted: those not shown are hidden. */
+const hidden = true
+
+/** What is offered on the screen of a base, in any view, read from its roles and labels. */
 function offered() {
   return {
-    upload: screen.queryByRole('region', { name: 'Zone de dépôt' }) !== null,
+    upload: screen.queryByRole('region', { name: 'Zone de dépôt', hidden }) !== null,
     filePicker: screen.queryByLabelText('Choisir des fichiers') !== null,
-    deletion: screen.queryAllByRole('button', { name: /^Supprimer / }).length > 0,
-    addMember: screen.queryByRole('form', { name: 'Ajouter un membre' }) !== null,
-    memberRoles: screen.queryAllByRole('combobox', { name: /^Rôle de / }).length > 0,
-    memberRemoval: screen.queryAllByRole('button', { name: /^Retirer / }).length > 0,
+    deletion: screen.queryAllByRole('button', { name: /^Supprimer /, hidden }).length > 0,
+    addMember: screen.queryByRole('form', { name: 'Ajouter un membre', hidden }) !== null,
+    memberRoles: screen.queryAllByRole('combobox', { name: /^Rôle de /, hidden }).length > 0,
+    memberRemoval: screen.queryAllByRole('button', { name: /^Retirer /, hidden }).length > 0,
     level: screen.queryByLabelText('Nouveau niveau') !== null,
-    search: screen.queryByRole('search', { name: 'Recherche directe' }) !== null,
+    search: screen.queryByRole('search', { name: 'Recherche directe', hidden }) !== null,
     driveActions:
-      screen.queryAllByRole('button', { name: /^(Brancher|Débrancher|Resynchroniser) / }).length > 0,
+      screen.queryAllByRole('button', { name: /^(Brancher|Débrancher|Resynchroniser) /, hidden }).length > 0,
   }
 }
 
@@ -144,7 +151,7 @@ async function openView(base: KnowledgeBaseDetail, routes: Parameters<typeof moc
   })
   const view = renderView()
   await screen.findByRole('table', { name: 'Documents' })
-  await screen.findByRole('table', { name: 'Membres de la base' })
+  await screen.findByRole('table', { name: 'Membres de la base', hidden })
   await screen.findByRole('listitem', { name: 'Contrats partagés' })
   return { ...view, spy }
 }
@@ -268,6 +275,7 @@ describe('KnowledgeBaseView', () => {
     })
     // She still sees the documents, their statuses, the members and the level.
     expect(statusOf('Contrat-A')).toBe('Indexé')
+    await show('Membres et niveau')
     expect(screen.getByRole('table', { name: 'Membres de la base' })).toHaveTextContent('Eve')
     expect(screen.getByRole('region', { name: 'Niveau' })).toHaveTextContent(
       'Niveau actuel : Standard',
@@ -357,6 +365,7 @@ describe('KnowledgeBaseView', () => {
       'POST /api/knowledge-bases/search': json({ drive_notice: null, hits: [] }),
     })
 
+    await show('Recherche')
     await userEvent.type(screen.getByLabelText('Rechercher dans les documents'), 'préavis')
     await userEvent.click(screen.getByRole('button', { name: 'Rechercher' }))
 
@@ -465,6 +474,8 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
     })
     renderPanel()
     await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
+    await screen.findByRole('heading', { name: 'Contrats' })
+    await show('Membres et niveau')
     await screen.findByRole('table', { name: 'Membres de la base' })
 
     await userEvent.click(screen.getByRole('button', { name: 'Retirer Eve de la base' }))
@@ -522,6 +533,14 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
     ])
     await vi.waitFor(() => expect(callsTo(spy, UPLOAD)).toHaveLength(2))
 
+    // Spec 046 (FR-7, AC-5): another view cancels nothing, and the way out still asks.
+    await show('Recherche')
+    expect(screen.queryByRole('region', { name: 'Zone de dépôt' })).not.toBeInTheDocument()
+    await show('Documents')
+    expect(callsTo(spy, UPLOAD).every((c) => c.signal?.aborted === false)).toBe(true)
+    expect(resultTexts()).toHaveLength(3)
+    await show('Membres et niveau')
+
     const back = screen.getByRole('button', { name: 'Retour à mes bases' })
     await userEvent.click(back)
 
@@ -538,6 +557,7 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
     expect(screen.getByRole('heading', { name: 'Contrats' })).toBeInTheDocument()
     expect(back).toHaveFocus()
     expect(callsTo(spy, UPLOAD).every((c) => c.signal?.aborted === false)).toBe(true)
+    await show('Documents')
     expect(resultTexts()).toContain("c.pdf : en attente d'envoi.")
 
     await userEvent.click(back)
@@ -615,6 +635,8 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
     })
     renderPanel()
     await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
+    await screen.findByRole('heading', { name: 'Contrats' })
+    await show('Membres et niveau')
     await screen.findByRole('table', { name: 'Membres de la base' })
 
     await userEvent.click(screen.getByRole('button', { name: 'Retirer Carole de la base' }))

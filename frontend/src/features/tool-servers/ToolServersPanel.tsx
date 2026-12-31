@@ -3,7 +3,6 @@ import {
   createToolServer, updateToolServer, deleteToolServer, replaceToolServerSecret,
   clearToolServerSecret, refreshToolServer, setToolServerTool, type ToolServerAdmin,
 } from '../../lib/api'
-import { PageHeader } from '../layout/PageHeader'
 import { ToolServerForm, button, field, primary } from './ToolServerForm'
 import { ToolList } from './ToolList'
 import { useToolServers } from './useToolServers'
@@ -61,9 +60,7 @@ function ServerCard({ orgId, server, busy, available, run }: {
 export function ToolServersPanel({ orgId }: { orgId: string }) {
   const { data, error, busy, run } = useToolServers(orgId)
   const [adding, setAdding] = useState(false)
-  return <div className="flex h-full flex-col">
-    <PageHeader><h1 className="text-xl font-semibold">Serveurs MCP</h1></PageHeader>
-    <div className="mx-auto w-full max-w-4xl space-y-4 overflow-y-auto p-4">
+  return <div className="space-y-4">
       {error && <p role="alert" className="text-danger">{error}</p>}
       {busy && <p role="status">Chargement…</p>}
       {data && !data.available && <p role="status">Les outils externes ne sont pas disponibles.</p>}
@@ -81,6 +78,5 @@ export function ToolServersPanel({ orgId }: { orgId: string }) {
           busy={busy} available={data.available} run={run} />)}
       </>}
       {!data && !busy && <button className={button} onClick={() => void run()}>Réessayer</button>}
-    </div>
   </div>
 }

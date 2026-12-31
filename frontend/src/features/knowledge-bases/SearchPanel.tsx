@@ -4,6 +4,7 @@ import { formatPassageSource } from '../../lib/drive'
 import { messageFor } from '../../lib/errors'
 import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
 import { type SearchState, useSearch } from './useSearch'
+import { MAIN_BUTTON } from '../agents/styles'
 
 interface Props {
   orgId: string
@@ -69,7 +70,7 @@ export function SearchPanel({ orgId, knowledgeBaseIds }: Props) {
             aria-describedby={error !== null ? errorId : undefined}
             className="w-full max-w-xl rounded-lg border border-edge px-3 py-2 text-sm"
           />
-          <button type="submit" className="rounded-lg bg-ink px-4 py-2 text-sm text-page">
+          <button type="submit" className={MAIN_BUTTON}>
             Rechercher
           </button>
         </div>

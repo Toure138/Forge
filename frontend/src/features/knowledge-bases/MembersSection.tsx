@@ -10,6 +10,8 @@ import { formatDate } from '../../lib/format'
 import { KB_ROLE_LABELS, LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { MoreAbout } from '../layout/MoreAbout'
 import { type ActionOutcome, useKbMembers } from './useKbMembers'
+import { CONFIRM_BUTTON, CONFIRM_DANGER, QUIET_DANGER, SMALL_BUTTON, SMALL_FIELD } from '../agents/styles'
+import { Icon } from '../layout/Icon'
 
 interface Props {
   orgId: string
@@ -28,9 +30,7 @@ interface Props {
   onLeft: () => void
 }
 
-const cell = 'px-3 py-2 text-left align-middle'
-const button = 'rounded border border-edge px-2 py-1 text-sm disabled:opacity-50'
-const select = 'rounded border border-edge bg-field px-2 py-1 text-sm'
+const cell = 'px-2 py-2 split:px-3 text-left align-middle'
 
 const LEVELS: readonly KnowledgeBaseLevel[] = ['standard', 'confidential']
 /** Order of a member's row: from the most rights to the least. */
@@ -85,14 +85,7 @@ export function MembersSection({
   }
 
   return (
-    <div className="space-y-6">
-      <LevelSection
-        level={kb.level}
-        canManage={canManage}
-        busy={busy}
-        outcome={outcome?.scope === 'level' ? outcome : null}
-        onChange={kb.changeLevel}
-      />
+    <div className="space-y-8">
       <section aria-labelledby={headingId} className="space-y-3">
         <h3 id={headingId} className="font-semibold">
           Membres
@@ -115,7 +108,6 @@ export function MembersSection({
               <thead className="border-b border-line text-muted">
                 <tr>
                   <th className={cell}>Nom</th>
-                  <th className={cell}>Email</th>
                   <th className={cell}>Rôle</th>
                   {canManage && (
                     <th className={cell}>
@@ -143,6 +135,13 @@ export function MembersSection({
         )}
         {canManage && <AddMemberForm busy={busy} onAdd={kb.add} />}
       </section>
+      <LevelSection
+        level={kb.level}
+        canManage={canManage}
+        busy={busy}
+        outcome={outcome?.scope === 'level' ? outcome : null}
+        onChange={kb.changeLevel}
+      />
     </div>
   )
 }
@@ -205,7 +204,7 @@ function LevelSection({
               value={choice}
               disabled={busy || confirming}
               onChange={(e) => isLevel(e.target.value) && setChoice(e.target.value)}
-              className={select}
+              className={SMALL_FIELD}
             >
               {LEVELS.map((value) => (
                 <option key={value} value={value}>
@@ -217,7 +216,7 @@ function LevelSection({
               type="button"
               disabled={busy || confirming || choice === level}
               onClick={() => setConfirming(true)}
-              className={button}
+              className={SMALL_BUTTON}
             >
               Changer le niveau
             </button>
@@ -228,7 +227,7 @@ function LevelSection({
         <div
           role="alertdialog"
           aria-label="Changer le niveau de la base"
-          className="space-y-2 rounded border border-warn bg-control p-3 text-sm"
+          className="space-y-3 rounded-lg border border-warn bg-page p-4 text-sm"
         >
           <p className="font-medium">{`${LEVEL_LABELS[level]} → ${LEVEL_LABELS[choice]}`}</p>
           <p>{LEVEL_EFFECTS[choice]}</p>
@@ -237,7 +236,7 @@ function LevelSection({
               type="button"
               disabled={busy}
               onClick={() => void onConfirm()}
-              className="rounded bg-ink px-2 py-1 text-page disabled:opacity-50"
+              className={CONFIRM_BUTTON}
             >
               Confirmer le changement
             </button>
@@ -247,7 +246,7 @@ function LevelSection({
                 setConfirming(false)
                 setChoice(level)
               }}
-              className={button}
+              className={SMALL_BUTTON}
             >
               Annuler
             </button>
@@ -279,10 +278,12 @@ function MemberRow({
   const { name } = member
 
   return (
-    <tr className="border-b border-line">
+    <>
+    <tr className={confirming ? '' : 'border-b border-line'}>
       {/* Untrusted (FR-59): React text only. */}
       <td className={cell}>
-        {name}
+        <span className="font-medium">{name}</span>
+        <span className="block text-muted wrap-anywhere">{member.email}</span>
         {member.added_as_admin_at !== null && (
           // FR-12, AC-17: shown to every member while the membership lasts.
           <span className="block text-xs text-warn">
@@ -290,16 +291,15 @@ function MemberRow({
           </span>
         )}
       </td>
-      <td className={`${cell} break-all`}>{member.email}</td>
       <td className={cell}>
         {canManage ? (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <select
               aria-label={`Rôle de ${name}`}
               value={role}
               disabled={busy}
               onChange={(e) => isKbRole(e.target.value) && setRole(e.target.value)}
-              className={select}
+              className={`${SMALL_FIELD} max-split:w-28`}
             >
               {ROLES.map((value) => (
                 <option key={value} value={value}>
@@ -307,27 +307,44 @@ function MemberRow({
                 </option>
               ))}
             </select>
-            <button
-              type="button"
-              disabled={busy || role === member.role}
-              onClick={() => onChangeRole(role)}
-              aria-label={`Changer le rôle de ${name}`}
-              className={button}
-            >
-              Changer le rôle
-            </button>
+            {role !== member.role && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onChangeRole(role)}
+                aria-label={`Changer le rôle de ${name}`}
+                className={CONFIRM_BUTTON}
+              >
+                Changer le rôle
+              </button>
+            )}
           </div>
         ) : (
           KB_ROLE_LABELS[member.role]
         )}
       </td>
       {canManage && (
-        <td className={cell}>
-          {confirming ? (
+        <td className={`${cell} text-right`}>
+          <button
+            type="button"
+            disabled={busy || confirming}
+            onClick={() => setConfirming(true)}
+            aria-label={`Retirer ${name} de la base`}
+            className={QUIET_DANGER}
+          >
+            <Icon name="remove" className="size-4 split:hidden" />
+            <span className="max-split:hidden">Retirer</span>
+          </button>
+        </td>
+      )}
+    </tr>
+    {confirming && (
+      <tr className="border-b border-line">
+        <td colSpan={3} className="p-3">
             <div
               role="alertdialog"
               aria-label={leaving === null ? `Retirer ${name} de la base` : `Quitter la base ${leaving}`}
-              className="space-y-2 rounded border border-danger bg-control p-2"
+              className="space-y-3 rounded-lg border border-danger bg-page p-4 text-sm"
             >
               <p>
                 {leaving === null
@@ -342,29 +359,19 @@ function MemberRow({
                     setConfirming(false)
                     onRemove()
                   }}
-                  className="rounded bg-danger px-2 py-1 text-page disabled:opacity-50"
+                  className={CONFIRM_DANGER}
                 >
                   {leaving === null ? 'Confirmer le retrait' : 'Quitter la base'}
                 </button>
-                <button type="button" onClick={() => setConfirming(false)} className={button}>
+                <button type="button" onClick={() => setConfirming(false)} className={SMALL_BUTTON}>
                   Annuler
                 </button>
               </div>
             </div>
-          ) : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirming(true)}
-              aria-label={`Retirer ${name} de la base`}
-              className="rounded border border-danger px-2 py-1 text-danger disabled:opacity-50"
-            >
-              Retirer
-            </button>
-          )}
         </td>
-      )}
-    </tr>
+      </tr>
+    )}
+    </>
   )
 }
 
@@ -422,7 +429,7 @@ function AddMemberForm({
             onChange={(e) => setEmail(e.target.value)}
             aria-invalid={error !== null}
             aria-describedby={error !== null ? errorId : undefined}
-            className="rounded border border-edge px-2 py-1 text-sm"
+            className={SMALL_FIELD}
           />
         </div>
         <div className="flex flex-col gap-1">
@@ -434,7 +441,7 @@ function AddMemberForm({
             aria-describedby={roleHelpId}
             value={role}
             onChange={(e) => isKbRole(e.target.value) && setRole(e.target.value)}
-            className={select}
+            className={SMALL_FIELD}
           >
             {NEW_MEMBER_ROLES.map((value) => (
               <option key={value} value={value}>
@@ -443,7 +450,7 @@ function AddMemberForm({
             ))}
           </select>
         </div>
-        <button type="submit" disabled={busy} className={button}>
+        <button type="submit" disabled={busy} className={SMALL_BUTTON}>
           Ajouter à la base
         </button>
       </div>
