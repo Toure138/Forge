@@ -16,6 +16,11 @@ Owner or Admin of the organization who is not a member of the base, 403
 passage given to the user, and cited by that answer, can be opened: no id of a passage is ever
 taken from the request.
 
+GET  /conversations/{conversation_id}/messages/{message_id}/calculations/{n} -> `CalculationView`
+GET  .../calculations/{n}/rows/{row} and .../calculations/{n}/left-out -> `CalculationRows`: the
+calculation of an answer on an attached sheet, made again now (spec 048); 409
+`calculation_unavailable` once the file is gone, or is not the same
+
 GET  /conversations/{conversation_id}/messages/{message_id}/file -> `ResultFileCheck` (spec 036)
 POST /conversations/{conversation_id}/messages/{message_id}/file -> the result of the Analyst or of
 a Mission as a Word or PowerPoint file, with the rights of the moment (`results:download`)
@@ -26,15 +31,19 @@ result of a Mission, in a file created in the person's Google Drive (spec 044, `
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Path, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
 from app.api.dependencies import CatalogDep, ClockDep, FileAccessDep, SettingsDep, StoreDep
 from app.api.routes.agents import model_chooser
+from app.calculation.process import Answer
+from app.calculation.values import MAX_ROWS
 from app.core.authz import OrgContext, require
 from app.db.context import RequestDbDep
+from app.schemas.calculations import Calculation, CalculationRows, CalculationView
 from app.schemas.conversations import (
     ConversationEntry,
     ConversationPage,
@@ -58,6 +67,15 @@ from app.services import (
     mission_exports,
     result_files,
 )
+from app.services.attached_tables import AttachedOriginals
+from app.services.calculations import (
+    Calculations,
+    OutOfReach,
+    calculation_unavailable,
+    rows_of,
+    view_of,
+)
+from app.services.search import AttachedTo, Passage
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
@@ -98,6 +116,91 @@ async def open_citation(
         retention_days=settings.conversation_retention_days,
         drive_check=drive_check,
     )
+
+
+@dataclass(frozen=True)
+class CalculationOfAnswer:
+    """The calculation `n` of an answer of this person, that each route makes again."""
+
+    n: int
+    calculation: Calculation
+    access: AttachedOriginals
+    calculations: Calculations
+
+    async def again(
+        self, row: int | None = None, *, left_out: bool = False
+    ) -> tuple[Answer, list[Passage]]:
+        try:
+            return await self.calculations.again(
+                self.access, self.calculation, row=row, left_out=left_out
+            )
+        except OutOfReach:
+            raise calculation_unavailable() from None
+
+
+async def _calculation_of_answer(
+    conversation_id: UUID,
+    message_id: UUID,
+    n: Annotated[int, Path(ge=1)],
+    ctx: Annotated[OrgContext, require("configured_agents:use")],
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    store: StoreDep,
+    request: Request,
+) -> CalculationOfAnswer:
+    kept = await conversations.calculations_of(
+        db,
+        ctx,
+        conversation_id,
+        message_id,
+        now=clock.now(),
+        retention_days=settings.conversation_retention_days,
+    )
+    await db.release()  # calculating takes a while
+    one = next((one for one in kept if one.n == n), None)
+    if one is None:
+        raise calculation_unavailable()
+    state = request.app.state
+    access = AttachedOriginals(
+        state.engine, ctx.principal, ctx.organization_id, AttachedTo(conversation_id), store
+    )
+    return CalculationOfAnswer(n, one.calculation, access, state.calculations)
+
+
+CalculationDep = Annotated[CalculationOfAnswer, Depends(_calculation_of_answer)]
+_CALCULATION = "/{conversation_id}/messages/{message_id}/calculations/{n}"
+
+
+@router.get(_CALCULATION, name="get_answer_calculation", response_model=CalculationView)
+async def get_answer_calculation(one: CalculationDep) -> CalculationView:
+    return view_of(one.n, *await one.again())
+
+
+@router.get(
+    _CALCULATION + "/rows/{row}",
+    name="get_answer_calculation_rows",
+    response_model=CalculationRows,
+)
+async def get_answer_calculation_rows(
+    row: Annotated[int, Path(ge=0, le=MAX_ROWS)], one: CalculationDep
+) -> CalculationRows:
+    """`row`: its place in the result, from 0."""
+    answer, _ = await one.again(row)
+    if not answer.origin:
+        raise calculation_unavailable()
+    return rows_of(answer)
+
+
+@router.get(
+    _CALCULATION + "/left-out",
+    name="get_answer_calculation_left_out",
+    response_model=CalculationRows,
+)
+async def get_answer_calculation_left_out(one: CalculationDep) -> CalculationRows:
+    """The rows of the file that the calculation did not count (FR-4)."""
+    answer, _ = await one.again(left_out=True)
+    return rows_of(answer)
 
 
 FileUser = Annotated[OrgContext, require("results:download")]

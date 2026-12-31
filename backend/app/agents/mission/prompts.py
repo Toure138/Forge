@@ -857,8 +857,23 @@ def recipe_messages(
     today: date,
     problem: RecipeProblem | None = None,
 ) -> list[BaseMessage]:
-    """What proposes a calculation on `tables`: their columns and a few rows, fewer when they do not
-    fit (FR-18). `ValueError`: not even their columns."""
+    """What proposes a calculation on `tables` for a task (`recipe_request`)."""
+    return recipe_request(
+        RECIPE_PROMPT, _request(asked), tables, today=today, problem=problem, most=RECIPE_BYTES
+    )
+
+
+def recipe_request(
+    system: str,
+    request: str,
+    tables: Sequence[RecipeInput],
+    *,
+    today: date,
+    problem: RecipeProblem | None,
+    most: int,
+) -> list[BaseMessage]:
+    """The columns of `tables` and a few rows, fewer when they do not fit in `most` bytes (FR-18);
+    `request`: what is asked, in its zones. `ValueError`: not even the columns fit."""
     for rows in range(SAMPLE_ROWS, -1, -1):
         content = RECIPE_TEMPLATE.format(
             tables="\n".join(
@@ -872,12 +887,12 @@ def recipe_messages(
                 for n, table in enumerate(tables)
             ),
             today=today.isoformat(),
-            request=_request(asked),
+            request=request,
             again="" if problem is None else RECIPE_AGAIN.format(problem=RECIPE_PROBLEMS[problem]),
             reminder=RECIPE_REMINDER,
         )
-        messages: list[BaseMessage] = [SystemMessage(RECIPE_PROMPT), HumanMessage(content)]
-        if input_bytes(messages) <= RECIPE_BYTES:
+        messages: list[BaseMessage] = [SystemMessage(system), HumanMessage(content)]
+        if input_bytes(messages) <= most:
             return messages
     raise ValueError("the columns of the tables do not fit in one call")
 
@@ -960,20 +975,22 @@ def _material(
             )
             for d in found
         ),
-        "calculations": _calculations(shown),
+        "calculations": calculation_elements(shown),
         "results": _results(list(zip(tasks, material.texts, strict=True))),
     }
 
 
-def _calculations(
-    calculations: Sequence[NamedCalculation], rows: Sequence[int] = (SHOWN_TO_WRITE, 30, 15, 5, 0)
+def calculation_elements(
+    calculations: Sequence[NamedCalculation],
+    rows: Sequence[int] = (SHOWN_TO_WRITE, 30, 15, 5, 0),
+    room: int = CALCULATIONS_BYTES,
 ) -> str:
-    """Their first rows, fewer when they do not fit all together."""
+    """Their first rows, fewer when they do not fit all together in `room` bytes."""
     for most in rows:
         written = "\n".join(_calculation(one, most) for one in calculations)
-        if len(written.encode("utf-8", "surrogatepass")) <= CALCULATIONS_BYTES:
+        if len(written.encode("utf-8", "surrogatepass")) <= room:
             return written
-    return _calculations(calculations[:-1], rows)
+    return calculation_elements(calculations[:-1], rows, room)
 
 
 def _calculation(one: NamedCalculation, most: int) -> str:
@@ -1125,7 +1142,7 @@ def emails_messages(
 
     def messages(shown: str) -> list[BaseMessage]:
         content = EMAILS_TEMPLATE.format(
-            calculations=_calculations(calculations, (5, 2, 0)),
+            calculations=calculation_elements(calculations, (5, 2, 0)),
             addresses=escape_text("\n".join(addresses[:SHOWN_ADDRESSES])),
             result=escape_text(shown),
             request=escape_text(request),

@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from app.schemas.answer_blocks import AnswerBlocks
+from app.schemas.calculations import CalculationFailure, CalculationRef
 from app.schemas.drive import DriveNotice
 from app.schemas.models import ModelId, ModelRef
 from app.schemas.search import CitedSource
@@ -31,6 +32,15 @@ class AttachmentsPartlyRead(BaseModel):
     code: Literal["attachments_partly_read"] = "attachments_partly_read"
     read: int = Field(ge=0)
     total: int = Field(gt=0)
+
+
+class CalculationFailed(BaseModel):
+    """No exact calculation could be made on the attached sheets, and the question asked for one, or
+    a number of the answer is in none of its sources (`doubtful`) (spec 048, FR-6)."""
+
+    code: Literal["calculation_failed"] = "calculation_failed"
+    cause: CalculationFailure
+    doubtful: bool = False
 
 
 # `unsourced` (spec 042, FR-11): written from the page shared with the browser copilot, without any
@@ -159,6 +169,9 @@ class RagResult(BaseModel):
     # Spec 013 (FR-13): the answer was cut, its maximum length being reached.
     truncated: bool = False
     blocks: AnswerBlocks = []  # spec 027 (FR-1)
+    # Spec 048: what Forge calculated for this answer, or why it could not.
+    calculations: list[CalculationRef] = []
+    calculation_failed: CalculationFailed | None = None
 
 
 # A spending limit was reached between two calls, or the maximum length of an answer.
@@ -194,5 +207,6 @@ class RagFinal(BaseModel):
     searched_question: str | None = None  # spec 008 (FR-4): as in `RagResult`
     truncated: bool = False  # spec 013 (FR-13): as in `RagResult`
     blocks: AnswerBlocks = []  # spec 027 (FR-1)
+    calculations: list[CalculationRef] = []  # spec 048: a failure comes in a `notice` event
     # Spec 040 (FR-7): in a discussion with « Forge », a base that the person may add.
     elsewhere: NamedBase | None = None

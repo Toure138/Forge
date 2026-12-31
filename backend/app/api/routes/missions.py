@@ -42,13 +42,11 @@ from app.api.routes.agents import AgentsUse, approved_mission, mission_view, pay
 from app.calculation.process import Answer
 from app.calculation.values import MAX_ROWS
 from app.core.authz import OrgContext, agent_not_found, require
-from app.core.errors import ApiError
 from app.db.context import RequestDb, RequestDbDep
 from app.schemas.calculations import (
     CalculationRows,
     CalculationView,
     KeptCalculation,
-    RowsOfTable,
 )
 from app.schemas.missions import (
     AnswerSending,
@@ -66,21 +64,19 @@ from app.services import (
     model_gateway,
     result_files,
 )
-from app.services.calculations import Calculations, OutOfReach, view_of
+from app.services.calculations import (
+    Calculations,
+    OutOfReach,
+    calculation_unavailable,
+    rows_of,
+    view_of,
+)
 from app.services.conversations import conversation_not_found
 from app.services.document_access import DocumentAccess
 from app.services.missions import Mission
 from app.services.search import Passage
 
 _XLSX: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-
-
-def calculation_unavailable() -> ApiError:
-    return ApiError(
-        409,
-        "calculation_unavailable",
-        "This calculation cannot be made again: a document changed or is out of reach.",
-    )
 
 
 router = APIRouter(prefix="/missions", tags=["missions"])
@@ -156,7 +152,14 @@ def _access(ctx: OrgContext, request: Request, kept: Sequence[KeptCalculation]) 
         state.engine,
         ctx.principal,
         ctx.organization_id,
-        list({table.knowledge_base_id for one in kept for table in one.calculation.tables}),
+        list(
+            {
+                table.knowledge_base_id
+                for one in kept
+                for table in one.calculation.tables
+                if table.knowledge_base_id is not None
+            }
+        ),
         drive=state.drive,
         embedder=state.embedder,
         settings=state.settings,
@@ -166,14 +169,22 @@ def _access(ctx: OrgContext, request: Request, kept: Sequence[KeptCalculation]) 
 
 
 async def _made_again(
-    ctx: OrgContext, request: Request, kept: Sequence[KeptCalculation], n: int, row: int | None
+    ctx: OrgContext,
+    request: Request,
+    kept: Sequence[KeptCalculation],
+    n: int,
+    row: int | None,
+    *,
+    left_out: bool = False,
 ) -> tuple[Answer, list[Passage]]:
     one = next((one for one in kept if one.n == n), None)
     if one is None:
         raise calculation_unavailable()
     calculations: Calculations = request.app.state.calculations
     try:
-        return await calculations.again(_access(ctx, request, [one]), one.calculation, row=row)
+        return await calculations.again(
+            _access(ctx, request, [one]), one.calculation, row=row, left_out=left_out
+        )
     except OutOfReach:
         raise calculation_unavailable() from None
 
@@ -206,9 +217,20 @@ async def get_calculation_rows(
     answer, _ = await _made_again(ctx, request, kept, n, row)
     if not answer.origin:
         raise calculation_unavailable()
-    return CalculationRows(
-        tables=[RowsOfTable(table=table, rows=rows) for table, rows in answer.origin]
-    )
+    return rows_of(answer)
+
+
+@router.get(
+    "/{mission_id}/calculations/{n}/left-out",
+    name="get_calculation_left_out",
+    response_model=CalculationRows,
+)
+async def get_calculation_left_out(
+    mission_id: UUID, n: int, ctx: MissionsUse, db: RequestDbDep, request: Request
+) -> CalculationRows:
+    """The rows of the files that the calculation did not count (spec 048, FR-4)."""
+    kept = await _kept(db, ctx, request, mission_id)
+    return rows_of((await _made_again(ctx, request, kept, n, None, left_out=True))[0])
 
 
 @router.get(

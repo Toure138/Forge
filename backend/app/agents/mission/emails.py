@@ -134,6 +134,11 @@ def _basis(
     if one is None:
         return Basis(subject=template.subject, text=template.text, recipients=template.recipients)
     made, rows = one.made, Rows.of(one.made.result)
+    tables = [
+        (table.knowledge_base_id, table)
+        for table in made.calculation.tables
+        if table.knowledge_base_id is not None
+    ]
     names = {source.document_id: source.document_name for source in made.sources}
     bases = {source.knowledge_base_id for source in made.sources}
     if None in bases or rows.total > len(rows.rows):
@@ -150,11 +155,11 @@ def _basis(
             asked=made.calculation.asked,
             tables=tuple(
                 FixedTable(
-                    knowledge_base_id=table.knowledge_base_id,
+                    knowledge_base_id=base,
                     name=names[table.document_id],
                     sheet=table.sheet,
                 )
-                for table in made.calculation.tables
+                for base, table in tables
             ),
             columns=rows.columns,
             units=rows.units,

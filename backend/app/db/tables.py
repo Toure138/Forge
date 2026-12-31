@@ -1516,7 +1516,15 @@ conversation_messages = Table(
     Column("model_id", Text),
     Column("configured_agent_id", Uuid),
     Column("action", JSONB),
+    # Spec 048 (migration 0042): as those of a Mission.
+    Column("calculations", JSONB, nullable=False, server_default=text("'[]'::jsonb")),
     UniqueConstraint("conversation_id", "seq"),
+    CheckConstraint(
+        "jsonb_typeof(calculations) = 'array' AND jsonb_array_length(calculations) <= 8 "
+        "AND pg_column_size(calculations) <= 200000 "
+        "AND (role = 'assistant' OR calculations = '[]'::jsonb)",
+        name="calculations",
+    ),
     _conversation_fk(),
     CheckConstraint(_in("role", MESSAGE_ROLE_VALUES), name="role"),
     CheckConstraint(

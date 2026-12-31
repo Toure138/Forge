@@ -118,6 +118,10 @@ def _plain(cell: Decimal | datetime | Doubt | None) -> Decimal | datetime | None
     return None if isinstance(cell, Doubt) else cell
 
 
+# The code of a currency is one of ours: people write it, and read it, in another way.
+SHOWN_UNITS: Final = {"XOF": "FCFA"}
+
+
 def written(cell: Cell, unit: str | None = None, *, space: str = " ") -> str:
     """A value as a person reads it in French: « 1 234,50 € », « 03/04/2026 »."""
     if cell is None:
@@ -137,7 +141,7 @@ def written(cell: Cell, unit: str | None = None, *, space: str = " ") -> str:
     sign, whole = ("-", whole[1:]) if whole.startswith("-") else ("", whole)
     grouped = f"{int(whole):,}".replace(",", space)
     number = f"{sign}{grouped},{rest}" if rest else f"{sign}{grouped}"
-    return number if unit is None else f"{number}{space}{unit}"
+    return number if unit is None else f"{number}{space}{SHOWN_UNITS.get(unit, unit)}"
 
 
 def plain_digits(value: Decimal) -> str:

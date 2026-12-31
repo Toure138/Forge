@@ -18,7 +18,7 @@ from app.core.llm.catalog import Catalog, ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.analyses import AnalysisLimit
-from app.schemas.calculations import KeptCalculation
+from app.schemas.calculations import KeptCalculation, read_calculations
 from app.schemas.conversations import (
     AskedAgent,
     Continuation,
@@ -197,6 +197,7 @@ async def _rag_page(
             answer.c.model_id,
             answer.c.configured_agent_id,
             answer.c.action,
+            answer.c.calculations,
         )
         .select_from(
             question.join(
@@ -227,6 +228,7 @@ async def _rag_page(
             _references(row.citations, conversation_id),
             [],
             row.page_site,
+            calculations=read_calculations(row.calculations),
             given=None
             if row.mode is None
             else Given(row.mode, row.model_id, row.configured_agent_id, row.action),
@@ -408,7 +410,7 @@ async def _mission_page(
                 None if answer is None else _references(row.citations, conversation_id, read),
                 row.limits,
                 mission=missions.view(missions.from_row(row), names, now=now),
-                calculations=missions.read_calculations(row.calculations),
+                calculations=read_calculations(row.calculations),
                 web=missions.read_web(row.web),
                 outside=missions.read_outside(row.outside),
                 confidential=row.label == "private_confidential",

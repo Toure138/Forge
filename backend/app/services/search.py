@@ -914,6 +914,22 @@ class OriginalFile:
     mime_type: str | None = field(default=None, repr=False)
 
 
+TABLE_MEDIA: Final[frozenset[str]] = frozenset({"xlsx", "csv"})
+
+
+async def attached_tables(db: RequestDb, user_id: UUID, attached: AttachedTo) -> list[UUID]:
+    """The sheets attached to a conversation that a person may read now, the first one first
+    (spec 048)."""
+    c, d = tables.chunks, tables.documents
+    statement = (
+        _citable_chunks(_organization(db), user_id, None, kb_ids=(), attached=attached)
+        .add_columns(d.c.id)
+        .where(d.c.media_type.in_(TABLE_MEDIA), c.c.ordinal == 0)
+        .order_by(d.c.created_at, d.c.id)
+    )
+    return [row.id for row in await _rows(db, user_id, statement)]
+
+
 async def original_file(
     db: RequestDb,
     user_id: UUID,
@@ -922,14 +938,16 @@ async def original_file(
     *,
     drive: DriveReader | None = None,
     allowed_files: Collection[str] = (),
+    attached: AttachedTo | None = None,
 ) -> OriginalFile | None:
-    """The document that `user_id` may read now in the bases `kb_ids`, by the same filters as its
-    passages; None: nothing to read, whatever the reason."""
-    if not kb_ids:
+    """The document that `user_id` may read now in the bases `kb_ids`, or among the files of the
+    conversation `attached`, by the same filters as its passages; None: nothing to read, whatever
+    the reason."""
+    if not kb_ids and attached is None:
         return None
     c, d, i = tables.chunks, tables.documents, tables.drive_items
     statement = (
-        _citable_chunks(_organization(db), user_id, drive, kb_ids=kb_ids)
+        _citable_chunks(_organization(db), user_id, drive, kb_ids=kb_ids, attached=attached)
         .add_columns(
             *_passage_columns(), literal(0.0).label("score"), d.c.media_type, i.c.mime_type
         )

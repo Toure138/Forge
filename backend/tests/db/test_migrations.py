@@ -970,8 +970,11 @@ def test_chunks_vector_dimension_and_unique_ordinal(
     for dimension in (EMBEDDING_DIMENSION - 1, EMBEDDING_DIMENSION + 1, 3):
         bad = {"embedding": vector_literal(dimension=dimension)}
         assert chunks.rejects(errors.DataException, bad), dimension
-    for missing in ("embedding", "embedding_model", "text", "heading_path"):
+    for missing in ("text", "heading_path"):
         assert chunks.rejects(errors.NotNullViolation, {missing: None}), missing
+    # Spec 047: only a passage of a conversation goes without a vector, and without its model too.
+    for missing in ({"embedding": None}, {"embedding_model": None}):
+        assert chunks.rejects(errors.CheckViolation, missing), missing
 
     document = uuid.uuid4()
     first = {"document_id": document, "ordinal": 0}
@@ -1270,6 +1273,15 @@ MESSAGE_CHECKS: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {
         ],
     ),
     "seq": ([{"seq": 0}, {"seq": 41}], [{"seq": -1}]),
+    "calculations": (  # spec 048
+        [{"calculations": Jsonb([])}, {"calculations": Jsonb([{}] * 8)}],
+        [
+            {"calculations": Jsonb({})},
+            {"calculations": Jsonb([{}] * 9)},
+            {"calculations": Jsonb(["x" * 200_001])},
+            {"role": "user", "outcome": None, "citations": Jsonb([]), "calculations": Jsonb([{}])},
+        ],
+    ),
 }
 
 

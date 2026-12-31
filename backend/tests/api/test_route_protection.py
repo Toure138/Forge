@@ -193,7 +193,7 @@ def test_agent_routes_declare_agents_use() -> None:
         for r in agent_routes.values()
         if r.path.startswith("/api/missions") and r.name not in MISSION_EMAIL_ROUTES
     }
-    assert len(of_missions) == 10
+    assert len(of_missions) == 11
     for name, route in of_missions.items():
         # Spec 036: a workbook is a file made from a result.
         expected = "results:download" if name == "download_workbook" else "agents:use"
@@ -328,6 +328,16 @@ KNOWLEDGE_BASE_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
     ),
     # T051 (FR-49): the conversation must be the user's, and the base of the passage readable now
     # (checked by the service at each opening, plan « Note après T052 »).
+    # Spec 048: the calculation of an answer, like its citations.
+    **{
+        f"get_answer_calculation{name}": (
+            "GET",
+            "/api/conversations/{conversation_id}/messages/{message_id}/calculations/{n}" + path,
+            {"configured_agents:use"},
+            False,
+        )
+        for name, path in (("", ""), ("_rows", "/rows/{row}"), ("_left_out", "/left-out"))
+    },
     "open_citation": (
         "GET",
         "/api/conversations/{conversation_id}/messages/{message_id}/citations/{n}",
@@ -908,7 +918,7 @@ def test_knowledge_base_routes_declare_expected_permissions() -> None:
     under `/knowledge-bases` or `/conversations`, and each one declares exactly its permission,
     through `require` or `require_kb`, opening the « administer » path only where the plan says
     so. Spec 006 adds the routes of the Drive mounts, listed apart (`DRIVE_MOUNT_ROUTES`)."""
-    assert len(KNOWLEDGE_BASE_ROUTES) == 18
+    assert len(KNOWLEDGE_BASE_ROUTES) == 21
     routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
     base_routes = {
         name

@@ -92,11 +92,12 @@ class Limits(_Strict):
 class Request(_Strict):
     """`describe`: what the tables are, without calculating. `calculate`: every calculation, in
     order; `origin`: a row of one result, by the positions of both, to have the rows behind it.
+    `left_out`: the rows of the files behind no row of the last result (spec 048).
     `workbook`: the file of the results `shown`, all of them when empty."""
 
     files: tuple[SourceFile, ...]
     limits: Limits
-    kind: Literal["describe", "calculate", "origin", "workbook"] = "describe"
+    kind: Literal["describe", "calculate", "origin", "left_out", "workbook"] = "describe"
     calculations: tuple[Asked, ...] = ()
     origin: tuple[int, int] | None = None
     shown: tuple[int, ...] = ()
@@ -167,6 +168,7 @@ class CalculationResult(_Strict):
     # The cells that hold an address (row, column of `result`) with a value that also went to
     # someone else: a match had several rows for it, so nobody knows whose it is (spec 041).
     ambiguous: tuple[tuple[int, int], ...] = ()
+    left_out: int = 0  # rows that were read, and are behind no row of the result
 
 
 class Answer(_Strict):
@@ -269,7 +271,8 @@ def _calculated(request: Request, sheets: Sequence[tuple[int, Sheet]]) -> Answer
             shared.setdefault(line, set()).update(of)
         view = _view(asked, result, sentences, sorted(used), sheets, names)
         doubtful = _ambiguous(result.table, shared, sheets)
-        view = view.model_copy(update={"ambiguous": doubtful})
+        out = sum(len(rows) for _, rows in _left_out(result, sorted(used), sheets))
+        view = view.model_copy(update={"ambiguous": doubtful, "left_out": out})
         done.append(view)
         explained = _explained(view, [sheets[n] for n in sorted(used)], names)
         if any(
@@ -284,6 +287,10 @@ def _calculated(request: Request, sheets: Sequence[tuple[int, Sheet]]) -> Answer
     if request.kind == "origin":
         origin = _origin(request, results, sheets, names)
         return Answer(calculations=tuple(done), origin=origin)
+    if request.kind == "left_out" and results:
+        out_of = _left_out(results[-1][0], done[-1].tables, sheets)
+        shown = tuple((names[table], _numbered(sheets[table][1], rows)) for table, rows in out_of)
+        return Answer(calculations=tuple(done), origin=shown)
     if request.kind == "workbook":
         pages = [
             Page(
@@ -420,8 +427,21 @@ def _origin(
     for table, lines in sorted(by_table.items()):
         source = sheets[table][1].table
         kept = [row for row in source.rows if table_and_line(row.lines[0])[1] in lines]
-        found.append((names[table], _rows(source.columns, kept, SHOWN_ROWS, numbered=True)))
+        found.append((names[table], _numbered(sheets[table][1], kept)))
     return tuple(found)
+
+
+def _left_out(
+    result: Result, used: Sequence[int], sheets: Sequence[tuple[int, Sheet]]
+) -> list[tuple[int, list[Row]]]:
+    """The rows of the tables `used` that are behind no row of `result`, table by table."""
+    counted = {number for row in result.table.rows for number in row.lines}
+    found = [(n, [r for r in sheets[n][1].table.rows if r.lines[0] not in counted]) for n in used]
+    return [(n, rows) for n, rows in found if rows]
+
+
+def _numbered(sheet: Sheet, rows: Sequence[Row]) -> RowsView:
+    return _rows(sheet.table.columns, rows, SHOWN_ROWS, numbered=True)
 
 
 def _rows(

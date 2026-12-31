@@ -130,6 +130,16 @@ def surely_right(
     return _Text(answer.answer, answer.citations, calculated).right()
 
 
+def has_doubtful_numbers(
+    answer: VerifiedAnswer, calculated: Mapping[int, tuple[str, str]], *, strict: bool = False
+) -> bool:
+    """Whether a number of the answer to a question is in none of its sources (spec 048, FR-5).
+    `strict`: a calculation was needed and could not be made, so a number without a source beside
+    it is looked for in all of them, as it is when there is a calculation."""
+    nothing = {0: ("", "")} if strict and not calculated else {}
+    return bool(_Text(answer.answer, answer.citations, {**calculated, **nothing}).wrong_numbers())
+
+
 def ending_of(
     items: Sequence[ExpectedItem], findings: Sequence[Finding], *, short: bool
 ) -> MissionEnding:

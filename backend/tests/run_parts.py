@@ -80,6 +80,7 @@ SECURITY: Final = (
     "api/test_web_logs.py",
     "api/test_forge_bases.py",
     "api/test_immediate_attachments.py",  # spec 047
+    "api/test_attachment_calculations.py",  # spec 048
     "api/test_keep_attachment.py",
     "ingestion/test_light_reader.py",
     "api/test_forge_actions.py",

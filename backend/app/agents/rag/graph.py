@@ -5,8 +5,9 @@ l'agent »; FR-41, FR-42, FR-48, FR-50; spec 008, « Conception de l'agent »).
           -- follow-up --> contextualize --> retrieve
           -- otherwise --------------------> retrieve
     retrieve -- no passage --> no_documents --> END
+             -- a sheet is attached (spec 048) --> calculate --> generate
              -- k passages --> generate --> verify
-    verify -- `not_found`, first attempt --> rephrase
+    verify -- `not_found`, first attempt, nothing calculated --> rephrase
            -- otherwise --> END
     rephrase -- another wording --> retrieve_again -- a new passage --> generate
              -- none --> END                       -- none --> END
@@ -17,6 +18,9 @@ l'agent »; FR-41, FR-42, FR-48, FR-50; spec 008, « Conception de l'agent »).
   fit in the room paid for them (`prompts.within_room`, spec 013); no call to the chat model
   (AC-71);
 - `no_documents`: outcome `no_documents`, without the model (FR-48, AC-54);
+- `calculate` (spec 048): the model fills in a form, never run: which operations to make on the
+  attached sheets, or none. Forge checks them, then calculates (`RagContext.calculator`). Whatever
+  goes wrong is told to `generate`, that then may give no total;
 - `generate`: the messages of `prompts.build_messages`, then ONE call to the model, WITHOUT
   `bind_tools`; only its text is kept, a tool call it returns anyway is ignored (AC-51); its
   fragments are the only tokens to show (`stream_mode="messages"`, node `generate`). The only node
@@ -39,12 +43,12 @@ whose first call was paid before the run. The other calls pay for themselves: on
 limit refuses is a step that fails, hence skipped. `truncated` says that the maximum length stopped
 the answer.
 
-At most four calls to the model (spec 008, FR-7). Each node writes its step to the `custom`
-stream: `{"event": "step", "data": {...}}`, the data of the SSE `step` event (plan « Événements
-SSE »). A step of spec 008 that comes to nothing is told as `skipped`, without its cause (spec 026,
-FR-10). The dependencies come from the run's context, never from the state; the graph has NO
-checkpointer: its state holds passage texts, which no memory may keep (FR-62). The conversation's
-memory is written by the route, as messages.
+At most four calls to the model (spec 008, FR-7), and two more to calculate. Each node writes its
+step to the `custom` stream: `{"event": "step", "data": {...}}`, the data of the SSE `step` event
+(plan « Événements SSE »). A step of spec 008 that comes to nothing is told as `skipped`, without
+its cause (spec 026, FR-10). The dependencies come from the run's context, never from the state; the
+graph has NO checkpointer: its state holds passage texts, which no memory may keep (FR-62). The
+conversation's memory is written by the route, as messages.
 """
 
 import logging
@@ -53,10 +57,12 @@ from typing import Any, Literal, NotRequired, TypedDict
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.runnables import Runnable
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
+from pydantic import BaseModel
 
 from app.agents.rag.citations import (
     cited_chunk_ids,
@@ -64,6 +70,7 @@ from app.agents.rag.citations import (
     verify_citations,
 )
 from app.agents.rag.context import (
+    MadeCalculation,
     ModelCall,
     QueryEmbeddingError,
     RagContext,
@@ -129,6 +136,7 @@ class RagState(RagInput, total=False):
     citations: list[Citation]
     citations_removed: int
     page_excerpts: list[PageExcerpt]  # cited of the shared page; only with one
+    calculation: MadeCalculation | None  # spec 048: made or failed; None: nothing to calculate
 
 
 def _step(name: str, **details: Any) -> dict[str, Any]:
@@ -226,9 +234,11 @@ def _unless_over(state: RagState, following: str) -> str:
 
 def _after_retrieve(
     state: RagState, runtime: Runtime[RagContext]
-) -> Literal["generate", "no_documents"]:
-    has_something = state.get("passages") or _context(runtime).page is not None
-    return "generate" if has_something else "no_documents"
+) -> Literal["generate", "calculate", "no_documents"]:
+    context = _context(runtime)
+    if not state.get("passages") and context.page is None:
+        return "no_documents"
+    return "generate" if context.calculator is None or context.page else "calculate"
 
 
 async def no_documents(state: RagState) -> dict[str, Any]:
@@ -238,9 +248,11 @@ async def no_documents(state: RagState) -> dict[str, Any]:
 async def verify(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
     context = _context(runtime)
     runtime.stream_writer(_step("verification"))
-    draft, page = state["draft"], context.page
+    draft, page, made = state["draft"], context.page, state.get("calculation")
     of_page = () if page is None else page.passages
     provided = [*state.get("passages", ()), *of_page]
+    if made is not None:
+        draft, provided = made.sourced(draft), [*provided, *made.sources]
     shared = {passage.chunk_id for passage in of_page}
     cited = [chunk for chunk in cited_chunk_ids(draft, provided) if chunk not in shared]
     try:
@@ -248,6 +260,8 @@ async def verify(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any
     except Exception as error:
         raise RetrievalError("the citation check of a RAG run failed") from error
     result = verify_citations(draft, provided, citable | shared)
+    if made is not None:
+        result = made.settled(result)
     first = state.get("first")
     if first is not None and result.outcome != "answered":
         return {**first, "over": True}
@@ -271,7 +285,7 @@ async def verify(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any
 def _after_verify(state: RagState, runtime: Runtime[RagContext]) -> str:
     """One second chance, only when the model says it does not find (spec 008, FR-5)."""
     context = _context(runtime)
-    searched = context.robust and not _page_alone(context)
+    searched = context.robust and not _page_alone(context) and state.get("calculation") is None
     retry = searched and state.get("first") is None and state["outcome"] == "not_found"
     return "rephrase" if retry else END
 
@@ -287,9 +301,12 @@ def build(
     answering = model.for_answer() if isinstance(model, MeteredModel) else model
 
     async def ask(
-        messages: list[BaseMessage], context: RagContext, asked: BaseChatModel = model
+        messages: list[BaseMessage],
+        context: RagContext,
+        asked: Runnable[Any, AIMessage] = model,
     ) -> AIMessage:
-        # No `bind_tools`, no tool in the request: the model can only answer (FR-42, AC-51).
+        # No tool in the request, but for the form of `calculate`, which is read and never run: the
+        # model can only answer (FR-42, AC-51).
         await context.check_alive()
         response = await asked.ainvoke(messages)
         usage = response.usage_metadata
@@ -321,9 +338,20 @@ def build(
             return {"query": None}
         return {"query": None if same_query(query, question) else query}
 
+    async def calculate(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
+        runtime.stream_writer(_step("calculation"))
+        context = _context(runtime)
+        assert context.calculator is not None  # `_after_retrieve`
+
+        async def filled(messages: list[BaseMessage], form: type[BaseModel]) -> AIMessage:
+            return await ask(messages, context, model.bind_tools([form]))
+
+        question = state.get("query") or state["question"]
+        return {"calculation": await context.calculator.make(question, filled)}
+
     async def generate(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
         runtime.stream_writer(_step("generation"))
-        context = _context(runtime)
+        context, made = _context(runtime), state.get("calculation")
         messages = build_messages(
             state["question"],
             state["history"],
@@ -331,6 +359,7 @@ def build(
             context.instructions,
             context.as_table,
             context.page,
+            None if made is None else (made.rule, made.zone),
         )
         first = state.get("first")
         try:
@@ -377,13 +406,17 @@ def build(
     graph.add_node("contextualize", contextualize)
     graph.add_node("retrieve", retrieve)
     graph.add_node("no_documents", no_documents)
+    graph.add_node("calculate", calculate)
     graph.add_node("generate", generate)
     graph.add_node("verify", verify)
     graph.add_node("rephrase", rephrase)
     graph.add_node("retrieve_again", retrieve_again)
     graph.add_conditional_edges(START, _start, ["contextualize", "retrieve", "generate"])
     graph.add_edge("contextualize", "retrieve")
-    graph.add_conditional_edges("retrieve", _after_retrieve, ["generate", "no_documents"])
+    graph.add_conditional_edges(
+        "retrieve", _after_retrieve, ["generate", "calculate", "no_documents"]
+    )
+    graph.add_edge("calculate", "generate")
     graph.add_edge("no_documents", END)
     graph.add_conditional_edges(
         "generate", partial(_unless_over, following="verify"), ["verify", END]

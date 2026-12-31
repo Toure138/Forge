@@ -58,6 +58,7 @@ from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.agents import PartialAccess, RagOutcome
+from app.schemas.calculations import KeptCalculation, read_calculations
 from app.schemas.conversations import (
     AgentRef,
     ConversationEntry,
@@ -73,6 +74,7 @@ from app.services import (
     knowledge_bases,
     organizations,
     previews,
+    search,
     shown_sources,
     storage,
 )
@@ -367,6 +369,7 @@ class ConversationFiles:
     confidential: bool = False
     pages: bool = False
     immediate: int = 0  # read during their upload (spec 047): no vector ever finds them
+    tables: int = 0  # those that Forge can calculate on (spec 048), once they are read
 
     @property
     def by_vector(self) -> bool:
@@ -388,6 +391,9 @@ async def files_of(db: RequestDb, conversation_id: UUID) -> ConversationFiles:
             func.count().filter(waiting).label("not_ready"),
             func.count().filter(d.c.attachment_level == "confidential").label("confidential"),
             func.count().filter(d.c.reading == "immediate").label("immediate"),
+            func.count()
+            .filter(d.c.status == "indexed", d.c.media_type.in_(search.TABLE_MEDIA))
+            .label("tables"),
         )
         .select_from(d)
         .where(d.c.organization_id == organization_id)
@@ -409,6 +415,7 @@ async def files_of(db: RequestDb, conversation_id: UUID) -> ConversationFiles:
         row.confidential > 0 or "confidential" in pages,
         bool(pages),
         row.immediate,
+        row.tables,
     )
 
 
@@ -671,6 +678,7 @@ async def append_exchange(
     page: PageKept | None = None,
     page_excerpts: Sequence[PageExcerpt] = (),
     given_by: GivenBy | None = None,
+    calculations: Sequence[KeptCalculation] = (),
 ) -> UUID:
     """Append one exchange of a RAG conversation of the current user (FR-61, FR-62): the question
     (`user`), then the displayed answer (`assistant`: verified, "" for `no_source` and
@@ -686,7 +694,9 @@ async def append_exchange(
     numbers of `page_excerpts` only.
 
     Spec 040: `given_by`, in a discussion with « Forge ». The exchange of an analysis or of a
-    Mission has none: its plan tells its mode."""
+    Mission has none: its plan tells its mode.
+
+    Spec 048: `calculations`, what gives each one again, never a row of a file."""
     organization_id, user_id = _owner(db)
     m = tables.conversation_messages
     await db.connection.execute(_LOCK_CONVERSATION, {"key": _lock_key(conversation_id)})
@@ -725,6 +735,7 @@ async def append_exchange(
                 "model_id": None,
                 "configured_agent_id": None,
                 "action": null(),
+                "calculations": [],
             },
             {
                 **common,
@@ -751,6 +762,7 @@ async def append_exchange(
                 "action": null()
                 if given_by is None or given_by.action is None
                 else given_by.action,
+                "calculations": [one.model_dump(mode="json") for one in calculations],
             },
         ],
     )
@@ -814,6 +826,32 @@ async def _stored_reference(
             found: dict[str, Any] = reference
             return found
     raise citation_not_found()
+
+
+async def calculations_of(
+    db: RequestDb,
+    ctx: OrgContext,
+    conversation_id: UUID,
+    message_id: UUID,
+    *,
+    now: datetime,
+    retention_days: int,
+) -> list[KeptCalculation]:
+    """What gives again the calculations of an answer of the current user (spec 048); none for a
+    message of another conversation, or an answer that is not shown any more."""
+    await _require_own(db, ctx, conversation_id, now, retention_days)
+    organization_id, user_id = _owner(db)
+    m = tables.conversation_messages
+    statement = (
+        select(m.c.calculations)
+        .where(m.c.id == message_id)
+        .where(m.c.conversation_id == conversation_id)
+        .where(m.c.organization_id == organization_id)
+        .where(m.c.user_id == user_id)
+        .where(m.c.role == "assistant")
+        .where(m.c.discarded.is_(False))
+    )
+    return read_calculations((await db.connection.execute(statement)).scalar_one_or_none() or ())
 
 
 # Spec 006: whether the person may read a Drive file now (`drive_access.FileAccess`): its

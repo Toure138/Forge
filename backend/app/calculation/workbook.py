@@ -21,7 +21,15 @@ from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
 from app.calculation.sheet_reader import raw_sheets
-from app.calculation.values import Cell, Column, Table, decimals_of, distinct, written
+from app.calculation.values import (
+    SHOWN_UNITS,
+    Cell,
+    Column,
+    Table,
+    decimals_of,
+    distinct,
+    written,
+)
 
 MAX_BYTES: Final = 20 * 1024 * 1024
 LAST_SHEET: Final = "Calculs et sources"
@@ -102,7 +110,7 @@ def _written(pages: Sequence[Page], names: Sequence[str], now: datetime) -> byte
 
 def _title(column: Column) -> str:
     """The unit is told once, unless its name already does."""
-    unit = column.unit
+    unit = None if column.unit is None else SHOWN_UNITS.get(column.unit, column.unit)
     return column.name if unit is None or unit in column.name else f"{column.name} ({unit})"
 
 

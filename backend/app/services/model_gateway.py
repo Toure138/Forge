@@ -565,6 +565,8 @@ class RagRunUsage:
     # Spec 042 (FR-24): a question from the browser copilot, and whether a page came with it; None:
     # from Forge. Never its site.
     copilot_page: bool | None = None
+    # Spec 048: what was calculated on an attached sheet; None: nothing was asked for.
+    calculation: "CalculationUsage | None" = None
 
 
 def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
@@ -578,6 +580,8 @@ def rag_run_details(usage: RagRunUsage) -> dict[str, AuditDetailValue]:
         "output_tokens": usage.output_tokens,
         "second_search": usage.second_search,
     }
+    if usage.calculation is not None:
+        details |= usage.calculation.details()
     if usage.copilot_page is not None:
         details |= {"copilot": True, "page": usage.copilot_page}
     if usage.passage_document_ids is not None:
@@ -638,6 +642,13 @@ class CalculationUsage:
     @property
     def rows_range(self) -> str:
         return next((name for most, name in _ROWS if self.rows < most), "<=50000")
+
+    def details(self) -> dict[str, AuditDetailValue]:
+        told: dict[str, AuditDetailValue] = {"calculation_outcome": self.outcome}
+        if self.operations:
+            told["calculation_operations"] = AUDIT_ID_SEPARATOR.join(self.operations)
+            told["calculation_rows"] = self.rows_range
+        return told
 
 
 _ROWS: Final = ((100, "<100"), (1_000, "<1000"), (10_000, "<10000"))
@@ -711,11 +722,8 @@ def analysis_run_details(usage: AnalysisRunUsage) -> dict[str, AuditDetailValue]
             details["revisions"] = usage.tasks.revisions
         if usage.tasks.ending is not None:
             details["ending"] = usage.tasks.ending
-        if (made := usage.tasks.calculation) is not None:
-            details["calculation_outcome"] = made.outcome
-            if made.operations:
-                details["calculation_operations"] = AUDIT_ID_SEPARATOR.join(made.operations)
-                details["calculation_rows"] = made.rows_range
+        if usage.tasks.calculation is not None:
+            details |= usage.tasks.calculation.details()
         if (web := usage.tasks.web) is not None:
             details["web_searches"], details["web_pages"] = web.searches, web.pages
             details["web_agreements"], details["web_refused"] = web.agreements, web.refused

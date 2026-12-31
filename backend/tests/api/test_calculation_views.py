@@ -25,7 +25,7 @@ def test_the_result_cites_its_calculation_and_draws_it(kb_world: World) -> None:
     final = sales.result()
     assert (final["ending"], final["findings"]) == ("complete", [])
     assert [c["document_name"] for c in final["citations"]] == ["ventes.csv"]
-    assert final["calculations"] == [{"n": 2, "title": "Total par classe"}]
+    assert final["calculations"] == [{"n": 2, "title": "Total par classe", "doubtful": False}]
     assert numbers_in_brackets(final["text"]) == {1, 2}
     (block,) = final["blocks"]
     assert (block["state"], block["not_found"]) == ("ready", [])

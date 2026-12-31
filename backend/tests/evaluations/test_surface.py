@@ -476,6 +476,20 @@ ROUTES_ADDED_BY_045: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
+ROUTES_ADDED_BY_047: frozenset[tuple[str, str]] = frozenset(
+    {("POST", "/api/knowledge-bases/{kb_id}/documents/from-attachment")}
+)
+
+_CALCULATION = "/api/conversations/{conversation_id}/messages/{message_id}/calculations/{n}"
+ROUTES_ADDED_BY_048: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", _CALCULATION),
+        ("GET", _CALCULATION + "/rows/{row}"),
+        ("GET", _CALCULATION + "/left-out"),
+        ("GET", "/api/missions/{mission_id}/calculations/{n}/left-out"),
+    }
+)
+
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
 # not a direct one and is allowed.
@@ -594,6 +608,8 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_044
         | ROUTES_ADDED_BY_041
         | ROUTES_ADDED_BY_045
+        | ROUTES_ADDED_BY_047
+        | ROUTES_ADDED_BY_048
         | ROUTES_ADDED_BY_043
         | ROUTES_ADDED_BY_040
     )

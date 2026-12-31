@@ -2,14 +2,17 @@
 
 No worker runs here, and every call to the embedding service fails."""
 
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage, BaseMessage
 
 from app.agents.rag.prompts import PASSAGES_BYTES
+from tests.agents.missions import called
 from tests.api.test_attachment_checks import headers
 from tests.api.test_conversations import sse_events
 from tests.api.test_documents_upload import stored_files
@@ -25,6 +28,8 @@ from tests.fakes.encrypted_pdf import encrypted_pdf
 from tests.fakes.models import FakeModels
 
 SALES = b"Client;Montant\nAwa;12500\nKoffi;7500\nMoussa;4000\n"
+# With a sheet, what says first whether there is something to calculate (spec 048).
+NO_CALCULATION = called("Recipe", title="", operations=[])
 FORMATS = ["pdf", "docx", "xlsx", "pptx", "txt", "md", "csv", "html"]
 ABOUT = "Combien pour Awa ?"
 
@@ -41,6 +46,13 @@ def person(world: World, models: FakeModels | None = None, **settings: Any) -> T
     return world.client_as(
         world.carole, world.acme, models=models, embedder=down, settings=settings
     )
+
+
+def _saying(text: str) -> Callable[[Sequence[BaseMessage]], AIMessage]:
+    def answer(sent: Sequence[BaseMessage]) -> AIMessage:
+        return NO_CALCULATION if "call to Recipe" in str(sent[-1].content) else AIMessage(text)
+
+    return answer
 
 
 def give(client: TestClient, content: bytes, name: str, thread: str | None = None) -> Any:
@@ -80,7 +92,7 @@ def test_two_questions_without_worker_nor_embedding(world: World, kind: str) -> 
     assert listed["expires_at"] is not None
     mark = marks(world, document)[0]
     for question in ("Que dit ce fichier ?", "Et quoi d'autre ?"):
-        models = FakeModels(by_model={CLAUDE: [f"Ceci {mark}."] * 3})
+        models = FakeModels(by_model={CLAUDE: _saying(f"Ceci {mark}.")})
         final = events(person(world, models, rag_max_searches=1), thread, question)["final"]
         assert final["outcome"] == "answered"
         assert [c["attachment"] for c in final["citations"]] == [True]
@@ -114,7 +126,7 @@ def test_a_file_not_read_leaves_nothing(
 def test_a_small_file_is_given_whole(world: World) -> None:
     """AC-3, AC-4: every row, with its number in the file, and no notice."""
     thread, document = given(person(world), SALES, "ventes.csv")
-    models = FakeModels(by_model={CLAUDE: [f"12 500 {short(world, document)}."]})
+    models = FakeModels(by_model={CLAUDE: [NO_CALCULATION, f"12 500 {short(world, document)}."]})
     found = events(person(world, models), thread)
     sent = received_text(models)
     for row in ("Awa", "Koffi", "Moussa", "Ligne (titres : 1)"):
@@ -129,7 +141,7 @@ def test_a_large_file_gives_the_words_of_the_question_and_says_its_part(world: W
     rows = [f"Article{n};Rayon {n % 7};{n * 10}" for n in range(9_000)]
     content = "\n".join(["Article;Rayon;Prix", *rows, "Zorglub;Réserve;777"]).encode()
     thread, document = given(person(world), content, "stock.csv")
-    models = FakeModels(by_model={CLAUDE: [f"777 {marks(world, document)[-1]}."]})
+    models = FakeModels(by_model={CLAUDE: [NO_CALCULATION, f"777 {marks(world, document)[-1]}."]})
     found = events(person(world, models), thread, "Quel est le prix de Zorglub ?")
     sent = received_text(models)
     assert ["Zorglub", "Réserve", "777"][1] in sent and "777" in sent
@@ -146,7 +158,7 @@ def test_after_its_end_nothing_is_left_even_unswept(world: World) -> None:
     thread, document = given(client, SALES, "ventes.csv")
     path = f"/api/conversations/{thread}/attachments"
     assert client.get(f"{path}/{document}/original").content == SALES
-    models = FakeModels(by_model={CLAUDE: [f"12 500 {short(world, document)}."]})
+    models = FakeModels(by_model={CLAUDE: [NO_CALCULATION, f"12 500 {short(world, document)}."]})
     events(person(world, models), thread)
     assert give(client, SALES, "ventes.csv", thread).status_code == 409
     world.worker_query(
@@ -215,7 +227,7 @@ def test_beside_a_base_each_passage_is_given_once(kb_world: World) -> None:
         world.acme, "SELECT id FROM chunks WHERE knowledge_base_id = %s", base.id
     )
     answer = f"12 500 {short(world, document)}, 500 [{other['id'].hex[:8]}]."
-    models = FakeModels(by_model={CLAUDE: [answer]})
+    models = FakeModels(by_model={CLAUDE: [NO_CALCULATION, answer]})
     asking = world.client_as(world.carole, world.acme, models=models)
     final = events(asking, thread)["final"]
     sent = received_text(models)

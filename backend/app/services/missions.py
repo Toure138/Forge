@@ -40,7 +40,7 @@ from app.core.llm import Catalog, ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
 from app.schemas.agents import RagOutcome
-from app.schemas.calculations import KeptCalculation
+from app.schemas.calculations import KeptCalculation, read_calculations
 from app.schemas.missions import (
     MAX_FULL_REQUEST,
     AnswerSending,
@@ -312,16 +312,6 @@ async def finished(
         row.label,
         read_outside(row.outside),
     )
-
-
-def read_calculations(kept: Sequence[Any]) -> list[KeptCalculation]:
-    """Those of a row. One that the code of today cannot read is left out: a recipe is never
-    guessed, and the result is shown all the same."""
-    found = []
-    for one in kept:
-        with suppress(ValidationError):
-            found.append(KeptCalculation.model_validate(one))
-    return found
 
 
 def read_web(kept: Any) -> WebUse | None:

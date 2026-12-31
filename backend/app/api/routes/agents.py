@@ -138,6 +138,7 @@ from app.agents.checkpoints import conversation_checkpointer, kept_messages
 from app.agents.mission.cost import first_call_bytes as first_mission_call_bytes
 from app.agents.mission.crew import Crew
 from app.agents.proposal import agent as proposal
+from app.agents.rag.calculating import Failed, Made, QuestionCalculator
 from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext, RunClosed
 from app.agents.rag.graph import NAME as RAG_NAME
 from app.agents.rag.page import SharedPage, shared_page
@@ -194,6 +195,7 @@ from app.schemas.agents import (
     AgentInfo,
     AttachmentsNotReady,
     AttachmentsPartlyRead,
+    CalculationFailed,
     IncompleteReason,
     NamedBase,
     PartialAccess,
@@ -204,6 +206,7 @@ from app.schemas.agents import (
 )
 from app.schemas.answer_blocks import AnswerBlock, GalleryBlock
 from app.schemas.audit import AuditDetailValue
+from app.schemas.calculations import KeptCalculation
 from app.schemas.configured_agents import ConfiguredRunRequest
 from app.schemas.copilot import CopilotAccess, CopilotAsk, CopilotFinal, CopilotScope
 from app.schemas.missions import MissionOffer, MissionPlan, MissionView
@@ -241,12 +244,15 @@ from app.services import (
 from app.services import forge as forge_bases
 from app.services.analyses import Analysis
 from app.services.answer_blocks import blocks_of
+from app.services.attached_tables import AttachedOriginals
+from app.services.calculations import NotCalculable, refs_of
 from app.services.configured_agents import RunConfiguration
 from app.services.conversations import NO_FILES, ConversationFiles
 from app.services.document_access import PREPARATION, BasesNow, plugged_bases
 from app.services.drive_access import CheckBudget, DriveScope, FileAccess, Retrieval
 from app.services.missions import Mission
 from app.services.model_gateway import (
+    CalculationUsage,
     ModelRefusal,
     RagRunUsage,
     RefusalCode,
@@ -1648,7 +1654,8 @@ async def _start_rag(
                 stopped=stopped_answer_ids,
             )
         history = [(asked, answer or "") for asked, answer in checked]
-    size = answer_bytes(question, history, instructions, as_table, page)
+    calculates = scope.files.tables > 0 and copilot is None
+    size = answer_bytes(question, history, instructions, as_table, page, calculates)
     agent_name, configured_agent_id = agent.conversation_key
     with _opening(ctx, agent, mode, entry):
         async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
@@ -2753,7 +2760,23 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, run: PreparedRu
                 attached=attached,
             )
 
+    def sheets() -> AttachedOriginals:
+        if attached is None:  # the confidential ones are out of reach of this model by now
+            raise NotCalculable("no_table")
+        return AttachedOriginals(
+            engine, ctx.principal, ctx.organization_id, attached, request.app.state.store
+        )
+
+    calculator = None
+    if rag.files.tables and rag.copilot is None:
+        calculator = QuestionCalculator(
+            request.app.state.calculations,
+            sheets,
+            request.app.state.clock.now().date(),
+            able="tools" in entry.capabilities,
+        )
     return RagContext(
+        calculator=calculator,
         search=find,
         still_citable=citable,
         top_k=settings.rag_top_k + (search.IMMEDIATE_WHOLE if rag.files.immediate else 0),
@@ -3010,6 +3033,7 @@ def _rag_usage(rag: RagRun, state: dict[str, Any]) -> RagRunUsage:
         citations_kept=len(state["citations"]) + len(state.get("page_excerpts", ())),
         citations_removed=state["citations_removed"],
         outcome=state["outcome"],
+        calculation=_calculation_usage(state),
         drive=(
             drive_access.usage_details(
                 drive_access.total_usage(
@@ -3025,6 +3049,28 @@ def _rag_usage(rag: RagRun, state: dict[str, Any]) -> RagRunUsage:
 
 def _rag_input(rag: RagRun) -> dict[str, Any]:
     return {"question": rag.question, "history": rag.history}
+
+
+def _kept_calculations(state: Any) -> list[KeptCalculation]:
+    made = state.get("calculation")
+    return made.kept if isinstance(made, Made) else []
+
+
+def _calculation_failed(state: Any) -> CalculationFailed | None:
+    """What the person is told (spec 048, FR-6): nothing when a question that asks for no
+    calculation comes with a sheet that cannot be calculated on."""
+    failed = state.get("calculation")
+    if not isinstance(failed, Failed) or not (failed.asked or any(failed.doubtful)):
+        return None
+    return CalculationFailed(cause=failed.cause, doubtful=any(failed.doubtful))
+
+
+def _calculation_usage(state: Any) -> CalculationUsage | None:
+    made = state.get("calculation")
+    if isinstance(made, Made):
+        result = made.one.made.result
+        return CalculationUsage("done", result.operations, result.rows_read)
+    return CalculationUsage(made.cause) if isinstance(made, Failed) else None
 
 
 async def _append_exchange(
@@ -3048,6 +3094,7 @@ async def _append_exchange(
             page=None if rag.copilot is None else rag.copilot.kept,
             page_excerpts=state.get("page_excerpts", ()),
             given_by=rag.given_by,
+            calculations=_kept_calculations(state),
         )
         sources = await shown_sources.shown(tx, state["citations"])
         # A browser linked to the copilot opens no image of a document (spec 042).
@@ -3059,7 +3106,8 @@ async def _append_exchange(
     # The charts of a verified answer (spec 027), from the passages it cites, then its images (spec
     # 028): never kept.
     truncated = state.get("truncated", False)
-    charts = blocks_of(state["answer"], state["citations"], state["outcome"], truncated)
+    right = {one.n: one.right for one in _kept_calculations(state)}
+    charts = blocks_of(state["answer"], state["citations"], state["outcome"], truncated, right)
     return message_id, sources, [*charts, *gallery]
 
 
@@ -3124,6 +3172,8 @@ async def _invoke_rag(
             searched_question=state["query"],
             truncated=state.get("truncated", False),
             blocks=blocks,
+            calculations=refs_of(_kept_calculations(state)),
+            calculation_failed=_calculation_failed(state),
         ),
     )
 
@@ -3786,6 +3836,8 @@ async def _rag_events(
                         yield sse("token", {"text": text})
         for partly in rag.partly_read:
             yield sse("notice", partly.model_dump())
+        if (failed := _calculation_failed(state)) is not None:
+            yield sse("notice", failed.model_dump())
         message_id, sources, blocks = await _append_exchange(ctx, request, clock, run, rag, state)
         end.rag, end.result = _rag_usage(rag, state), "completed"
         final = RagFinal(
@@ -3796,6 +3848,7 @@ async def _rag_events(
             searched_question=state.get("query"),
             truncated=state.get("truncated", False),
             blocks=blocks,
+            calculations=refs_of(_kept_calculations(state)),
             elsewhere=await _elsewhere(ctx, request, rag, state),
         )
         if rag.copilot is not None:

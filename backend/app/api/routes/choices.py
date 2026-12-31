@@ -28,6 +28,8 @@ from app.agents.choice.facts import RecordFacts
 from app.agents.choice.prompts import EARLIER
 from app.agents.choice.rules import RULES_VERSION, Chosen, action_of, choose
 from app.agents.mission.cost import preparation_micros
+from app.agents.rag.calculating import ATTEMPTS as CALCULATION_ATTEMPTS
+from app.agents.rag.calculating import form_bytes
 from app.agents.rag.prompts import answer_bytes, contextualize_messages, rephrase_messages
 from app.agents.registry import AgentRegistry
 from app.api.dependencies import ClockDep
@@ -143,7 +145,9 @@ async def choose_mode(
             target_id=agent,
             details=details | {"model_id": entry.id, "provider": entry.provider},
         )
-    micros, cost_of = _most(chosen.mode, spec.capped(costliest), body.message, asked.history)
+    micros, cost_of = _most(
+        chosen.mode, spec.capped(costliest), body.message, asked.history, calculates=asked.sheets
+    )
     return ChoiceView(
         mode=chosen.mode,
         agent=agent,
@@ -187,13 +191,15 @@ async def _action(
 
 @dataclass(frozen=True)
 class _Asked:
-    """What a request comes with. `files_only`: files attached to a discussion without any base.
+    """What a request comes with. `files_only`: files attached to a discussion without any base;
+    `sheets`: one of the files can be calculated on (spec 048).
     `history`: the size of what goes with it, for its cost, never its content. `earlier`: the last
     requests of the person, the oldest first."""
 
     has_bases: bool
     confidential: bool
     files_only: bool = False
+    sheets: bool = False
     mission_waits: bool = False
     history: Sequence[tuple[str, str]] = ()
     earlier: Sequence[str] = ()
@@ -214,7 +220,15 @@ async def _asked(
             earlier = await conversations.requests_of(db, body.thread_id, EARLIER)
         has_bases = bool(scope.knowledge_base_ids)
         files_only = scope.files.total > 0 and not has_bases
-        return _Asked(has_bases, scope.confidential, files_only, waits, history, earlier[::-1])
+        return _Asked(
+            has_bases,
+            scope.confidential,
+            files_only,
+            scope.files.tables > 0,
+            waits,
+            history,
+            earlier[::-1],
+        )
     if not body.knowledge_base_ids:
         return _Asked(False, False)
     check_knowledge_base_ids(body.knowledge_base_ids, settings)
@@ -263,7 +277,12 @@ async def read_facts(
 
 
 def _most(
-    mode: Mode, entry: ModelEntry, message: str, history: Sequence[tuple[str, str]]
+    mode: Mode,
+    entry: ModelEntry,
+    message: str,
+    history: Sequence[tuple[str, str]],
+    *,
+    calculates: bool = False,
 ) -> tuple[int | None, Literal["answer", "call", "preparation"]]:
     """The most that the first run of this mode can cost, in millionths of a dollar (None: a model
     of the platform), and what that covers."""
@@ -281,8 +300,11 @@ def _most(
             rewritten = (
                 contextualize_messages(message, history) if history else rephrase_messages(message)
             )
-            reworded = reserved_micros(entry, input_bytes(rewritten))
-            return 2 * reserved_micros(entry, answer_bytes(message, history)) + reworded, "answer"
+            most = reserved_micros(entry, input_bytes(rewritten))
+            if calculates:  # spec 048: twice the operations, then one answer from the result
+                most += CALCULATION_ATTEMPTS * reserved_micros(entry, form_bytes())
+            size = answer_bytes(message, history, calculates=calculates)
+            return 2 * reserved_micros(entry, size) + most, "answer"
         case "analysis":
             if free:
                 return None, "preparation"

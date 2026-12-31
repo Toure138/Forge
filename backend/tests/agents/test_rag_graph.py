@@ -165,6 +165,7 @@ async def test_no_tool_is_offered(entry: ModelEntry) -> None:
         "contextualize",
         "retrieve",
         "no_documents",
+        "calculate",  # spec 048: only with an attached sheet
         "generate",
         "verify",
         "rephrase",
@@ -406,6 +407,7 @@ async def test_dependencies_live_in_context_not_state() -> None:
         "citations",
         "citations_removed",
         "page_excerpts",  # spec 042: what the answer cites of a shared page
+        "calculation",  # spec 048
     }
     assert {f.name for f in fields(RagContext)} == {
         "search",
@@ -413,6 +415,7 @@ async def test_dependencies_live_in_context_not_state() -> None:
         "top_k",
         "robust",
         "record_call",
+        "calculator",
         "instructions",
         "as_table",  # spec 027
         "check_alive",  # spec 014: the conversation may be deleted during the run

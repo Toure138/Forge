@@ -1,13 +1,14 @@
 """Tables and calculations for one person, with their rights of the moment (spec 035, plan P1, P4
 and P6; FR-1, FR-4, FR-9).
 
-Each call opens the documents again through `DocumentAccess.original`, hands their paths to the
+Each call opens the documents again through `Originals` (`DocumentAccess.original` or, for the files
+of a conversation, `AttachedOriginals`), hands their paths to the
 child that reads and calculates (`calculation.process`), and forgets everything. So a right that was
 lost, a document that is gone or another content is always noticed: `OutOfReach`, without a reason.
 """
 
-from collections.abc import AsyncIterator, Iterable, Sequence
-from contextlib import AsyncExitStack, asynccontextmanager
+from collections.abc import AsyncIterator, Collection, Iterable, Sequence
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final, Protocol, cast
@@ -28,19 +29,22 @@ from app.calculation.recipe import Recipe
 from app.calculation.sheet_reader import TableMediaType
 from app.calculation.values import MAX_TABLES, key_of
 from app.core.config import Settings
+from app.core.errors import ApiError
 from app.schemas.calculations import (
     Calculation,
     CalculationDocument,
     CalculationFailure,
     CalculationRef,
+    CalculationRows,
     CalculationView,
     KeptCalculation,
+    RowsOfTable,
     TableSource,
 )
-from app.services.document_access import DocumentAccess, Original
-from app.services.search import Passage
+from app.services.document_access import Original
+from app.services.search import TABLE_MEDIA, Passage
 
-TABLES: Final[frozenset[str]] = frozenset({"xlsx", "csv"})
+TABLES: Final = TABLE_MEDIA
 
 
 class NotCalculable(Exception):
@@ -55,11 +59,27 @@ class OutOfReach(Exception):
     """A document can no longer be read, or no longer holds the same thing."""
 
 
+def calculation_unavailable() -> ApiError:
+    return ApiError(
+        409,
+        "calculation_unavailable",
+        "This calculation cannot be made again: a document changed or is out of reach.",
+    )
+
+
 class FoundDocument(Protocol):
     @property
     def document_id(self) -> UUID: ...
     @property
-    def knowledge_base_id(self) -> UUID: ...
+    def knowledge_base_id(self) -> UUID | None: ...
+
+
+class Originals(Protocol):
+    """What one person may read now, by its identifier."""
+
+    def original(
+        self, document_id: UUID, *, media: Collection[str]
+    ) -> AbstractAsyncContextManager[Original | None]: ...
 
 
 @dataclass(frozen=True)
@@ -91,7 +111,7 @@ class Calculations:
         )
 
     async def tables(
-        self, access: DocumentAccess, documents: Sequence[FoundDocument], *, named: str
+        self, access: Originals, documents: Sequence[FoundDocument], *, named: str
     ) -> list[OpenedTable]:
         """The tables of `documents`, in their order; the others than tables are left aside.
         `named`: the words of what is asked, that choose among too many of them. `NotCalculable`:
@@ -129,7 +149,7 @@ class Calculations:
 
     async def calculate(
         self,
-        access: DocumentAccess,
+        access: Originals,
         recipe: Recipe,
         inputs: Sequence[TableSource | Calculation],
     ) -> Calculated:
@@ -150,24 +170,31 @@ class Calculations:
         )
 
     async def again(
-        self, access: DocumentAccess, calculation: Calculation, *, row: int | None = None
+        self,
+        access: Originals,
+        calculation: Calculation,
+        *,
+        row: int | None = None,
+        left_out: bool = False,
     ) -> tuple[Answer, list[Passage]]:
-        """What a kept calculation gave, or the rows behind `row`; `OutOfReach` when it is not the
-        same result any more."""
+        """What a kept calculation gave, or the rows behind `row`, or those that are `left_out`;
+        `OutOfReach` when it is not the same result any more."""
         async with self._opened(access, calculation) as (files, sources):
             place = len(calculation.asked) - 1
             request = Request(
                 files=files, limits=self._limits, kind="calculate", calculations=calculation.asked
             )
-            more: dict[str, Any] = {"kind": "origin", "origin": (place, row)}
-            asked = request if row is None else request.model_copy(update=more)
+            more: dict[str, Any] = {"kind": "left_out"} if left_out else {}
+            if row is not None:
+                more = {"kind": "origin", "origin": (place, row)}
+            asked = request.model_copy(update=more)
             answer = await self._told_again(asked)
         if not answer.calculations or answer.calculations[-1].digest != calculation.digest:
             raise OutOfReach
         return answer, sources
 
     async def workbook(
-        self, access: DocumentAccess, calculations: Sequence[Calculation], *, now: datetime
+        self, access: Originals, calculations: Sequence[Calculation], *, now: datetime
     ) -> bytes:
         """One file for all of them, checked; `OutOfReach` unless each gives the same result."""
         merged, places = together(calculations)
@@ -191,7 +218,7 @@ class Calculations:
 
     @asynccontextmanager
     async def _opened(
-        self, access: DocumentAccess, calculation: Calculation
+        self, access: Originals, calculation: Calculation
     ) -> AsyncIterator[tuple[tuple[SourceFile, ...], list[Passage]]]:
         """The files of its tables, in their order, and the first passage of each."""
         sheets: dict[UUID, list[int]] = {}
@@ -232,7 +259,9 @@ class Calculations:
 
 
 def refs_of(kept: Iterable[KeptCalculation]) -> list[CalculationRef]:
-    return [CalculationRef(n=one.n, title=one.calculation.title) for one in kept]
+    return [
+        CalculationRef(n=one.n, title=one.calculation.title, doubtful=one.doubtful) for one in kept
+    ]
 
 
 def view_of(n: int, answer: Answer, sources: Sequence[Passage]) -> CalculationView:
@@ -248,8 +277,15 @@ def view_of(n: int, answer: Answer, sources: Sequence[Passage]) -> CalculationVi
         steps=list(result.steps),
         aside=list(result.aside),
         aside_total=result.aside_total,
+        left_out=result.left_out,
         result=result.result,
         rounding=result.rounding,
+    )
+
+
+def rows_of(answer: Answer) -> CalculationRows:
+    return CalculationRows(
+        tables=[RowsOfTable(table=table, rows=rows) for table, rows in answer.origin]
     )
 
 
