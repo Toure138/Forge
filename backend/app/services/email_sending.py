@@ -10,6 +10,10 @@ ADR-0034, points 3 and 4).
 The email is reserved, and committed, BEFORE Gmail is called: a double click, two tabs or a restart
 find it taken, and nothing can send it again. One that was reserved more than `CUT` ago, without
 any news, is « uncertain »: it may have left, it is never sent again, and the batch stops there.
+
+A batch that leaves by a rule (spec 045) goes through the same three steps. Its rule, its number of
+the day and the last email to the same address are read again each time; a doubt or an unusual
+number of refusals suspends the rule, and what did not leave waits for the click of the person.
 """
 
 import asyncio
@@ -29,8 +33,10 @@ from app.drive.client import DriveError
 from app.drive.gmail_send import GmailSend, SentEmail, message_of
 from app.drive.tokens import ConnectionGone, ReconnectRequired
 from app.outgoing.batch import Email
-from app.schemas.emails import EmailBatchReason, EmailBatchView, EmailState
-from app.services import email_batches
+from app.outgoing.rule import too_many_refused
+from app.schemas.emails import EmailBatchReason, EmailBatchView, EmailState, SuspendedReason
+from app.services import email_batches, email_rules
+from app.services.drive_access import FileAccess
 from app.services.email_batches import Kept, refusal
 from app.services.google_grants import GrantConnection
 from app.services.mail_sending_connections import MailSendingConnections
@@ -39,6 +45,12 @@ from app.services.mail_sending_connections import MailSendingConnections
 CUT: Final = timedelta(seconds=60)
 
 _s = tables.email_sendings
+# What stops a batch and its rule with it: the rest waits for its person.
+_SUSPENDS: Final[dict[EmailBatchReason | None, SuspendedReason]] = {
+    "uncertain": "uncertain",
+    "not_authorized": "authorization",
+    "rule_suspended": "refused",
+}
 
 
 @dataclass(frozen=True)
@@ -59,21 +71,36 @@ class _Reserved:
 
 
 async def send_next(
-    db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID
+    db: RequestDb,
+    ctx: OrgContext,
+    state: State,
+    mission_id: UUID,
+    files: FileAccess,
+    *,
+    by_rule: bool = False,
 ) -> EmailBatchView:
     """The batch once the next email has left, or once it ended. 409 `emails_busy` while another
     request sends one, `emails_over` when nothing leaves any more."""
-    if (await email_batches.find(db, ctx, state, mission_id)).status != "sending":
+    kept = await email_batches.find(db, ctx, state, mission_id, by_rule=by_rule)
+    if kept.status != "sending":
         raise refusal("emails_over")
-    await db.release()
+    lost = False
+    if by_rule and "sent" not in kept.states:  # nobody clicked: the sources are read here, live
+        lost = await email_batches.is_lost(db, ctx, state, kept, files)
+    else:
+        await db.release()
     # The person may close the page: what was reserved is sent, and what became of it written.
-    return await asyncio.shield(asyncio.ensure_future(_send_next(ctx, state, mission_id)))
+    return await asyncio.shield(
+        asyncio.ensure_future(_send_next(ctx, state, mission_id, by_rule, lost))
+    )
 
 
-async def _send_next(ctx: OrgContext, state: State, mission_id: UUID) -> EmailBatchView:
-    token = await _token(ctx, state)
+async def _send_next(
+    ctx: OrgContext, state: State, mission_id: UUID, by_rule: bool, lost: bool
+) -> EmailBatchView:
+    token = _Token(stop="access_lost") if lost else await _token(ctx, state)
     async with organization_transaction(state.engine, ctx.principal, ctx.organization_id) as db:
-        found = await _reserve(db, ctx, state, mission_id, token)
+        found = await _reserve(db, ctx, state, mission_id, token, by_rule)
         if not isinstance(found, _Reserved):
             return found
     google: GmailSend = state.gmail_send
@@ -88,7 +115,7 @@ async def _send_next(ctx: OrgContext, state: State, mission_id: UUID) -> EmailBa
         connections.tokens.forget(ctx.principal.user_id, token.value)
         await connections.to_be_renewed(ctx.principal, token.connection)
     async with organization_transaction(state.engine, ctx.principal, ctx.organization_id) as db:
-        return await _record(db, ctx, state, mission_id, found, sent)
+        return await _record(db, ctx, state, mission_id, found, sent, by_rule)
 
 
 async def _token(ctx: OrgContext, state: State) -> _Token:
@@ -114,10 +141,11 @@ async def _token(ctx: OrgContext, state: State) -> _Token:
 
 
 async def _reserve(
-    db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID, token: _Token
+    db: RequestDb, ctx: OrgContext, state: State, mission_id: UUID, token: _Token, by_rule: bool
 ) -> _Reserved | EmailBatchView:
     """Step 1. The view of the batch when it ends here."""
-    kept, now = await email_batches.find(db, ctx, state, mission_id, lock=True), state.clock.now()
+    kept = await email_batches.find(db, ctx, state, mission_id, lock=True, by_rule=by_rule)
+    now = state.clock.now()
     if kept.status != "sending" or kept.content is None:
         raise refusal("emails_over")
     if kept.current is not None:
@@ -134,6 +162,11 @@ async def _reserve(
     if reason is not None:
         return await _end(db, ctx, state, kept, reason)
     assert token.connection is not None
+    if kept.rule_id is not None:
+        kept = await email_rules.without_the_recent(db, ctx, state, kept)
+        if not kept.waiting:
+            return await _end(db, ctx, state, kept, None)
+    assert kept.content is not None
     place = kept.waiting[0]
     email, counted, user_id = kept.content.emails[place], uuid4(), ctx.principal.user_id
     await db.connection.execute(
@@ -143,6 +176,10 @@ async def _reserve(
             user_id=user_id,
             sent_at=now,
             digest=email_batches.trace_of(state, user_id, email),
+            rule_id=kept.rule_id,
+            recipient=None
+            if kept.method_id is None
+            else email_batches.recipient_of(state, user_id, kept.method_id, email.to),
         )
     )
     states = _with(kept.states, place, "sending")
@@ -176,6 +213,10 @@ async def _why_not(
     flags = await email_batches.flags_of(db, ctx, state, kept, setting, mine.google_email)
     if "forbidden" in flags[kept.waiting[0]]:
         return "disabled"
+    if kept.rule_id is not None:
+        stopped = await email_rules.why_not(db, ctx, kept, mine, now)
+        if stopped is not None:
+            return stopped
     return "day_limit" if await email_batches.left_today(db, ctx, setting, now) < 1 else None
 
 
@@ -186,17 +227,25 @@ async def _record(
     mission_id: UUID,
     reserved: _Reserved,
     sent: SentEmail,
+    by_rule: bool,
 ) -> EmailBatchView:
     """Step 3. The batch may have ended meanwhile: what it was told then stays."""
-    kept, now = await email_batches.find(db, ctx, state, mission_id, lock=True), state.clock.now()
+    kept = await email_batches.find(db, ctx, state, mission_id, lock=True, by_rule=by_rule)
+    now = state.clock.now()
+    if kept.rule_id is not None and sent.outcome == "sent":
+        await email_rules.count(db, kept.rule_id, now)
     if sent.outcome in ("refused", "not_sent"):  # nothing left: the day does not count it
         await db.connection.execute(delete(_s).where(_s.c.id == reserved.counted))
     if kept.status != "sending" or kept.current != reserved.place + 1:
         return await email_batches.view(db, ctx, state, kept)
-    states = _with(kept.states, reserved.place, sent.outcome)
+    # One that surely did not leave by a rule waits again: `_end` gives it back to its person.
+    waits = by_rule and sent.outcome == "not_sent" and sent.stop is not None
+    states = _with(kept.states, reserved.place, "ready" if waits else sent.outcome)
     kept = replace(kept, states=tuple(states), current=None, claimed_at=None)
     if sent.stop is not None:
         return await _end(db, ctx, state, kept, sent.stop)
+    if by_rule and too_many_refused(kept.states.count("refused"), len(kept.states)):
+        return await _end(db, ctx, state, kept, "rule_suspended")
     if not kept.waiting:
         return await _end(db, ctx, state, kept, None)
     if kept.stop_requested:
@@ -210,11 +259,15 @@ async def _record(
 async def _end(
     db: RequestDb, ctx: OrgContext, state: State, kept: Kept, reason: EmailBatchReason | None
 ) -> EmailBatchView:
-    now = state.clock.now()
+    now, by_rule = state.clock.now(), kept.rule_id is not None
+    if kept.rule_id is not None:
+        await email_rules.remember(db, kept.rule_id, kept.states.count("sent"))
+        if (suspended := _SUSPENDS.get(reason)) is not None:
+            await email_rules.suspend(db, kept.rule_id, suspended, now)
+            await email_batches.give_back(db, state, kept, now, suspended)
     await email_batches.end(db, kept, "finished" if reason is None else "stopped", reason, now)
-    return await email_batches.view(
-        db, ctx, state, await email_batches.find(db, ctx, state, kept.mission_id)
-    )
+    over = await email_batches.find(db, ctx, state, kept.mission_id, by_rule=by_rule)
+    return await email_batches.view(db, ctx, state, over)
 
 
 def _with(states: Sequence[EmailState], place: int, state: EmailState) -> list[EmailState]:

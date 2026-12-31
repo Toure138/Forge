@@ -58,7 +58,14 @@ from app.schemas.email_rules import (
     RuleTerms,
     RuleTrial,
 )
-from app.schemas.emails import MailSendingSetting, NoEmails, RuleHold, SuspendedReason
+from app.schemas.emails import (
+    EmailBatchReason,
+    EmailState,
+    MailSendingSetting,
+    NoEmails,
+    RuleHold,
+    SuspendedReason,
+)
 from app.schemas.missions import MissionPlan
 from app.services import (
     audit,
@@ -70,12 +77,11 @@ from app.services import (
     workflows,
 )
 from app.services.drive_access import FileAccess
-from app.services.email_batches import Kept, refusal
+from app.services.email_batches import ABANDONED, DAY, Kept, refusal
 from app.services.google_grants import GrantConnection
 
 RECENT: Final = timedelta(minutes=10)  # since the person signed in (FR-3)
 SHOWN: Final = timedelta(days=30)  # a rule that is over, in the list
-DAY: Final = timedelta(hours=24)
 MOST_CONTENT: Final = 190_000  # bytes, before the encryption
 
 _r, _k = tables.email_rules, tables.email_rule_contents
@@ -724,6 +730,8 @@ async def _held(
     changed = await _changed(db, ctx, mission, rule)
     if changed is not None:
         return changed
+    if await _in_doubt(db, rule.id, state.clock.now()):
+        return "uncertain"
     assert rule.content is not None
     if rule.content.plan != plan_digest(mission.plan):
         return "other_answers"
@@ -781,6 +789,84 @@ async def _settle(
         waiting = replace(batch, emails=verdict.wait, aside=aside)
         return await _keep(db, state, mission, waiting, now)
     return None
+
+
+async def why_not(
+    db: RequestDb, ctx: OrgContext, kept: Kept, connection: GrantConnection, now: datetime
+) -> EmailBatchReason | None:
+    """Before each email: what the person approved, as it is now, under the lock of the day."""
+    statement = (
+        select(_r, _w.c.revision)
+        .join(_w, and_(_w.c.organization_id == _r.c.organization_id, _w.c.id == _r.c.workflow_id))
+        .where(
+            _r.c.organization_id == ctx.organization_id,
+            _r.c.user_id == ctx.principal.user_id,
+            _r.c.id == kept.rule_id,
+            _r.c.status == "active",
+            _r.c.ends_at > now,
+        )
+    )
+    rule = (await db.connection.execute(statement)).one_or_none()
+    if rule is None or not await mail_sending.rules_allowed(db):
+        return "rule_off"
+    if rule.revision != rule.method_revision:
+        return "rule_off"
+    if rule.connection_id != connection.connection_id:
+        return "not_authorized"
+    return "day_limit" if await _sent_today(db, ctx, rule.id, now) >= rule.per_day else None
+
+
+async def without_the_recent(db: RequestDb, ctx: OrgContext, state: State, kept: Kept) -> Kept:
+    """An email to someone that the method wrote to meanwhile does not leave (FR-6)."""
+    assert kept.content is not None and kept.rule_id is not None and kept.method_id is not None
+    every_days = select(_r.c.every_days).where(_r.c.id == kept.rule_id)
+    days = (await db.connection.execute(every_days)).scalar_one()
+    emails, now = kept.content.emails, state.clock.now()
+    recent = await email_batches.written_since(
+        db,
+        ctx,
+        state,
+        kept.method_id,
+        [emails[n].to for n in kept.waiting],
+        now - timedelta(days=days),
+    )
+    states: list[EmailState] = [
+        "not_sent" if n in kept.waiting and same(emails[n].to) in recent else one
+        for n, one in enumerate(kept.states)
+    ]
+    return replace(kept, states=tuple(states))
+
+
+async def count(db: RequestDb, rule_id: UUID, now: datetime) -> None:
+    await db.connection.execute(
+        update(_r)
+        .where(_r.c.id == rule_id)
+        .values(sent_total=_r.c.sent_total + 1, last_sent_at=now)
+    )
+
+
+async def remember(db: RequestDb, rule_id: UUID, sent: int) -> None:
+    """How many left this time: what is usual follows (FR-7)."""
+    if not sent:
+        return
+    before = select(_r.c.last_counts).where(_r.c.id == rule_id).with_for_update()
+    counts = (await db.connection.execute(before)).scalar_one_or_none()
+    if counts is not None:  # None: the method was deleted meanwhile
+        kept = [*counts, sent][-3:]
+        await db.connection.execute(update(_r).where(_r.c.id == rule_id).values(last_counts=kept))
+
+
+async def _in_doubt(db: RequestDb, rule_id: UUID, now: datetime) -> bool:
+    """Whether an email of this rule may have left, and nobody was there to be told."""
+    b = tables.email_batches
+    statement = select(func.count()).where(
+        b.c.rule_id == rule_id,
+        or_(
+            b.c.states.contains(["uncertain"]),
+            and_(b.c.states.contains(["sending"]), b.c.active_at <= now - ABANDONED),
+        ),
+    )
+    return bool((await db.connection.execute(statement)).scalar_one())
 
 
 async def _sent_today(db: RequestDb, ctx: OrgContext, rule_id: UUID, now: datetime) -> int:

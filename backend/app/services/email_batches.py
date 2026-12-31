@@ -245,6 +245,40 @@ async def keep(
     return True
 
 
+async def give_back(db: RequestDb, state: State, kept: Kept, now: datetime, held: RuleHold) -> None:
+    """What did not leave by a rule waits for the click of its person, with what already did, if
+    that still waits (spec 045, FR-7). Never blocks: this holds the lock of the day."""
+    if kept.content is None or not kept.waiting:
+        return
+    emails = tuple(kept.content.emails[n] for n in kept.waiting)
+    ordinary = select(_b).where(_b.c.mission_id == kept.mission_id, _b.c.rule_id.is_(None))
+    if (await db.connection.execute(ordinary)).one_or_none() is None:
+        batch = Batch(emails, (), kept.content.personal)
+        await keep(db, state, kept.mission_id, batch, now, held=held)
+        return
+    locked = ordinary.with_for_update(skip_locked=True)
+    row = (await db.connection.execute(locked)).one_or_none()
+    if row is None or row.status != "draft" or row.expires_at <= now:
+        return
+    seal = _seal(state)
+    opened = seal.open(row.user_id, row.id, bytes(row.content))
+    if opened is None:
+        return
+    content = Content.decoded(opened)
+    whole = replace(content, emails=(*content.emails, *emails), held=held).that_fits()
+    if whole is None:
+        return
+    await db.connection.execute(
+        update(_b)
+        .where(_b.c.id == row.id)
+        .values(
+            content=seal.close(row.user_id, row.id, whole),
+            states=[*row.states, *("ready" for _ in emails)],
+            version=row.version + 1,
+        )
+    )
+
+
 async def find(
     db: RequestDb,
     ctx: OrgContext,

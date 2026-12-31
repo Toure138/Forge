@@ -15,10 +15,10 @@ created: 2026-12-31
 
 ## Phase 2 — Envoyer selon la règle
 
-- [ ] **T006** `agent` — Le calcul de la règle à la place de celui du modèle ; le texte sans modèle. **AC-3.**
-- [ ] **T007** `backend` — `settle` : deux lots, et tout ce qui fait attendre. **AC-3, AC-4.**
-- [ ] **T008** `backend` — Envoi du lot de règle : règle, nombre et fréquence relus avant chaque message. **AC-5, AC-6.**
-- [ ] **T009** `backend` — Se suspendre pendant l'envoi ; le reste rejoint le lot ordinaire. **AC-4.**
+- [x] **T006** `agent` — Le calcul de la règle à la place de celui du modèle ; le texte sans modèle. **AC-3.**
+- [x] **T007** `backend` — `settle` : deux lots, et tout ce qui fait attendre. **AC-3, AC-4.**
+- [x] **T008** `backend` — Envoi du lot de règle : règle, nombre et fréquence relus avant chaque message. **AC-5, AC-6.**
+- [x] **T009** `backend` — Se suspendre pendant l'envoi ; le reste rejoint le lot ordinaire. **AC-4.**
 
 ## Phase 3 — Voir, couper, finir
 

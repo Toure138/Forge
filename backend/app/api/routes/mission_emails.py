@@ -12,6 +12,9 @@ A batch is the current person's: that of anyone else, administrators included, i
 rest, `mail:send`: whoever loses it sends nothing more, and the worker ends their batch. A change
 names the version that is shown: another one is 409 `emails_changed`, and a batch that does not wait
 any more 409 `emails_over`.
+
+`?by_rule=true` (spec 045): the batch that leaves by a rule, if there is one, seen, followed and
+stopped the same way. It has no other route: nothing of it is corrected nor confirmed.
 """
 
 from typing import Annotated
@@ -29,6 +32,7 @@ from app.services import email_batches, email_sending
 router = APIRouter(prefix="/missions/{mission_id}/emails", tags=["missions"])
 
 MailSend = Annotated[OrgContext, require("mail:send")]
+ByRule = Annotated[bool, Query()]
 Place = Annotated[int, Path(ge=1, le=MAX_BATCH)]
 
 
@@ -39,8 +43,9 @@ async def get_emails(
     db: RequestDbDep,
     files: FileAccessDep,
     request: Request,
+    by_rule: ByRule = False,
 ) -> EmailBatchView:
-    return await email_batches.shown(db, ctx, request.app.state, mission_id, files)
+    return await email_batches.shown(db, ctx, request.app.state, mission_id, files, by_rule=by_rule)
 
 
 @router.put("/messages/{n}", name="correct_mission_email", response_model=EmailBatchView)
@@ -81,13 +86,24 @@ async def confirm_emails(
 
 @router.post("/next", name="send_next_mission_email", response_model=EmailBatchView)
 async def send_next_email(
-    mission_id: UUID, ctx: MailSend, db: RequestDbDep, request: Request
+    mission_id: UUID,
+    ctx: MailSend,
+    db: RequestDbDep,
+    files: FileAccessDep,
+    request: Request,
+    by_rule: ByRule = False,
 ) -> EmailBatchView:
-    return await email_sending.send_next(db, ctx, request.app.state, mission_id)
+    return await email_sending.send_next(
+        db, ctx, request.app.state, mission_id, files, by_rule=by_rule
+    )
 
 
 @router.post("/stop", name="stop_mission_emails", response_model=EmailBatchView)
 async def stop_emails(
-    mission_id: UUID, ctx: MissionsUse, db: RequestDbDep, request: Request
+    mission_id: UUID,
+    ctx: MissionsUse,
+    db: RequestDbDep,
+    request: Request,
+    by_rule: ByRule = False,
 ) -> EmailBatchView:
-    return await email_batches.stop(db, ctx, request.app.state, mission_id)
+    return await email_batches.stop(db, ctx, request.app.state, mission_id, by_rule=by_rule)

@@ -82,6 +82,11 @@ class RuleDesk(EmailDesk):
         self.world.renew_sessions()
         self.alice, self.carole = self.browser(self.world.alice), self.browser(self.world.carole)
 
+    def new_table(self, *lines: str, header: str = "Nom;Courriel;Montant") -> None:
+        """« frais.csv » again, with other rows: another document, of the same name."""
+        self.world.execute(self.world.acme, "DELETE FROM documents WHERE id = %s", self.file.id)
+        self.file = self.add("frais.csv", "\n".join([header, *lines]))
+
     # --- the rule ---
 
     def terms(self, **changes: Any) -> dict[str, Any]:
@@ -116,6 +121,17 @@ class RuleDesk(EmailDesk):
         response = self.carole.get(self.path, params={"by_rule": True})
         assert response.status_code == 200, response.text
         return dict(response.json())
+
+    def next_by_rule(self) -> httpx.Response:
+        return self.carole.post(f"{self.path}/next", params={"by_rule": True})
+
+    def left_by_rule(self) -> dict[str, Any]:
+        """The page asks for each email in turn, without a click."""
+        while True:
+            response = self.next_by_rule()
+            assert response.status_code == 200, response.text
+            if response.json()["status"] != "sending":
+                return dict(response.json())
 
     def batches(self) -> list[dict[str, Any]]:
         return [
