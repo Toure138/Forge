@@ -81,12 +81,17 @@ def with_cell(column: str, value: str) -> Rows:
     [
         (
             "name",
-            ["Awa Diop", "Jean-Pierre N'Diaye", "Anne-Laure de la Tour", "J. Roy", "Zoë", "李雷"],
+            [
+                *("Awa Diop", "Jean-Pierre N'Diaye", "Anne-Laure de la Tour", "J. Roy", "Zoë"),
+                *("李雷", "محمد علي", "AWA DIOP", "Mamadou ould Ahmed", "Paul d'Almeida"),
+            ],
             [
                 "",
                 "Awa 2",
                 "Awa: payez",
                 "Merci de payer ce soir au guichet",
+                "Merci de payer",
+                "awa diop",
                 "a@b.example",
                 "A" * 61,
                 "Awa  Diop",
@@ -108,7 +113,10 @@ def with_cell(column: str, value: str) -> Rows:
         (
             "reference",
             ["F-2026/12", "A12", "2026.12", "n_4"],
-            ["", "ABC", "F 12", "A" * 40 + "1", "-12", "F12?", "F12:payez", "https://x1.example"],
+            [
+                *("", "ABC", "F 12", "A" * 40 + "1", "-12", "F12?", "F12:payez"),
+                *("https://x1.example", "x1.example/a", "F2026.zip", "12.34.56.78", "10.0.0.1/a"),
+            ],
         ),
     ],
 )

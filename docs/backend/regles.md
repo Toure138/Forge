@@ -52,6 +52,12 @@ Détail des conventions du backend. Les règles essentielles sont dans `backend/
   - Le modèle n'écrit qu'un texte à compléter. Une adresse, un nom ou un montant vient de `outgoing/batch.py`, jamais d'une réponse du modèle.
   - Toute condition d'envoi se relit dans `_why_not`, avant chaque message ; une nouvelle condition va là **et** dans `_confirm`.
   - Toute réponse passe par `view` : elle cache les textes à qui ne lit plus une base du plan.
+- **Envois selon une règle** (spec 045, ADR-0035) :
+  - Seul `email_rules.settle` crée un lot qui part sans clic. `judged` réécrit chaque message à partir des lignes et ne laisse partir que l'identique : ne jamais faire confiance à ce qui a rempli le lot.
+  - Un genre (`is_of_kind`) refuse dans le doute : un nom tout en minuscules, un nom de fichier ou une adresse IP attendent un clic. En ajouter un, ou en élargir un, est une décision de sécurité.
+  - Une nouvelle condition va dans `_held` ou `_settle` (au lancement) **et** dans `why_not` (avant chaque message).
+  - Ce qu'une règle suspendue n'a pas envoyé revient au lot ordinaire (`give_back`) ; ce qu'une personne arrête ne revient pas.
+  - Le texte d'une règle ne sort que par `mine`, pour sa personne. Un administrateur n'a que `OrganizationRule`.
 - **Choix automatique** (spec 038, ADR-0030) :
   - Le modèle relève des faits, le code choisit. Ne jamais ajouter à `RecordFacts` un champ de texte, de mode ou de modèle.
   - Changer `choose()` impose de changer `RULES_VERSION` : le journal dit quelle règle a servi.

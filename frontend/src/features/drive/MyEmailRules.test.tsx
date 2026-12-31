@@ -56,6 +56,7 @@ it('dit ce que fait chaque règle, en texte simple, et la coupe (AC-9)', async (
   render(<MyEmailRules orgId="org-acme" />)
   expect(await screen.findByText(`Relance ${HOSTILE_NAME}`)).toBeVisible()
   expect(screen.getByText(/^12 messages envoyés, le dernier le/)).toBeVisible()
+  expect(screen.getByText("Encore 20 aujourd'hui au plus")).toBeVisible()
   expect(screen.getByText('Bonjour {Nom}')).toBeInTheDocument()
   expect(document.querySelector('img, script')).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: /^Couper l'envoi automatique/ }))

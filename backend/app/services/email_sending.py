@@ -264,6 +264,9 @@ async def _end(
         await email_rules.remember(db, kept.rule_id, kept.states.count("sent"))
         if (suspended := _SUSPENDS.get(reason)) is not None:
             await email_rules.suspend(db, kept.rule_id, suspended, now)
+        elif reason == "rule_off":
+            suspended = await email_rules.suspended_for(db, kept.rule_id)
+        if suspended is not None:
             await email_batches.give_back(db, state, kept, now, suspended)
     await email_batches.end(db, kept, "finished" if reason is None else "stopped", reason, now)
     over = await email_batches.find(db, ctx, state, kept.mission_id, by_rule=by_rule)

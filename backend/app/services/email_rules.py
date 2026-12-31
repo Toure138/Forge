@@ -851,6 +851,14 @@ async def why_not(
     return "day_limit" if await _sent_today(db, ctx, rule.id, now) >= rule.per_day else None
 
 
+async def suspended_for(db: RequestDb, rule_id: UUID) -> SuspendedReason | None:
+    """Why this rule is suspended, if it is: its method may change while it sends."""
+    statement = select(_r.c.reason).where(_r.c.id == rule_id, _r.c.status == "suspended")
+    return cast(
+        SuspendedReason | None, (await db.connection.execute(statement)).scalar_one_or_none()
+    )
+
+
 async def without_the_recent(db: RequestDb, ctx: OrgContext, state: State, kept: Kept) -> Kept:
     """An email to someone that the method wrote to meanwhile does not leave (FR-6)."""
     assert kept.content is not None and kept.rule_id is not None and kept.method_id is not None

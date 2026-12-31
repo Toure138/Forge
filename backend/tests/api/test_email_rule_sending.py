@@ -231,6 +231,11 @@ def test_a_stop_holds_for_the_next_email(desk: RuleDesk, who: str) -> None:
     assert (over["reason"], desk.states(over)) == (reason, ["sent", "not_sent"])
     assert sent(desk, before) == ["awa@ecole.example"]
     assert desk.rule()["sent_total"] == 1
+    if who == "the method":  # FR-7: suspended, not cut: the rest waits for the click
+        waiting = desk.batch()
+        assert (waiting["held"], len(waiting["emails"])) == ("method", 1)
+    else:
+        assert desk.carole.get(desk.path).status_code == 404
 
 
 def test_the_number_of_the_day(desk: RuleDesk) -> None:

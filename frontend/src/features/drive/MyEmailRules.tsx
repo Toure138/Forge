@@ -91,6 +91,7 @@ function Rule({ rule, isBusy, onStop }: { rule: EmailRule; isBusy: boolean; onSt
         {rule.sent_total} {rule.sent_total > 1 ? 'messages envoyés' : 'message envoyé'}
         {rule.last_sent_at !== null && `, le dernier le ${formatDate(rule.last_sent_at)}`}
       </p>
+      {isActive && <p>Encore {rule.left} aujourd'hui au plus</p>}
       {rule.text !== null && (
         <details>
           <summary className="cursor-pointer py-1 underline">Voir la règle</summary>

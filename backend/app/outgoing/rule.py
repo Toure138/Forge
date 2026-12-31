@@ -38,7 +38,18 @@ REFUSED: Final = 10
 
 _MAX_NAME: Final = 60
 _NAME: Final = re.compile(r"[^\W\d_]+\.?(?:(?: |-|'|\u2019)[^\W\d_]+\.?){0,4}")
+# The words of a name that are written small. Any other small word makes a sentence of it, for a
+# person to read: « Merci de payer ». A script without capitals has nothing to compare.
+_SMALL: Final = frozenset(
+    (
+        *("al", "ap", "ben", "bin", "bint", "da", "das", "de", "del", "della", "den", "der"),
+        *("des", "di", "do", "dos", "du", "e", "el", "et", "i", "la", "las", "le", "los"),
+        *("mac", "mint", "ould", "van", "von", "y", "zu"),
+    )
+)
 _MAX_NUMBER: Final = 30
+# What an email program may make a link of: a file name (« .zip » is a domain too), an IP address.
+_LIKE_A_LINK: Final = re.compile(r"\.[^\W\d_]{2}|[0-9]+(?:\.[0-9]+){3}")
 _REFERENCE: Final = re.compile(r"(?=[^0-9]*[0-9])[^\W_](?:[^\W_]|[-/._]){0,39}")
 
 
@@ -46,14 +57,18 @@ def is_of_kind(value: str, kind: PlaceKind) -> bool:
     """A sentence is of no kind: a cell cannot say anything in the name of the person."""
     value = value.strip()
     if kind == "name":
-        return len(value) <= _MAX_NAME and _NAME.fullmatch(value) is not None
+        return (
+            len(value) <= _MAX_NAME
+            and _NAME.fullmatch(value) is not None
+            and not any(word.islower() and word not in _SMALL for word in value.split(" "))
+        )
     if kind == "date":
         return is_date(value)
     if kind == "number":
         found = number_of(value) if len(value) <= _MAX_NUMBER else None
         # A unit with words that Forge does not know may be a sentence: « 75 € to pay to Paul ».
         return found is not None and found.value is not None and not found.unit.other
-    return _REFERENCE.fullmatch(value) is not None
+    return _REFERENCE.fullmatch(value) is not None and _LIKE_A_LINK.search(value) is None
 
 
 def kind_of(values: Sequence[str]) -> PlaceKind:

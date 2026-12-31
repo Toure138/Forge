@@ -2,7 +2,7 @@
 
 Ce document reprend, section par section, la vision d'un système agentique généraliste apportée par l'utilisateur le 29 décembre 2026. Il dit où va chaque idée. Les décisions sont dans l'[ADR-0026](adr/0026-missions-plan-propose-controle-puis-execute.md) ; le détail de chaque étape sera dans sa spec.
 
-**Rien de ce qui est marqué 032 à 045 n'existe encore dans le code.** Toutes ces specs sont écrites. « Plus tard » veut dire : gardé, sans numéro, à lancer quand le banc d'essai ou un vrai usage en montre le besoin.
+**Tout ce qui est marqué 032 à 045 est codé**, et jamais essayé avec un vrai modèle ni le vrai Google, sauf mention dans la revue de la spec. « Plus tard » veut dire : gardé, sans numéro, à lancer quand le banc d'essai ou un vrai usage en montre le besoin.
 
 ## Le but
 
