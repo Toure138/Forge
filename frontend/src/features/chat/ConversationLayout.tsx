@@ -184,7 +184,12 @@ export const Message = memo(function Message({
           )}
           {message.partlyRead !== undefined && (
             <p role="status" className="text-sm text-warn">
-              {partlyReadMessage(message.partlyRead.read, message.partlyRead.total)}
+              {partlyReadMessage(
+                message.partlyRead.read,
+                message.partlyRead.total,
+                message.answer.status === 'verified' &&
+                  (message.answer.final.calculations?.length ?? 0) > 0,
+              )}
             </p>
           )}
           {message.calculationFailed !== undefined && (

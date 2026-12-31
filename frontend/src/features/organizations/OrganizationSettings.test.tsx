@@ -22,6 +22,7 @@ const OWNER: ActiveOrganization = {
   ],
   result_export_enabled: true,
   result_files_enabled: true,
+  public_data: true,
   mail_access: 'off',
   calendar_access: 'off',
   mail_sending: 'off',
@@ -287,4 +288,26 @@ it("l'envoi de courriels : coupé, puis vers le domaine, avec des limites plus b
   expect(await screen.findByText("L'envoi de courriels est enregistré.")).toBeInTheDocument()
   expect(callsTo(fetch, `PUT ${SETTING}`)[0].body).toEqual({ ...saved, domain: '@Acme.example' })
   expect(screen.getByRole('textbox', { name: 'Domaine' })).toHaveValue('acme.example')
+})
+
+it('données publiques : coupées puis relues, avec la seule permission du web (spec 051, AC-8)', async () => {
+  const SETTING = '/api/organization/public-data'
+  const spy = mockFetch({
+    'GET /api/organization/web': json({ enabled: false, only_listed: false, sites: [], available: true }),
+    [`GET ${SETTING}`]: json({ enabled: true }),
+    [`PUT ${SETTING}`]: json({ enabled: false }),
+  })
+  const onChanged = vi.fn()
+  render(
+    <OrganizationSettings
+      organization={{ ...ADMIN, permissions: ['web:manage'] }}
+      onChanged={onChanged}
+    />,
+  )
+  const box = await screen.findByRole('checkbox', { name: 'Permettre de chercher sur data.gouv.fr' })
+  expect(box).toBeChecked()
+  await userEvent.click(box)
+  expect(await screen.findByText(/Les données publiques sont coupées/)).toBeVisible()
+  expect(callsTo(spy, `PUT ${SETTING}`).map(({ body }) => body)).toEqual([{ enabled: false }])
+  expect(onChanged).toHaveBeenCalledOnce()
 })

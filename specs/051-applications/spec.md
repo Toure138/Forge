@@ -1,7 +1,7 @@
 ---
 id: "051"
 title: Applications, et les données publiques de data.gouv.fr
-status: ready   # draft → planned → ready → in-progress → review → done
+status: done   # draft → planned → ready → in-progress → review → done
 created: 2026-12-31
 owner: utilisateur
 ---

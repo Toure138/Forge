@@ -7,7 +7,7 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 src/
 ├── App.tsx                       coquille : AuthProvider → LoginPage | NoOrganizationScreen | zone d'organisation
 │                                 (menu latéral AppFrame, 050 ; MAIN_TABS : Nouvelle discussion · Mes assistants · Mes fichiers ·
-│                                 Historique ; SETTINGS_TABS, sous « Réglages » replié : Mon Drive · Dépenses · Membres ·
+│                                 Applications · Historique ; SETTINGS_TABS, sous « Réglages » replié : Mon Drive · Dépenses · Membres ·
 │                                 Serveurs MCP · Journal · Modèles · Organisation, selon les permissions ; noms dans
 │                                 lib/forge.ts, SCREEN_LABELS),
 │                                 zone remontée avec key={organisation active}
@@ -94,6 +94,9 @@ src/
 │                                 charts/, chargé à la demande : Chart (cadre), Bars, Curve, Indicators, scale, signs, parts
 ├── features/files/               spec 036 : ResultFiles (boutons Word et PowerPoint sous un résultat), ResultFileDialog (titre,
 │                                 sources, niveau), allowed (contexte : permission et réglage, posé par App, suivi par l'Excel)
+├── features/applications/        spec 051 : ApplicationsPanel (fiches, états, « À l'étude »), words (nom, but, droits de chacune),
+│                                 PublicData (fenêtre : mots, jeu, aperçu, prendre), Origin et originWords (provenance), allowed
+│                                 (contexte : permission et réglage, posé par App)
 ├── features/web/                 spec 037 : WebSettings (web permis, sites) ; la liste est organizations/SiteList, partagée avec le
 │                                 copilote ; dans chat/ : SendingCard (accord avant un envoi), SentToWeb (ce qui est parti),
 │                                 WebPassage (page citée) et PassageFrame (cadre commun à une source)

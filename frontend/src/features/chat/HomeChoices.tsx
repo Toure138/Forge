@@ -12,12 +12,14 @@ interface Props {
   onMake: (() => void) | null
   /** Null: this person attaches none. */
   onChooseFiles: ((files: File[]) => void) | null
+  /** « Applications » (spec 051); null: this person has no such screen. */
+  onApplications: (() => void) | null
   /** The assistant being made, to take up again. */
   waiting: { name: string; resume: () => void } | null
 }
 
 /** What may be done first, in one gesture (spec 050, FR-1, FR-2). Names are untrusted: plain text. */
-export function HomeChoices({ onMake, onChooseFiles, waiting }: Props) {
+export function HomeChoices({ onMake, onChooseFiles, onApplications, waiting }: Props) {
   const draft = useContext(ChatDraftContext)
   const favorites = draft?.agents.filter((agent) => agent.isFavorite).slice(0, MOST_FAVORITES) ?? []
   return (
@@ -45,6 +47,11 @@ export function HomeChoices({ onMake, onChooseFiles, waiting }: Props) {
               }}
             />
           </label>
+        )}
+        {onApplications !== null && (
+          <button type="button" onClick={onApplications} className={CHOICE}>
+            <Face icon="applications">Utiliser une application</Face>
+          </button>
         )}
       </div>
       {(waiting !== null || favorites.length > 0) && (

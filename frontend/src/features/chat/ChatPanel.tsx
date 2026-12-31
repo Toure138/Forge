@@ -10,6 +10,7 @@ import {
 import { messageFor } from '../../lib/errors'
 import { FacedSelect } from '../layout/FacedSelect'
 import { BUTTON } from '../agents/styles'
+import { PublicDataAllowed } from '../applications/allowed'
 import { Icon } from '../layout/Icon'
 import { AnalystConversation } from './AnalystConversation'
 import { AttachFile, Attachments } from './Attachments'
@@ -396,6 +397,7 @@ function RagConversation({
   const files = useAttachments(orgId, chat.conversationId, chat.begin)
   const choice = useBasesAndModel(orgId, agent, files.confidential)
   const memory = useContext(ChatDraftContext)?.memory
+  const mayPickPublic = useContext(PublicDataAllowed) && canAttach
   const { choose } = files
 
   // Those chosen from the assistant: they wait for their level here.
@@ -456,6 +458,7 @@ function RagConversation({
       onDropFiles={canAttach ? files.choose : undefined}
       canDownload // this agent is offered only with `knowledge_bases:use`
       offersTable
+      onPublicData={mayPickPublic ? () => files.pickPublic(true) : undefined}
       onSend={(text, { asTable }) => chat.send(text, { ...(started ? {} : choice.start), asTable })}
       onNew={onNew}
     />

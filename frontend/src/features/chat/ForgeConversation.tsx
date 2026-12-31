@@ -17,13 +17,14 @@ import { MODE_LABELS, choiceSentence } from '../../lib/choice'
 import { MESSAGE_MODE_LABELS } from '../../lib/forge'
 import { type Destination, useForgeNavigation } from '../../lib/forgeNavigation'
 import { ConfirmBox } from '../agents/ConfirmBox'
+import { PublicDataAllowed } from '../applications/allowed'
 import { BUTTON } from '../agents/styles'
 import { ActionCard } from './ActionCard'
 import { AnalysisExchange } from './AnalystConversation'
 import { AssistantGuide } from './AssistantGuide'
 import { AttachFile, Attachments } from './Attachments'
 import { NoSharedAgent } from './ChatFrame'
-import { ConversationChangedContext } from './chatDraft'
+import { ConversationChangedContext, DraftMemoryContext } from './chatDraft'
 import { ChoiceLine } from './ChoiceLine'
 import { ConversationFrame, RequestTitle } from './ConversationFrame'
 import { Message } from './ConversationLayout'
@@ -137,6 +138,17 @@ export function ForgeConversation({
   )
   const files = useAttachments(orgId, discussion.id, chat.begin, view !== undefined)
 
+  const mayPickPublic = useContext(PublicDataAllowed) && canAttach && readsBases
+
+  // From « Applications » (spec 051): the files chosen there, or the public data to search.
+  const memory = useContext(DraftMemoryContext)
+  const { choose: chooseFiles, pickPublic } = files
+  useEffect(() => {
+    const given = memory?.takeFiles() ?? []
+    if (given.length > 0) chooseFiles(given)
+    if (memory?.takePublicData() === true) pickPublic(true)
+  }, [memory, chooseFiles, pickPublic])
+
   const [treated, setTreated] = useState<Readonly<Record<number, Treated>>>({})
   const [proposals, setProposals] = useState<readonly Proposal[]>([])
   const [choosing, setChoosing] = useState<{ id: number; request: string } | null>(null)
@@ -193,6 +205,8 @@ export function ForgeConversation({
   const canMake = canMakeAgent && readsBases
   const making = guide.isOpen && guide.waiting === null ? guide.guide : null
   const hasFiles = files.list?.attachments.some((one) => one.status === 'indexed') ?? false
+  /** Its question comes next: the first gestures would only push the field away (spec 051). */
+  const hasAttached = (files.list?.attachments.length ?? 0) > 0
   const isHome = entries.length === 0 && past === undefined && !guide.isOpen
   const over = refusal?.code === 'conversation_not_found' || refusal?.code === 'conversation_deleted'
   const readsConfidential =
@@ -478,6 +492,7 @@ export function ForgeConversation({
               isBusy={isBusy || !bases.ready}
               isAnswering={isBusy}
               onNew={startAgain}
+              onTaken={() => setWriting((n) => n + 1)}
             />
           )
         }
@@ -489,6 +504,7 @@ export function ForgeConversation({
           ...(readsConfidential ? ['Discussion confidentielle'] : []),
         ]}
         offersTable={readsBases && making === null}
+        onPublicData={mayPickPublic && !over ? () => files.pickPublic(true) : undefined}
         placeholder={
           making === null
             ? isHome
@@ -642,10 +658,12 @@ export function ForgeConversation({
             onMade={(id) => navigation?.open({ to: 'assistant', id })}
           />
         ) : (
-          isHome && (
+          isHome &&
+          !hasAttached && (
             <HomeChoices
               onMake={canMake ? () => void guide.start() : null}
               onChooseFiles={canAttach && readsBases ? files.choose : null}
+              onApplications={navigation?.openApplications ?? null}
               waiting={
                 canMake && guide.guide !== null
                   ? { name: nameOf(guide.guide), resume: guide.resume }

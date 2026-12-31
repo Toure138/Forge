@@ -126,6 +126,8 @@ export interface ActiveOrganization extends OrganizationIdentity {
   result_export_enabled: boolean
   /** Spec 036 (FR-15): may its results be downloaded as files. */
   result_files_enabled: boolean
+  /** Spec 051 (FR-10): may the public data be searched; the operator allows it too. */
+  public_data: boolean
   mail_access: MailAccessMode
   calendar_access: CalendarAccessMode
   mail_sending: MailSendingMode
@@ -271,6 +273,8 @@ export type AuditAction =
   | 'copilot.acted'
   // Spec 037: the web allowed or stopped; how many sites, never which ones.
   | 'organization.web_changed'
+  // Spec 051 (FR-10).
+  | 'organization.public_data_changed'
   // Spec 030 (FR-16).
   | 'organization.deletion_scheduled'
   | 'organization.deletion_cancelled'
@@ -838,6 +842,8 @@ export interface CitedSource {
   /** Spec 006 (FR-52): path in the mounted Drive folder, the folder's name included; untrusted,
    * plain text only. Null for an uploaded document. */
   drive_path: string[] | null
+  /** Spec 051 (FR-8): of a public file. */
+  origin?: PublicOrigin | null
 }
 /** The same once opened, with its passage. */
 export interface Citation extends CitedSource {
@@ -3367,7 +3373,8 @@ function toCitedSource(value: unknown): CitedSource | null {
     return null
   }
   const drivePath = toDrivePath(value.drive_path)
-  if (drivePath === undefined) return null
+  const origin = toPublicOrigin(value.origin)
+  if (drivePath === undefined || origin === undefined) return null
   return {
     n,
     chunk_id,
@@ -3379,7 +3386,29 @@ function toCitedSource(value: unknown): CitedSource | null {
     knowledge_base_name,
     address,
     drive_path: drivePath,
+    ...(value.origin === undefined ? {} : { origin }),
   }
+}
+
+/** Null for a file that is not public; undefined when malformed. */
+function toPublicOrigin(value: unknown): PublicOrigin | null | undefined {
+  if (value === undefined || value === null) return null
+  if (!isObject(value)) return undefined
+  const { source, publisher, dataset, address, updated_at, license, taken_at } = value
+  const isText = (one: unknown): one is string | null => one === null || typeof one === 'string'
+  if (
+    source !== 'data.gouv.fr' ||
+    typeof dataset !== 'string' ||
+    typeof taken_at !== 'string' ||
+    !isText(publisher) ||
+    !isText(address) ||
+    !isText(updated_at) ||
+    !isText(license) ||
+    (address !== null && !address.startsWith(PUBLIC_DATA_SITE))
+  ) {
+    return undefined
+  }
+  return { source, publisher, dataset, address, updated_at, license, taken_at }
 }
 
 /** A Drive path, null (or absent) for an uploaded document; undefined when malformed. */
@@ -6327,6 +6356,8 @@ export interface Attachment {
   expires_at: string | null
   /** Spec 028: a ready image. */
   preview?: AttachmentPreview | null
+  /** Spec 051 (FR-8): a public file. */
+  origin?: PublicOrigin | null
 }
 export interface AttachmentVolume { used_bytes: number; limit_bytes: number }
 export interface AttachmentList { attachments: Attachment[]; volume: AttachmentVolume }
@@ -6340,8 +6371,7 @@ export type AttachmentTarget =
   | { kind: 'rag'; knowledgeBaseIds: string[]; modelId?: string; forge?: boolean }
   | { kind: 'configured'; agentId: string; modelId?: string }
 
-export function uploadAttachment(orgId: string, target: AttachmentTarget, file: File,
-  level: AttachmentLevel, reading: AttachmentReading, signal?: AbortSignal): Promise<AttachmentAdded> {
+function attachmentsOf(target: AttachmentTarget) {
   const path = target.kind === 'conversation'
     ? `/conversations/${id(target.conversationId)}/attachments`
     : target.kind === 'rag' ? '/agents/rag/attachments'
@@ -6351,9 +6381,143 @@ export function uploadAttachment(orgId: string, target: AttachmentTarget, file: 
     knowledge_base_ids: target.kind === 'rag' ? target.knowledgeBaseIds : undefined,
     forge: target.kind === 'rag' ? queryFlag(target.forge) : undefined,
   }
+  return { path, query }
+}
+
+export function uploadAttachment(orgId: string, target: AttachmentTarget, file: File,
+  level: AttachmentLevel, reading: AttachmentReading, signal?: AbortSignal): Promise<AttachmentAdded> {
+  const { path, query } = attachmentsOf(target)
   return requestJson(path, { method: 'POST', orgId, file, query, signal,
     headers: { 'X-File-Name': encodeURIComponent(file.name), 'X-Attachment-Level': level,
       'X-Attachment-Reading': reading } })
+}
+
+// --- Public data (spec 051): `app/schemas/public_data.py` --------------------------------------
+//
+// Everything the service says is untrusted: React text only.
+
+export const PUBLIC_DATA_SITE = 'https://www.data.gouv.fr/'
+/** Where a public file comes from, as Forge read it when it took the file. */
+export interface PublicOrigin {
+  source: 'data.gouv.fr'
+  publisher: string | null
+  dataset: string
+  /** On `PUBLIC_DATA_SITE`. */
+  address: string | null
+  updated_at: string | null
+  license: string | null
+  taken_at: string
+}
+export interface PublicDatasetHit {
+  id: string
+  title: string
+  publisher: string | null
+}
+export interface PublicDatasets {
+  total: number
+  page: number
+  has_more: boolean
+  datasets: PublicDatasetHit[]
+}
+/** Why Forge cannot take a file; it may still be opened on data.gouv.fr. */
+export type PublicFileProblem = 'format' | 'elsewhere' | 'too_large'
+export interface PublicFile {
+  id: string
+  title: string
+  format: string | null
+  /** About. */
+  size_bytes: number | null
+  problem: PublicFileProblem | null
+}
+export interface PublicDataset extends PublicDatasetHit {
+  description: string
+  updated_at: string | null
+  license: string | null
+  address: string | null
+  files: PublicFile[]
+}
+/** No column: the service has no table for this file, which may still be taken. */
+export interface PublicPreview {
+  columns: string[]
+  rows: string[][]
+  total_rows: number | null
+}
+export interface PublicFileChoice {
+  dataset_id: string
+  file_id: string
+}
+
+export function getPublicDataStatus(orgId: string): Promise<{ answers: boolean }> {
+  return requestJson('/public-data/status', { orgId })
+}
+/** `query` leaves Forge, and nothing else (FR-9). */
+export function searchPublicData(orgId: string, query: string, page = 1): Promise<PublicDatasets> {
+  return requestJson('/public-data/search', { method: 'POST', orgId, body: { query, page } })
+}
+export function getPublicDataset(orgId: string, datasetId: string): Promise<PublicDataset> {
+  return requestJson(`/public-data/datasets/${id(datasetId)}`, { orgId })
+}
+export function previewPublicFile(orgId: string, fileId: string): Promise<PublicPreview> {
+  return requestJson(`/public-data/files/${id(fileId)}/preview`, { orgId })
+}
+export function takePublicFile(orgId: string, target: AttachmentTarget, choice: PublicFileChoice,
+  signal?: AbortSignal): Promise<AttachmentAdded> {
+  const { path, query } = attachmentsOf(target)
+  return requestJson(`${path}/public`, { method: 'POST', orgId, body: choice, query, signal })
+}
+export function getPublicDataSetting(orgId: string): Promise<{ enabled: boolean }> {
+  return requestJson('/organization/public-data', { orgId })
+}
+export function setPublicData(orgId: string, enabled: boolean): Promise<{ enabled: boolean }> {
+  return requestJson('/organization/public-data', { method: 'PUT', orgId, body: { enabled } })
+}
+
+// --- Applications (spec 051): `app/schemas/applications.py` ------------------------------------
+
+export type ApplicationKey =
+  | 'files'
+  | 'result_files'
+  | 'public_data'
+  | 'web'
+  | 'google_drive'
+  | 'google_docs'
+  | 'gmail'
+  | 'google_calendar'
+  | 'gmail_send'
+  | 'browser'
+  | 'tool_server'
+export type ApplicationState = 'ready' | 'to_connect' | 'reconnect' | 'ask_admin'
+export type PlannedFamily =
+  | 'databases'
+  | 'public_data'
+  | 'files'
+  | 'communication'
+  | 'work'
+  | 'business'
+export type PlannedReason = 'next' | 'account' | 'to_study'
+export interface Application {
+  key: ApplicationKey
+  state: ApplicationState
+  account: string | null
+  /** Where what is missing is settled, for whoever may do it. */
+  fix: 'organization' | 'operator' | null
+  /** Of a `tool_server`; its name and its host are untrusted. */
+  server_id: string | null
+  server_name: string | null
+  server_host: string | null
+}
+export interface PlannedApplication {
+  name: string
+  family: PlannedFamily
+  reason: PlannedReason
+}
+/** `planned`: null for whoever does not manage the servers of the organization. */
+export interface Applications {
+  applications: Application[]
+  planned: PlannedApplication[] | null
+}
+export function getApplications(orgId: string): Promise<Applications> {
+  return requestJson('/applications', { orgId })
 }
 
 /** `app/schemas/photos.py` (spec 048): the reading of a photo as a table. Nothing of it is kept. */

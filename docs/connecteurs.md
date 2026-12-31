@@ -8,9 +8,9 @@ La liste de ce que Forge peut utiliser, et de ce qu'il ne peut pas encore. Les n
 
 | Clé | Nom, éditeur | Type | Droits demandés | Opérations | Simulé | Réel | Limite, prérequis |
 |---|---|---|---|---|---|---|---|
-| `files` | Vos fichiers, Forge | Fonction interne | Aucun compte | Lire, calculer, copier une photo en tableau | Oui | Sans objet | 20 Mo par fichier |
+| `files` | Fichiers de votre appareil, Forge | Fonction interne | Aucun compte | Lire, calculer, copier une photo en tableau | Oui | Sans objet | 20 Mo par fichier |
 | `result_files` | Word, PowerPoint, Forge | Fonction interne | Aucun compte | Télécharger un résultat | Oui | Sans objet | Permis par l'organisation |
-| `public_data` | data.gouv.fr, Direction interministérielle du numérique | Serveur MCP officiel, et ses fichiers | Aucun compte ; seuls les mots tapés partent | Chercher, voir un aperçu, prendre un fichier entier | Oui | Voir la revue de la 051 | Fichiers de `static.data.gouv.fr`, 20 Mo ; ni territoire, ni période, ni unité dans ses réponses |
+| `public_data` | data.gouv.fr, Direction interministérielle du numérique | Serveur MCP officiel, et ses fichiers | Aucun compte ; seuls les mots tapés partent | Chercher, voir un aperçu, prendre un fichier entier | Oui | 2026-12-31 : recherche, fiche, fichier de 2 206 lignes, total juste | Fichiers de `static.data.gouv.fr`, 20 Mo ; ni territoire, ni période, ni unité dans ses réponses |
 | `web` | Recherche web, Brave | Adaptateur Forge vers API | Clé de l'exploitant | Chercher et lire des pages, dans une Mission | Oui | Non | `WEB_SEARCH_API_KEY` ; activé par l'organisation |
 | `google_drive` | Google Drive, Google | Adaptateur Forge vers API | Lecture des fichiers de la personne | Brancher un dossier, chercher, citer | Oui | Non noté ici | Projet Google configuré ; compte de la personne |
 | `google_docs` | Google Docs et Sheets, Google | Adaptateur Forge vers API | Créer des fichiers, sans lire les autres | Envoyer un résultat | Oui | Non | Idem ; permis par l'organisation |

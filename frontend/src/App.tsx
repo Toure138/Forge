@@ -12,11 +12,14 @@ import { createPortal, flushSync } from 'react-dom'
 import { AgentsPanel, type AgentsStart } from './features/agents/AgentsPanel'
 import { UnsavedAgentBox } from './features/agents/UnsavedAgentBox'
 import { ToolServersPanel } from './features/tool-servers/ToolServersPanel'
+import { ApplicationsPanel, type Wish } from './features/applications/ApplicationsPanel'
+import { PublicDataAllowed, mayUsePublicData } from './features/applications/allowed'
 import { AuditLogPanel } from './features/audit/AuditLogPanel'
 import { AuthProvider } from './features/auth/AuthProvider'
 import { LoginPage } from './features/auth/LoginPage'
 import { useAuth } from './features/auth/useAuth'
 import { ChatPanel } from './features/chat/ChatPanel'
+import { FORGE_AGENT } from './features/chat/ForgeConversation'
 import {
   ConversationChangedContext,
   DraftMemoryContext,
@@ -353,6 +356,7 @@ type TabId =
   | 'history'
   | 'agents'
   | 'knowledge-bases'
+  | 'applications'
   | 'drive'
   | 'browsers'
   | 'spending'
@@ -387,6 +391,8 @@ const MAIN_TABS: readonly Tab[] = [
     icon: 'bases',
     permission: 'knowledge_bases:use',
   },
+  // Spec 051: not for a Guest, who only uses the assistants shared with them.
+  { id: 'applications', label: 'Applications', icon: 'applications', permission: 'agents:use' },
   { id: 'history', label: SCREEN_LABELS.history, icon: 'history', permission: 'conversations:manage_own' },
 ]
 const SETTINGS_TABS: readonly Tab[] = [
@@ -554,6 +560,17 @@ function OrganizationShell({
     if (id !== openedId) leaveFor({ tab: 'chat', conversationId: id })
     menu?.close()
   }
+  /** From « Applications »: a new discussion, on what was chosen there (spec 051). */
+  const startChat = ({ files = [], publicData = false, servers = false }: Wish) => {
+    draftMemory.giveFiles(files)
+    if (publicData) draftMemory.askPublicData()
+    draftMemory.arriveAt(servers ? 'add' : 'field')
+    show({
+      tab: 'chat',
+      agentId: servers ? 'assistant' : FORGE_AGENT,
+      fresh: (visited.fresh ?? 0) + 1,
+    })
+  }
   const leave = () => {
     if (pending !== null) show(pending.visit)
   }
@@ -700,6 +717,7 @@ function OrganizationShell({
       >
         <ResultFilesAllowed value={mayDownloadFiles(organization)}>
         <ResultExportAllowed value={mayExportResults(organization)}>
+        <PublicDataAllowed value={mayUsePublicData(organization)}>
         <LeaveGuardProvider value={guard.report}>
           <OpenMyDriveProvider value={() => select('drive')}>
             {current === 'chat' && (
@@ -718,6 +736,9 @@ function OrganizationShell({
                     value={{
                       offers: (screen) => tabs.some((t) => t.id === TAB_OF[screen]),
                       open: (destination) => leaveFor(visitOf(destination)),
+                      openApplications: tabs.some((t) => t.id === 'applications')
+                        ? () => leaveFor({ tab: 'applications' })
+                        : undefined,
                     }}
                   >
                     <ChatPanel
@@ -751,6 +772,13 @@ function OrganizationShell({
                   show({ tab: 'chat', conversationId: id })
                 }}
                 start={visited.agents}
+              />
+            )}
+            {current === 'applications' && (
+              <ApplicationsPanel
+                orgId={organization.id}
+                onChat={startChat}
+                onScreen={(screen) => leaveFor({ tab: TAB_OF[screen] })}
               />
             )}
             {current === 'knowledge-bases' && (
@@ -791,6 +819,7 @@ function OrganizationShell({
             />
           )}
         </LeaveGuardProvider>
+        </PublicDataAllowed>
         </ResultExportAllowed>
         </ResultFilesAllowed>
       </div>

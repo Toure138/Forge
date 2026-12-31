@@ -16,6 +16,8 @@ export interface ForgeNavigation {
   /** Whether the menu has this screen. */
   offers: (screen: ForgeScreen) => boolean
   open: (destination: Destination) => void
+  /** « Applications » (spec 051); none: this person has no such screen. */
+  openApplications?: () => void
 }
 
 const ForgeNavigationContext = createContext<ForgeNavigation | null>(null)

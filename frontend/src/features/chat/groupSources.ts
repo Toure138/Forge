@@ -30,6 +30,7 @@ export function numbersOf({ pages, items, tools }: OtherSources): number[] {
 
 /** Where a document comes from, in words; null when it is not known (spec 026, FR-5; spec 017). */
 export function placeOf(source: CitedSource): string | null {
+  if (source.origin != null) return null // said by its own lines (spec 051)
   if (source.attachment === true) return 'Fichier joint'
   const { knowledge_base_name: base } = source
   return base === null ? null : `Base : ${base}`

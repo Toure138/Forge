@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react'
 import type { ModelRef } from '../../lib/api'
+import { useForgeNavigation } from '../../lib/forgeNavigation'
 import { modelRefLabel } from '../../lib/models'
 import { BAR_BUTTON, BAR_ICON, BUTTON, DARK_BUTTON, ROUND_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
@@ -44,6 +45,8 @@ export interface ComposerProps {
   focusAsked?: number
   /** « Répondre avec un tableau » (spec 027, FR-14): for the agents that take it. */
   offersTable?: boolean
+  /** Opens the public data (spec 051), before and after the start. */
+  onPublicData?: () => void
   /**
    * False when a spending limit refused the message: it goes back to the field (spec 013).
    * `asTable`: a table was asked for this question.
@@ -79,6 +82,7 @@ export function Composer({
   placeholder = 'Votre message…',
   focusAsked = 0,
   offersTable = false,
+  onPublicData,
   onSend,
   isBusy,
   onStop,
@@ -87,6 +91,7 @@ export function Composer({
 }: Props) {
   const draft = useContext(ChatDraftContext)
   const kept = useContext(DraftMemoryContext)
+  const openApplications = useForgeNavigation()?.openApplications
   const memory = draft?.memory ?? kept
   const [input, setInput] = useState(() => memory?.text() ?? '')
   const [taken, setTaken] = useState(givenBack)
@@ -115,7 +120,8 @@ export function Composer({
   const isOpen = wanted && (started || !isBusy)
   const toggle = (open: boolean) => setToggled({ moment, open })
   const extra = started ? null : add
-  const hasPanel = offersTable || Boolean(extra)
+  const hasPanel =
+    offersTable || Boolean(extra) || onPublicData !== undefined || openApplications !== undefined
 
   useEffect(() => memory?.keepText(input), [memory, input])
 
@@ -339,17 +345,31 @@ export function Composer({
             }}
             className="max-h-[40dvh] space-y-4 overflow-y-auto border-t border-line p-3"
           >
-            {offersTable && (
-              <button
-                type="button"
-                aria-pressed={asTable}
-                onClick={() => setAsTable(!asTable)}
-                className={`${BUTTON} border border-transparent aria-pressed:border-ink`}
-              >
-                {asTable && <Icon name="check" />}
-                Répondre avec un tableau
-              </button>
-            )}
+            <div className="flex flex-wrap gap-2 empty:hidden">
+              {offersTable && (
+                <button
+                  type="button"
+                  aria-pressed={asTable}
+                  onClick={() => setAsTable(!asTable)}
+                  className={`${BUTTON} border border-transparent aria-pressed:border-ink`}
+                >
+                  {asTable && <Icon name="check" />}
+                  Répondre avec un tableau
+                </button>
+              )}
+              {onPublicData !== undefined && (
+                <button type="button" onClick={onPublicData} className={BUTTON}>
+                  <Icon name="data" />
+                  Données publiques
+                </button>
+              )}
+              {openApplications !== undefined && (
+                <button type="button" onClick={openApplications} className={BUTTON}>
+                  <Icon name="applications" />
+                  Applications
+                </button>
+              )}
+            </div>
             {extra}
           </div>
         )}

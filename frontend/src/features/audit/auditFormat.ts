@@ -238,6 +238,7 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'organization.copilot_actions_changed': 'Actions du copilote sur les pages modifiées',
   'copilot.acted': 'Copilote : action sur une page',
   'organization.web_changed': "Accès au web modifié pour l'organisation",
+  'organization.public_data_changed': "Accès aux données publiques modifié pour l'organisation",
   'organization.deletion_scheduled': "Suppression de l'organisation programmée",
   'organization.deletion_cancelled': "Suppression de l'organisation annulée",
   // Spec 031.
@@ -997,6 +998,7 @@ function shownKeys(action: AuditAction): ReadonlySet<string> | null {
   if (action === 'organization.web_changed') {
     return new Set(['enabled', 'only_listed', 'added', 'removed'])
   }
+  if (action === 'organization.public_data_changed') return new Set(['enabled'])
   if (action === 'organization.deletion_scheduled') return new Set(['due_at', 'invitations'])
   if (action === 'organization.deletion_cancelled') return new Set()
   if (action.startsWith('support.')) return new Set(['hours', 'part', 'reason', 'user_id'])
@@ -1177,6 +1179,9 @@ export function detailLines(event: AuditEntry): string[] {
       `Liste : ${take('only_listed') === true ? 'seuls sites permis' : 'sites interdits'}`,
       `Sites ajoutés : ${count(take('added'))} ; retirés : ${count(take('removed'))}`,
     ]
+  }
+  if (event.action === 'organization.public_data_changed') {
+    return [`Données publiques : ${take('enabled') === true ? 'permises' : 'coupées'}`]
   }
   if (event.action === 'organization.deletion_scheduled') {
     const dueAt = take('due_at')

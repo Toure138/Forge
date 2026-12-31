@@ -392,3 +392,35 @@ it('un fichier joint : « Fichier joint », et son original dans sa conversation
   expect(await screen.findByRole('alert')).toHaveTextContent('Ce fichier joint est introuvable.')
   expect(callsTo(spy, original)).toHaveLength(1)
 })
+
+it('un fichier public dit son producteur, sa date et son lien ; un fichier à moi, non (spec 051, AC-6)', async () => {
+  const origin = {
+    source: 'data.gouv.fr' as const,
+    publisher: 'INSEE',
+    dataset: 'Population des communes',
+    address: 'https://www.data.gouv.fr/datasets/population',
+    updated_at: '2026-10-05T00:00:00Z',
+    license: 'Licence Ouverte',
+    taken_at: '2026-12-31T09:00:00Z',
+  }
+  const mine = { attachment: true, knowledge_base_id: null, knowledge_base_name: null }
+  const cited = [
+    source(1, { ...mine, document_id: 'doc-public', document_name: 'communes.csv', origin }),
+    source(2, { ...mine, document_id: 'doc-mine', document_name: 'ventes.csv', origin: null }),
+  ]
+  mockFetch({ [route(1)]: available(cited[0]) })
+  render(<AnswerWith sources={cited} />)
+  await press(/^Sources \(/)
+  const [first, second] = within(screen.getByRole('list', { name: 'Sources par document' }))
+    .getAllByText(/\.csv$/)
+    .map((name) => name.closest('li')!)
+  expect(first).toHaveTextContent('Donnée publique : INSEE')
+  expect(first).toHaveTextContent('Mis à jour le 5 octobre 2026, pris le 31 décembre 2026')
+  expect(within(first).getByRole('link')).toHaveAttribute('href', origin.address)
+  expect(second).toHaveTextContent('Fichier joint')
+  expect(second).not.toHaveTextContent('Donnée publique')
+  expect(within(second).queryByRole('link')).not.toBeInTheDocument()
+  await press('marque 1')
+  expect(await screen.findByText(/Passage relu/)).toBeVisible()
+  expect(screen.getAllByText('Donnée publique : INSEE')[0]).toBeVisible()
+})

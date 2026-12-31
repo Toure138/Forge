@@ -3,6 +3,8 @@ import type { CitedSource, OutsideItem, ToolSource, WebSource } from '../../lib/
 import { formatDrivePath } from '../../lib/drive'
 import { formatDate, formatDateTime } from '../../lib/format'
 import { formatAddress } from '../../lib/knowledgeBases'
+import { OriginLink } from '../applications/Origin'
+import { originLines, producerLine } from '../applications/originWords'
 import { personalTitle } from '../../lib/personalSources'
 import { BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
@@ -261,12 +263,17 @@ function DocumentSources({
   passageOf: PassageOf
 }) {
   const [source] = sources
-  const { document_name: name, drive_path } = source
+  const { document_name: name, drive_path, origin = null } = source
   const path = drive_path === null ? '' : formatDrivePath(drive_path)
   return (
     <SourceGroup
       name={isRefused ? null : name}
-      details={isRefused ? [] : [path, placeOf(source) ?? '']}
+      details={
+        isRefused
+          ? []
+          : [path, placeOf(source) ?? '', ...(origin === null ? [] : [producerLine(origin), ...originLines(origin)])]
+      }
+      link={!isRefused && origin !== null && <OriginLink origin={origin} />}
       lines={sources.map(({ n, address }) => ({
         n,
         where: isRefused ? '' : formatAddress(address),
@@ -349,6 +356,7 @@ function ToolSources({
 function SourceGroup({
   name,
   details,
+  link,
   lines,
   viewer,
   passageOf,
@@ -356,6 +364,8 @@ function SourceGroup({
   /** Null: out of reach. */
   name: string | null
   details: readonly string[]
+  /** Where it may be read outside Forge. */
+  link?: ReactNode
   lines: readonly { n: number; where: string }[]
   viewer: CitationViewer
   passageOf: PassageOf
@@ -382,6 +392,7 @@ function SourceGroup({
               </p>
             ),
         )}
+        {link}
       </div>
       <ul aria-labelledby={nameId} className="mt-1">
         {lines.map(({ n, where }) => {

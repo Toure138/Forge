@@ -63,7 +63,7 @@ const INVITATION: MyInvitation = {
 }
 
 /** An organization that has said nothing yet of mail nor of the copilot. */
-const SETTINGS = { result_export_enabled: true, result_files_enabled: true, mail_access: 'off', calendar_access: 'off', mail_sending: 'off', copilot_access: 'off', support_available: false, forge_home: false }
+const SETTINGS = { result_export_enabled: true, result_files_enabled: true, public_data: true, mail_access: 'off', calendar_access: 'off', mail_sending: 'off', copilot_access: 'off', support_available: false, forge_home: false }
 
 /** A signed-in backend: `organizations` with their roles, `GET /organization` by header. */
 function backend(
@@ -82,6 +82,7 @@ function backend(
     'GET /api/organization': active,
     'GET /api/invitations/mine': json(invitations),
     'GET /api/organization/mail-sending': json({ mode: 'off', domain: null, batch_limit: 30, person_limit: 50, organization_limit: 200 }),
+    'GET /api/organization/public-data': json({ enabled: true }),
     'GET /api/organization/web': json({ enabled: false, only_listed: false, sites: [], available: true }),
     'GET /api/organization/members': json(MEMBERS),
     'GET /api/organization/invitations': json([]),
@@ -89,6 +90,7 @@ function backend(
     'POST /api/auth/logout': noContent(),
     'GET /api/configured-agents': json([]),
     'GET /api/workflows': json([]),
+    'GET /api/applications': json({ applications: [{ key: 'files', state: 'ready', account: null, fix: null, server_id: null, server_name: null, server_host: null }], planned: null }),
     'GET /api/agents': json([{ name: 'assistant', description: 'General assistant' }]),
     'POST /api/conversations/list': json({ entries: [], next: null, retention_days: 365, deletable_count: 0 }),
     'GET /api/tool-servers/manage': json({ available: false, allowed_hosts: [], max_servers: 10, servers: [] }),
@@ -192,6 +194,7 @@ describe('App', () => {
       'Nouvelle discussion',
       'Mes assistants',
       'Mes fichiers',
+      'Applications',
       'Historique',
       'Mon Drive',
       'Dépenses',
@@ -214,6 +217,7 @@ describe('App', () => {
       'Nouvelle discussion',
       'Mes assistants',
       'Mes fichiers',
+      'Applications',
       'Historique',
       'Mon Drive',
       'Dépenses',
@@ -228,6 +232,7 @@ describe('App', () => {
     'Nouvelle discussion',
     'Mes assistants',
     'Mes fichiers',
+    'Applications',
     'Historique',
     'Mon Drive',
     'Dépenses',
@@ -240,7 +245,7 @@ describe('App', () => {
   it.each([
     [
       'member',
-      ['Nouvelle discussion', 'Mes assistants', 'Mes fichiers', 'Historique', 'Mon Drive', 'Dépenses', 'Organisation'],
+      ['Nouvelle discussion', 'Mes assistants', 'Mes fichiers', 'Applications', 'Historique', 'Mon Drive', 'Dépenses', 'Organisation'],
     ],
     ['guest', ['Nouvelle discussion', 'Historique', 'Dépenses', 'Organisation']],
     ['admin', ALL_TABS],
@@ -805,6 +810,10 @@ describe('App', () => {
     expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
 
     await userEvent.keyboard('{ArrowDown}')
+    expect(screen.getByRole('tab', { name: 'Applications' })).toHaveFocus()
+    expect(await screen.findByRole('list', { name: 'Applications' })).toBeInTheDocument()
+
+    await userEvent.keyboard('{ArrowDown}')
     expect(screen.getByRole('tab', { name: 'Historique' })).toHaveFocus()
     expect(await screen.findByRole('heading', { level: 1, name: 'Historique' })).toBeInTheDocument()
 
@@ -875,6 +884,7 @@ describe('App', () => {
       'Nouvelle discussion',
       'Mes assistants',
       'Mes fichiers',
+      'Applications',
       'Historique',
     ])
     await userEvent.click(settingsTab('Membres'))

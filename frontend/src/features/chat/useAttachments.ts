@@ -7,8 +7,10 @@ import {
   type AttachmentList,
   type AttachmentTarget,
   type ModelRef,
+  type PublicFileChoice,
   deleteAttachment,
   listAttachments,
+  takePublicFile,
   uploadAttachment,
 } from '../../lib/api'
 import { errorMessage, messageFor } from '../../lib/errors'
@@ -100,6 +102,8 @@ export function useAttachments(
   const [isSending, setIsSending] = useState(false)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
+  /** The public data are being searched (spec 051). */
+  const [picksPublic, setPicksPublic] = useState(false)
   const lastKey = useRef(0)
   const running = useRef<AbortController | null>(null)
   /** What the last reading said, to tell what has changed since. */
@@ -244,6 +248,38 @@ export function useAttachments(
     setIsSending(false)
   }
 
+  /**
+   * Spec 051 (FR-7): a public file, that Forge takes itself; attached like any other. Its refusal
+   * in words, or null once it is there.
+   */
+  const takePublic = async (
+    start: AttachmentTarget | null,
+    choice: PublicFileChoice,
+  ): Promise<string | null> => {
+    const target: AttachmentTarget | null =
+      conversationId === null ? start : { kind: 'conversation', conversationId }
+    if (running.current !== null) return 'Un fichier est déjà en cours de lecture. Attendez sa fin.'
+    if (target === null) return "Choisissez d'abord un modèle pour cette discussion."
+    const abort = new AbortController()
+    running.current = abort
+    setIsSending(true)
+    let refusal: string | null = null
+    try {
+      const added = await takePublicFile(orgId, target, choice, abort.signal)
+      if (abort.signal.aborted) return null
+      const { id } = added.conversation
+      if (conversationId === null) onStarted(added.conversation)
+      setAnnouncement(`${added.attachment.name} : fichier joint`)
+      setAsked((now) => ({ id, version: now.version + 1 }))
+    } catch (error) {
+      if (abort.signal.aborted) return null
+      refusal = refusalOf(error)?.message ?? messageFor('unknown')
+    }
+    running.current = null
+    setIsSending(false)
+    return refusal
+  }
+
   /** FR-20: the caller asked for a confirmation. */
   const remove = async ({ id, name }: Attachment) => {
     if (conversationId === null || deleting !== null) return
@@ -283,7 +319,10 @@ export function useAttachments(
     setAsked({ id: null, version: 0 })
     setAnnouncement('')
     setDeleteError(null)
+    setPicksPublic(false)
   }
+
+  const pickPublic = useCallback((wanted: boolean) => setPicksPublic(wanted), [])
 
   const waiting = chosen.filter((f) => f.status !== 'refused')
   return {
@@ -308,6 +347,9 @@ export function useAttachments(
     replaceWithTable,
     drop,
     send,
+    takePublic,
+    picksPublic,
+    pickPublic,
     remove,
     announceKept,
     reset,

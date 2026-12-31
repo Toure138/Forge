@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mockFetch, sse } from '../test/fetch'
 import {
   type CitedSource,
+  type PublicOrigin,
   type StreamEvent,
   streamAgent,
   toAnalysisEvent,
@@ -43,6 +44,16 @@ const CITATION: CitedSource = {
 const METADATA = {
   thread_id: 't-1',
   model: { id: 'ollama:qwen3:1.7b', display_name: 'Qwen3 1.7B', provider: 'ollama' },
+}
+/** Of a public file (spec 051). */
+const ORIGIN: PublicOrigin = {
+  source: 'data.gouv.fr',
+  publisher: 'INSEE',
+  dataset: 'Population des communes',
+  address: 'https://www.data.gouv.fr/datasets/population',
+  updated_at: null,
+  license: null,
+  taken_at: '2026-12-31T09:00:00Z',
 }
 const FINAL = {
   text: 'Trois mois [1].',
@@ -151,9 +162,10 @@ describe('RAG stream events', () => {
       address: { location_kind: 'sheet', page_start: 2, page_end: 2, heading_path: [] },
       drive_path: ['Contrats partagés', 'Archives'],
     }
+    const pub: CitedSource = { ...CITATION, n: 5, origin: ORIGIN }
     const empty = { ...FINAL, citations: [] }
     const finals = [
-      { ...FINAL, citations: [CITATION, slide, none, sheet] },
+      { ...FINAL, citations: [CITATION, slide, none, sheet, pub] },
       { ...empty, text: 'Je ne trouve pas cette information.', outcome: 'not_found' },
       { ...empty, text: '', outcome: 'no_source' },
       { ...empty, text: '', outcome: 'no_documents' },
@@ -219,6 +231,11 @@ describe('RAG stream events', () => {
       ev('final', { ...FINAL, citations: [{ ...CITATION, document_id: undefined }] }),
       ev('final', { ...FINAL, citations: [{ ...CITATION, knowledge_base_id: [] }] }),
       ev('final', { ...FINAL, citations: [{ ...CITATION, address: null }] }),
+      ev('final', { ...FINAL, citations: [{ ...CITATION, origin: 'data.gouv.fr' }] }),
+      ev('final', {
+        ...FINAL,
+        citations: [{ ...CITATION, origin: { ...ORIGIN, address: 'https://ailleurs.example/' } }],
+      }),
       ev('final', { ...FINAL, citations: [{ ...CITATION, drive_path: 'Contrats' }] }),
       ev('final', { ...FINAL, citations: [{ ...CITATION, drive_path: ['Contrats', 7] }] }),
       ev('final', {

@@ -444,7 +444,10 @@ describe('fichiers joints (spec 017)', () => {
     const { result, last } = chat(RAG, sse(metadata() + notice + FINAL + DONE))
     await act(async () => void (await result.current.send('Quel total ?')))
     expect(last()).toMatchObject({ partlyRead: { read: 34, total: 210 } })
-    expect(partlyReadMessage(34, 210)).toBe('Fichier lu en partie : 34 extraits sur 210.')
+    expect(partlyReadMessage(34, 210, false)).toBe('Fichier lu en partie : 34 extraits sur 210.')
+    expect(partlyReadMessage(34, 210, true)).toBe(
+      'Le calcul porte sur toutes les lignes. Le reste de la réponse vient de 34 extraits sur 210.',
+    )
   })
 
   it('un calcul impossible est dit, avec sa raison (spec 048, AC-5)', async () => {

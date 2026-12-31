@@ -345,6 +345,12 @@ const MESSAGES: Readonly<Record<string, string>> = {
   recent_login_required: 'Reconnectez-vous pour continuer.',
   email_address_invalid: "Ce n'est pas l'adresse d'une personne.",
   email_empty: 'Un message a besoin d’un objet et d’un texte.',
+  // Public data (spec 051).
+  public_data_disabled: 'Les données publiques sont coupées dans votre organisation.',
+  public_data_unreachable: 'data.gouv.fr ne répond pas. Réessayez dans quelques minutes.',
+  public_data_timeout: 'data.gouv.fr met trop de temps à répondre. Réessayez.',
+  public_file_not_found: "Ce fichier n'est plus sur data.gouv.fr.",
+  public_file_elsewhere: "Ce fichier n'est pas hébergé par data.gouv.fr. Ouvrez-le sur le site, puis joignez-le.",
   // Google Drive (spec 006).
   drive_unavailable: "Drive n'est pas disponible sur cette installation.",
   drive_unreachable: 'Google Drive est injoignable pour le moment. Réessayez dans quelques minutes.',

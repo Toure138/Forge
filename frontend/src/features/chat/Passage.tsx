@@ -2,6 +2,8 @@ import { type RefObject, useRef } from 'react'
 import type { Citation, SourcePreview } from '../../lib/api'
 import { formatPassageSource } from '../../lib/drive'
 import { CITATION_STATUS_MESSAGES, messageFor } from '../../lib/errors'
+import { OriginLink } from '../applications/Origin'
+import { originLines, producerLine } from '../applications/originWords'
 import { BUTTON, ROUND_BUTTON } from '../agents/styles'
 import { OpenInDrive } from '../drive/OpenInDrive'
 import { Icon } from '../layout/Icon'
@@ -78,6 +80,15 @@ export function Passage({
             <p className="font-semibold">{citation.document_name}</p>
             {place !== '' && <p className="text-sm text-muted">{place}</p>}
             {from !== null && <p className="text-sm text-muted">{from}</p>}
+            {citation.origin != null && (
+              <div className="text-sm text-muted">
+                <p>{producerLine(citation.origin)}</p>
+                {originLines(citation.origin).map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+                <OriginLink origin={citation.origin} />
+              </div>
+            )}
           </div>
         )
       }

@@ -1,11 +1,16 @@
-import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
+import { useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { Attachment, AttachmentTarget } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { formatBytes, formatDate } from '../../lib/format'
 import { ACCEPT_ATTRIBUTE, LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { useLeaveGuard } from '../../lib/leaveGuard'
+import { PublicDataAllowed } from '../applications/allowed'
+import { OriginLink } from '../applications/Origin'
+import { originLines, producerLine } from '../applications/originWords'
+import { PublicData } from '../applications/PublicData'
 import { BAR_BUTTON, BAR_ICON, BUTTON, DANGER_BUTTON } from '../agents/styles'
 import { Icon } from '../layout/Icon'
+import { MoreAbout } from '../layout/MoreAbout'
 import { EnlargeButton } from '../previews/PreviewDialog'
 import { PreviewImage } from '../previews/PreviewImage'
 import { sourceLabel } from '../previews/previewLabel'
@@ -33,6 +38,8 @@ interface Props {
   isAnswering?: boolean
   /** « Nouvelle conversation », when the model of this one may not read the file (FR-19). */
   onNew: () => void
+  /** A public file was just attached: where the focus goes; by default, back where it was. */
+  onTaken?: () => void
 }
 
 /**
@@ -47,6 +54,7 @@ export function Attachments({
   isBusy = false,
   isAnswering = false,
   onNew,
+  onTaken,
 }: Props) {
   const { chosen, list, isSending } = files
   const zone = useRef<HTMLDivElement>(null)
@@ -54,6 +62,8 @@ export function Attachments({
   const [isOpen, setIsOpen] = useState(true)
   const [wasAnswering, setWasAnswering] = useState(isAnswering)
   const listId = useId()
+  const mayPick = useContext(PublicDataAllowed) && canAdd
+  const opener = useRef<Element | null>(null)
   const attached = list?.attachments ?? []
   useLeaveGuard(isSending)
   if (wasAnswering !== isAnswering) {
@@ -79,6 +89,18 @@ export function Attachments({
     if (isReady) send()
   }, [isReady])
 
+  // What opened the public data takes the focus back; read before its field takes it.
+  useLayoutEffect(() => {
+    if (files.picksPublic) opener.current = document.activeElement
+  }, [files.picksPublic])
+  const closePublic = () => {
+    files.pickPublic(false)
+    const before = opener.current
+    if (before instanceof HTMLElement) before.focus()
+    // Gone, or in a closed menu.
+    if (before === null || document.activeElement !== before) zone.current?.focus()
+  }
+
   if (!canAdd && attached.length === 0 && files.error === null) return null
 
   const isBare = chosen.length === 0 && attached.length === 0 && files.error === null
@@ -103,6 +125,18 @@ export function Attachments({
       <p role="status" className="sr-only">
         {files.announcement}
       </p>
+      {mayPick && files.picksPublic && (
+        <PublicData
+          orgId={files.orgId}
+          onTake={(choice) => files.takePublic(start, choice)}
+          onClose={closePublic}
+          onTaken={() => {
+            closePublic()
+            setIsOpen(true)
+            onTaken?.()
+          }}
+        />
+      )}
       {chosen.length > 0 && (
         <div className="space-y-3 rounded-lg border border-line p-3">
           <ul aria-label="Fichiers à joindre" className="space-y-3">
@@ -307,6 +341,17 @@ function AttachedRow({ file, files }: { file: Attachment; files: AttachmentsOf }
           <p className={`text-sm ${file.status === 'error' ? 'text-warn' : 'text-muted'}`}>
             {`${formatBytes(file.size_bytes)} · ${LEVEL_LABELS[file.level]} · ${attachmentState(file)}${ends}`}
           </p>
+          {file.origin != null && (
+            <div className="text-sm text-muted">
+              <p>{producerLine(file.origin)}</p>
+              <MoreAbout about={file.name} label="Provenance">
+                {originLines(file.origin).map((line) => (
+                  <p key={line}>{line}</p>
+                ))}
+                <OriginLink origin={file.origin} />
+              </MoreAbout>
+            </div>
+          )}
         </div>
         <div className="flex gap-2 empty:hidden">
           {file.reading === 'immediate' && files.conversationId !== null && !isAsking && !isKeeping && (

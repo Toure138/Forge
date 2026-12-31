@@ -18,6 +18,7 @@ const ACME: ActiveOrganization = {
   permissions: ['copilot:manage', 'copilot:use', 'organization:read'],
   result_export_enabled: true,
   result_files_enabled: true,
+  public_data: true,
   mail_access: 'off',
   calendar_access: 'off',
   mail_sending: 'off',

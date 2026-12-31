@@ -1,8 +1,9 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useContext, useState } from 'react'
 import type { ConversationView, HistoryExchange } from '../../lib/api'
 import { agentName } from '../../lib/agents'
 import { isWaiting } from '../../lib/missions'
 import { modelRefLabel } from '../../lib/models'
+import { PublicDataAllowed } from '../applications/allowed'
 import { AnalystConversation } from './AnalystConversation'
 import { AttachFile, Attachments } from './Attachments'
 import { ConversationLayout } from './ConversationLayout'
@@ -155,10 +156,12 @@ function ResumeChat({ orgId, view, past, canDownload, canAttach, onNew }: {
   const files = useAttachments(orgId, chat.conversationId, chat.begin, hasFiles)
   const isOpen = !chat.forbidden && chat.error?.code !== 'conversation_not_found' && chat.error?.code !== 'conversation_deleted'
   const canAdd = hasFiles && canAttach && isOpen
+  const mayPickPublic = useContext(PublicDataAllowed) && canAdd
   return <ConversationLayout orgId={orgId} chat={chat} past={past}
     attachments={hasFiles && <Attachments files={files} canAdd={canAdd} hasStarted
       isAnswering={chat.isStreaming} onNew={onNew} />}
     onDropFiles={canAdd ? files.choose : undefined}
+    onPublicData={mayPickPublic ? () => files.pickPublic(true) : undefined}
     title="Conversation" attach={canAdd && <AttachFile onChoose={files.choose} />} canSend={isOpen && !files.hasWaiting}
     canDownload={canDownload} onSend={chat.send} onNew={onNew} />
 }

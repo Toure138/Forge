@@ -1,11 +1,13 @@
-import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import {
   type ActiveOrganization,
+  getPublicDataSetting,
   renameOrganization,
   setResultExport,
   setResultFiles,
   setCalendarAccess,
   setMailAccess,
+  setPublicData,
   type MailAccessMode,
   type PersonalSource,
 } from '../../lib/api'
@@ -114,6 +116,9 @@ export function OrganizationSettings({
         <CopilotSettings organization={organization} onSet={onChanged} />
       )}
       {organization.permissions.includes('web:manage') && <WebSettings orgId={organization.id} />}
+      {organization.permissions.includes('web:manage') && (
+        <PublicDataSetting orgId={organization.id} onSet={onChanged} />
+      )}
       {organization.support_available && organization.permissions.includes('support:manage') && (
         <SupportSettings
           orgId={organization.id}
@@ -205,6 +210,51 @@ function RenameForm({
         )}
       </form>
     </section>
+  )
+}
+
+/** Spec 051 (FR-10): what the organization has chosen, whatever the operator allows. */
+function PublicDataSetting({ orgId, onSet }: { orgId: string; onSet: () => void }) {
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let isCurrent = true
+    getPublicDataSetting(orgId).then(
+      (setting) => isCurrent && setEnabled(setting.enabled),
+      (err: unknown) => isCurrent && setError(errorMessage(err)),
+    )
+    return () => {
+      isCurrent = false
+    }
+  }, [orgId])
+  if (enabled === null) {
+    return (
+      <section className="space-y-2">
+        <h3 className="font-semibold">Données publiques</h3>
+        {error !== null && (
+          <p role="alert" className="text-sm text-danger">
+            {error}
+          </p>
+        )}
+      </section>
+    )
+  }
+  return (
+    <AllowSetting
+      title="Données publiques"
+      label="Permettre de chercher sur data.gouv.fr"
+      initial={enabled}
+      save={async (next) => (await setPublicData(orgId, next)).enabled}
+      states={[
+        'Les données publiques sont permises.',
+        "Les données publiques sont coupées pour toute l'organisation.",
+      ]}
+      onSet={onSet}
+      about="les données publiques"
+    >
+      Les membres peuvent chercher un fichier officiel et le joindre à une discussion. Seuls les mots
+      qu'ils tapent dans cette recherche sont envoyés à data.gouv.fr.
+    </AllowSetting>
   )
 }
 

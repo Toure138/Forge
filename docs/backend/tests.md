@@ -65,6 +65,9 @@ Agent `rag` : une conversation démarre avec `knowledge_base_ids` (1 à 10 bases
 - **Par l'API** : `open_the_web` (`tests/api/missions.py`). L'accord se joue avec `Stage` (`test_mission_sending.py`).
 - **Sécurité**, dans `SECURITY` : adresses et pages (`tests/web/`), accord, réglage, journaux (`test_web_logs.py`). Une nouvelle sortie rejoint ces tests.
 
+## Tests des données publiques (spec 051)
+- **Rien ne sort** : `tests/fakes/public_data.py` (`FakePublicData`), que `create_test_app` donne toujours à l'application. `sent` et `requests` disent ce qui est vraiment parti. Ses textes ont la forme de ceux du vrai service (version 1.30.0) : si elle change, `reading.py` répond « illisible », jamais un champ faux.
+
 ## Tests des services d'une Mission (spec 044)
 - **Rien ne sort** : sans l'API, `tests/agents/services.py` donne une boîte et un serveur qui n'existent pas ; par l'API, `ServiceDesk` (`tests/api/services.py`), avec le faux Google et un faux serveur MCP. `sent`, `calls` et `emails_read` disent ce qui est vraiment parti ou a été lu.
 - **Toutes les paires** entrée privée et sortie : `tests/agents/test_mission_exits.py`. `test_what_leaves_forge_is_known` échoue si une capacité qui envoie n'y est pas.

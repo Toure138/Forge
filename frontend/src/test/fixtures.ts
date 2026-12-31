@@ -121,6 +121,7 @@ export const AS_ADMIN: ActiveOrganization = {
   permissions: ADMIN_PERMISSIONS,
   result_export_enabled: true,
   result_files_enabled: true,
+  public_data: true,
   mail_access: 'off',
   calendar_access: 'off',
   mail_sending: 'off',

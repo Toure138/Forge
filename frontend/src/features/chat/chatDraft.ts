@@ -22,6 +22,7 @@ export function createDraftMemory() {
   let text = ''
   let files: readonly File[] = []
   let arrival: Arrival | null = null
+  let publicData = false
   return {
     text: () => text,
     keepText: (value: string) => {
@@ -42,6 +43,15 @@ export function createDraftMemory() {
     takeArrival: () => {
       const asked = arrival
       arrival = null
+      return asked
+    },
+    /** The next discussion opens with the public data (spec 051): once. */
+    askPublicData: () => {
+      publicData = true
+    },
+    takePublicData: () => {
+      const asked = publicData
+      publicData = false
       return asked
     },
   }

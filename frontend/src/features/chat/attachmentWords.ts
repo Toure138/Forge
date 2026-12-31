@@ -15,9 +15,13 @@ export function attachmentState({ status, error_reason }: Attachment): string {
   }
 }
 
-/** Spec 047 (FR-4): what the answer did not see. */
-export function partlyReadMessage(read: number, total: number): string {
-  return `Fichier lu en partie : ${read} ${read > 1 ? 'extraits' : 'extrait'} sur ${total}.`
+/** Spec 047 (FR-4): what the answer did not see. `calculated`: a calculation of Forge is with it,
+ * which reads every line (spec 048). */
+export function partlyReadMessage(read: number, total: number, calculated: boolean): string {
+  const extracts = `${read} ${read > 1 ? 'extraits' : 'extrait'} sur ${total}`
+  return calculated
+    ? `Le calcul porte sur toutes les lignes. Le reste de la réponse vient de ${extracts}.`
+    : `Fichier lu en partie : ${extracts}.`
 }
 
 /** FR-13: told before the answer, whatever the question. */

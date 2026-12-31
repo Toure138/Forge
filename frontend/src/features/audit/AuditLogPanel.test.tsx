@@ -366,6 +366,7 @@ const NEW_ACTION_LABELS = [
   ['copilot.acted', 'Copilote : action sur une page'],
   // Spec 037 (FR-14).
   ['organization.web_changed', "Accès au web modifié pour l'organisation"],
+  ['organization.public_data_changed', "Accès aux données publiques modifié pour l'organisation"],
   // Spec 030.
   ['organization.deletion_scheduled', "Suppression de l'organisation programmée"],
   ['organization.deletion_cancelled', "Suppression de l'organisation annulée"],
