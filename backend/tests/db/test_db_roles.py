@@ -287,7 +287,8 @@ APP_PRIVILEGES = {
     # The API enqueues a job with its document; it can neither read nor reserve one.
     "documents": {"SELECT", "INSERT", "DELETE"},
     "ingestion_jobs": {"INSERT"},
-    # Passages are read by the search; deleting a document deletes them by CASCADE.
+    # Passages are read by the search; deleting a document deletes them by CASCADE. Those of a file
+    # read at once are written by the API (spec 047): the columns below, without a vector.
     "chunks": {"SELECT"},
     # Spec 028 (migration 0023): served by the API, made by the worker, deleted by CASCADE.
     "document_previews": {"SELECT"},
@@ -586,6 +587,7 @@ EXPIRY_PRIVILEGES = {
     "person_spending": {"SELECT"},
     "workflow_runs": {"DELETE"},
     "conversations": {"DELETE"},
+    "documents": {"DELETE"},  # spec 047: a file read at once, past its end
     "email_sendings": {"DELETE"},  # spec 041: after seven days
     "email_rule_contents": {"DELETE"},  # spec 045: once the rule is over
 }
@@ -684,6 +686,12 @@ HOLDER_ROLE_READS = {
     "memberships": ("organization_id", "user_id", "role"),
     "knowledge_base_members": ("organization_id", "knowledge_base_id", "user_id", "role"),
 }
+# Spec 047 (migration 0041): neither a base nor a vector.
+IMMEDIATE_PASSAGE_WRITES = (
+    *("id", "organization_id", "conversation_id", "user_id", "document_id", "ordinal", "text"),
+    *("heading_path", "page_start", "page_end", "location_kind", "token_count", "created_at"),
+    "search_vector",
+)
 COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
     "forge_app": {("configured_agents", column, "UPDATE") for column in AGENT_WRITES}
     | {
@@ -709,7 +717,8 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
             }
         ).items()
         for column in columns
-    },
+    }
+    | {("chunks", column, "INSERT") for column in IMMEDIATE_PASSAGE_WRITES},
     "forge_spending": set(),
     "forge_expiry": {("workflow_runs", column, "SELECT") for column in EXPIRY_RUN_READS}
     | {(table, column, "UPDATE") for table, columns in EXPIRY_WRITES.items() for column in columns}
@@ -726,7 +735,10 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
     }
     | {
         ("documents", col, "SELECT")
-        for col in ("organization_id", "conversation_id", "size_bytes", "preview_bytes")
+        for col in (
+            *("organization_id", "conversation_id", "size_bytes", "preview_bytes"),
+            *("id", "expires_at"),  # spec 047
+        )
     }
     | {("memberships", col, "SELECT") for col in ("organization_id", "user_id")}
     | {("email_batches", col, "SELECT") for col in EXPIRY_EMAIL_READS}
@@ -1036,6 +1048,8 @@ SECURITY_DEFINER_WHITELIST = {
         False,
     ),
     "app_expire_conversations": ("forge_expiry", FROZEN_SEARCH_PATH, "v", False, False, True),
+    # Spec 047: by the worker, and by the API before it adds a file.
+    "app_expire_attachments": ("forge_expiry", FROZEN_SEARCH_PATH, "v", False, True, True),
     "app_delete_member_conversations": (
         "forge_expiry",
         FROZEN_SEARCH_PATH,
@@ -1249,7 +1263,7 @@ def test_dispatcher_only_touches_jobs_mount_leases_and_backfill_state(
     # Under its identity (forge_owner may SET ROLE to it): the jobs and the mounts' leases,
     # nothing else.
     for statement in (
-        "SELECT id FROM documents",
+        "SELECT name FROM documents",
         "SELECT id FROM knowledge_bases",
         "SELECT name FROM organizations",
         "SELECT id FROM users",
@@ -1587,6 +1601,7 @@ def test_expiry_role_reads_no_text(
         ("app_delete_member_conversations",),
         ("app_end_member_workflow_runs",),
         ("app_end_workflow_runs",),
+        ("app_expire_attachments",),
         ("app_expire_conversations",),
         ("app_expire_email_batch",),
         ("app_expire_email_rule",),
@@ -1601,6 +1616,8 @@ def test_expiry_role_reads_no_text(
     assert policies == [
         ("conversations", 1),
         ("conversations", 1),
+        ("documents", 1),
+        ("documents", 1),
         ("documents", 1),
         ("email_batches", 1),
         ("email_rule_contents", 1),
@@ -1629,7 +1646,7 @@ def test_expiry_role_reads_no_text(
         "SELECT workflow_id FROM workflow_knowledge_bases",
         "SELECT user_id FROM workflow_shares",
         "SELECT role FROM memberships",
-        "SELECT id FROM documents",
+        "SELECT name FROM documents",
         "SELECT used_micros FROM platform_spending",
         "UPDATE spending_reservations SET amount_micros = 0",
         "DELETE FROM spending_reservations",

@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Literal, Self, get_args
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # FR-15: the accepted formats (several extensions per type: `.jpg`/`.jpeg`, `.tif`/`.tiff`,
 # `.md`/`.markdown`, `.html`/`.htm`).
@@ -52,6 +52,15 @@ class Document(BaseModel):
         if (self.status == "error") != (self.error_reason is not None):
             raise ValueError("error_reason is given for the status 'error', and only for it")
         return self
+
+
+class KeepAttachment(BaseModel):
+    """The file of a conversation that its owner puts in a base for good (spec 047, FR-10)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    conversation_id: UUID
+    attachment_id: UUID
 
 
 class DocumentPage(BaseModel):

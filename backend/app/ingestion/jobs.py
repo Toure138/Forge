@@ -830,6 +830,43 @@ async def _insert_chunks(connection: AsyncConnection, rows: Sequence[Mapping[str
         await connection.execute(insert(_chunks).values(search_vector=_SEARCH_VECTOR), rows)
 
 
+async def insert_passages(
+    connection: AsyncConnection,
+    drafts: Sequence[ChunkDraft],
+    *,
+    document_name: str,
+    organization_id: UUID,
+    conversation_id: UUID,
+    user_id: UUID,
+    document_id: UUID,
+    now: datetime,
+) -> None:
+    """The passages of a file read during its upload (spec 047), written by the API in the
+    transaction that adds it: with their words, without a vector nor a job."""
+    rows = [
+        {
+            "id": uuid4(),
+            "organization_id": organization_id,
+            "conversation_id": conversation_id,
+            "user_id": user_id,
+            "document_id": document_id,
+            "ordinal": draft.ordinal,
+            "text": draft.text,
+            "heading_path": list(draft.heading_path),
+            "page_start": draft.page_start,
+            "page_end": draft.page_end,
+            "location_kind": draft.location_kind,
+            "token_count": draft.token_count,
+            "created_at": now,
+            "terms_name": document_name,
+            "terms_headings": list(draft.heading_path),
+            "terms_text": draft.text,
+        }
+        for draft in drafts
+    ]
+    await _insert_chunks(connection, rows)
+
+
 async def _store_previews(
     connection: AsyncConnection,
     job: ClaimedJob,

@@ -795,6 +795,15 @@ documents = Table(
     # came out of it (None: never tried).
     Column("preview_bytes", BigInteger, nullable=False, server_default=text("0")),
     _ts("previews_made_at", nullable=True),
+    # Spec 047 (migration 0041): a file read at once, without a job nor a vector, and its end.
+    Column("reading", Text, nullable=False, server_default=text("'indexed'")),
+    _ts("expires_at", nullable=True),
+    CheckConstraint(
+        "reading IN ('immediate', 'indexed') "
+        "AND (reading = 'immediate') = (expires_at IS NOT NULL) "
+        "AND (reading = 'indexed' OR conversation_id IS NOT NULL)",
+        name="reading",
+    ),
     # Targets of the composite foreign keys: a row that points at a document carries the
     # document's organization (jobs), and its base too (chunks).
     UniqueConstraint("organization_id", "id"),
@@ -850,6 +859,11 @@ documents = Table(
         "preview_bytes >= 0 AND (drive_item_id IS NULL OR preview_bytes = 0)",
         name="preview_bytes",
     ),
+)
+Index(
+    "ix_documents_expires_at",
+    documents.c.expires_at,
+    postgresql_where=documents.c.expires_at.is_not(None),
 )
 # Attachment names and content are unique only within their conversation.
 Index(
@@ -991,8 +1005,9 @@ chunks = Table(
     Column("page_end", Integer),
     Column("location_kind", Text, nullable=False),
     Column("token_count", Integer, nullable=False),
-    Column("embedding", Vector(EMBEDDING_DIMENSION), nullable=False),
-    Column("embedding_model", Text, nullable=False),  # name@revision (FR-32)
+    # Both missing for a passage of a file read at once (spec 047), and for it only.
+    Column("embedding", Vector(EMBEDDING_DIMENSION)),
+    Column("embedding_model", Text),  # name@revision (FR-32)
     _ts("created_at"),
     # Spec 007 (migration 0008, ADR-0008): the exact words of the passage, its document's name and
     # its headings, computed by the SQL function `app_search_vector` only. NULL only for a passage
@@ -1003,6 +1018,11 @@ chunks = Table(
         "(knowledge_base_id IS NULL) <> (conversation_id IS NULL)", name="base_or_conversation"
     ),
     CheckConstraint("(conversation_id IS NULL) = (user_id IS NULL)", name="attachment"),
+    CheckConstraint(
+        "(embedding IS NULL) = (embedding_model IS NULL) "
+        "AND (embedding IS NOT NULL OR conversation_id IS NOT NULL)",
+        name="vector",
+    ),
     ForeignKeyConstraint(
         ["organization_id", "user_id", "conversation_id", "document_id"],
         [

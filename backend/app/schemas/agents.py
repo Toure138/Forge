@@ -24,6 +24,15 @@ class AttachmentsNotReady(BaseModel):
     count: int = Field(gt=0)
 
 
+class AttachmentsPartlyRead(BaseModel):
+    """The files read at once do not fit whole beside the question (spec 047, FR-4): how many of
+    their passages the model was given, out of all of them."""
+
+    code: Literal["attachments_partly_read"] = "attachments_partly_read"
+    read: int = Field(ge=0)
+    total: int = Field(gt=0)
+
+
 # `unsourced` (spec 042, FR-11): written from the page shared with the browser copilot, without any
 # citation: shown, and said to have no source; or a direct answer in a discussion with « Forge »
 # (spec 040). `acted` (spec 043, FR-20): what the copilot did on a page, in numbers; no answer.

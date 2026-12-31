@@ -285,6 +285,13 @@ KNOWLEDGE_BASE_ROUTES: dict[str, tuple[str, str, set[str], bool]] = {
         {"knowledge_bases:use", "kb:write"},
         False,
     ),
+    # Spec 047: the copy of a file of one's own conversation, by the same gate as an upload.
+    "keep_attachment": (
+        "POST",
+        "/api/knowledge-bases/{kb_id}/documents/from-attachment",
+        {"knowledge_bases:use", "kb:write"},
+        False,
+    ),
     # T029: the documents of a base; « administer » never reads nor deletes them (FR-13).
     "list_documents": (
         "GET",
@@ -896,11 +903,12 @@ def test_support_routes_declare_expected_permissions() -> None:
 
 
 def test_knowledge_base_routes_declare_expected_permissions() -> None:
-    """AC-79 (FR-65; plan « Contrat API »): the 17 new routes of spec 004 exist, no other route
+    """AC-79 (FR-65; plan « Contrat API »): the 17 new routes of spec 004 exist, with the one that
+    keeps an attached file (spec 047), no other route
     under `/knowledge-bases` or `/conversations`, and each one declares exactly its permission,
     through `require` or `require_kb`, opening the « administer » path only where the plan says
     so. Spec 006 adds the routes of the Drive mounts, listed apart (`DRIVE_MOUNT_ROUTES`)."""
-    assert len(KNOWLEDGE_BASE_ROUTES) == 17
+    assert len(KNOWLEDGE_BASE_ROUTES) == 18
     routes = {r.name: r for r in iter_route_contexts(real_app().routes)}
     base_routes = {
         name
@@ -1036,6 +1044,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/api/knowledge-bases/{kb_id}/members/{user_id}"),
         ("DELETE", "/api/knowledge-bases/{kb_id}/members/{user_id}"),
         ("POST", "/api/knowledge-bases/{kb_id}/documents"),  # a document, never the catalog
+        ("POST", "/api/knowledge-bases/{kb_id}/documents/from-attachment"),  # the same (047)
         ("DELETE", "/api/knowledge-bases/{kb_id}/documents/{document_id}"),
         ("POST", "/api/knowledge-bases/search"),  # reads passages, writes the usage log only
         # spec 006: the person's own Drive connection, never the catalog

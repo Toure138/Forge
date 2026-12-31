@@ -13,6 +13,7 @@ from app.db.context import request_transaction
 BATCH_SIZE = 500
 EXPIRY_EVERY = timedelta(hours=1)
 _EXPIRE = text("SELECT app_expire_conversations(:cutoff, :now, :limit)")
+_EXPIRE_FILES = text("SELECT app_expire_attachments(:limit)")
 
 
 async def expire_batch(engine: AsyncEngine, *, now: datetime, retention_days: int) -> int:
@@ -21,4 +22,12 @@ async def expire_batch(engine: AsyncEngine, *, now: datetime, retention_days: in
         count = await db.connection.scalar(
             _EXPIRE, {"cutoff": cutoff, "now": now, "limit": BATCH_SIZE}
         )
+    return int(count or 0)
+
+
+async def expire_files(engine: AsyncEngine) -> int:
+    """Delete the files read at once that are past their end (spec 047, FR-7), by the clock of the
+    database, like the policy that already hides them. Their originals: the sweep of orphans."""
+    async with request_transaction(engine) as db:
+        count = await db.connection.scalar(_EXPIRE_FILES, {"limit": BATCH_SIZE})
     return int(count or 0)

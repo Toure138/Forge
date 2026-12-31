@@ -79,6 +79,9 @@ SECURITY: Final = (
     "api/test_method_services.py",
     "api/test_web_logs.py",
     "api/test_forge_bases.py",
+    "api/test_immediate_attachments.py",  # spec 047
+    "api/test_keep_attachment.py",
+    "ingestion/test_light_reader.py",
     "api/test_forge_actions.py",
     "api/test_forge_injection.py",
     "api/test_forge_logs.py",

@@ -3,6 +3,7 @@ and the transaction that adds a file. The rights and the model come from
 `app/api/attachment_targets.py`."""
 
 import logging
+import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -13,40 +14,49 @@ from uuid import UUID, uuid4
 
 import anyio
 from fastapi.responses import FileResponse
-from sqlalchemy import ColumnElement, and_, delete, exists, func, insert, select, update
+from sqlalchemy import ColumnElement, and_, delete, exists, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.datastructures import Headers
 from starlette.requests import ClientDisconnect
 
-from app.core.authz import OrgContext
+from app.core.authz import KbContext, OrgContext
 from app.core.clock import Clock
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.llm.catalog import ModelEntry
 from app.db import tables
 from app.db.context import RequestDb, organization_transaction
+from app.ingestion.jobs import insert_passages
+from app.ingestion.reader import ReadError
 from app.schemas.attachments import (
     Attachment,
     AttachmentAdded,
     AttachmentConversation,
     AttachmentLevel,
     AttachmentList,
+    AttachmentReading,
     AttachmentVolume,
 )
-from app.schemas.documents import MediaType
+from app.schemas.documents import DocumentStatus, MediaType
 from app.schemas.errors import ExistingDocument
 from app.schemas.models import ModelRef
 from app.schemas.previews import IMAGES, AttachmentPreview
 from app.services import conversations, documents, previews, storage
 from app.services.file_checks import FileCheckError, check_content, name_key
+from app.services.immediate_reading import ReadNow
 from app.services.storage import OriginalStore
 
 logger = logging.getLogger("forge.attachments")
 
-AttachmentEvent = Literal["attachment_added", "attachment_refused", "attachment_deleted"]
+AttachmentEvent = Literal[
+    "attachment_added", "attachment_refused", "attachment_deleted", "attachment_kept"
+]
 
 # A conversation that no question reached is deleted this long after its last file (FR-4).
 UNASKED_TTL = timedelta(hours=24)
+# Files past their end, deleted before one is added; the worker takes the others.
+EXPIRED_AT_ONCE = 50
+_EXPIRE = text("SELECT app_expire_attachments(:limit)")
 
 
 def log_event(
@@ -80,6 +90,7 @@ def log_event(
 class AttachmentUpload:
     file: documents.Upload
     level: AttachmentLevel
+    reading: AttachmentReading = "immediate"
 
 
 def duplicate(
@@ -107,7 +118,20 @@ def read_headers(headers: Mapping[str, str], settings: Settings) -> AttachmentUp
     level = headers.get("x-attachment-level")
     if level not in ("standard", "confidential"):
         raise ApiError(422, "attachment_level_required", "Choose an attachment level.")
-    return AttachmentUpload(upload, "standard" if level == "standard" else "confidential")
+    # Nothing is ever indexed unless it is asked (spec 047, FR-1).
+    asked = headers.get("x-attachment-reading", "immediate")
+    if asked not in ("immediate", "indexed"):
+        raise ApiError(422, "attachment_reading_unknown", "Unknown attachment reading.")
+    return AttachmentUpload(
+        upload,
+        "standard" if level == "standard" else "confidential",
+        "immediate" if asked == "immediate" else "indexed",
+    )
+
+
+def not_read(error: ReadError) -> ApiError:
+    """The file could not be read during its upload (spec 047, FR-3): its closed reason only."""
+    return ApiError(422, "attachment_not_read", "The file could not be read.", reason=error.reason)
 
 
 async def receive_checked(
@@ -223,14 +247,23 @@ async def add(
     store: OriginalStore,
     settings: Settings,
     clock: Clock,
+    read: ReadNow | None = None,
 ) -> AttachmentAdded:
     """One transaction (plan P4, step 5): the rights again (`prepare`), the organization locked,
-    the room, then the conversation when it is new, the document and its job. The staging file is
+    the room, then the conversation when it is new, the document, and its job or, for a file already
+    `read`, its passages (spec 047): never both. The staging file is
     consumed; the original is deleted again if the transaction does not commit."""
     document_id = uuid4()
     moved: Path | None = None
     org = ctx.organization_id
     user = ctx.principal.user_id
+    if (upload.reading == "immediate") != (read is not None):
+        raise RuntimeError("an immediate attachment is read before it is added, and only it")
+    status: DocumentStatus = "pending" if read is None else "indexed"
+    page_count = None if read is None else read.page_count
+    expires_at = (
+        None if read is None else clock.now() + timedelta(days=settings.attachment_kept_days)
+    )
     try:
         async with organization_transaction(engine, ctx.principal, org) as db:
             now = clock.now()
@@ -239,6 +272,8 @@ async def add(
             await db.connection.execute(
                 select(o.c.id).where(o.c.id == org).with_for_update(key_share=True)
             )
+            # What is past its end leaves its place: the same file may come back (spec 047, FR-9).
+            await db.connection.execute(_EXPIRE, {"limit": EXPIRED_AT_ONCE})
             await check_room(db, target.conversation_id, staged.size, settings)
             conversation_id = target.conversation_id
             if conversation_id is None:
@@ -284,21 +319,37 @@ async def add(
                     media_type=upload.file.media_type,
                     size_bytes=staged.size,
                     sha256=staged.sha256,
-                    status="pending",
+                    status=status,
                     created_at=now,
                     updated_at=now,
+                    reading=upload.reading,
+                    expires_at=expires_at,
+                    page_count=page_count,
+                    indexed_at=None if read is None else now,
                 )
             )
-            await db.connection.execute(
-                insert(tables.ingestion_jobs).values(
-                    id=uuid4(),
+            if read is None:
+                await db.connection.execute(
+                    insert(tables.ingestion_jobs).values(
+                        id=uuid4(),
+                        organization_id=org,
+                        document_id=document_id,
+                        attempts=0,
+                        created_at=now,
+                        for_attachment=True,
+                    )
+                )
+            else:
+                await insert_passages(
+                    db.connection,
+                    read.passages,
+                    document_name=upload.file.name,
                     organization_id=org,
+                    conversation_id=conversation_id,
+                    user_id=user,
                     document_id=document_id,
-                    attempts=0,
-                    created_at=now,
-                    for_attachment=True,
+                    now=now,
                 )
-            )
             c = tables.conversations
             await db.connection.execute(
                 update(c)
@@ -319,10 +370,12 @@ async def add(
                 media_type=upload.file.media_type,
                 size_bytes=staged.size,
                 level=upload.level,
-                status="pending",
+                status=status,
                 error_reason=None,
-                page_count=None,
+                page_count=page_count,
                 created_at=now,
+                reading=upload.reading,
+                expires_at=expires_at,
             ),
         )
     except BaseException:
@@ -392,6 +445,8 @@ async def list_attachments(
                 error_reason=row.error_reason,
                 page_count=row.page_count,
                 created_at=row.created_at,
+                reading=row.reading,
+                expires_at=row.expires_at,
                 preview=images.get(row.id),
             )
             for row in rows
@@ -442,6 +497,57 @@ async def download(
     if response is None:
         raise attachment_not_found()
     return response
+
+
+def confidential_attachment() -> ApiError:
+    return ApiError(
+        409, "attachment_confidential", "A confidential file goes to a confidential base only."
+    )
+
+
+async def copy_to_keep(
+    db: RequestDb,
+    ctx: KbContext,
+    conversation_id: UUID,
+    attachment_id: UUID,
+    store: OriginalStore,
+    settings: Settings,
+    *,
+    now: datetime,
+) -> tuple[documents.Staged, documents.Upload]:
+    """A copy, in the staging directory, of a file of one's own conversation, for the base of `ctx`
+    (spec 047, FR-10, FR-11): it then follows the way of any upload. The request's connection is
+    released. The file of the conversation is left as it is, and keeps its end."""
+    d = tables.documents
+    row = (
+        await db.connection.execute(
+            select(
+                d.c.name, d.c.media_type, d.c.size_bytes, d.c.sha256, d.c.attachment_level
+            ).where(
+                _of_visible(ctx.org, conversation_id, now, settings.conversation_retention_days),
+                d.c.id == attachment_id,
+                d.c.error_reason.is_distinct_from("dangerous_content"),
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise attachment_not_found()
+    if row.attachment_level == "confidential" and ctx.level != "confidential":
+        raise confidential_attachment()
+    await db.release()
+    staging = await anyio.to_thread.run_sync(store.new_staging_path)
+    original = store.path_for(ctx.org.organization_id, attachment_id)
+    try:
+        await anyio.to_thread.run_sync(shutil.copyfile, original, staging)
+    except BaseException as error:
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(partial(staging.unlink, missing_ok=True))
+        if isinstance(error, FileNotFoundError):  # deleted meanwhile
+            raise attachment_not_found() from None
+        raise
+    log_event("attachment_kept", ctx.org, document_id=attachment_id)
+    upload = documents.Upload(name=row.name, media_type=row.media_type, size=row.size_bytes)
+    return documents.Staged(path=staging, size=row.size_bytes, sha256=row.sha256), upload
 
 
 async def remove(

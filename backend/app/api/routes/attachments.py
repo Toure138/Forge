@@ -18,9 +18,11 @@ nothing, no conversation either, and is never written to a log.
 """
 
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Annotated
 from uuid import UUID
 
+import anyio
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import FileResponse
 
@@ -31,10 +33,12 @@ from app.core.clock import Clock
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db.context import RequestDb, RequestDbDep
+from app.ingestion.reader import ReadError
 from app.schemas.attachments import AttachmentAdded, AttachmentLevel, AttachmentList
 from app.schemas.models import ModelId
-from app.services import attachments
+from app.services import attachments, documents
 from app.services.attachments import Target
+from app.services.immediate_reading import ImmediateReading, ReadNow
 from app.services.storage import OriginalStore
 
 router = APIRouter(tags=["attachments"])
@@ -64,6 +68,7 @@ async def _receive(
             return await find(tx, upload.level)
 
         staged = await attachments.receive_checked(request.stream(), upload, store, settings)
+        read = await _read_now(request, staged, upload)
         added = await attachments.add(
             staged,
             upload,
@@ -73,6 +78,7 @@ async def _receive(
             store=store,
             settings=settings,
             clock=clock,
+            read=read,
         )
     except ApiError as refused:
         attachments.log_event("attachment_refused", ctx, code=refused.code)
@@ -86,6 +92,24 @@ async def _receive(
         duration_ms=round((clock.now() - begun).total_seconds() * 1000),
     )
     return added
+
+
+async def _read_now(
+    request: Request, staged: documents.Staged, upload: attachments.AttachmentUpload
+) -> ReadNow | None:
+    """What an immediate file says (spec 047), read with no connection held; None: it is indexed. A
+    file that is not read leaves nothing."""
+    if upload.reading == "indexed":
+        return None
+    reading: ImmediateReading = request.app.state.immediate_reading
+    try:
+        return await reading.read(staged.path, upload.file.media_type)
+    except BaseException as error:
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(partial(staged.path.unlink, missing_ok=True))
+        if isinstance(error, ReadError):
+            raise attachments.not_read(error) from None
+        raise
 
 
 @router.post(

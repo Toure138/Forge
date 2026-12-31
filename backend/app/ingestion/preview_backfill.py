@@ -57,6 +57,7 @@ def _illustrated(organization_id: UUID) -> ColumnElement[bool]:
         _documents.c.organization_id == organization_id,
         _documents.c.status == "indexed",
         _documents.c.drive_item_id.is_(None),
+        _documents.c.reading == "indexed",  # never a file read at once (spec 047)
         _documents.c.media_type.in_(sorted(ILLUSTRATED)),
     )
 

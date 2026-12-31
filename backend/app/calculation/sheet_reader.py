@@ -154,6 +154,31 @@ def raw_sheets(data: IO[bytes]) -> list[tuple[str, list[tuple[int, dict[int, Any
     return [(grid.name, grid.rows) for grid in _workbook(data, None, Budget(2**40))]
 
 
+def shown_sheets(
+    path: Path, media_type: TableMediaType
+) -> list[tuple[str, list[tuple[int, dict[int, str]]]]]:
+    """Every sheet that holds something, by its name: the number of each of its rows and its cells
+    as a person reads them, by their place. For a reading (spec 047), never for a calculation. The
+    package was checked first."""
+    budget = Budget()
+    try:
+        grids = _workbook(path, None, budget) if media_type == "xlsx" else [_csv(path, budget)]
+    except (_Unreadable, zipfile.BadZipFile, KeyError, NotImplementedError):
+        raise TableRefused("unreadable") from None
+    return [
+        (grid.name, [(line, _shown(cells)) for line, cells in grid.rows])
+        for grid in grids
+        if grid.rows
+    ]
+
+
+def _shown(cells: dict[int, _Raw]) -> dict[int, str]:
+    return {
+        place: written(cell[0], _label(cell[1])) if isinstance(cell, tuple) else written(cell)
+        for place, cell in cells.items()
+    }
+
+
 # --- the package ---
 
 

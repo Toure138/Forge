@@ -11,6 +11,8 @@ from app.schemas.models import ModelRef
 from app.schemas.previews import AttachmentPreview
 
 AttachmentLevel = Literal["standard", "confidential"]
+# Spec 047. `immediate`: read during its upload, without any index, and forgotten at `expires_at`.
+AttachmentReading = Literal["immediate", "indexed"]
 
 
 class Attachment(BaseModel):
@@ -23,12 +25,16 @@ class Attachment(BaseModel):
     error_reason: DocumentErrorReason | None
     page_count: int | None = Field(ge=0)
     created_at: datetime
+    reading: AttachmentReading = "indexed"
+    expires_at: datetime | None = None  # exactly for an immediate one
     preview: AttachmentPreview | None = None  # a ready image (spec 028, FR-15)
 
     @model_validator(mode="after")
     def _reason_only_in_error(self) -> Self:
         if (self.status == "error") != (self.error_reason is not None):
             raise ValueError("error_reason is given for the status 'error', and only for it")
+        if (self.reading == "immediate") != (self.expires_at is not None):
+            raise ValueError("expires_at is given for an immediate reading, and only for it")
         return self
 
 

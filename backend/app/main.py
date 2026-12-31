@@ -73,6 +73,7 @@ from app.services.calculations import Calculations
 from app.services.calendar_connections import CalendarConnections
 from app.services.drive_connections import DriveConnections
 from app.services.drive_export_connections import DriveExportConnections
+from app.services.immediate_reading import ImmediateReading, Reads, child
 from app.services.mail_connections import MailConnections
 from app.services.mail_sending_connections import MailSendingConnections
 from app.services.rerank import Reranker
@@ -125,14 +126,15 @@ def create_app(
     mcp_transport_factory: Callable[[], httpx.AsyncBaseTransport] | None = None,
     mcp_limits: ToolLimits | None = None,
     calculator: Calculator | None = None,
+    immediate_reader: Reads | None = None,
     web_engine: Engine | None = None,
     web_fetcher: Callable[[], Fetcher] | None = None,
 ) -> FastAPI:
     """App factory. Tests pass fake `models` (a factory `ModelEntry -> BaseChatModel`), a test
     `catalog`, test `settings`, a fake `clock`, an `http_transport` that simulates Google, a
     `store` of the originals in a temporary directory, a fake `embedder`, a `reranker`, a
-    `calculator` that works in this process (spec 035), and a `web_engine` and a `web_fetcher` for
-    sites that do not exist (spec 037).
+    `calculator` and an `immediate_reader` that work in this process (specs 035 and 047), and a
+    `web_engine` and a `web_fetcher` for sites that do not exist (spec 037).
     Production builds
     everything from the environment (`get_chat_model`, `PLATFORM_CATALOG`, `ORIGINALS_DIR` and
     `STAGING_DIR`, and `EmbeddingClient`: the client of the embedding service, which loads no
@@ -212,6 +214,7 @@ def create_app(
             )
             yield
         finally:
+            await app.state.immediate_reading.close()
             await drive_http.aclose()
             await google_http.aclose()
             await app.state.engine.dispose()
@@ -234,6 +237,10 @@ def create_app(
     app.state.embedder = embedder if embedder is not None else EmbeddingClient(settings)
     # One child at a time, started when something is calculated (spec 035).
     app.state.calculations = Calculations(calculator or CalculatorProcess(), settings)
+    # One child too, for the files read during their upload (spec 047).
+    app.state.immediate_reading = ImmediateReading(
+        immediate_reader or child(settings, app.state.clock), settings
+    )
     # Without the key of a search engine, the web is not available (spec 037, FR-16).
     key = settings.web_search_api_key
     app.state.web_engine = web_engine or (BraveEngine(key) if key is not None else None)

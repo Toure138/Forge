@@ -141,7 +141,7 @@ from app.agents.proposal import agent as proposal
 from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext, RunClosed
 from app.agents.rag.graph import NAME as RAG_NAME
 from app.agents.rag.page import SharedPage, shared_page
-from app.agents.rag.prompts import UNANSWERED_ANSWER, answer_bytes
+from app.agents.rag.prompts import UNANSWERED_ANSWER, answer_bytes, within_room
 from app.agents.registry import AgentRegistry, AgentSpec
 from app.agents.workflow import graph as workflow
 from app.agents.workflow.context import Held
@@ -193,6 +193,7 @@ from app.ingestion.embedder import Embedder
 from app.schemas.agents import (
     AgentInfo,
     AttachmentsNotReady,
+    AttachmentsPartlyRead,
     IncompleteReason,
     NamedBase,
     PartialAccess,
@@ -808,6 +809,8 @@ class RagRun:
     as_table: bool = False
     # Spec 017: the files of the conversation, as they were when the question came.
     files: ConversationFiles = NO_FILES
+    # Spec 047: what was given of the files read at once, when it is not all of them.
+    partly_read: list[AttachmentsPartlyRead] = field(default_factory=list)
     # Spec 025: the id of the answer, if it is saved; told before the graph runs.
     answer_id: UUID = field(default_factory=uuid4)
     # Spec 042: what a question of the browser copilot has besides; None: from Forge.
@@ -1622,7 +1625,10 @@ async def _start_rag(
     entry = decided.entry
     page = None if copilot is None else copilot.page
     vector: list[float] = []
-    if page is None or not page.alone:  # nothing to search beside a page alone (spec 042)
+    # Nothing to search beside a page alone (spec 042); and files read at once have no vector: a
+    # question about them needs no embedding service (spec 047, FR-2).
+    searched = bool(scope.knowledge_base_ids) or scope.files.by_vector
+    if searched and (page is None or not page.alone):
         vector = await _embed_rag_question(request, ctx, clock, agent, mode, entry, question)
     drive = await drive_scope(request.app.state, ctx, scope.knowledge_base_ids)
     instructions = "" if agent.configured is None else agent.configured.instructions
@@ -2684,7 +2690,7 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, run: PreparedRu
     async def find(query: str | None) -> list[search.Passage]:
         nonlocal attached
         vector = rag.vector
-        if query is not None:
+        if query is not None and vector:
             try:
                 vector = await search.embed_question(
                     _embedder(request),
@@ -2701,6 +2707,19 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, run: PreparedRu
             if not kb_ids and attached is None:
                 return []
             drive = await drive_access.scope_now(engine, ctx.principal, ctx.organization_id, scope)
+        at_once: list[search.Passage] = []
+        if attached is not None and rag.files.immediate:  # spec 047: first, and without a vector
+            async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
+                at_once, total = await search.immediate_passages(
+                    tx, user_id, attached, query_text=query or rag.question
+                )
+            at_once = within_room(at_once, 0.5 if vector else 1.0)
+            partly = len(at_once) < total
+            rag.partly_read[:] = (
+                [AttachmentsPartlyRead(read=len(at_once), total=total)] if partly else []
+            )
+        if not vector:
+            return at_once
         # Spec 006: the intersection (pre-filter in the SQL, then the live check with the reader's
         # own token); a passage left out is replaced by the next one.
         retrieval = await drive_access.passages_in(
@@ -2719,7 +2738,7 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, run: PreparedRu
             attached=attached,
         )
         rag.retrieval.append(retrieval)
-        return retrieval.passages
+        return [*at_once, *retrieval.passages]
 
     async def citable(chunk_ids: Sequence[UUID]) -> set[UUID]:
         # A Drive passage stays citable only if its file was allowed during this very message.
@@ -2737,7 +2756,7 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, run: PreparedRu
     return RagContext(
         search=find,
         still_citable=citable,
-        top_k=settings.rag_top_k,
+        top_k=settings.rag_top_k + (search.IMMEDIATE_WHOLE if rag.files.immediate else 0),
         robust=settings.rag_robust_steps,
         record_call=rag.calls.append,
         check_alive=alive,
@@ -3050,6 +3069,8 @@ async def _elsewhere(
     """Another base to propose for a question of a discussion with « Forge » that found nothing
     (spec 040, FR-7)."""
     if rag.given_by is None or rag.given_by.mode != "question" or state["outcome"] == "answered":
+        return None
+    if not rag.vector:  # nothing was searched by the sense (spec 047)
         return None
     with suppress(search.SearchFailed):  # the answer is already kept
         async with organization_transaction(
@@ -3763,6 +3784,8 @@ async def _rag_events(
                             yield sse("step", chunk["data"])
                     elif text := _generation_text(*chunk):
                         yield sse("token", {"text": text})
+        for partly in rag.partly_read:
+            yield sse("notice", partly.model_dump())
         message_id, sources, blocks = await _append_exchange(ctx, request, clock, run, rag, state)
         end.rag, end.result = _rag_usage(rag, state), "completed"
         final = RagFinal(

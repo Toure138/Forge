@@ -4,6 +4,8 @@ GET    /knowledge-bases/{kb_id}/documents -> `DocumentPage`, the uploaded docume
                                              (`kb:read`)
 POST   /knowledge-bases/{kb_id}/documents -> 201 `Document` (`pending`) (`kb:write`)
 DELETE /knowledge-bases/{kb_id}/documents/{document_id} -> 204, real deletion (`kb:write`)
+POST   /knowledge-bases/{kb_id}/documents/from-attachment -> 201 `Document` (`pending`), the copy of
+                                             a file of one's own conversation (`kb:write`, spec 047)
 GET    /knowledge-bases/{kb_id}/documents/{document_id}/original -> the file, as an attachment
                                                                      (`kb:read`)
 GET    /knowledge-bases/{kb_id}/documents/{document_id}/drive-link -> `DriveLinkView` (`kb:read`)
@@ -34,9 +36,9 @@ from pydantic import AfterValidator
 from app.api.dependencies import ClockDep, FileAccessDep, SettingsDep, StoreDep
 from app.core.authz import KbContext, require_kb
 from app.db.context import RequestDbDep
-from app.schemas.documents import Document, DocumentPage
+from app.schemas.documents import Document, DocumentPage, KeepAttachment
 from app.schemas.drive import DriveLinkView
-from app.services import documents, storage
+from app.services import attachments, documents, storage
 from app.services.drive_access import FileAccess
 
 router = APIRouter(prefix="/knowledge-bases", tags=["documents"])
@@ -104,6 +106,35 @@ async def upload_document(
     await db.release()
     return await documents.upload_document(
         request.stream(),
+        upload,
+        ctx,
+        engine=request.app.state.engine,
+        store=store,
+        settings=settings,
+        clock=clock,
+    )
+
+
+@router.post(
+    "/{kb_id}/documents/from-attachment",
+    name="keep_attachment",
+    response_model=Document,
+    status_code=201,
+)
+async def keep_attachment(
+    request: Request,
+    body: KeepAttachment,
+    ctx: Annotated[KbContext, require_kb("kb:write")],
+    db: RequestDbDep,
+    clock: ClockDep,
+    settings: SettingsDep,
+    store: StoreDep,
+) -> Document:
+    staged, upload = await attachments.copy_to_keep(
+        db, ctx, body.conversation_id, body.attachment_id, store, settings, now=clock.now()
+    )
+    return await documents.create_document(
+        staged,
         upload,
         ctx,
         engine=request.app.state.engine,

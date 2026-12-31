@@ -81,6 +81,7 @@ def _to_refresh(
     return and_(
         _documents.c.organization_id == organization_id,
         _documents.c.status == "indexed",
+        _documents.c.reading == "indexed",  # no vector to make again (spec 047)
         or_(
             _documents.c.embedding_input_policy != target,
             _documents.c.embedding_context_stale.is_(True),

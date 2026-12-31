@@ -228,14 +228,14 @@ def _passage(passage: Passage) -> str:
     )
 
 
-def within_room(passages: Sequence[Passage]) -> list[Passage]:
+def within_room(passages: Sequence[Passage], share: float = 1.0) -> list[Passage]:
     """The best of `passages` (the first ones) that fit in `PASSAGES_BYTES` as they are sent, once
-    escaped; at least one."""
+    escaped, or in a `share` of it; at least one."""
     kept: list[Passage] = []
     size = 0
     for passage in passages:
         size += len(_passage(passage).encode("utf-8", "surrogatepass")) + 1  # its line feed
-        if kept and size > PASSAGES_BYTES:
+        if kept and size > PASSAGES_BYTES * share:
             break
         kept.append(passage)
     return kept

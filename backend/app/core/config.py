@@ -109,6 +109,9 @@ class Settings(BaseSettings):
     attachment_personal_quota_bytes: int = Field(default=1_073_741_824, gt=0)  # 1 GiB
     attachment_read_max_pages: int = Field(default=200, gt=0)
     attachment_read_timeout_seconds: int = Field(default=600, gt=0)
+    # Spec 047: a file read during its upload, and for how many days it is kept.
+    attachment_immediate_seconds: int = Field(default=60, ge=1, le=300)
+    attachment_kept_days: int = Field(default=7, ge=1, le=30)
     # Previews of the pages and of the images (spec 028, FR-6). Each default is also the maximum:
     # the operator can only lower them.
     preview_page_max_side: int = Field(default=1_600, gt=0)

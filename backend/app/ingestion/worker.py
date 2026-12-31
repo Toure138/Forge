@@ -160,6 +160,7 @@ IngestionEvent = Literal[
     "context_retried",
     "context_exhausted",
     "context_not_indexed",
+    "attachment_expired",  # spec 047
     "context_reingest",
     # Spec 018: a run of a workflow whose approval was overdue, and a pass that failed.
     "workflow_run_expired",
@@ -224,6 +225,7 @@ def log_event(
     context_omitted: int | None = None,
     connections: int | None = None,
     conversations: int | None = None,
+    files: int | None = None,
     retention_days: int | None = None,
     sqlstate: str | None = None,
     error_class: str | None = None,
@@ -434,6 +436,12 @@ class Worker:
                                 retention_days=self.settings.conversation_retention_days,
                             )
                         if deleted < conversation_expiry.BATCH_SIZE:
+                            break
+                    while not stopping.is_set():
+                        files = await conversation_expiry.expire_files(self.engine)
+                        if files:
+                            log_event("attachment_expired", files=files)
+                        if files < conversation_expiry.BATCH_SIZE:
                             break
                 except Exception as exc:
                     log_event(

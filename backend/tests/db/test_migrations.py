@@ -4573,3 +4573,37 @@ def test_0040_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
     set_context(pg_app, user=alice, org=acme)
     assert pg_app.execute("SELECT mail_rules FROM organizations").fetchall() == [(False,)]
     pg_app.rollback()
+
+
+def test_0041_downgrade_and_upgrade(two_orgs, migrated_db, pg_owner, pg_app):
+    """The documents of before are indexed ones, without an end; going back takes the files read at
+    once away, and them only."""
+    acme, alice = two_orgs.acme, two_orgs.alice
+    set_context(pg_app, user=alice, org=acme)
+    [end] = pg_app.execute("SELECT now() + interval '1 day'").fetchone()
+    attached = {
+        "knowledge_base_id": None,
+        "conversation_id": two_orgs.acme_conversation,
+        "attachment_level": "standard",
+    }
+    now = org_row("documents", acme, alice, **attached, reading="immediate", expires_at=end)
+    kept = org_row("documents", acme, alice, **attached, name_key="kept", sha256="e" * 64)
+    for row in (now, kept):
+        insert(pg_app, "documents", row)
+    pg_app.commit()
+    alembic_command.downgrade(migrated_db, "0040")
+    try:
+        assert not {"reading", "expires_at"} & set(table_columns(pg_owner, "public", "documents"))
+        assert function_source(pg_owner, "app_expire_attachments") is None
+        pg_owner.rollback()
+        set_context(pg_app, user=alice, org=acme)
+        found = pg_app.execute("SELECT id FROM documents WHERE conversation_id IS NOT NULL")
+        assert found.fetchall() == [(kept["id"],)]
+        pg_app.rollback()
+    finally:
+        alembic_command.upgrade(migrated_db, "head")
+    set_context(pg_app, user=alice, org=acme)
+    assert pg_app.execute("SELECT DISTINCT reading, expires_at FROM documents").fetchall() == [
+        ("indexed", None)
+    ]
+    pg_app.rollback()

@@ -110,6 +110,8 @@ RRF_K: Final = 60
 CHANNEL_DEPTH: Final = 50
 # The normalization of `ts_rank`: divided by 1 + the logarithm of the passage's own length (P4).
 WORD_RANK_NORMALIZATION: Final = 1
+# Spec 047: beyond what one request can hold, the passages of a file are chosen by their words.
+IMMEDIATE_WHOLE: Final = 120
 
 # What this search is, for the identity card of the evaluation reports (spec 007, FR-6, AC-25).
 SEARCH_SETTINGS: Final[Mapping[str, str | int]] = {
@@ -233,7 +235,7 @@ def _passage(row: Any) -> Passage:
         page_start=row.page_start,
         page_end=row.page_end,
         location_kind=row.location_kind,
-        embedding_model=row.embedding_model,
+        embedding_model=row.embedding_model or "",  # none: read at once (spec 047)
         score=float(row.score),
         drive_file_id=row.file_id,
         drive_path=None if row.path is None else list(row.path),
@@ -562,6 +564,36 @@ async def search(
     return [
         replace(_passage(row), sense_rank=row.sense_rank, word_rank=row.word_rank) for row in rows
     ]
+
+
+async def immediate_passages(
+    db: RequestDb, user_id: UUID, attached: AttachedTo, *, query_text: str
+) -> tuple[list[Passage], int]:
+    """The passages of the files of a conversation that were read at once (spec 047), for a person
+    who may read them, and how many there are in all. No vector: up to `IMMEDIATE_WHOLE`, all of
+    them, in their order; beyond, those with the words of the question first, then the beginning."""
+    c, d = tables.chunks, tables.documents
+    query = select(func.app_search_query(literal(query_text))).scalar_subquery()
+    normalization: ColumnElement[int] = literal_column(str(WORD_RANK_NORMALIZATION))
+    rank = func.coalesce(func.ts_rank(c.c.search_vector, query, normalization), 0.0)
+    statement = (
+        _citable_chunks(_organization(db), user_id, None, kb_ids=(), attached=attached)
+        .add_columns(
+            *_passage_columns(),
+            rank.label("score"),
+            func.count().over().label("total"),
+            d.c.created_at.label("attached_at"),
+            c.c.ordinal,
+        )
+        .where(d.c.reading == "immediate")
+        .order_by(rank.desc(), d.c.created_at, d.c.id, c.c.ordinal)
+        .limit(IMMEDIATE_WHOLE)
+    )
+    rows = await _rows(db, user_id, statement)
+    total = rows[0].total if rows else 0
+    if total <= IMMEDIATE_WHOLE:
+        rows.sort(key=lambda row: (row.attached_at, row.document_id, row.ordinal))
+    return [_passage(row) for row in rows], total
 
 
 async def mounted(db: RequestDb, user_id: UUID, kb_ids: Sequence[UUID]) -> bool:

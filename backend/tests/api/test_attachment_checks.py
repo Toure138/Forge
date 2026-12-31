@@ -14,8 +14,16 @@ from tests.db.conftest import insert, org_row, set_context
 from tests.services.test_search import as_user
 
 
-def headers(name: str, size: int, level: str = "standard") -> dict[str, str]:
-    return {"x-file-name": quote(name), "content-length": str(size), "x-attachment-level": level}
+def headers(
+    name: str, size: int, level: str = "standard", reading: str | None = "indexed"
+) -> dict[str, str]:
+    """`reading`: that of the spec 017, asked for in so many words since the 047; None: not said."""
+    given = {} if reading is None else {"x-attachment-reading": reading}
+    return given | {
+        "x-file-name": quote(name),
+        "content-length": str(size),
+        "x-attachment-level": level,
+    }
 
 
 def test_attachment_headers_are_bounded_and_level_required() -> None:

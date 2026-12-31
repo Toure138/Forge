@@ -366,6 +366,12 @@ class ConversationFiles:
     not_ready: int = 0
     confidential: bool = False
     pages: bool = False
+    immediate: int = 0  # read during their upload (spec 047): no vector ever finds them
+
+    @property
+    def by_vector(self) -> bool:
+        """Whether a file has to be searched like the documents of a base."""
+        return self.total > self.immediate
 
 
 NO_FILES: Final = ConversationFiles()
@@ -381,6 +387,7 @@ async def files_of(db: RequestDb, conversation_id: UUID) -> ConversationFiles:
             func.count().label("total"),
             func.count().filter(waiting).label("not_ready"),
             func.count().filter(d.c.attachment_level == "confidential").label("confidential"),
+            func.count().filter(d.c.reading == "immediate").label("immediate"),
         )
         .select_from(d)
         .where(d.c.organization_id == organization_id)
@@ -397,7 +404,11 @@ async def files_of(db: RequestDb, conversation_id: UUID) -> ConversationFiles:
     )
     pages = set((await db.connection.execute(levels.distinct())).scalars())
     return ConversationFiles(
-        row.total, row.not_ready, row.confidential > 0 or "confidential" in pages, bool(pages)
+        row.total,
+        row.not_ready,
+        row.confidential > 0 or "confidential" in pages,
+        bool(pages),
+        row.immediate,
     )
 
 

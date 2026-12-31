@@ -51,6 +51,7 @@ from app.db.context import RequestDb, request_transaction
 from app.db.engine import create_engine
 from app.ingestion.embedder import Embedder
 from app.main import create_app
+from app.services import immediate_reading
 from app.services.rerank import Reranker
 from app.services.storage import OriginalStore
 from tests.fakes.catalog import TEST_CATALOG, TEST_KEYS
@@ -514,6 +515,7 @@ def create_test_app(
         embedder=embedder if embedder is not None else FakeEmbedder(),
         reranker=reranker,
         calculator=InPlace(),
+        immediate_reader=immediate_reading.InPlace(),
     )
 
 
