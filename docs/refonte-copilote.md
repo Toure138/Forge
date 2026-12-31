@@ -13,8 +13,11 @@ Source : le prompt 02 de l'utilisateur (2026-12-31), « Refonte UX/UI, création
 | [048](../specs/048-calculer-sur-un-fichier-joint/spec.md) | Calculer sur un fichier joint, lignes comptées et écartées visibles ; lire la photo d'une page (faite) |
 | [049](../specs/049-creer-son-assistant-en-discutant/spec.md) | Créer un assistant en discutant, l'essayer, « Fais-en un assistant » (faite) |
 | [050](../specs/050-accueil-et-menu/spec.md) | Accueil guidé, menu, téléphone, dictée, [registre des anomalies](audit/registre-des-anomalies.md) (faite) |
-| 051 | « Applications » : catalogue, source publique data.gouv.fr, PostgreSQL et Supabase en lecture seule |
-| 052 et suivantes | Les autres familles d'intégrations, une par une, quand un compte ou une licence existe |
+| [051](../specs/051-applications/spec.md) | « Applications » : catalogue, états réels, données publiques de data.gouv.fr |
+| 052 | PostgreSQL et Supabase, en lecture seule |
+| 053 | Prendre un fichier d'un stockage externe sans l'indexer, « Consulter la version à jour » |
+| 054 | Registre MCP officiel, états des serveurs, matrice complète, démonstration finale |
+| 055 et suivantes | Les autres familles d'intégrations, une par une, quand un compte ou une licence existe |
 
 ## Demande par demande
 
