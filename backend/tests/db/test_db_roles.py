@@ -53,6 +53,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_045,
     ROUTES_ADDED_BY_047,
     ROUTES_ADDED_BY_048,
+    ROUTES_ADDED_BY_049,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -533,7 +534,7 @@ EMAIL_WRITES = {
     ),
 }
 # Spec 049: what is answered and proposed, never whose it is, its level nor its end.
-GUIDE_WRITES = {"agent_guides": ("revision", "turns", "draft", "agent_id")}
+GUIDE_WRITES = {"agent_guides": ("revision", "confidential", "turns", "draft", "agent_id")}
 # Spec 013: the counter of a person, and the end of a reservation, never its amount nor its month.
 SPENDING_WRITES = {
     "person_spending": ("used_micros",),
@@ -1359,6 +1360,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_045
         | ROUTES_ADDED_BY_047
         | ROUTES_ADDED_BY_048
+        | ROUTES_ADDED_BY_049
     )
     api_sources = [
         path

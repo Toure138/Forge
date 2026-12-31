@@ -63,7 +63,9 @@ def upgrade() -> None:
         f"USING ({OWN} AND expires_at > now()) WITH CHECK ({OWN})"
     )
     op.execute("GRANT SELECT, INSERT, DELETE ON agent_guides TO forge_app")
-    op.execute("GRANT UPDATE (revision, turns, draft, agent_id) ON agent_guides TO forge_app")
+    op.execute(
+        "GRANT UPDATE (revision, confidential, turns, draft, agent_id) ON agent_guides TO forge_app"
+    )
 
     op.execute("GRANT SELECT (expires_at), DELETE ON agent_guides TO forge_expiry")
     for command in ("SELECT", "DELETE"):

@@ -221,6 +221,7 @@ from app.schemas.tool_servers import (
 )
 from app.services import (
     agent_drafts,
+    agent_guides,
     analyses,
     audit,
     configured_agents,
@@ -351,6 +352,8 @@ class RunAgent:
     name: str
     configured: RunConfiguration | None = None
     forge: bool = False  # asked in a discussion with « Forge » (spec 040)
+    # Spec 049: the instructions of an assistant being made, tried on this message; no agent yet.
+    tried: str = field(default="", repr=False)
 
     @property
     def target_id(self) -> str:
@@ -429,6 +432,11 @@ def no_readable_agent_knowledge_base() -> ApiError:
         "no_readable_agent_knowledge_base",
         "You cannot read any knowledge base of this agent. Contact its owner.",
     )
+
+
+def agent_needs_file() -> ApiError:
+    """Spec 049 (FR-9): the agent has no base at all, and nothing was given to it yet."""
+    return ApiError(409, "agent_needs_file", "This agent works on a file: attach one first.")
 
 
 def spending_limit_reached(told: SpendingRefusal) -> ApiError:
@@ -529,13 +537,15 @@ def agent_scope_refusal(
     settings: Settings,
     *,
     new_conversation: bool,
+    has_bases: bool,
     with_file: bool = False,
 ) -> ApiError | None:
     """Why a person who can read `readable`, of the bases of a configured agent, cannot ask it:
     none, or more than one request may search. As for `rag`, the limit is that of a NEW
-    conversation. `with_file` (spec 017, FR-3): none is enough."""
+    conversation. `with_file` (spec 017, FR-3): none is enough. An agent without any base
+    (`has_bases` false; spec 049, FR-9) asks for a file: nothing is hidden from the person."""
     if not readable and not with_file:
-        return no_readable_agent_knowledge_base()
+        return no_readable_agent_knowledge_base() if has_bases else agent_needs_file()
     if new_conversation and len(readable) > knowledge_bases.max_per_request(settings):
         return too_many_agent_knowledge_bases()
     return None
@@ -774,7 +784,9 @@ async def _models_of_agent(
         readable,
         settings,
         new_conversation=True,
-        with_file=confidential_attachment is not None,
+        has_bases=True,
+        # Without a base, the person chooses the model, then attaches the file (spec 049).
+        with_file=confidential_attachment is not None or not agent.knowledge_base_ids,
     )
     if refusal is not None:
         raise refusal
@@ -1099,6 +1111,7 @@ class Asked:
     scope: KnowledgeBaseScope | None
     tool_selection: ToolSelection | None = field(default=None, repr=False)
     forge: ForgeMessage | None = None  # of a discussion with « Forge » (spec 040)
+    tried: str = field(default="", repr=False)  # `RunAgent.tried` (spec 049)
 
 
 async def _prepare(
@@ -1167,7 +1180,7 @@ async def _prepare(
         clock,
         request,
         mode,
-        RunAgent(name, forge=body.forge),
+        RunAgent(name, forge=body.forge, tried=asked.tried),
         asked.decided,
         asked.question,
         asked.scope,
@@ -1361,8 +1374,18 @@ async def _ask_forge(
             "External tools are only available for the assistant.",
         )
     question = _rag_question(body.message) if spec.uses_knowledge_bases else body.message
+    tried = None
+    if body.guide_revision is not None:
+        if name != RAG_NAME:
+            raise ApiError(422, "guide_needs_rag", "An assistant is tried on a question only.")
+        tried = await agent_guides.shown(db, body.guide_revision)
+        if tried.draft is None:
+            raise agent_guides.guide_changed()
+    instructions = "" if tried is None or tried.draft is None else tried.draft.instructions
     agent = RunAgent(name, forge=True)
     scope = await forge_scope(db, ctx, clock, request, body.thread_id, body.knowledge_base_ids)
+    if tried is not None and tried.confidential:
+        scope = replace(scope, confidential=True)  # what the card was made from (spec 049)
     enough = scope.knowledge_base_ids or (name == RAG_NAME and scope.files.total)
     if spec.uses_knowledge_bases and not enough:
         if not scope.total:
@@ -1382,7 +1405,7 @@ async def _ask_forge(
     )
     decided = await _chosen_by_forge(db, request, name, decided, body.automatic, scope.confidential)
     message = ForgeMessage(body.knowledge_base_ids, scope.confidential)
-    return Asked(decided, question, body.thread_id, scope, forge=message)
+    return Asked(decided, question, body.thread_id, scope, forge=message, tried=instructions)
 
 
 async def _tool_selection(
@@ -1637,7 +1660,7 @@ async def _start_rag(
     if searched and (page is None or not page.alone):
         vector = await _embed_rag_question(request, ctx, clock, agent, mode, entry, question)
     drive = await drive_scope(request.app.state, ctx, scope.knowledge_base_ids)
-    instructions = "" if agent.configured is None else agent.configured.instructions
+    instructions = agent.tried if agent.configured is None else agent.configured.instructions
     state = request.app.state
     engine: AsyncEngine = state.engine
     history: list[tuple[str, str]] = []
@@ -1891,7 +1914,11 @@ async def _prepare_configured(
         bases = [base for base in recorded if base in bases]
     readable = await knowledge_bases.readable_now(db, ctx, bases)
     refusal = agent_scope_refusal(
-        readable, settings, new_conversation=thread_id is None, with_file=files.total > 0
+        readable,
+        settings,
+        new_conversation=thread_id is None,
+        has_bases=bool(configuration.knowledge_base_ids),
+        with_file=files.total > 0,
     )
     if refusal is not None:
         await _refuse_run(
@@ -1951,6 +1978,7 @@ async def _prepare_shared_agent(
         readable,
         request.app.state.settings,
         new_conversation=True,
+        has_bases=bool(bases),
         with_file=held.files.total > 0,
     )
     if refusal is not None:

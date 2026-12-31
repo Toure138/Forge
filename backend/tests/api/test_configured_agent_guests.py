@@ -127,6 +127,10 @@ OPEN_TO_GUESTS = {
     "list_configured_agent_models",
     "stream_configured_agent",
     "open_citation",
+    # spec 048: the calculations of their own answers; the original is read again with their rights
+    "get_answer_calculation",
+    "get_answer_calculation_rows",
+    "get_answer_calculation_left_out",
     # spec 028: the preview of a file that they attached as a Member; of a document of a base, the
     # route itself refuses them (`test_preview_rights.py`)
     "get_preview",

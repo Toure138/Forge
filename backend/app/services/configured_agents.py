@@ -465,6 +465,8 @@ async def plug(
         }
         for knowledge_base_id in bases
     ]
+    if not rows:
+        return
     try:
         await db.connection.execute(insert(tables.configured_agent_knowledge_bases), rows)
     except IntegrityError:

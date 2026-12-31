@@ -902,7 +902,6 @@ ANALYSIS_FIXED_VALUES: tuple[tuple[str, str, object], ...] = (
     ("email_rules", "user_id", uuid.uuid4()),
     # Spec 049: whose it is, its level and its end.
     ("agent_guides", "user_id", uuid.uuid4()),
-    ("agent_guides", "confidential", False),
     ("agent_guides", "expires_at", datetime(2100, 1, 1, tzinfo=UTC)),
 )
 

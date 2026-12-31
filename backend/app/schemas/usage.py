@@ -14,7 +14,7 @@ from app.schemas.choices import Mode
 
 # « configured »: every agent that the organization configured, together. « choice »: the calls that
 # record the facts of a request.
-UsageMode = Mode | Literal["configured", "choice", "photo"]
+UsageMode = Mode | Literal["configured", "choice", "photo", "guide"]
 
 
 class ModeUse(BaseModel):

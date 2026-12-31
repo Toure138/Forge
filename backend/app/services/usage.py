@@ -21,8 +21,9 @@ _MODES: Final[Mapping[str, UsageMode]] = {
     "mission": "mission",
     "choice": "choice",
     "photo": "photo",
+    "guide": "guide",
 }
-_ORDER: Final[tuple[UsageMode, ...]] = (*get_args(Mode), "configured", "choice", "photo")
+_ORDER: Final[tuple[UsageMode, ...]] = (*get_args(Mode), "configured", "choice", "photo", "guide")
 
 
 @dataclass

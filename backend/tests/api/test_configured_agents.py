@@ -178,10 +178,9 @@ def test_member_creates_private_agent_guest_refused(kb_world: World) -> None:
     [
         {"kind": "assistant"},
         {"tools": ["web_search"]},
-        {"knowledge_base_ids": []},
         {"instructions": "x" * 4001},
     ],
-    ids=["kind", "tool", "no_base", "too_long"],
+    ids=["kind", "tool", "too_long"],
 )
 def test_invalid_configuration_creates_nothing(kb_world: World, change: dict[str, Any]) -> None:
     """AC-2 (FR-2, FR-3). The other invalid values: `tests/test_configured_agent_schemas.py`."""

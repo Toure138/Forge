@@ -64,7 +64,6 @@ def test_create_defaults_and_strips() -> None:
 
 # AC-2, on the creation and on the draft alike: (field, value, error type).
 INVALID_VALUES = {
-    "no_base": ("knowledge_base_ids", [], "too_short"),
     "eleven_bases": ("knowledge_base_ids", [str(uuid4()) for _ in range(11)], "too_long"),
     "same_base_twice": ("knowledge_base_ids", [BASE, BASE.upper()], "value_error"),
     "blank_name": ("name", " \n ", "string_too_short"),

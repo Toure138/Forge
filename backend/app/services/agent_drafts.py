@@ -218,7 +218,7 @@ async def publish(
         raise nothing_to_publish()
     existing = await configured_agents.bases_by_id(db, ctx.org, draft.knowledge_base_ids)
     content = _content(draft, sorted(existing))
-    if not content.knowledge_base_ids:  # every one was deleted meanwhile
+    if draft.knowledge_base_ids and not content.knowledge_base_ids:  # all deleted meanwhile
         raise knowledge_bases.knowledge_bases_required(settings)
     changed = content.changed_since(published)
     if not changed:
@@ -387,7 +387,7 @@ async def restore(
         for base in found.values()
         if base.name is not None or base.id in published.knowledge_base_ids
     ]
-    if not taken:
+    if row.knowledge_base_ids and not taken:
         raise no_knowledge_base_left()
     await _write_draft(db, ctx, _content(row, sorted(taken)), now=now)
     return ConfiguredAgentRestored(
@@ -413,7 +413,7 @@ async def duplicate(
     await configured_agents.authorize(db, ctx.org, ctx.agent_id, "agent:manage", now=now, lock=True)
     _, kind, published = await _published(db, ctx)
     readable = await knowledge_bases.readable_now(db, ctx.org, published.knowledge_base_ids)
-    if not readable:
+    if published.knowledge_base_ids and not readable:
         raise no_knowledge_base_left()
     model_id = published.default_model_id
     dropped = model_id is not None and not await model_gateway.default_model_usable(

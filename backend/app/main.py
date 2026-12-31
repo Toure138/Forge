@@ -12,6 +12,7 @@ from app.agents.capabilities import actions
 from app.agents.capabilities import registry as capabilities
 from app.agents.registry import AgentRegistry
 from app.api.routes import (
+    agent_guide,
     agents,
     analyses,
     attachments,
@@ -285,6 +286,7 @@ def create_app(
     app.include_router(copilot_actions.router, prefix="/api")
     app.include_router(attachments.router, prefix="/api")
     app.include_router(photo_readings.router, prefix="/api")
+    app.include_router(agent_guide.router, prefix="/api")
     app.include_router(previews.router, prefix="/api")
     # `/knowledge-bases/search` before `/knowledge-bases/{kb_id}` (plan « Contrat API », RP20).
     app.include_router(search.router, prefix="/api")

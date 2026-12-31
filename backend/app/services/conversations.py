@@ -563,6 +563,37 @@ async def requests_of(db: RequestDb, conversation_id: UUID, limit: int) -> list[
     return list((await db.connection.execute(statement)).scalars())
 
 
+async def request_of(db: RequestDb, conversation_id: UUID, answer_id: UUID) -> str:
+    """The request that got this answer in a discussion of the person with « Forge », never the
+    answer (spec 049, FR-10); 404 for any other."""
+    organization_id, user_id = _owner(db)
+    question = tables.conversation_messages.alias("question")
+    answer = tables.conversation_messages.alias("answer")
+    statement = (
+        select(question.c.content)
+        .join(
+            answer,
+            and_(
+                answer.c.conversation_id == question.c.conversation_id,
+                answer.c.seq == question.c.seq + 1,
+            ),
+        )
+        .where(
+            question.c.organization_id == organization_id,
+            question.c.user_id == user_id,
+            question.c.conversation_id == conversation_id,
+            question.c.role == "user",
+            answer.c.id == answer_id,
+            answer.c.mode.is_not(None),
+            answer.c.discarded.is_(False),
+        )
+    )
+    request: str | None = (await db.connection.execute(statement)).scalar_one_or_none()
+    if request is None:
+        raise conversation_not_found()
+    return request
+
+
 async def mark_discarded(db: RequestDb, conversation_id: UUID, answer_ids: Sequence[UUID]) -> None:
     if not answer_ids:
         return

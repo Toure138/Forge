@@ -367,6 +367,8 @@ TABLES_ADDED_BY_030 = frozenset({"erased_organizations"})
 TABLES_ADDED_BY_031 = frozenset({"support_codes", "support_requests"})
 # Spec 033 (the Missions, migration 0028).
 TABLES_ADDED_BY_033 = frozenset({"missions"})
+# Spec 049 (an assistant made in a conversation, migration 0043).
+TABLES_ADDED_BY_049 = frozenset({"agent_guides"})
 ROUTES_ADDED_BY_030: frozenset[tuple[str, str]] = frozenset(
     (method, "/api/organization/deletion") for method in ("GET", "POST", "DELETE")
 )
@@ -492,6 +494,19 @@ ROUTES_ADDED_BY_048: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
+_GUIDE = "/api/agent-guide"
+ROUTES_ADDED_BY_049: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", _GUIDE),
+        ("POST", _GUIDE),
+        ("DELETE", _GUIDE),
+        ("POST", _GUIDE + "/answers"),
+        ("POST", _GUIDE + "/back"),
+        ("PUT", _GUIDE + "/draft"),
+        ("POST", _GUIDE + "/agent"),
+    }
+)
+
 # Observability and evaluation tools (spec 005, FR-47, FR-48; constitution VII). `arizeai` is
 # the npm scope of Arize Phoenix. A transitive dependency (`langsmith` through `langchain`) is
 # not a direct one and is allowed.
@@ -612,6 +627,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_045
         | ROUTES_ADDED_BY_047
         | ROUTES_ADDED_BY_048
+        | ROUTES_ADDED_BY_049
         | ROUTES_ADDED_BY_043
         | ROUTES_ADDED_BY_040
     )
@@ -626,6 +642,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
     expected_tables = (
         TABLES_AT_END_OF_004
         | TABLES_ADDED_BY_006
+        | TABLES_ADDED_BY_049
         | TABLES_ADDED_BY_007
         | TABLES_ADDED_BY_009
         | TABLES_ADDED_BY_012

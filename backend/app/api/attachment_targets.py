@@ -169,7 +169,11 @@ async def new_configured(
     config = await configured_agents.run_configuration(db, ctx, agent_id)
     readable = await knowledge_bases.readable_now(db, ctx, config.knowledge_base_ids)
     refusal = agent_scope_refusal(
-        readable, request.app.state.settings, new_conversation=True, with_file=True
+        readable,
+        request.app.state.settings,
+        new_conversation=True,
+        has_bases=bool(config.knowledge_base_ids),
+        with_file=True,
     )
     if refusal is not None:
         raise refusal

@@ -56,6 +56,10 @@ CLAUDE = DEFAULT_MODEL_ID  # its data go to Anthropic: not permitted for confide
 LOCAL = "ollama:local-test"  # its data stay on the platform
 OPENAI = "openai:gpt-test"
 AGENT_NOT_FOUND = {"code": "agent_not_found", "message": "Agent not found."}
+NEEDS_FILE = {
+    "code": "agent_needs_file",
+    "message": "This agent works on a file: attach one first.",
+}
 NO_READABLE_BASE = {
     "code": "no_readable_agent_knowledge_base",
     "message": "You cannot read any knowledge base of this agent. Contact its owner.",
@@ -206,8 +210,9 @@ def test_partial_access_keeps_unreadable_base_out(acme: World) -> None:
 
 
 def test_no_readable_base_refused_before_model(acme: World) -> None:
-    """AC-8 (FR-11): Eve reads none of the bases (« RH » alone, or a base deleted since): refused
-    and journaled, before any vector, model and conversation."""
+    """AC-8 (FR-11): Eve reads none of the bases (« RH » alone): refused and journaled, before any
+    vector, model and conversation. Once every base is deleted, nothing is hidden from her any
+    more: the agent asks for a file (spec 049, FR-9)."""
     world = acme
     gone = world.kb("Projets", world.acme, members={world.eve: "owner"})
     agents = [world.agent(world.alice, [kb], shared_with=[world.eve]) for kb in (world.rh, gone)]
@@ -215,9 +220,9 @@ def test_no_readable_base_refused_before_model(acme: World) -> None:
     models, embedder = FakeModels(default=["jamais"]), SpyEmbedder()
     eve = world.client_as(world.eve, world.acme, models=models, embedder=embedder)
 
-    for agent in agents:
-        assert_refused_before_anything(ask(eve, agent), 409, NO_READABLE_BASE, models)
-        assert_run_denied(world, world.eve, agent, "no_readable_agent_knowledge_base")
+    for agent, answer in zip(agents, (NO_READABLE_BASE, NEEDS_FILE), strict=True):
+        assert_refused_before_anything(ask(eve, agent), 409, answer, models)
+        assert_run_denied(world, world.eve, agent, answer["code"])
 
     assert embedder.queries == []
     assert conversations_of(world, world.acme, world.eve) == []

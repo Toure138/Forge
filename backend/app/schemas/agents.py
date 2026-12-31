@@ -136,12 +136,17 @@ class RunRequest(BaseModel):
     # of the other ranks. Nothing for a conversation that exists: it keeps what it was created with.
     automatic: bool = False
     forge: InDiscussion = False
+    # Spec 049 (FR-7): the card of the assistant that the person is making, as the page shows it.
+    # Its instructions are tried on this question alone, asked to `rag` in a discussion with Forge.
+    guide_revision: UUID | None = None
 
     @model_validator(mode="after")
     def _kept_message(self) -> Self:
         # Kept by Forge itself, unlike a message to `assistant` alone.
         if self.forge and ("\x00" in self.message or len(self.message) > MAX_FORGE_MESSAGE):
             raise ValueError("the message is too long, or has a NUL character")
+        if self.guide_revision is not None and not self.forge:
+            raise ValueError("guide_revision needs a discussion with Forge")
         return self
 
 

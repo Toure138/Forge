@@ -33,6 +33,7 @@ from app.agents.assistant import graph as assistant
 from app.agents.assistant.external import ExternalTools
 from app.agents.blocks.limits import OUTPUT_TOKENS
 from app.agents.choice import reader as choice
+from app.agents.guide import agent as guide
 from app.agents.hands import agent as hands
 from app.agents.method import variables
 from app.agents.mission import graph as mission
@@ -186,6 +187,19 @@ AGENTS: dict[str, AgentSpec] = {
         uses_knowledge_bases=False,
         persistence="messages",
         max_output_tokens=photo.MOST_OUTPUT,
+        requires_known_price=True,
+        retries=0,
+        listed=False,
+    ),
+    # Spec 049: not a graph; its route runs it (`guide.GuideAgent`).
+    guide.NAME: AgentSpec(
+        guide.NAME,
+        guide.DESCRIPTION,
+        guide.build,
+        guide.REQUIRED_CAPABILITIES,
+        uses_knowledge_bases=False,
+        persistence="messages",
+        max_output_tokens=guide.MOST_OUTPUT,
         requires_known_price=True,
         retries=0,
         listed=False,

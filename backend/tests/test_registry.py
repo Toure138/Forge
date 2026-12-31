@@ -83,7 +83,7 @@ def test_every_agent_receives_a_metered_model(name: str, monkeypatch: pytest.Mon
     assert model.max_output_tokens == _MOST.get(name, 16_000)
 
 
-_MOST = {"choice": 1_000, "variables": 4_000, "hands": 8_000, "photo": 12_000}
+_MOST = {"choice": 1_000, "variables": 4_000, "hands": 8_000, "photo": 12_000, "guide": 4_000}
 
 
 def test_model_built_once_per_model_id() -> None:
@@ -213,7 +213,15 @@ def test_unlisted_agent_is_unknown_to_its_callers(world: World, call: str) -> No
     assert spec.required_capabilities == frozenset()
     assert spec.max_output_tokens == OUTPUT_TOKENS
     hidden = [name for name, known in AGENTS.items() if not known.listed]
-    assert hidden == ["workflow", "choice", "variables", "hands", "photo", "workflow-proposal"]
+    assert hidden == [
+        "workflow",
+        "choice",
+        "variables",
+        "hands",
+        "photo",
+        "guide",
+        "workflow-proposal",
+    ]
     assert AgentRegistry(FakeModels()).get("workflow", GEMINI, FakeAccount()).checkpointer is None
 
     carole = world.client_as(world.carole, world.acme)

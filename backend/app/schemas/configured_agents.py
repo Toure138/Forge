@@ -93,8 +93,9 @@ AgentInstructions = Annotated[
     StringConstraints(strip_whitespace=True, max_length=MAX_INSTRUCTIONS_LENGTH),
     AfterValidator(_no_nul),
 ]
+# None (spec 049, FR-9): the agent works on the files attached to its conversations.
 AgentKnowledgeBaseIds = Annotated[
-    list[UUID], Field(min_length=1, max_length=MAX_KNOWLEDGE_BASES), AfterValidator(_distinct)
+    list[UUID], Field(max_length=MAX_KNOWLEDGE_BASES), AfterValidator(_distinct)
 ]
 
 # Untrusted (spec 015, FR-20): plain text on a screen, never given to a model.
@@ -176,7 +177,7 @@ class ConfiguredAgentSummary(BaseModel):
     owner_name: str | None  # null: no owner left (FR-19)
     is_owner: bool
     readable_knowledge_bases: int = Field(ge=0)
-    total_knowledge_bases: int = Field(ge=0)  # 0: every base was deleted
+    total_knowledge_bases: int = Field(ge=0)  # 0: it works on the files given to it
     suggested_questions: list[str]  # of the published version (spec 015, FR-18)
     has_draft: bool  # true for its owner only: nobody else is told (FR-3)
 

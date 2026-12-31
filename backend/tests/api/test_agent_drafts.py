@@ -100,8 +100,8 @@ def test_draft_bases_are_readable_when_added(kb_world: World) -> None:
     for base in (world.rh.id, world.ventes.id, uuid.uuid4()):
         refused = save(carole, agent.id, knowledge_base_ids=[*ids, str(base)])
         assert (refused.status_code, refused.json()) == (404, KB_NOT_FOUND)
-    for wrong in ([], [str(uuid.uuid4()) for _ in range(11)]):
-        assert save(carole, agent.id, knowledge_base_ids=wrong).status_code == 422
+    eleven = [str(uuid.uuid4()) for _ in range(11)]
+    assert save(carole, agent.id, knowledge_base_ids=eleven).status_code == 422
     assert rows(world, "configured_agent_drafts") == []
 
     leave_base(world, world.contrats, world.carole)
