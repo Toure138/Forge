@@ -349,6 +349,7 @@ APP_PRIVILEGES = {
     # Spec 045 (migration 0040): a rule moves on (columns below) and goes with its method.
     "email_rules": {"SELECT", "INSERT"},
     "email_rule_contents": {"SELECT", "INSERT", "DELETE"},
+    "agent_guides": {"SELECT", "INSERT", "DELETE"},  # spec 049 (UPDATE: columns below)
     "tool_servers": {"SELECT", "INSERT", "DELETE"},
     "tool_server_tools": {"SELECT", "INSERT", "UPDATE", "DELETE"},
     "tool_confirmations": {"SELECT", "INSERT"},
@@ -531,6 +532,8 @@ EMAIL_WRITES = {
         *("status", "reason", "ended_at", "last_counts", "sent_total", "last_sent_at"),
     ),
 }
+# Spec 049: what is answered and proposed, never whose it is, its level nor its end.
+GUIDE_WRITES = {"agent_guides": ("revision", "turns", "draft", "agent_id")}
 # Spec 013: the counter of a person, and the end of a reservation, never its amount nor its month.
 SPENDING_WRITES = {
     "person_spending": ("used_micros",),
@@ -592,6 +595,7 @@ EXPIRY_PRIVILEGES = {
     "documents": {"DELETE"},  # spec 047: a file read at once, past its end
     "email_sendings": {"DELETE"},  # spec 041: after seven days
     "email_rule_contents": {"DELETE"},  # spec 045: once the rule is over
+    "agent_guides": {"DELETE"},  # spec 049
 }
 # Spec 041 (migration 0038): what ends a batch, never its content, which it erases all the same.
 EXPIRY_EMAIL_READS = (
@@ -706,6 +710,7 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
             | TOOL_SERVER_WRITES
             | SUPPORT_WRITES
             | EMAIL_WRITES
+            | GUIDE_WRITES
             | {
                 "organizations": ORGANIZATION_WRITES,
                 "configured_agent_drafts": DRAFT_WRITES,
@@ -749,7 +754,7 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
         ("email_rules", col, "SELECT")
         for col in ("id", "organization_id", "user_id", "status", "ends_at")
     }
-    | {("email_rule_contents", "rule_id", "SELECT")},
+    | {("email_rule_contents", "rule_id", "SELECT"), ("agent_guides", "expires_at", "SELECT")},
     "forge_eraser": {
         (table, column, "SELECT")
         for table, key in ERASER_KEYS.items()
@@ -1052,6 +1057,8 @@ SECURITY_DEFINER_WHITELIST = {
     "app_expire_conversations": ("forge_expiry", FROZEN_SEARCH_PATH, "v", False, False, True),
     # Spec 047: by the worker, and by the API before it adds a file.
     "app_expire_attachments": ("forge_expiry", FROZEN_SEARCH_PATH, "v", False, True, True),
+    # Spec 049: likewise, before a new start.
+    "app_expire_agent_guides": ("forge_expiry", FROZEN_SEARCH_PATH, "v", False, True, True),
     "app_delete_member_conversations": (
         "forge_expiry",
         FROZEN_SEARCH_PATH,
@@ -1605,6 +1612,7 @@ def test_expiry_role_reads_no_text(
         ("app_delete_member_conversations",),
         ("app_end_member_workflow_runs",),
         ("app_end_workflow_runs",),
+        ("app_expire_agent_guides",),
         ("app_expire_attachments",),
         ("app_expire_conversations",),
         ("app_expire_email_batch",),
@@ -1618,6 +1626,8 @@ def test_expiry_role_reads_no_text(
         " WHERE 'forge_expiry'::regrole = ANY (p.polroles) ORDER BY 1"
     ).fetchall()
     assert policies == [
+        ("agent_guides", 1),
+        ("agent_guides", 1),
         ("conversations", 1),
         ("conversations", 1),
         ("documents", 1),

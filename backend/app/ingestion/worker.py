@@ -161,6 +161,7 @@ IngestionEvent = Literal[
     "context_exhausted",
     "context_not_indexed",
     "attachment_expired",  # spec 047
+    "agent_guide_expired",  # spec 049
     "context_reingest",
     # Spec 018: a run of a workflow whose approval was overdue, and a pass that failed.
     "workflow_run_expired",
@@ -226,6 +227,7 @@ def log_event(
     connections: int | None = None,
     conversations: int | None = None,
     files: int | None = None,
+    guides: int | None = None,
     retention_days: int | None = None,
     sqlstate: str | None = None,
     error_class: str | None = None,
@@ -252,6 +254,8 @@ def log_event(
         ("context_omitted", context_omitted),
         ("connections", connections),
         ("conversations", conversations),
+        ("files", files),
+        ("guides", guides),
         ("retention_days", retention_days),
         ("sqlstate", sqlstate),
         ("error_class", error_class),
@@ -443,6 +447,9 @@ class Worker:
                             log_event("attachment_expired", files=files)
                         if files < conversation_expiry.BATCH_SIZE:
                             break
+                    guides = await conversation_expiry.expire_guides(self.engine)
+                    if guides:
+                        log_event("agent_guide_expired", guides=guides)
                 except Exception as exc:
                     log_event(
                         "conversation_expiry_error",

@@ -14,6 +14,7 @@ BATCH_SIZE = 500
 EXPIRY_EVERY = timedelta(hours=1)
 _EXPIRE = text("SELECT app_expire_conversations(:cutoff, :now, :limit)")
 _EXPIRE_FILES = text("SELECT app_expire_attachments(:limit)")
+_EXPIRE_GUIDES = text("SELECT app_expire_agent_guides()")
 
 
 async def expire_batch(engine: AsyncEngine, *, now: datetime, retention_days: int) -> int:
@@ -30,4 +31,11 @@ async def expire_files(engine: AsyncEngine) -> int:
     database, like the policy that already hides them. Their originals: the sweep of orphans."""
     async with request_transaction(engine) as db:
         count = await db.connection.scalar(_EXPIRE_FILES, {"limit": BATCH_SIZE})
+    return int(count or 0)
+
+
+async def expire_guides(engine: AsyncEngine) -> int:
+    """Delete the assistants left unfinished (spec 049, FR-4), by the clock of the database too."""
+    async with request_transaction(engine) as db:
+        count = await db.connection.scalar(_EXPIRE_GUIDES)
     return int(count or 0)

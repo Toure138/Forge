@@ -146,6 +146,10 @@ WRITES = {
         "sent_total = sent_total + 1", can_update=True, can_delete=False, columns_only=True
     ),
     "email_rule_contents": Writes("content = 'hacked'", can_update=False, can_delete=True),
+    # Spec 049 (migration 0043).
+    "agent_guides": Writes(
+        "revision = gen_random_uuid()", can_update=True, can_delete=True, columns_only=True
+    ),
     # Spec 042 (migration 0025): a forbidden site is added or taken back, never changed.
     "copilot_forbidden_sites": Writes("site = 'hacked'", can_update=False, can_delete=True),
     "copilot_action_sites": Writes("site = 'hacked'", can_update=False, can_delete=True),
@@ -582,6 +586,10 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
         "sent_total = sent_total + 1", can_insert=True, can_delete=False
     ),
     ("email_rule_contents", "app"): Access(None, can_insert=True, can_delete=True, owner_only=True),
+    # Spec 049 (migration 0043, AC-9): a colleague and an administrator see none of it.
+    ("agent_guides", "app"): Access(
+        "revision = gen_random_uuid()", can_insert=True, can_delete=True, owner_only=True
+    ),
     # Spec 042 (migration 0025, AC-13): forge_app only.
     ("copilot_forbidden_sites", "app"): Access(None, can_insert=True, can_delete=True),
     ("copilot_action_sites", "app"): Access(None, can_insert=True, can_delete=True),  # spec 043
@@ -892,6 +900,10 @@ ANALYSIS_FIXED_VALUES: tuple[tuple[str, str, object], ...] = (
     ("email_rules", "connection_id", uuid.uuid4()),
     ("email_rules", "method_revision", uuid.uuid4()),
     ("email_rules", "user_id", uuid.uuid4()),
+    # Spec 049: whose it is, its level and its end.
+    ("agent_guides", "user_id", uuid.uuid4()),
+    ("agent_guides", "confidential", False),
+    ("agent_guides", "expires_at", datetime(2100, 1, 1, tzinfo=UTC)),
 )
 
 

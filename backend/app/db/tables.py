@@ -1959,6 +1959,46 @@ email_rule_contents = Table(
     CheckConstraint("octet_length(content) <= 200000", name="content"),
 )
 
+# Spec 049 (migration 0043): an assistant being made in a conversation, its person's only, until its
+# end. `turns` and `draft`: `app/schemas/agent_guides.py`. `agent_id`: made from it, once.
+agent_guides = Table(
+    "agent_guides",
+    metadata,
+    Column("organization_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("id", Uuid, nullable=False),
+    Column("revision", Uuid, nullable=False),
+    Column("confidential", Boolean, nullable=False),
+    Column("turns", JSONB, nullable=False),
+    Column("draft", JSONB(none_as_null=True)),
+    Column("agent_id", Uuid),
+    _ts("created_at"),
+    _ts("expires_at"),
+    PrimaryKeyConstraint("organization_id", "user_id"),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id"],
+        ["memberships.organization_id", "memberships.user_id"],
+        ondelete="CASCADE",
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "agent_id"],
+        ["configured_agents.organization_id", "configured_agents.id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint(
+        "jsonb_typeof(turns) = 'array' AND jsonb_array_length(turns) <= 8 "
+        "AND octet_length(turns::text) <= 60000",
+        name="turns",
+    ),
+    CheckConstraint(
+        "draft IS NULL OR (jsonb_typeof(draft) = 'object' AND octet_length(draft::text) <= 60000)",
+        name="draft",
+    ),
+    CheckConstraint("agent_id IS NULL OR draft IS NOT NULL", name="agent"),
+    CheckConstraint("expires_at > created_at", name="end"),
+    Index("ix_agent_guides_expires_at", "expires_at"),
+)
+
 # --- Spending (spec 013, migration 0012) ------------------------------------------------------
 # Amounts in millionths of a dollar. `month` is the first day of the month, in Paris time.
 

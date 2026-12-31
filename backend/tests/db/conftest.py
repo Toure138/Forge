@@ -134,6 +134,7 @@ ORG_TABLES: dict[str, str] = {
     # they say, their person's only.
     "email_rules": "organization_id",
     "email_rule_contents": "organization_id",
+    "agent_guides": "organization_id",  # spec 049 (migration 0043): its person's only
     # Spec 042 (migration 0025): the sites the organization refuses to the browser copilot.
     "copilot_forbidden_sites": "organization_id",
     "copilot_action_sites": "organization_id",  # spec 043 (migration 0039): where it may act
@@ -647,6 +648,18 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "organization_id": org,
             "user_id": user,
             "content": b"gAAAAA-not-a-real-content",
+        },
+        # Spec 049 (migration 0043): not over yet, by the clock of the database.
+        "agent_guides": {
+            "organization_id": org,
+            "user_id": user,
+            "id": uuid.uuid4(),
+            "revision": uuid.uuid4(),
+            "confidential": False,
+            "turns": Jsonb([]),
+            "draft": None,
+            "created_at": NOW,
+            "expires_at": datetime(2100, 1, 1, tzinfo=UTC),
         },
         "analysis_documents": {
             "organization_id": org,
