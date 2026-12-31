@@ -35,4 +35,4 @@ created: 2026-12-31
 - [x] **T017** `frontend` — Mes règles et réglage de l'organisation. **AC-6, AC-8, AC-9.**
 - [x] **T018** — Parcours au navigateur, faux modèle et faux Gmail, base jetable.
 - [x] **T019** `docs` — `architecture.md`, `conventions.md`, CLAUDE.md, relecture de sécurité, `review.md`.
-- [ ] **T020** — `check.ps1` complet et vert avant la fusion dans `main`.
+- [x] **T020** — `check.ps1` complet et vert avant la fusion dans `main`.

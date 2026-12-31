@@ -1,6 +1,6 @@
 # Revue de la spec 045 : envois automatiques selon une règle approuvée d'avance
 
-**Verdict : prête, contrôle complet à passer.** Relecture du 2026-12-31 : chaque critère face à ses tests, une relecture de sécurité à part du code côté serveur, et un parcours dans le navigateur avec un faux Gmail et un modèle factice. **Aucun vrai courriel n'est parti.**
+**Verdict : prête.** Relecture du 2026-12-31 : chaque critère face à ses tests, une relecture de sécurité à part du code côté serveur, et un parcours dans le navigateur avec un faux Gmail et un modèle factice. **Aucun vrai courriel n'est parti.**
 
 Chemins : `R` = `backend/tests/api/test_email_rules.py`, `S` = `backend/tests/api/test_email_rule_sending.py`, `D` = `backend/tests/api/test_email_rule_rights.py`, `O` = `backend/tests/outgoing/test_rule.py`, `F` = `frontend/src/features/`.
 
@@ -43,3 +43,7 @@ Chemins : `R` = `backend/tests/api/test_email_rules.py`, `S` = `backend/tests/ap
 - Une autorisation retirée directement chez Google, ou un envoi abandonné en route, ne suspend la règle qu'au lancement ou au message suivant : rien ne part entre-temps.
 - « Arrêter » sur la page annule le reste du lot, comme dans la 041 ; la règle, elle, reste active.
 - La page doit rester ouverte pendant l'envoi, comme dans la 041. Aucun envoi à une heure prévue.
+
+## Clôture
+
+**Contrôle complet du 2026-12-31 : vert** sur `7ad06a7`, le code fusionné : format, ruff, mypy, scripts d'infra, 8 782 tests du serveur (60 à la demande, non lancés) ; lint, typage et 2 465 tests de l'interface. Les trois passages précédents étaient rouges, par les tests et non par le produit : une liste de routes en retard, une demande tardive d'un test de l'interface, des attentes trop courtes sur un ordinateur chargé, et des lectures ou des écritures dont l'ordre n'était pas fixé.
