@@ -40,6 +40,13 @@ API: Final = ("api",)
 ALONE: Final = (
     "calculation/test_process.py::test_fifty_thousand_rows_and_a_join_take_less_than_ten_seconds",
     "agents/test_mission_parallel.py::test_eight_documents_take_half_the_time",
+    "agents/test_citations.py::test_hostile_answer_is_linear",
+    "agents/test_numbers.py::test_hostile_passage_is_linear",
+    "agents/test_tables.py::test_hostile_tables_are_linear",
+    "agents/test_tables.py::test_wide_table_with_short_rows_is_linear",
+    "agents/test_zones.py::test_hostile_text_is_linear",
+    "result_files/test_check.py::test_a_long_file_is_made_in_a_few_seconds",
+    "services/test_answer_blocks.py::test_hostile_answer_is_linear",
 )
 # Run at the end of every phase, whatever changed: who may do what, isolation between organizations
 # and bases, rights read again, nothing of a document in a log, a document is never an instruction.

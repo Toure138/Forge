@@ -34,9 +34,10 @@ def test_a_timed_test_runs_after_the_parts() -> None:
     for name in ALONE:
         file, _, test = name.partition("::")
         assert f"def {test}(" in (TESTS / file).read_text(encoding="utf-8")
-    phase = of_phase(["calculation", "agents/test_mission_parallel.py"])
+    phase = of_phase(["calculation", *{name.partition("::")[0] for name in ALONE[1:]}])
     assert alone(whole()) == list(ALONE) == alone(phase)
-    assert alone(of_phase([])) == []
+    always = [name for name in ALONE if name.partition("::")[0] in SECURITY]
+    assert alone(of_phase([])) == always != list(ALONE)
 
 
 def test_a_new_file_or_directory_goes_to_the_rest(tmp_path: Path) -> None:

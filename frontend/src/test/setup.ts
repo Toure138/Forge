@@ -7,6 +7,10 @@ import { LARGE_SCREEN, fakeMatchMedia, setScreenWidth } from './screenWidth'
 // The default, 1 s, is too short for code loaded on demand (formulas, colours) on a busy computer.
 configure({ asyncUtilTimeout: 10_000 })
 
+// What is left once a test took its fake away: a late request (a component that goes tells the
+// server) must never reach a real one, such as the Forge that runs on this computer.
+globalThis.fetch = () => Promise.reject(new TypeError('No network in the tests.'))
+
 Object.defineProperty(globalThis, 'matchMedia', { configurable: true, value: fakeMatchMedia })
 
 afterEach(() => {
