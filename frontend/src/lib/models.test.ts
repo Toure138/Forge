@@ -13,7 +13,7 @@ import {
 
 // Recopied from backend/app/schemas/models.py (the Literals of the contract), in their order.
 const PROVIDERS = ['anthropic', 'google_genai', 'openai', 'ollama']
-const CAPABILITIES = ['tools', 'streaming', 'reasoning']
+const CAPABILITIES = ['tools', 'streaming', 'reasoning', 'vision']
 const STATUSES = ['available', 'provider_not_configured', 'retired']
 const DESTINATIONS = ['anthropic', 'google', 'openai', 'platform']
 
