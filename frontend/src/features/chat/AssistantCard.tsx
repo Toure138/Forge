@@ -101,7 +101,7 @@ export function AssistantCard({
               <button
                 type="button"
                 onClick={press(() => onTry(question))}
-                className="min-h-11 max-w-full cursor-pointer rounded-full border border-line px-4 py-2 text-left text-[0.9375rem] wrap-anywhere hover:bg-control"
+                className="min-h-11 max-w-full cursor-pointer rounded-full border border-line px-4 py-2 text-left text-[0.9375rem] text-balance wrap-anywhere hover:bg-control"
               >
                 {question}
               </button>

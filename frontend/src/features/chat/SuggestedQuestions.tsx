@@ -31,4 +31,4 @@ export function SuggestedQuestions({
 }
 
 const QUESTION =
-  'min-h-11 rounded-lg border border-line px-3.5 py-2.5 text-left text-[0.9375rem] leading-snug wrap-anywhere'
+  'min-h-11 rounded-lg border border-line px-3.5 py-2.5 text-left text-[0.9375rem] leading-snug text-balance wrap-anywhere'

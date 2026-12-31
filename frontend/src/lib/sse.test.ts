@@ -49,6 +49,8 @@ const METADATA = {
 const ORIGIN: PublicOrigin = {
   source: 'data.gouv.fr',
   publisher: 'INSEE',
+  dataset_id: null,
+  file_id: null,
   dataset: 'Population des communes',
   address: 'https://www.data.gouv.fr/datasets/population',
   updated_at: null,
