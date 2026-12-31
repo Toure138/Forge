@@ -15,6 +15,7 @@ Les tests unitaires et d'API utilisent un modèle factice (`tests/conftest.py::f
 - Les outils (`tools.py`) sont des fonctions pures et typées, testables sans LLM.
 - Les prompts vivent dans `prompts.py`, versionnés, jamais construits dynamiquement à partir de données non fiables sans délimitation.
 - Toute action à effet de bord irréversible (écriture externe, paiement, envoi d'email) passe par une validation humaine (`interrupt_on` de deepagents ou `interrupt()` de LangGraph).
+- **Une seule exception** : un courriel envoyé selon une règle que la personne a elle-même activée ([ADR-0035](adr/0035-envois-selon-une-regle-approuvee.md)). La règle fixe le texte entier, la source des destinataires, le nombre, la fréquence et une date de fin. Aucun modèle n'écrit ni ne choisit rien de ce qui part. Le moindre écart redemande la validation.
 
 ## V. Un seul chemin vers le modèle
 Tout modèle est construit par `app.core.llm.get_chat_model()`. Pas de clé API, de nom de modèle ni de paramètre de génération en dur ailleurs.

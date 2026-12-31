@@ -1,7 +1,7 @@
 ---
 id: "045"
 title: Envois automatiques selon une règle approuvée d'avance
-status: draft  # draft → planned → ready → in-progress → review → done
+status: ready  # draft → planned → ready → in-progress → review → done
 created: 2026-12-29
 owner: utilisateur
 ---
@@ -104,9 +104,9 @@ L'agent PEUT proposer de créer une règle après plusieurs lots semblables. Il 
 - Répondre seul à des courriels reçus.
 - Un texte écrit par un modèle à chaque envoi.
 
-## À décider par l'utilisateur avant le code
+## Décidé par l'utilisateur
 
-Accepter ou non l'amendement de la constitution. Sans lui, la 041 suffit et cette spec reste en attente.
+L'amendement de la constitution est **accepté** le 2026-12-31 ([ADR-0035](../../docs/adr/0035-envois-selon-une-regle-approuvee.md)).
 
 ## Décisions prises par l'agent (2026-12-29)
 
@@ -115,3 +115,16 @@ Accepter ou non l'amendement de la constitution. Sans lui, la 041 suffit et cett
 | Q1 | Deux lots confirmés avant une règle | On n'automatise que ce qui a déjà marché | Règle dès le premier envoi |
 | Q2 | Texte fixe, aucun modèle | C'est ce qui rend l'accord d'avance honnête : la personne connaît chaque mot | Texte libre, avec contrôle |
 | Q3 | Suspendre au moindre écart inhabituel | Une erreur de données toucherait tout le monde à la fois | Seulement un avertissement |
+
+Ajoutées le 2026-12-31, en vérifiant le plan sur le code :
+
+| N° | Décision | Raison | Écarté |
+|---|---|---|---|
+| Q4 | La règle naît d'un lot de la méthode qui attend à l'écran, après deux lots confirmés | Un lot envoyé ne garde aucun texte (041, FR-21) ; celui qui attend montre les vraies données du jour | Garder le texte des lots envoyés |
+| Q5 | L'essai se calcule sur ce lot, sans nouvelle Mission | Même garantie (FR-3), sans coût ni attente | Lancer une Mission d'essai |
+| Q6 | La règle fixe aussi le calcul du tableau, ses fichiers (base et nom) et les réponses aux questions de la méthode | Le calcul choisit qui reçoit ; un modèle l'écrit à chaque lancement. Avec d'autres réponses, un calcul fixé donnerait les mauvaises lignes | Fixer le texte seulement |
+| Q7 | D'autres réponses, ou plus de messages que la règle n'en permet : tout attend, sans suspendre la règle | La personne l'a voulu ; rien n'est anormal | Suspendre |
+| Q8 | Une règle suspendue ne reprend pas : la personne en active une nouvelle, avec un nouvel essai | Un seul chemin vers un envoi sans clic | Un bouton « Reprendre » |
+| Q9 | Fréquence par destinataire : 7, 14 ou 30 jours, comptée sur tous les envois de la méthode, à la main compris | Un parent relancé à la main hier ne l'est pas aujourd'hui | Compter les seuls envois de la règle |
+| Q10 | Couper le réglage de l'organisation met fin aux règles | Le rallumer des mois plus tard ne doit rien faire repartir | Les mettre en pause |
+| Q11 | La règle ne vaut que pour une méthode dont la personne est propriétaire | FR-1 : « une méthode de la personne » | Aussi pour une méthode reçue |
