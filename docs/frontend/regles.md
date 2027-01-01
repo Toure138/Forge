@@ -18,7 +18,7 @@ Détail des conventions du frontend. Les règles essentielles sont dans `fronten
 ## Missions sans leur page (spec 059)
 - **Suivre** : `useMission` lit le même flux après un accord ou à la reprise. Chaque flux raconte la Mission depuis son début : l'état des tâches repart donc de « en attente ». Une connexion perdue est reprise, trois fois au plus ; rien n'est approuvé de nouveau.
 - **Arrêter** : par la route seule. Si elle échoue, la Mission travaille encore et l'écran le dit ; fermer le flux n'arrête rien.
-- **Ailleurs** : `useMyMissions` (dans `App`) relit toutes les 10 secondes tant qu'une Mission travaille, sinon chaque minute et à chaque changement d'écran. `MissionNotice` ne dit jamais ce qui est à l'écran ; ouvrir la conversation vaut « vu ».
+- **Ailleurs** : `useActivity` (dans `App`) relit toutes les 10 secondes tant qu'une Mission travaille ou attend, ou que le panneau « Activité » est ouvert, sinon chaque minute et à chaque changement d'écran. `MissionNotice` ne dit jamais ce qui est à l'écran ; ouvrir la conversation vaut « vu ». Le panneau ouvert (`features/activity/`, *064*) prend sa place. Son bouton vient par `ActivityToggleContext` ; les sources d'une réponse le recouvrent.
 
 ## Analyste (spec 012)
 - **États** : chaque demande a un état dans `useAnalysis` (`preparing`, `planned`, `reading`, `finished`, `refused`, `replaced`, `stopped`, `failed`). Le serveur décide seul. Seuls `plan_not_pending` et `conversation_not_found` retirent le plan ; tout autre refus le laisse en attente, avec son message.

@@ -35,7 +35,7 @@ Une action est un appui, une saisie ou un choix de fichier. Les durées sont cel
 
 ## Variables ajoutées
 
-Toutes facultatives, dans `.env.example` : `ATTACHMENT_IMMEDIATE_SECONDS`, `ATTACHMENT_KEPT_DAYS`, `PUBLIC_DATA_ENABLED`, `DATA_SOURCE_HOSTS`, `DATA_SOURCE_PRIVATE_HOSTS`, `MCP_REGISTRY_ENABLED`, `MCP_DISCOVERY_ENABLED`. Les migrations 0041 à 0051 se défont une par une (`alembic downgrade`).
+Toutes facultatives, dans `.env.example` : `ATTACHMENT_IMMEDIATE_SECONDS`, `ATTACHMENT_KEPT_DAYS`, `PUBLIC_DATA_ENABLED`, `DATA_SOURCE_HOSTS`, `DATA_SOURCE_PRIVATE_HOSTS`, `MCP_REGISTRY_ENABLED`, `MCP_DISCOVERY_ENABLED`, `REGULAR_TASKS_EVERY_SECONDS`. Les migrations 0041 à 0052 se défont une par une (`alembic downgrade`).
 
 ## Où trouver le reste
 
