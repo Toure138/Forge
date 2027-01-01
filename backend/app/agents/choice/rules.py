@@ -15,7 +15,7 @@ from app.schemas.choices import ChoiceRule, Mode
 from app.schemas.forge import ActionKind, Screen
 from app.schemas.models import Strength
 
-RULES_VERSION: Final = "choice-v4"
+RULES_VERSION: Final = "choice-v5"
 
 # What takes the place of a mode that does not exist here: always a cheaper one.
 _CHEAPER: Final[dict[Mode, Mode]] = {
@@ -26,6 +26,7 @@ _CHEAPER: Final[dict[Mode, Mode]] = {
 
 
 _RUNS: Final[frozenset[ActionKind]] = frozenset({"launch", "ask_agent"})
+_MAKES: Final[frozenset[ActionKind]] = frozenset({"make_agent", "make_workflow"})
 
 
 @dataclass(frozen=True)
@@ -46,7 +47,8 @@ def choose(
         if not can_read and (facts is None or not facts.needs_documents):
             return Chosen("direct", "fallback")
         return Chosen(_nearest("question", offered), "fallback")
-    if not facts.clear:
+    # Only a Mission makes a file, and its plan asks for what is missing.
+    if not facts.clear and not (facts.file and "mission" in offered):
         if not facts.needs_documents and not facts.several_steps:
             return Chosen("direct", "unclear")
         further: Mode = "mission" if facts.several_steps else "analysis"
@@ -79,12 +81,13 @@ class Asked:
 def action_of(facts: RecordFacts | None) -> Asked | None:
     """The action to propose before any answer, or None: the request is then answered. What runs
     something must be clear; a screen or a form to fill in costs and records nothing. A request
-    with several results or steps is a Mission, with one plan and one agreement (FR-16)."""
+    with several results or steps is a Mission, with one plan and one agreement (FR-16); the steps
+    of something to set up are its own, that its form asks for."""
     if facts is None or facts.action == "none":
         return None
     if not facts.clear and facts.action in _RUNS:
         return None
-    if facts.deliverables > 1 or facts.dependent_steps:
+    if facts.deliverables > 1 or (facts.dependent_steps and facts.action not in _MAKES):
         return None
     if facts.action != "open_screen":
         return Asked(facts.action)

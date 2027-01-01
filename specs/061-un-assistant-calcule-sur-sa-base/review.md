@@ -50,7 +50,9 @@ Une fenêtre visible, Claude Haiku 5.5, des données inventées, la vraie lectur
 - « fais-en un assistant » repartait de zéro. Quand la phrase renvoie à ce qui précède, la demande d'avant et ses bases sont reprises, jamais la réponse (`test_make_one_of_what_was_just_asked`) ;
 - pendant la création d'un assistant, la base de la discussion d'avant s'affichait sans raison, et les choix étaient mal alignés ;
 - la personne qui gère une base ne pouvait ni la renommer ni la supprimer depuis son écran, alors que la spec 004 (FR-3) l'exige ;
-- le journal nommait encore l'agent interne « guide ».
+- le journal nommait encore l'agent interne « guide » ;
+- « le coût sur un an du contrat Alpha » faisait un calcul sur un tableau de dépenses sans rapport, et rendait 0. Un calcul n'est plus fait quand les tableaux ne contiennent pas ce qui est demandé : 119 choix justes sur 120, et 113 sur 120 quand l'exemple ne montre aucune ligne annulée ;
+- « fais-en un assistant » partait parfois en « Mission », et « fais-en un document Word » en question. Une demande d'assistant ouvre toujours la création ; une demande de fichier, même floue, va à « Mission » : 60 sur 60 (règles `choice-v5`).
 
 ## Limites connues
 

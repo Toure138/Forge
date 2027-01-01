@@ -64,6 +64,8 @@ COMPARE = {"many_documents": True, "synthesis": True}
             Chosen("question", "unclear", suggested="mission"),
         ),
         (facts(clear=False, needs_documents=False), Chosen("direct", "unclear")),
+        # « Fais-en un document Word »: only a Mission makes a file.
+        (facts(clear=False, needs_documents=False, file=True), Chosen("mission", "several_steps")),
         # Nothing recorded, or facts that contradict each other
         (None, Chosen("question", "fallback")),
         (facts(needs_documents=False, many_documents=True), Chosen("question", "fallback")),
@@ -123,7 +125,7 @@ def test_without_facts_nor_anything_to_read_it_is_answered(
 
 def test_whatever_the_facts_the_choice_is_one_of_those_offered() -> None:
     """Every combination: a mode that exists here, the same each time, and never a Mission for an
-    unclear request nor for one fact of one document."""
+    unclear request, but for a file, nor for one fact of one document."""
     flags = [n for n, f in RecordFacts.model_fields.items() if f.annotation is bool]
     for values in itertools.product((False, True), repeat=len(flags)):
         for deliverables in (0, 1, 2):
@@ -134,7 +136,7 @@ def test_whatever_the_facts_the_choice_is_one_of_those_offered() -> None:
                 assert chosen.suggested is None or chosen.suggested in offered
                 assert chosen == choose(found, offered)
                 if chosen.mode == "mission":
-                    assert found.clear and found.several_steps
+                    assert (found.clear or found.file) and found.several_steps
 
 
 def test_facts_name_no_mode_no_model_and_no_text() -> None:
@@ -162,6 +164,8 @@ def test_an_action_is_proposed_only_when_it_is_clear() -> None:
         assert action_of(facts(action="open_screen", screen=screen)) == Asked("open_screen", screen)
     # « Je veux un assistant pour mes ventes »: nothing runs, a form opens.
     assert action_of(facts(action="make_agent", clear=False)) == Asked("make_agent")
+    # « Un assistant qui trouve les impayés, puis leur écrit »: its own steps.
+    assert action_of(facts(action="make_agent", dependent_steps=True)) == Asked("make_agent")
     for not_one in (
         None,
         facts(),
