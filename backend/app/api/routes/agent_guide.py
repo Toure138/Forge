@@ -83,7 +83,9 @@ async def start_agent_guide(
         return guide.view
     facts, confidential = await _discussion(db, ctx, clock, request, body.conversation_id)
     turns = (GuideTurn(question=None, answer=asked),)
-    found_next = await _next(db, ctx, clock, request, turns, facts, confidential)
+    found_next = await _next(
+        db, ctx, clock, request, turns, facts, confidential, model_id=body.model_id
+    )
     async with organization_transaction(
         request.app.state.engine, ctx.principal, ctx.organization_id
     ) as tx:
@@ -102,7 +104,7 @@ async def answer_agent_guide(
     turns = before.answered(body.answer)
     facts, confidential = await _discussion(db, ctx, clock, request, body.conversation_id)
     confidential = confidential or before.confidential
-    found = await _next(db, ctx, clock, request, turns, facts, confidential)
+    found = await _next(db, ctx, clock, request, turns, facts, confidential, model_id=body.model_id)
     async with organization_transaction(
         request.app.state.engine, ctx.principal, ctx.organization_id
     ) as tx:
@@ -170,9 +172,16 @@ async def _next(
     turns: Sequence[GuideTurn],
     facts: Facts,
     confidential: bool,
+    *,
+    model_id: str | None,
 ) -> GuideQuestion | GuideDraft:
     decided = await ranked_model(
-        db, request, guide_agent.NAME, "balanced", confidential=confidential
+        db,
+        request,
+        guide_agent.NAME,
+        "balanced",
+        requested_model_id=model_id,
+        confidential=confidential,
     )
     if isinstance(decided, ModelRefusal):
         refusal = model_refused(decided)

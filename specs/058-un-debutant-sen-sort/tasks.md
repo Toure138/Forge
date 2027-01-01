@@ -10,4 +10,7 @@
 - [x] T008 Parcours de la démonstration rejoués
 - [x] T010 Réponse directe sans faits ni document — `test_choice_rules.py`, `test_choices.py` (AC-8)
 - [x] T011 Premiers outils d'une application en un clic — `ToolServersPanel.test.tsx` (AC-9)
+- [x] T012 Un autre modèle pour créer un assistant — `test_agent_guides.py`, `AssistantGuide.test.tsx` (AC-10)
+- [x] T013 Supprimer depuis « … » — `AgentDrafts.test.tsx` (AC-11)
+- [x] T014 Revue de chaque module avec chaque rôle, dans l'application réelle aux services fictifs
 - [ ] T009 `review.md`, `check.ps1` complet, fusion

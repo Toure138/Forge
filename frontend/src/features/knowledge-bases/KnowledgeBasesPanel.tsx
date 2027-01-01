@@ -199,7 +199,7 @@ function MyBases({
                   ref={base.id === focusId ? returnRef : undefined}
                   onClick={() => onOpen(base.id)}
                   // The whole line opens the base.
-                  className="cursor-pointer text-left text-base font-medium wrap-anywhere after:absolute after:inset-0"
+                  className="cursor-pointer text-left text-base font-medium wrap-anywhere after:absolute after:inset-0 pointer-coarse:min-h-11"
                 >
                   {/* Untrusted (FR-59): React text only. */}
                   {base.name}

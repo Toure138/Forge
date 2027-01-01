@@ -146,7 +146,10 @@ export function AgentForm({
 
   const steps = saved === null ? CREATION_STEPS : STEPS
   const index = steps.indexOf(step)
+  /** How many times the menu asked to delete it. */
+  const [deletions, setDeletions] = useState(0)
   const goTo = (next: Step) => {
+    setDeletions(0)
     setStep(next)
     setFocusOn({ target: next })
   }
@@ -362,6 +365,16 @@ export function AgentForm({
               Abandonner le brouillon
             </button>
           )}
+          <button
+            type="button"
+            onClick={choose(() => {
+              setDeletions((n) => n + 1)
+              setStep('presentation')
+            })}
+            className={`${MENU_CHOICE} text-danger`}
+          >
+            Supprimer
+          </button>
         </>
       )}
     </PopMenu>
@@ -468,7 +481,10 @@ export function AgentForm({
                 }}
                 type="button"
                 aria-pressed={id === step}
-                onClick={() => setStep(id)}
+                onClick={() => {
+                  setDeletions(0)
+                  setStep(id)
+                }}
                 className={`${TOGGLE} max-split:text-[0.8125rem]`}
               >
                 {saved === null ? `${i + 1}. ${STEP_LABELS[id]}` : STEP_LABELS[id]}
@@ -564,6 +580,8 @@ export function AgentForm({
           )}
           {step === 'presentation' && saved !== null && (
             <Deletion
+              key={deletions}
+              asked={deletions > 0}
               label="Supprimer l'assistant"
               name={saved.name}
               onDelete={async () => {

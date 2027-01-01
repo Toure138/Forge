@@ -6961,6 +6961,8 @@ export interface GuideStart {
   message_id?: string
   /** Absent: 409 `guide_exists` when another one is not over. */
   replace?: boolean
+  /** Chosen after a failure; absent: that of the organization. */
+  model_id?: string
 }
 
 export function getAssistantGuide(orgId: string): Promise<{ guide: AssistantGuideView | null }> {
@@ -6975,9 +6977,10 @@ export function answerAssistantGuide(
   revision: string,
   answer: string,
   conversationId: string | null,
+  modelId?: string,
 ): Promise<AssistantGuideView> {
   const place = conversationId === null ? {} : { conversation_id: conversationId }
-  const body = { revision, answer, ...place }
+  const body = { revision, answer, ...place, model_id: modelId }
   return requestJson('/agent-guide/answers', { method: 'POST', orgId, body })
 }
 /** The question before; no model. */

@@ -15,10 +15,16 @@
 | AC-7 | Tests des écrans, du journal et des messages d'erreur | Prouvé |
 | AC-8 | `B/agents/test_choice_rules.py`, `B/api/test_choices.py` | Prouvé |
 | AC-9 | `F/tool-servers/ToolServersPanel.test.tsx`, parcours « cle » | Prouvé |
+| AC-10 | `B/api/test_agent_guides.py`, `F/chat/AssistantGuide.test.tsx` | Prouvé |
+| AC-11 | `F/agents/AgentDrafts.test.tsx` | Prouvé |
 
 ## Parcours rejoués
 
 Application réelle, services fictifs, téléphone et ordinateur : les 12 parcours réussissent. « cle » va désormais de la clé collée jusqu'à la réponse tirée de Notion, en passant par l'accord demandé. Une première visite de débutant (salutation, mauvais fichier, assistants, fichiers, historique) a révélé FR-8 et FR-9, ajoutées en cours de route.
+
+## Revue de tous les modules
+
+À la demande de l'utilisateur, le 2027-01-01 : chaque écran ouvert et chaque bouton pressé une fois, sur téléphone et sur ordinateur, pour un propriétaire, un membre et un invité ; puis les actions de bout en bout (bases et documents, Documents, Analyste, Mission, méthode, assistant créé, partagé et supprimé, workflow, historique, membres et invitation, organisation créée puis supprimée, modèles, dépenses, fichiers de six formats, photo, coupure du réseau, cloisonnement). Aucune panne du serveur ni de l'interface ; FR-10 et FR-11 viennent de là et du journal réel.
 
 ## Limites connues
 

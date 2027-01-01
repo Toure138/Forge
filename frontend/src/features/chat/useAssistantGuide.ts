@@ -29,6 +29,10 @@ export function useAssistantGuide(orgId: string, enabled: boolean) {
   const [refusal, setRefusal] = useState<Refusal | null>(null)
   /** Another one is not over: what was asked waits for the choice of the person. */
   const [waiting, setWaiting] = useState<GuideStart | null>(null)
+  /** Chosen by the person after a failure: it goes on with the next questions. */
+  const model = useRef<string | undefined>(undefined)
+  /** What failed, as it was asked. */
+  const failed = useRef<(() => Promise<AssistantGuideView>) | null>(null)
   const running = useRef(false)
   const alive = useRef(true)
 
@@ -68,6 +72,7 @@ export function useAssistantGuide(orgId: string, enabled: boolean) {
   }
   const change = async (action: () => Promise<AssistantGuideView>): Promise<boolean> => {
     const next = await act(action)
+    failed.current = next === null ? action : null
     if (next !== null) setGuide(next)
     return next !== null
   }
@@ -85,9 +90,8 @@ export function useAssistantGuide(orgId: string, enabled: boolean) {
     }
     setWaiting(null)
     setIsOpen(true)
-    const done = await change(() => startAssistantGuide(orgId, from))
-    if (!done && guide === null) setIsOpen(false)
-    return done
+    // A failure stays in sight, with what can be done next.
+    return change(() => startAssistantGuide(orgId, { ...from, model_id: model.current }))
   }
 
   return {
@@ -104,7 +108,15 @@ export function useAssistantGuide(orgId: string, enabled: boolean) {
     answer: (text: string, conversationId: string | null) =>
       guide === null
         ? Promise.resolve(false)
-        : change(() => answerAssistantGuide(orgId, guide.revision, text, conversationId)),
+        : change(() => answerAssistantGuide(orgId, guide.revision, text, conversationId, model.current)),
+    /** The same again, with another model if one is given (spec 058, FR-10). */
+    again: (modelId?: string) => {
+      if (modelId !== undefined) model.current = modelId
+      const action = failed.current
+      if (action === null) return
+      setIsOpen(true)
+      void change(action)
+    },
     back: () =>
       guide !== null && change(() => goBackInAssistantGuide(orgId, guide.revision)),
     save: (draft: AssistantDraft) =>

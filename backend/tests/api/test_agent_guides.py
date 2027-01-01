@@ -10,6 +10,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.exceptions import ModelRateLimitError
 from langchain_core.messages import AIMessage, BaseMessage
 
 from tests.agents.missions import called
@@ -148,6 +149,20 @@ def test_back_replace_cancel_and_failure(world: World) -> None:
     ok(carole.post(GUIDE, json={"replace": True}))
     assert carole.delete(GUIDE).status_code == 204
     assert ok(carole.get(GUIDE)) == {"guide": None}
+
+
+def test_after_a_failure_another_model_goes_on(world: World) -> None:
+    """Spec 058, FR-10: that of the organization fails; the one chosen answers, if permitted."""
+    models = FakeModels(by_model={GEMINI: ModelRateLimitError("429"), CLAUDE: [WHERE]})
+    set_rules(world, [GEMINI, CLAUDE], [])
+    carole = person(world, models)
+    first = ok(carole.post(GUIDE, json={}))
+    assert code(answer(carole, first, "Suivre mes ventes")) == (503, "model_unavailable")
+    forbidden = answer(carole, first, "Suivre mes ventes", model_id="openai:gpt-6.1-terra")
+    assert forbidden.status_code == 403
+    second = ok(answer(carole, first, "Suivre mes ventes", model_id=CLAUDE))
+    assert second["turns"][-1]["question"]["text"] == "Où notez-vous vos ventes ?"
+    assert models.calls == [GEMINI, CLAUDE]
 
 
 def test_a_trial_uses_the_card_and_makes_nothing(world: World) -> None:

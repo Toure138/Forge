@@ -11,13 +11,15 @@ interface Props {
   name: string
   /** Deletes it on the server; what it throws is told here. */
   onDelete: () => Promise<void>
+  /** Asked from elsewhere: the question is there at once. */
+  asked?: boolean
   /** What is lost, said before the answer. */
   children: ReactNode
 }
 
 /** Deletes an agent or a workflow of mine, once confirmed. */
-export function Deletion({ label, name, onDelete, children }: Props) {
-  const [asking, setAsking] = useState(false)
+export function Deletion({ label, name, onDelete, asked = false, children }: Props) {
+  const [asking, setAsking] = useState(asked)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 

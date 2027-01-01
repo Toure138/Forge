@@ -25,6 +25,7 @@ from alembic import command
 from cryptography.fernet import Fernet
 from langchain_core.messages import BaseMessage, ToolMessage
 
+from app.agents.mission.prompts import WRITE_PROMPT
 from app.core.aio import selector_loop_factory
 from app.core.llm import PLATFORM_CATALOG
 from app.registry.sync import run_if_due
@@ -86,6 +87,8 @@ def reply(messages: list[BaseMessage]) -> Reply:
             source="file",
             suggested_questions=[FIRST, "Qui ne m'a pas encore payé ?"],
         )
+    if messages[0].text == WRITE_PROMPT:  # of a Mission, whose sources are passages here
+        return free_reply(messages)
     if "RecordTable" in messages[0].text:
         rows = [["Awa", "12500", "Payé"], ["Koffi", "7500", "Payé"], ["Moussa", "4000", "Annulé"]]
         return called("RecordTable", columns=["Client", "Montant", "Etat"], rows=rows, doubtful=[])

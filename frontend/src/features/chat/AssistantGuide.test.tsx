@@ -222,6 +222,36 @@ describe('créer son assistant (spec 049)', () => {
     expect(await screen.findByRole('heading', { name: /photo du cahier/ })).toBeInTheDocument()
   })
 
+  it('un modèle en panne : la même réponse repart, avec un autre modèle, qui sert ensuite (spec 058, AC-10)', async () => {
+    const { spy } = await open({
+      [`POST ${GUIDE}`]: json(OPENED, 201),
+      [`POST ${GUIDE}/answers`]: [apiError(503, 'model_unavailable'), json(PHOTO), json(CARD)],
+    })
+    await press('Créer mon assistant')
+    await press('Suivre mes ventes')
+    expect(await screen.findByRole('alert')).toHaveTextContent(messageFor('model_unavailable'))
+    await press(/^Essayer avec/)
+    expect(await screen.findByRole('heading', { name: /photo du cahier/ })).toBeInTheDocument()
+    await press('Je ne sais pas')
+    await screen.findByRole('heading', { name: 'Mes ventes' })
+    const sent = callsTo(spy, `POST ${GUIDE}/answers`).map((call) => call.body as { answer: string; model_id?: string })
+    expect(sent.map((one) => one.answer)).toEqual(['Suivre mes ventes', 'Suivre mes ventes', 'Je ne sais pas'])
+    expect(sent[0].model_id).toBeUndefined()
+    expect(sent[1].model_id).toBeTruthy()
+    expect(sent[2].model_id).toBe(sent[1].model_id)
+  })
+
+  it('une demande écrite qui échoue le dit, et se renvoie (spec 058, AC-10)', async () => {
+    await open({
+      'POST /api/choices': json(MAKE),
+      [`POST ${GUIDE}`]: [apiError(503, 'model_unavailable'), json(WHERE, 201)],
+    })
+    await say('Je veux un assistant pour mes ventes')
+    expect(await screen.findByRole('alert')).toHaveTextContent(messageFor('model_unavailable'))
+    await press('Réessayer')
+    expect(await screen.findByRole('region', { name: 'Création de votre assistant' })).toBeInTheDocument()
+  })
+
   it('la fiche se modifie ; un refus garde la saisie (AC-4)', async () => {
     const { spy } = await open({
       [`GET ${GUIDE}`]: json({ guide: CARD }),

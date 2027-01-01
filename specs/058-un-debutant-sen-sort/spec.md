@@ -21,6 +21,8 @@ Le 2027-01-01, l'utilisateur demande que Forge soit essayé « comme une personn
 | Parler de Notion dans « Forge » | Rien ne mène à Notion : il faut passer par « Applications » |
 | « Bonjour, que peux-tu faire ? » dans « Forge », le modèle rapide étant lent | « Joignez un fichier ou choisissez une base » |
 | Brancher Notion | « Connecté », mais aucun outil ouvert : rien ne permet de s'en servir, et rien ne le dit |
+| « Créer mon assistant », le modèle choisi par l'organisation étant saturé (cinq essais le 2027-01-01) | Aucune issue : l'écran n'offre pas d'autre modèle |
+| Supprimer un assistant | « … » ne le propose pas ; le bouton est au bas d'une autre étape |
 | Lire les écrans | « Serveur externe », « Serveurs MCP », « Indexé » |
 
 ## Exigences
@@ -34,6 +36,8 @@ Le 2027-01-01, l'utilisateur demande que Forge soit essayé « comme une personn
 - **FR-7** : L'interface dit « Application » pour un serveur externe, « Connecteurs » pour leur réglage, et « Prêt » pour un document indexé.
 - **FR-8** : Quand Forge n'a pas pu relever les faits d'une demande faite sans base ni fichier, il DOIT y répondre directement, sauf si les faits disent que des documents sont nécessaires.
 - **FR-9** : Une application branchée sans aucun outil ouvert DOIT le dire, et proposer à l'administrateur d'ouvrir d'un clic cinq outils au plus, nommés, parmi ceux qui se déclarent en lecture seule, la recherche d'abord. Ils s'ouvrent classés « Action » : un accord reste demandé avant chaque appel (ADR-0020).
+- **FR-10** : FR-4 vaut aussi pour la création d'un assistant. Le modèle choisi après une panne sert aux questions suivantes. Un premier échec DOIT rester visible.
+- **FR-11** : Le menu « … » d'un assistant DOIT proposer de le supprimer, avec la même confirmation.
 
 ## Critères d'acceptation
 
@@ -46,6 +50,8 @@ Le 2027-01-01, l'utilisateur demande que Forge soit essayé « comme une personn
 - **AC-7** : Les mots de FR-7, dans l'interface.
 - **AC-8** : Sans faits, sans base ni fichier, le mode est « réponse directe » et aucun fichier n'est demandé ; avec une base, rien ne change.
 - **AC-9** : Cinq outils au plus sont proposés, aucun qui n'annonce la lecture seule, et un clic les ouvre en « Action ».
+- **AC-10** : Après une panne, la même réponse repart avec un autre modèle permis ; un modèle non permis est refusé.
+- **AC-11** : « … », « Supprimer » ouvre la confirmation ; « Garder » ne supprime rien.
 
 ## Questions tranchées par l'agent
 

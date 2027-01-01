@@ -7,6 +7,7 @@ import { BUTTON, MAIN_BUTTON, QUIET_BUTTON } from '../agents/styles'
 import { AssistantCard } from './AssistantCard'
 import { nameOf } from './makeAssistant'
 import { useRefusalMessage } from './refusal'
+import { TryAgain } from './TryAgain'
 import type { AssistantGuideOf } from './useAssistantGuide'
 import { useArrival } from './useArrival'
 
@@ -36,6 +37,8 @@ interface Props {
   onMade: (agentId: string) => void
 }
 
+/** Its models are those that fill in a form, as the guide does. */
+const GUIDED = { kind: 'builtin', name: 'assistant' } as const
 const OTHER = 'Autre chose'
 const UNKNOWN = 'Je ne sais pas'
 const ATTACHED = "J'ai joint mon fichier."
@@ -72,14 +75,33 @@ export function AssistantGuide(props: Props) {
   }
 
   const refused = guide.refusal !== null && (
-    <p role="alert" className="text-pretty text-danger">
-      {refusalMessage(guide.refusal)}
-    </p>
+    <div>
+      <p role="alert" className="text-pretty text-danger">
+        {refusalMessage(guide.refusal)}
+      </p>
+      {current?.draft == null && (
+        <TryAgain
+          code={guide.refusal.code}
+          onAgain={() => guide.again()}
+          others={{
+            orgId: props.orgId,
+            target: GUIDED,
+            failed: null,
+            onChoose: guide.again,
+          }}
+        />
+      )}
+    </div>
   )
   if (current === null) {
     return (
       <div className="mb-6 space-y-3">
         {guide.isBusy ? <Preparing /> : refused}
+        {!guide.isBusy && (
+          <button type="button" onClick={guide.close} className={QUIET_BUTTON}>
+            Annuler
+          </button>
+        )}
       </div>
     )
   }

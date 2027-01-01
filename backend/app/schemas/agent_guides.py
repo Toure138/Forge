@@ -20,6 +20,7 @@ from app.schemas.configured_agents import (
     AgentName,
     SuggestedQuestions,
 )
+from app.schemas.models import ModelId
 
 MAX_ANSWER: Final = 2_000
 MAX_QUESTION: Final = 240
@@ -127,6 +128,7 @@ class GuideStart(BaseModel):
     conversation_id: UUID | None = None
     message_id: UUID | None = None
     replace: bool = False  # false: 409 `guide_exists` when one is not over
+    model_id: ModelId | None = None  # chosen after a failure; omitted, that of the organization
 
     @model_validator(mode="after")
     def _one_start(self) -> Self:
@@ -146,6 +148,7 @@ class GuideRevision(BaseModel):
 class GuideAnswer(GuideRevision):
     answer: Answer
     conversation_id: UUID | None = None  # its files count, never their names nor contents
+    model_id: ModelId | None = None  # as for the start
 
 
 class GuideDraftSave(GuideRevision):

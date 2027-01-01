@@ -148,6 +148,22 @@ describe('brouillon', () => {
     expect(callsTo(fetch, SAVE)).toHaveLength(1)
   })
 
+  it('« … » propose de supprimer, après confirmation (spec 058, AC-11)', async () => {
+    const { fetch, onClose } = show(DRAFT, { [`DELETE ${ONE}`]: noContent() })
+    await userEvent.click(button('Instructions'))
+    await choose('Supprimer')
+    await userEvent.click(button('Garder'))
+    await userEvent.click(button('Instructions'))
+    await userEvent.click(button('Présentation'))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(callsTo(fetch, `DELETE ${ONE}`)).toHaveLength(0)
+
+    await choose('Supprimer')
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Supprimer' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(callsTo(fetch, `DELETE ${ONE}`)).toHaveLength(1)
+  })
+
   it('abandonner demande d’abord, au clavier (AC-6, AC-20)', async () => {
     const { fetch } = show(DRAFT, { [DISCARD]: noContent(), [`GET ${ONE}`]: json(JURIDIQUE_DETAIL) })
     button('Autres actions').focus()

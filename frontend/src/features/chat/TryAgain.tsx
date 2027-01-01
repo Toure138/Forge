@@ -7,12 +7,13 @@ import { useUsableModels } from './useUsableModels'
 const MAY_PASS: readonly string[] = [
   'model_unavailable',
   'mission_not_planned',
+  'guide_failed',
   'agent_error',
   'network_error',
   'embedding_model_unavailable',
 ]
 /** What another model may do better. */
-const OF_THE_MODEL: readonly string[] = ['model_unavailable', 'mission_not_planned']
+const OF_THE_MODEL: readonly string[] = ['model_unavailable', 'mission_not_planned', 'guide_failed']
 const OTHERS = 3
 
 export interface OtherModels {
