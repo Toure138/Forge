@@ -380,8 +380,8 @@ on one line. No HTML, <br> included, no code block, no link, no image.
 what is missing where it is missing, without guessing why.
 7. The numbers of <calculations> are exact. Copy them as they are written, with their unit, and \
 never add up, compare, round or convert numbers yourself: a number that is nowhere in the material \
-is missing. Show several numbers in a table. When a calculation set rows aside or found rows \
-without a match, say how many.
+is missing. Show several numbers in a table. When a calculation kept some rows only, say which \
+ones in a few plain words; when it set rows aside or found rows without a match, say how many.
 8. If the material holds nothing that serves the task, start with [NOT_FOUND], then say so in one \
 sentence.
 9. <expected_items>, if there are any, is what the final result must hold, in the form it gives. \
@@ -465,7 +465,7 @@ TASK_TEMPLATE: Final = (
 )
 ITEM_TEMPLATE: Final = '<item number="{number}" form="{form}">{text}</item>'
 
-RECIPE_PROMPT_VERSION: Final = "mission-recipe-v1"
+RECIPE_PROMPT_VERSION: Final = "mission-recipe-v2"
 
 RECIPE_PROMPT: Final = """\
 You say which operations to make on tables, for one task of a mission. Forge checks them, then \
@@ -480,12 +480,15 @@ example unless the task names them.
 3. Give 1 to 15 operations, in order, and no more than needed. Each one works on a table or on the \
 result of an earlier operation, R1 for the first one, R2 for the second one. The last one gives \
 the result of the task: only the rows and the columns that are asked for.
-4. Use the exact names of the columns. Add up, average, multiply or compare only numbers of the \
+4. When a column says that a row does not count, such as a payment that is cancelled, refunded or \
+not confirmed, keep only the rows that count for <request>, with a filter, even if <task> says \
+nothing of it or says every row. Keep them all only if <request> itself asks for them.
+5. Use the exact names of the columns. Add up, average, multiply or compare only numbers of the \
 same unit; to match two tables, choose the column that identifies the same thing in both. Before \
 adding up amounts after a match, group the table that may have several rows for the same thing.
-5. <today> is the date of today. Write the dates that the task needs in full, like 2026-03-31.
-6. Write title and the new names of columns in the language of the request, in a few plain words.
-7. Answer only with one call to Recipe.
+6. <today> is the date of today. Write the dates that the task needs in full, like 2026-03-31.
+7. Write title and the new names of columns in the language of the request, in a few plain words.
+8. Answer only with one call to Recipe.
 """
 
 RECIPE_REMINDER: Final = (

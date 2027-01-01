@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from app.core.config import Settings
 from app.core.llm import PLATFORM_CATALOG, get_chat_model
 from app.main import create_app
+from tests.api.missions import approve
 from tests.api.test_configured_agent_runs import ask, events_of
 from tests.api.test_rag_confidentiality import set_rules
 from tests.conftest import client_for
@@ -128,3 +129,26 @@ def test_a_mission_leads_to_an_assistant(
     mission = events["mission"]
     print(f"\n> {request_}\n{mission['status']} assistant={mission['assistant']}")
     assert mission["assistant"] is expected
+
+
+@pytest.mark.parametrize(
+    ("request_", "total"),
+    [
+        ("Fais-moi un résumé court des versements de cette base, avec le total payé", "40780"),
+        ("combien j'ai encaissé en tout dans cette base ?", "40780"),
+        ("Additionne tous les montants de la base, même les versements annulés", "130780"),
+    ],
+)
+def test_a_mission_counts_the_rows_that_count(
+    desk: tuple[World, TestClient, Agent], request_: str, total: str
+) -> None:
+    """Seen live on 2027-01-01: a cancelled payment was in the « total paid »."""
+    world, client, _ = desk
+    body = {"message": request_, "knowledge_base_ids": [str(world.contrats.id)]}
+    events = dict(sse_events(client.post("/api/agents/mission/stream", json=body).text))
+    ended = sse_events(approve(client, events["mission"]).text)
+    final = dict(ended)["final"]
+    print(f"\n> {request_}\n{final['text']}\n{final.get('findings')} {final.get('ending')}")
+    digits = "".join(c for c in final["text"] if c.isdigit())
+    assert total in digits
+    assert total == "130780" or "130780" not in digits

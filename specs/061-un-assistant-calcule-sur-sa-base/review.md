@@ -22,6 +22,10 @@ La première était rouge. Les contrôles des campagnes d'évaluation ignoraient
 
 Corrigés au passage : le coût maximal affiché oubliait le calcul d'une seconde recherche ; un tableau illisible privait une question ordinaire de sa seconde recherche.
 
+## Second essai réel du 2027-01-01
+
+Dans une fenêtre, les conversations étaient justes, mais une mission comptait un versement annulé dans le « total payé » (130 780 au lieu de 40 780), et le disait complet. La consigne qui écarte ces lignes n'existait que pour les conversations : elle vaut aussi pour les missions, sauf si la demande veut toutes les lignes. Six missions rejouées ensuite avec Claude Haiku 5.5 : six totaux justes. Une avait été dite incomplète à tort : un avis peut encore trop douter.
+
 ## Limites connues
 
 - Reconnaître un calcul ou une question sur l'assistant dépend du modèle.
