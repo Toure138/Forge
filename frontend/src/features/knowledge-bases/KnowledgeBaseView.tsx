@@ -3,6 +3,7 @@ import { ApiError, type KnowledgeBaseDetail, getKnowledgeBase } from '../../lib/
 import { messageFor } from '../../lib/errors'
 import { KB_ROLE_LABELS, LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { LeaveGuardProvider, useLeaveGuardScope } from '../../lib/leaveGuard'
+import { BaseSettings } from './BaseSettings'
 import { DocumentList } from './DocumentList'
 import { DriveMountsSection } from './DriveMountsSection'
 import { LeaveUploadsDialog } from './LeaveUploadsDialog'
@@ -29,6 +30,8 @@ interface Props {
   onGone: (code: string) => void
   /** I removed my own membership (T084): the base's name, untrusted (React text only). */
   onLeft: (name: string) => void
+  /** I deleted it, with all that it held. */
+  onDeleted: (name: string) => void
 }
 
 type View = 'documents' | 'search' | 'members'
@@ -57,7 +60,7 @@ function isGone(error: unknown): error is ApiError {
  * Spec 046 (FR-7): three views. All stay mounted, those not shown are hidden: an upload goes on,
  * and what was typed is kept.
  */
-export function KnowledgeBaseView({ orgId, kbId, currentUserId, onBack, onGone, onLeft }: Props) {
+export function KnowledgeBaseView({ orgId, kbId, currentUserId, onBack, onGone, onLeft, onDeleted }: Props) {
   const [state, setState] = useState<ViewState>({ status: 'loading' })
   const [uploads, setUploads] = useState(0)
   const [view, setView] = useState<View>('documents')
@@ -195,6 +198,15 @@ export function KnowledgeBaseView({ orgId, kbId, currentUserId, onBack, onGone, 
             onChanged={() => void reload()}
             onLeft={() => onLeft(base.name)}
           />
+          {permissions.includes('kb:manage') && (
+            <BaseSettings
+              orgId={orgId}
+              kbId={kbId}
+              name={base.name}
+              onRenamed={() => void reload()}
+              onDeleted={() => onDeleted(base.name)}
+            />
+          )}
         </div>
       </div>
     </LeaveGuardProvider>

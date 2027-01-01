@@ -83,6 +83,16 @@ async def start_agent_guide(
     if body.message_id is not None and body.conversation_id is not None:
         found = await conversations.request_of(db, body.conversation_id, body.message_id)
         asked = found[:MAX_ANSWER]
+    earlier: str | None = None
+    if (
+        body.request is not None
+        and body.conversation_id is not None
+        and body.mission_id is None
+        and agent_guides.refers(body.request)
+    ):
+        earlier = await conversations.last_request(db, body.conversation_id)
+    if earlier is not None:
+        asked = f"{earlier}\n{body.request}"[:MAX_ANSWER]
     if asked is None:
         guide = await agent_guides.start(
             db, agent_guides.first(), None, confidential=False, now=clock.now()
@@ -93,6 +103,8 @@ async def start_agent_guide(
     if body.mission_id is not None:
         mission = await missions.find(db, body.mission_id)
         chosen = await conversations.knowledge_bases_of(db, mission.conversation_id)
+    elif earlier is not None and body.conversation_id is not None:
+        chosen = await conversations.knowledge_bases_of(db, body.conversation_id)
     bases, facts, of_bases = await _readable(db, ctx, chosen, facts)
     confidential = confidential or of_bases
     turns = (GuideTurn(question=None, answer=asked),)

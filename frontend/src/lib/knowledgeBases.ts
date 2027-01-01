@@ -15,6 +15,9 @@ import type {
   RagOutcome,
 } from './api'
 
+/** Same bounds as `KnowledgeBaseCreate.name` (backend, after stripping spaces). */
+export const KNOWLEDGE_BASE_NAME_MAX = 100
+
 /** FR-55: « standard » or « confidentiel ». */
 export const LEVEL_LABELS: Readonly<Record<KnowledgeBaseLevel, string>> = {
   standard: 'Standard',

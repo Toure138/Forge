@@ -660,3 +660,10 @@ it('une méthode (spec 039) : son type, son identifiant et son aide, jamais un t
     'Étape : variables proposées pour une méthode',
   ])
 })
+
+it('un agent interne porte le nom que la personne connaît', () => {
+  const named = (target_id: string) =>
+    targetLabel({ action: 'agent.run', target_type: 'agent', target_id } as AuditEvent)
+  expect(named('guide')).toBe('Assistant Création guidée')
+  expect(named('hands')).toBe('Assistant Copilote')
+})

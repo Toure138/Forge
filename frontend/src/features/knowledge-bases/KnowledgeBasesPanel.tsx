@@ -1,15 +1,12 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import type { ActiveOrganization, KnowledgeBaseLevel, KnowledgeBaseSummary } from '../../lib/api'
 import { errorMessage, messageFor } from '../../lib/errors'
-import { KB_ROLE_LABELS, LEVEL_LABELS } from '../../lib/knowledgeBases'
+import { KB_ROLE_LABELS, KNOWLEDGE_BASE_NAME_MAX, LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { AdminKnowledgeBasesPanel } from './AdminKnowledgeBasesPanel'
 import { KnowledgeBaseView } from './KnowledgeBaseView'
 import { type CreateResult, useKnowledgeBases } from './useKnowledgeBases'
 import { BADGE, BUTTON, FIELD, MAIN_BUTTON } from '../agents/styles'
 import { Views } from '../layout/Views'
-
-/** Same bounds as `KnowledgeBaseCreate.name` (backend, after stripping spaces). */
-export const KNOWLEDGE_BASE_NAME_MAX = 100
 
 /** The signed-in user, as the administration of the bases needs them (« m'ajouter », FR-12). */
 export interface CurrentUser {
@@ -50,6 +47,8 @@ export function KnowledgeBasesPanel({ organization, currentUser, initialBaseId }
   const [goneCode, setGoneCode] = useState<string | null>(null)
   /** T084: the name of the base I just left. */
   const [leftName, setLeftName] = useState<string | null>(null)
+  /** The name of the base I just deleted. */
+  const [deletedName, setDeletedName] = useState<string | null>(null)
   const [view, setView] = useState<View>('mine')
   const [creating, setCreating] = useState(false)
   /** The name of the base just created. */
@@ -69,8 +68,17 @@ export function KnowledgeBasesPanel({ organization, currentUser, initialBaseId }
    * Back to the list, which is read again (counts, memberships); `code` when the base is gone,
    * `left` when I left it. The focus goes back to the base only when it is still mine.
    */
-  const close = ({ code = null, left = null }: { code?: string | null; left?: string | null }) => {
-    setReturnTo(code === null && left === null ? openId : null)
+  const close = ({
+    code = null,
+    left = null,
+    deleted = null,
+  }: {
+    code?: string | null
+    left?: string | null
+    deleted?: string | null
+  }) => {
+    setReturnTo(code === null && left === null && deleted === null ? openId : null)
+    setDeletedName(deleted)
     setGoneCode(code)
     setLeftName(left)
     setOpenId(null)
@@ -87,6 +95,7 @@ export function KnowledgeBasesPanel({ organization, currentUser, initialBaseId }
         onBack={() => close({})}
         onGone={(code) => close({ code })}
         onLeft={(name) => close({ left: name })}
+        onDeleted={(name) => close({ deleted: name })}
       />
     )
   }
@@ -129,6 +138,11 @@ export function KnowledgeBasesPanel({ organization, currentUser, initialBaseId }
             // Untrusted (FR-59): React text only.
             <p role="status" aria-label="Base quittée" className="text-sm text-ok">
               {`Vous avez quitté la base « ${leftName} ».`}
+            </p>
+          )}
+          {deletedName !== null && (
+            <p role="status" className="text-sm text-ok wrap-anywhere">
+              {`Base « ${deletedName} » supprimée.`}
             </p>
           )}
           {created !== null && (

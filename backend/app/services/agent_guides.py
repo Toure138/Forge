@@ -6,6 +6,7 @@ assistant itself is made by `configured_agents.create`, with the rights of now, 
 stays on the row, that the creation locks.
 """
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -122,6 +123,20 @@ async def require_free(db: RequestDb, *, replace: bool) -> None:
     guide = await find(db)
     if guide is not None and guide.agent_id is None and not replace:
         raise guide_exists()
+
+
+# « Fais-en un assistant », « un agent pour faire ça »: the request before it says of what.
+_REFERS: Final = re.compile(
+    r"\b(?:fais|faites|faire|cr[ée]er?|transforme[rz]?)[- ]?en\b|\ben (?:faire|cr[ée]er)\b"
+    r"|\b(?:pour|avec|de|comme) (?:faire )?(?:ça|ca|cela|ceci)\b"
+    r"|\b(?:from|of|for|into|like|do) (?:this|that|it)\b",
+    re.IGNORECASE,
+)
+
+
+def refers(request: str) -> bool:
+    """Whether a request to make an assistant speaks of what comes before it in the discussion."""
+    return _REFERS.search(request) is not None
 
 
 def first() -> tuple[GuideTurn, ...]:

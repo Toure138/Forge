@@ -1069,6 +1069,11 @@ const BUILT_IN: Readonly<Record<string, string>> = {
   mission: 'Mission',
   photo: 'Photo en tableau',
   forge: 'Forge',
+  choice: 'Forge',
+  guide: 'Création guidée',
+  hands: 'Copilote',
+  variables: 'Méthode',
+  workflow: 'Workflow',
 }
 
 /**

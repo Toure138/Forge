@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from langchain_core.exceptions import ModelRateLimitError
 from langchain_core.messages import AIMessage, BaseMessage
 
+from app.services import agent_guides
 from tests.agents.missions import answer as answered
 from tests.agents.missions import called, prepared
 from tests.agents.test_guide import CARD
@@ -210,6 +211,41 @@ def test_make_one_of_an_answer_from_the_request_alone(world: World) -> None:
     assert not any(word in text for word in ("TEMOIN", "Koffi", "ventes.csv"))
     unknown = {"conversation_id": thread, "message_id": str(uuid4()), "replace": True}
     assert code(carole.post(GUIDE, json=unknown)) == (404, "conversation_not_found")
+
+
+def test_make_one_of_what_was_just_asked(world: World) -> None:
+    """« Fais-en un assistant » takes up the request before it, never its answer; a request that
+    says its own subject goes alone."""
+    thread = with_file(world)
+    models = answering("Réponse TEMOIN.")
+    carole = person(world, models)
+    body = {"message": "Combien ai-je vendu ?", "thread_id": thread, "forge": True}
+    assert carole.post("/api/agents/rag/stream", json=body).status_code == 200
+
+    def sent(request: str) -> str:
+        models.received.clear()
+        start = {"request": request, "conversation_id": thread, "replace": True}
+        ok(carole.post(GUIDE, json=start))
+        return received_text(models)
+
+    text = sent("Fais-en un assistant")
+    assert "Combien ai-je vendu ?" in text and "TEMOIN" not in text
+    assert "Combien ai-je vendu ?" not in sent("Je veux un assistant pour mes contrats")
+
+
+@pytest.mark.parametrize(
+    ("request_", "refers"),
+    [
+        ("fais en un agent", True),
+        ("Peux-tu en faire un assistant ?", True),
+        ("je veux un assistant pour faire ça", True),
+        ("Turn it into... an assistant for this", True),
+        ("je veux un assistant pour mes ventes", False),
+        ("un assistant, ça doit suivre mes ventes", False),
+    ],
+)
+def test_what_speaks_of_the_request_before(request_: str, refers: bool) -> None:
+    assert agent_guides.refers(request_) is refers
 
 
 def test_a_card_gives_no_right(kb_world: World) -> None:

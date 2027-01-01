@@ -46,7 +46,11 @@ Une fenêtre visible, Claude Haiku 5.5, des données inventées, la vraie lectur
 - une question qui demande deux choses (« le total, et qui n'a pas payé ? ») ne recevait qu'un des deux calculs. Chaque résultat demandé, trois au plus, a maintenant son calcul, cité et ouvrable (`test_two_things_asked_give_two_results`) ;
 - **une vente annulée était parfois comptée** quand aucune ligne annulée n'apparaissait dans les cinq premières : 45 choix justes sur 84, puis 78 sur 84 après correction de la consigne. Les autres cas demandaient aussi les impayés, et gardaient toutes les lignes dans le total ;
 - un fichier joint attendait « Standard » ou « Confidentiel » sans le dire, et « Envoyer » restait gris. Trois mots le disent ;
-- sur téléphone, « Propriétaire » était coupé dans la liste des membres.
+- sur téléphone, « Propriétaire » était coupé dans la liste des membres ;
+- « fais-en un assistant » repartait de zéro. Quand la phrase renvoie à ce qui précède, la demande d'avant et ses bases sont reprises, jamais la réponse (`test_make_one_of_what_was_just_asked`) ;
+- pendant la création d'un assistant, la base de la discussion d'avant s'affichait sans raison, et les choix étaient mal alignés ;
+- la personne qui gère une base ne pouvait ni la renommer ni la supprimer depuis son écran, alors que la spec 004 (FR-3) l'exige ;
+- le journal nommait encore l'agent interne « guide ».
 
 ## Limites connues
 

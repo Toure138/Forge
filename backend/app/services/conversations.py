@@ -46,6 +46,7 @@ from sqlalchemy import (
     or_,
     select,
     text,
+    true,
     union_all,
     update,
 )
@@ -571,6 +572,18 @@ async def requests_of(db: RequestDb, conversation_id: UUID, limit: int) -> list[
 async def request_of(db: RequestDb, conversation_id: UUID, answer_id: UUID) -> str:
     """The request that got this answer in a discussion of the person with « Forge », never the
     answer (spec 049, FR-10); 404 for any other."""
+    request = await _request(db, conversation_id, answer_id)
+    if request is None:
+        raise conversation_not_found()
+    return request
+
+
+async def last_request(db: RequestDb, conversation_id: UUID) -> str | None:
+    """The last one that got an answer, in the same discussions."""
+    return await _request(db, conversation_id, None)
+
+
+async def _request(db: RequestDb, conversation_id: UUID, answer_id: UUID | None) -> str | None:
     organization_id, user_id = _owner(db)
     question = tables.conversation_messages.alias("question")
     answer = tables.conversation_messages.alias("answer")
@@ -588,14 +601,14 @@ async def request_of(db: RequestDb, conversation_id: UUID, answer_id: UUID) -> s
             question.c.user_id == user_id,
             question.c.conversation_id == conversation_id,
             question.c.role == "user",
-            answer.c.id == answer_id,
+            true() if answer_id is None else answer.c.id == answer_id,
             answer.c.mode.is_not(None),
             answer.c.discarded.is_(False),
         )
+        .order_by(answer.c.seq.desc())
+        .limit(1)
     )
     request: str | None = (await db.connection.execute(statement)).scalar_one_or_none()
-    if request is None:
-        raise conversation_not_found()
     return request
 
 

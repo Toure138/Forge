@@ -104,6 +104,7 @@ function renderView() {
       onBack={onBack}
       onGone={onGone}
       onLeft={onLeft}
+      onDeleted={vi.fn()}
     />,
   )
   return { ...view, onBack, onGone, onLeft }
@@ -621,6 +622,48 @@ describe('KnowledgeBasesPanel → KnowledgeBaseView', () => {
 
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
+  })
+
+  it('qui gère la base la renomme et la supprime, après confirmation (FR-3)', async () => {
+    const spy = mockFetch({
+      'GET /api/knowledge-bases': [json([SUMMARY(CONTRATS), RH]), json([RH])],
+      [BASE]: [json(CONTRATS), json({ ...CONTRATS, name: 'Baux' })],
+      [LIST]: json(page(['indexed', 'indexed'])),
+      [MOUNTS]: json(driveMounts()),
+      [MEMBERS]: json(KB_MEMBERS),
+      'PATCH /api/knowledge-bases/kb-contrats': json({ ...CONTRATS, name: 'Baux' }),
+      'DELETE /api/knowledge-bases/kb-contrats': noContent(),
+    })
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Contrats' }))
+    await screen.findByRole('heading', { name: 'Contrats' })
+    await show('Membres et niveau')
+    const name = screen.getByLabelText('Nom de la base')
+    await userEvent.clear(name)
+    await userEvent.type(name, ' Baux ')
+    await userEvent.click(screen.getByRole('button', { name: 'Renommer' }))
+    expect(await screen.findByRole('heading', { name: 'Baux' })).toBeInTheDocument()
+    expect(callsTo(spy, 'PATCH /api/knowledge-bases/kb-contrats')[0].body).toEqual({ name: 'Baux' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Supprimer la base' }))
+    expect(callsTo(spy, 'DELETE /api/knowledge-bases/kb-contrats')).toHaveLength(0)
+    const confirm = screen.getByRole('alertdialog', { name: 'Supprimer la base Baux' })
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Confirmer la suppression' }))
+    expect(await screen.findByText('Base « Baux » supprimée.')).toBeInTheDocument()
+    expect(callsTo(spy, 'DELETE /api/knowledge-bases/kb-contrats')).toHaveLength(1)
+  })
+
+  it('sans kb:manage, ni nom à changer, ni suppression', async () => {
+    mockFetch({
+      [BASE]: json(as(EDITOR, 'editor')),
+      [LIST]: json(page(['indexed', 'indexed'])),
+      [MOUNTS]: json(driveMounts()),
+      [MEMBERS]: json(KB_MEMBERS),
+    })
+    renderView()
+    await screen.findByRole('heading', { name: 'Contrats' })
+    await show('Membres et niveau')
+    expect(screen.queryByRole('region', { name: 'Réglages de la base' })).not.toBeInTheDocument()
   })
 
   it("après retrait de soi : liste et message dédié, sans message d'erreur", async () => {
