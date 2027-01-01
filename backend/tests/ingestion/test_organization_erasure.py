@@ -118,6 +118,48 @@ def give_tools(org: uuid.UUID, person: uuid.UUID) -> None:
             "expires_at": NOW + timedelta(hours=1),
         }
         insert(conn, "tool_confirmations", asked)
+        give_own_account(conn, org, person)
+
+
+def give_own_account(conn: psycopg.Connection, org: uuid.UUID, person: uuid.UUID) -> None:
+    """A server where each person has their own account (spec 056), connected and connecting."""
+    server = uuid.uuid4()
+    of_server = {"organization_id": org, "server_id": server}
+    address = {"url": "https://own.example.test/mcp", "host": "own.example.test"}
+    dates = {"created_at": NOW, "updated_at": NOW}
+    named = {"id": server, "organization_id": org, "name": "Comptes", "level": "standard"}
+    insert(conn, "tool_servers", named | address | dates | {"sign_in": "person"})
+    login = {
+        "issuer": "https://login.example.test",
+        "resource": address["url"],
+        "authorization_url": "https://login.example.test/authorize",
+        "token_url": "https://login.example.test/token",
+        "scopes": "",
+        "says_issuer": False,
+        "client_id": "fictional",
+        "auth_method": "none",
+        "created_at": NOW,
+    }
+    insert(conn, "tool_server_logins", of_server | login)
+    connection = {
+        "user_id": person,
+        "connection_id": uuid.uuid4(),
+        "tokens_ciphertext": b"fictional",
+        "status": "connected",
+        "granted_at": NOW,
+        "updated_at": NOW,
+    }
+    insert(conn, "tool_server_connections", of_server | connection)
+    authorization = {
+        "token_hash": uuid.uuid4().bytes,
+        "user_id": person,
+        "session_token_hash": b"fictional",
+        "state": "fictional",
+        "code_verifier": "fictional",
+        "created_at": NOW,
+        "expires_at": NOW + timedelta(minutes=10),
+    }
+    insert(conn, "tool_server_authorizations", of_server | authorization)
 
 
 @pytest.fixture
