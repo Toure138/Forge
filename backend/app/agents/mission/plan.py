@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final, Literal, cast, get_args
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, create_model
+from pydantic import BaseModel, ConfigDict, Field, create_model, model_validator
 
 from app.agents.capabilities.registry import (
     CALENDAR,
@@ -185,6 +185,12 @@ class ProposedItem(_Flat):
 
     text: str = Field(description=f"In a few words, {MAX_SENTENCE} characters at most.")
     form: str | None = Field(default=None, description="text, table or list.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _sentence_alone(cls, value: Any) -> Any:
+        """Claude Haiku 5.5 writes the sentence in place of the object: nothing is lost."""
+        return {"text": value} if isinstance(value, str) else value
 
 
 class PrepareMission(_Flat):

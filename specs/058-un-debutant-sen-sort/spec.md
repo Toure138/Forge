@@ -23,6 +23,8 @@ Le 2027-01-01, l'utilisateur demande que Forge soit essayé « comme une personn
 | Brancher Notion | « Connecté », mais aucun outil ouvert : rien ne permet de s'en servir, et rien ne le dit |
 | « Créer mon assistant », le modèle choisi par l'organisation étant saturé (cinq essais le 2027-01-01) | Aucune issue : l'écran n'offre pas d'autre modèle |
 | Supprimer un assistant | « … » ne le propose pas ; le bouton est au bas d'une autre étape |
+| « Que peux-tu faire ? » à un vrai modèle | Il décrit ses outils : fichiers `src/**/*.py`, sous-agent, heure UTC |
+| « Fais le résumé de ce rapport » à Mission avec Claude Haiku 5.5, un vrai modèle | « Aucun plan possible » : le plan était bon, et rejeté pour sa forme |
 | Lire les écrans | « Serveur externe », « Serveurs MCP », « Indexé » |
 
 ## Exigences
@@ -38,6 +40,8 @@ Le 2027-01-01, l'utilisateur demande que Forge soit essayé « comme une personn
 - **FR-9** : Une application branchée sans aucun outil ouvert DOIT le dire, et proposer à l'administrateur d'ouvrir d'un clic cinq outils au plus, nommés, parmi ceux qui se déclarent en lecture seule, la recherche d'abord. Ils s'ouvrent classés « Action » : un accord reste demandé avant chaque appel (ADR-0020).
 - **FR-10** : FR-4 vaut aussi pour la création d'un assistant. Le modèle choisi après une panne sert aux questions suivantes. Un premier échec DOIT rester visible.
 - **FR-11** : Le menu « … » d'un assistant DOIT proposer de le supprimer, avec la même confirmation.
+- **FR-12** : Un plan dont un élément attendu est écrit comme une simple phrase DOIT être lu comme cette phrase.
+- **FR-13** : Interrogé sur ce qu'il sait faire, l'assistant DOIT parler de ce que Forge offre à la personne, en mots de tous les jours, et NE DOIT PAS décrire ses outils internes.
 
 ## Critères d'acceptation
 
@@ -52,6 +56,8 @@ Le 2027-01-01, l'utilisateur demande que Forge soit essayé « comme une personn
 - **AC-9** : Cinq outils au plus sont proposés, aucun qui n'annonce la lecture seule, et un clic les ouvre en « Action ».
 - **AC-10** : Après une panne, la même réponse repart avec un autre modèle permis ; un modèle non permis est refusé.
 - **AC-11** : « … », « Supprimer » ouvre la confirmation ; « Garder » ne supprime rien.
+- **AC-12** : Le plan réellement reçu de Claude Haiku 5.5 est accepté ; une phrase vide reste refusée.
+- **AC-13** : Posée à un vrai modèle, la question reçoit une réponse sans outil interne (essai réel, avec l'accord de l'utilisateur).
 
 ## Questions tranchées par l'agent
 

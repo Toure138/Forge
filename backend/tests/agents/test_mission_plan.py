@@ -116,6 +116,16 @@ def test_a_plan_says_what_to_expect() -> None:
     assert judged(THREE, language="klingon").plan.language is None
 
 
+def test_an_expected_item_may_be_a_sentence_alone() -> None:
+    """Spec 058, FR-12: what Claude Haiku 5.5 really answers."""
+    found = judged(THREE, expected_items=["Le document utilisé", "Le résumé du projet"])
+    assert [(one.text, one.form) for one in found.plan.expected_items] == [
+        ("Le document utilisé", "text"),
+        ("Le résumé du projet", "text"),
+    ]
+    assert judged(THREE, expected_items=[" "]) == ("wrong_items",)
+
+
 async def prepare(bench: Bench, models: FakeModels, **more: Any) -> Prepared:
     context = Preparing(
         meter=bench.meter(None), request="Compare", bases=[(i, "RH") for i in BASES], **more

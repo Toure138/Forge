@@ -17,6 +17,8 @@
 | AC-9 | `F/tool-servers/ToolServersPanel.test.tsx`, parcours « cle » | Prouvé |
 | AC-10 | `B/api/test_agent_guides.py`, `F/chat/AssistantGuide.test.tsx` | Prouvé |
 | AC-11 | `F/agents/AgentDrafts.test.tsx` | Prouvé |
+| AC-12 | `B/agents/test_mission_plan.py`, mission réelle menée jusqu'au résultat | Prouvé |
+| AC-13 | Essai réel, sans test automatique : la réponse dépend du modèle | Constaté une fois |
 
 ## Parcours rejoués
 
@@ -26,7 +28,14 @@ Application réelle, services fictifs, téléphone et ordinateur : les 12 parcou
 
 À la demande de l'utilisateur, le 2027-01-01 : chaque écran ouvert et chaque bouton pressé une fois, sur téléphone et sur ordinateur, pour un propriétaire, un membre et un invité ; puis les actions de bout en bout (bases et documents, Documents, Analyste, Mission, méthode, assistant créé, partagé et supprimé, workflow, historique, membres et invitation, organisation créée puis supprimée, modèles, dépenses, fichiers de six formats, photo, coupure du réseau, cloisonnement). Aucune panne du serveur ni de l'interface ; FR-10 et FR-11 viennent de là et du journal réel.
 
+## Questions réelles
+
+Avec l'accord de l'utilisateur, le 2027-01-01, Claude Haiku 5.5 seul, environ 0,03 $ en tout : Forge, Documents (sujet présent, sujet absent, tableau), Analyste, Mission, création d'un assistant. Deux défauts, corrigés puis rejoués : la description des outils internes (FR-13) et le plan rejeté pour sa forme (FR-12). La mission « Fais le résumé de ce rapport » aboutit en 45 secondes, le document étant lu en entier.
+
 ## Limites connues
+
+- Documents a répondu une fois « service indisponible », l'ordinateur étant saturé ; la même question a réussi ensuite.
+- Un tableau demandé à Documents peut revenir en liste.
 
 - Un parcours joué par l'agent ne remplace pas l'essai d'une vraie personne débutante.
 - Un serveur qui n'annonce aucun outil en lecture seule n'a pas de proposition : la liste des outils s'ouvre, comme avant.
