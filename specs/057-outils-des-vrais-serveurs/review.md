@@ -19,6 +19,6 @@ Avec l'accord de l'utilisateur, une question posée à son Notion par Claude Hai
 
 ## Limites connues
 
-- **Aucune page Notion n'a encore été rendue par un vrai appel** : la seule question posée demandait ce que l'offre de l'utilisateur ne permet pas.
+- **Aucune page Notion n'a encore été rendue par un vrai appel.** La première question demandait ce que l'offre de l'utilisateur ne permet pas ; la seconde, un mot-clé, a reçu de Notion une liste vide (réponse relue telle que le modèle l'a reçue).
 - **Gemini n'a pas été prouvé en réel** : le seul essai s'est arrêté sur un dépassement de quota chez Google. Que Google accepte `parameters_json_schema` pour ces outils n'est prouvé que par la requête construite.
 - OpenAI et Ollama n'ont pas été essayés avec un vrai serveur.
