@@ -280,6 +280,13 @@ describe('actions agent.*', () => {
       ['Décision : approuvé', 'Modèle : google_genai:g', 'Documents gardés : 3', 'Documents retirés : 1'],
     ],
     ['agent.plan_decided', { decision: 'refused' }, ['Décision : refusé']],
+    // Spec 063 (FR-13): closed words, never the request.
+    [
+      'agent.regular_created',
+      { regular_task_id: 'r-1', cadence: 'weekly', request: 'CANARI' },
+      ['Rythme : Chaque semaine'],
+    ],
+    ['agent.regular_paused', { reason: 'unread' }, ['Raison : résultats jamais ouverts']],
     ['agent.plan_decided', { decision: 'abandoned' }, ['Décision : abandonné']],
     [
       'agent.run',

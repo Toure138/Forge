@@ -9,6 +9,7 @@ import {
   type MissionView,
   type ModelRef,
   type PartialAccess,
+  type Schedule,
   answerSending,
   approveMission,
   followMission,
@@ -374,7 +375,13 @@ export function useMission(orgId: string, initial?: MissionStart, discussion?: D
   /** From its approval of `offer`, or, without one, at work since before this page. A connection
    * that is lost is opened again: the Mission did not stop. */
   const attend = useCallback(
-    async (run: Run, mission: MissionView, offer: string | null, onOver?: () => void) => {
+    async (
+      run: Run,
+      mission: MissionView,
+      offer: string | null,
+      onOver?: () => void,
+      regular: Schedule | null = null,
+    ) => {
       const { turnId, abort } = run
       const missionId = mission.mission_id
       running.current = run
@@ -387,8 +394,9 @@ export function useMission(orgId: string, initial?: MissionStart, discussion?: D
             const events =
               approved || offer === null
                 ? followMission(orgId, missionId, abort.signal)
-                : approveMission(orgId, missionId, offer, abort.signal)
-            end = await watch(run, mission, events, () => {
+                : approveMission(orgId, missionId, offer, abort.signal, regular)
+            const started = regular === null ? mission : { ...mission, is_regular: true }
+            end = await watch(run, started, events, () => {
               approved = true
               lost = 0
             })
@@ -449,7 +457,8 @@ export function useMission(orgId: string, initial?: MissionStart, discussion?: D
     return () => abort.abort()
   }, [orgId, resumed, onOver, show, attend])
 
-  const approve = useCallback(async () => {
+  /** `regular`: the plan is then done again at these dates (spec 063). */
+  const approve = useCallback(async (regular: Schedule | null = null) => {
     const answered = waiting.current
     const offer = answered?.mission.offer
     if (answered === null || !offer) return
@@ -459,7 +468,7 @@ export function useMission(orgId: string, initial?: MissionStart, discussion?: D
     show(turnId, { status: 'planned', mission, busy: 'approving', refusal: null })
     const abort = new AbortController()
     const run = { turnId, missionId: mission.mission_id, previous: null, abort, stopping: false }
-    await attend(run, mission, offer.fingerprint)
+    await attend(run, mission, offer.fingerprint, undefined, regular)
   }, [attend, show])
 
   const refuse = useCallback(async () => {

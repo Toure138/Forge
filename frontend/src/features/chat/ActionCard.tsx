@@ -2,10 +2,12 @@ import type { ActionCandidate, ForgeAction } from '../../lib/api'
 import { FOUND_LABELS, NOT_ALLOWED, actionTitle } from '../../lib/forge'
 import { useForgeNavigation } from '../../lib/forgeNavigation'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
+import { RegularTaskList } from '../regular/RegularTaskList'
 import { type Refusal, useRefusalMessage } from './refusal'
 import { useArrival } from './useArrival'
 
 interface Props {
+  orgId: string
   action: ForgeAction
   /** Something is on its way: nothing else can be asked. */
   busy: boolean
@@ -29,13 +31,15 @@ const OPEN_LABELS = {
  * saved nor paid by it: the screen asks for its own agreement. The names are written by people:
  * React text only.
  */
-export function ActionCard({ action, busy, refusal, onOpen, onDescribe, onAnswer }: Props) {
+export function ActionCard({ orgId, action, busy, refusal, onOpen, onDescribe, onAnswer }: Props) {
   const navigation = useForgeNavigation()
   const refusalMessage = useRefusalMessage()
   const title = useArrival<HTMLHeadingElement>()
   const { kind, screen, candidates } = action
-  const offered = screen === null || (navigation?.offers(screen) ?? false)
-  const allowed = action.allowed && (kind === 'ask_agent' || (navigation !== null && offered))
+  // Spec 063 (FR-11): they are stopped here, without another screen.
+  const isRegular = screen === 'regular_tasks'
+  const offered = isRegular || screen === null || (navigation?.offers(screen) ?? false)
+  const allowed = action.allowed && (kind === 'ask_agent' || isRegular || (navigation !== null && offered))
   const press = (act: () => void) => () => {
     if (!busy) act()
   }
@@ -66,13 +70,14 @@ export function ActionCard({ action, busy, refusal, onOpen, onDescribe, onAnswer
           ))}
         </ul>
       )}
+      {allowed && isRegular && <RegularTaskList orgId={orgId} />}
       {refusal !== null && (
         <p role="alert" className="text-pretty text-danger">
           {refusalMessage(refusal)}
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        {allowed && kind in OPEN_LABELS && (
+        {allowed && !isRegular && kind in OPEN_LABELS && (
           <button
             type="button"
             aria-disabled={busy}

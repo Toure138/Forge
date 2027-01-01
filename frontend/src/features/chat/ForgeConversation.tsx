@@ -646,6 +646,7 @@ export function ForgeConversation({
                   <div key={entry.id} data-turn className="mb-9 scroll-mt-6">
                     <RequestTitle text={request} />
                     <ActionCard
+                      orgId={orgId}
                       action={proposal.action}
                       busy={isBusy}
                       refusal={proposal.refusal}
@@ -803,7 +804,7 @@ function destinationOf(
 ): Destination | null {
   switch (kind) {
     case 'open_screen':
-      return screen === null ? null : { to: 'screen', screen }
+      return screen === null || screen === 'regular_tasks' ? null : { to: 'screen', screen }
     case 'make_workflow':
       return { to: 'describe', need: request }
     case 'make_agent':

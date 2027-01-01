@@ -18,7 +18,7 @@ import { NoSharedAgent } from './ChatFrame'
 import { ConversationFrame, RequestTitle } from './ConversationFrame'
 import { Missing, MissionPlanCard, NotPossible, Understood } from './MissionPlanCard'
 import { FoldedTasks, MissionTasks, Revisions } from './MissionTasks'
-import { PastMission, Questions, SaveAsMethod } from './PastMission'
+import { AfterResult, PastMission, Questions } from './PastMission'
 import { useRefusalMessage } from './refusal'
 import { type OnAnswer, Sending } from './SendingCard'
 import { RunProgress } from './RunProgress'
@@ -232,7 +232,7 @@ function Turn({ orgId, turn: { request, state }, model, actions, onQuestion, onM
           mission={state.mission}
           busy={state.busy}
           refusal={state.refusal}
-          onApprove={() => void actions.approve()}
+          onApprove={(regular) => void actions.approve(regular)}
           onRefuse={() => void actions.refuse()}
         />
       )
@@ -240,7 +240,7 @@ function Turn({ orgId, turn: { request, state }, model, actions, onQuestion, onM
       return state.mission.assistant ? (
         <ToMake asked={{ request, mission_id: state.mission.mission_id }} onMake={onMake} />
       ) : (
-        <WithoutPlan request={request} mission={state.mission} onQuestion={onQuestion} />
+        <WithoutPlan orgId={orgId} request={request} mission={state.mission} onQuestion={onQuestion} />
       )
     case 'running':
       return (
@@ -273,7 +273,7 @@ function Turn({ orgId, turn: { request, state }, model, actions, onQuestion, onM
             redone={redone}
             open={final.states.some((state) => state === 'failed' || state === 'skipped')}
           />
-          {final.ending === 'complete' && <SaveAsMethod mission={mission} />}
+          {final.ending === 'complete' && <AfterResult orgId={orgId} mission={mission} />}
         </AnalysisResult>
       )
     }
@@ -324,7 +324,8 @@ function ToMake({ asked, onMake }: { asked: Making; onMake?: OnMake }) {
 }
 
 /** The questions of Forge, or why there is nothing to approve (FR-6, FR-9, FR-10). */
-function WithoutPlan({ request, mission, onQuestion }: {
+function WithoutPlan({ orgId, request, mission, onQuestion }: {
+  orgId: string
   request: string
   mission: MissionView
   onQuestion?: (request: string) => void
@@ -333,7 +334,7 @@ function WithoutPlan({ request, mission, onQuestion }: {
   const zone = useArrival<HTMLDivElement>()
   const { status, understanding, questions } = mission
   if (status !== 'asking' && status !== 'simple' && status !== 'impossible') {
-    return <PastMission mission={mission} />
+    return <PastMission orgId={orgId} mission={mission} />
   }
   const hasDocuments = draft?.agents.some((agent) => agent.key === RAG_AGENT) ?? false
   const ask =

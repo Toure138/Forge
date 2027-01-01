@@ -81,7 +81,7 @@ export function PastExchanges({
         <h2 ref={index === 0 ? firstHeading : undefined} tabIndex={-1} className="break-words font-semibold">{exchange.question}</h2>
         {exchange.mode != null && <p className="wrap-anywhere text-sm text-muted">{treatedAs(exchange)}</p>}
         {exchange.page_site !== null && <p className="break-all text-sm text-muted">Page : {exchange.page_site}</p>}
-        {exchange.mission && <PastMission mission={exchange.mission} />}
+        {exchange.mission && <PastMission orgId={orgId} mission={exchange.mission} />}
         {exchange.mode !== 'action' && (!exchange.mission || exchange.mission.status === 'completed') &&
           <PastAnswerView orgId={orgId} conversationId={conversationId} answer={exchange.answer} missionId={exchange.mission?.mission_id}
             slides={exchange.mission?.slides} deposit={exchange.mission?.deposit} emails={exchange.mission?.emails} canDownload={canDownload}

@@ -42,6 +42,7 @@ export const RULE_SENTENCES: Readonly<Record<ChoiceRule, string>> = {
   mission_not_offered:
     'Votre demande comporte plusieurs étapes, mais les Missions ne sont pas proposées ici.',
   mission_waiting: 'Votre message complète la mission en attente.',
+  regular: 'Votre demande doit se refaire à des dates régulières.',
   fallback: "Forge n'a pas pu lire ce que vous attendez : il cherche dans vos documents.",
 }
 

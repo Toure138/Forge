@@ -1,15 +1,18 @@
-import { type ReactNode, useId } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import type {
   ExpectedItem,
   MissionFinding,
   MissionUnderstanding,
   MissionView,
+  Schedule,
 } from '../../lib/api'
 import { formatDeadline } from '../../lib/format'
 import { CAUSE_LABELS, CLOSED_LABELS, expectedItemLabel } from '../../lib/missions'
 import { DOCUMENTS_SENTENCES, formatSpending, modelRefLabel } from '../../lib/models'
+import { here } from '../../lib/regularTasks'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
 import { OpenMyDriveButton } from '../drive/OpenMyDriveButton'
+import { ScheduleFields } from '../regular/ScheduleFields'
 import { KIND_NAMES } from '../workflows/useExport'
 import { MissionTasks } from './MissionTasks'
 import { type Refusal, useRefusalMessage } from './refusal'
@@ -20,7 +23,8 @@ interface Props {
   busy: 'approving' | 'refusing' | 'replacing' | null
   /** Why the last answer was refused; the plan still waits. */
   refusal: Refusal | null
-  onApprove: () => void
+  /** `regular`: the plan is then done again at these dates (spec 063). */
+  onApprove: (regular: Schedule | null) => void
   onRefuse: () => void
 }
 
@@ -35,6 +39,7 @@ export function MissionPlanCard({ mission, busy, refusal, onApprove, onRefuse }:
   const refusalMessage = useRefusalMessage()
   const title = useArrival<HTMLHeadingElement>()
   const { offer } = mission
+  const [rhythm, setRhythm] = useState(mission.can_be_regular ? mission.regular : null)
 
   return (
     <section
@@ -100,10 +105,19 @@ export function MissionPlanCard({ mission, busy, refusal, onApprove, onRefuse }:
           </Fact>
           <Fact term="Coût">
             <dd id={costId} className="font-semibold">
-              {formatSpending(offer.max_cost_usd)} au plus
+              {formatSpending(offer.max_cost_usd)} au plus{rhythm !== null && ' chaque fois'}
             </dd>
           </Fact>
         </dl>
+      )}
+
+      {offer !== null && rhythm !== null && (
+        <ScheduleFields rhythm={rhythm} disabled={busy !== null} onChange={setRhythm} />
+      )}
+      {mission.regular !== null && !mission.can_be_regular && (
+        <p className="text-pretty text-warn">
+          Ce plan ne peut pas se refaire tout seul : il utilise le web, vos services ou des envois.
+        </p>
       )}
 
       {refusal !== null && (
@@ -126,10 +140,21 @@ export function MissionPlanCard({ mission, busy, refusal, onApprove, onRefuse }:
             type="button"
             aria-disabled={busy !== null}
             aria-describedby={costId}
-            onClick={() => busy === null && onApprove()}
+            onClick={() => busy === null && onApprove(rhythm === null ? null : here(rhythm))}
             className={DARK_BUTTON}
           >
-            Approuver et lancer
+            {rhythm === null ? 'Approuver et lancer' : 'Lancer et répéter'}
+          </button>
+        )}
+        {offer !== null && rhythm !== null && (
+          <button
+            type="button"
+            aria-disabled={busy !== null}
+            aria-describedby={costId}
+            onClick={() => busy === null && onApprove(null)}
+            className={BUTTON}
+          >
+            Lancer une seule fois
           </button>
         )}
         <button

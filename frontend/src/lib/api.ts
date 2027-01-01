@@ -231,6 +231,10 @@ export type AuditAction =
   | 'agent.deleted'
   // Spec 012 (FR-24): the plan of an analysis approved, refused or abandoned.
   | 'agent.plan_decided'
+  // Spec 063 (FR-13): a regular task by its id, never by its request.
+  | 'agent.regular_created'
+  | 'agent.regular_paused'
+  | 'agent.regular_ended'
   | 'agent.mode_chosen'
   // Spec 040 (FR-21): the screen of an action was opened, never the request.
   | 'agent.action_opened'
@@ -484,6 +488,8 @@ export type ChoiceRule =
   | 'mission_not_offered'
   /** The message goes on with the Mission that waits (spec 040). */
   | 'mission_waiting'
+  /** To do again at regular dates (spec 063). */
+  | 'regular'
   | 'fallback'
 export type ChosenBy = 'automatic' | 'person'
 /**
@@ -538,6 +544,8 @@ export type ForgeScreen =
   | 'audit'
   | 'models'
   | 'organization'
+  /** Shown in the discussion, where they are stopped (spec 063). */
+  | 'regular_tasks'
 export type FoundKind = 'workflow' | 'method' | 'agent' | 'document' | 'conversation'
 /** A base by its name, written by its members: plain text only (`app/schemas/agents.py`). */
 export interface NamedBase {
@@ -1725,6 +1733,12 @@ export interface MissionView {
    * `expected` of its tasks are empty, but for the words of a web search.
    */
   from_method: MissionOrigin | null
+  /** The rhythm that the request says, when it asks for one (spec 063). */
+  regular: Rhythm | null
+  /** The plan may be done again without me: nothing of it leaves Forge. */
+  can_be_regular: boolean
+  /** A regular task comes from it, or made it. */
+  is_regular: boolean
 }
 /** At work outside of its page (spec 059). `asks`: it waits for an agreement that no page shows. */
 export interface MissionAtWork {
@@ -1747,6 +1761,44 @@ export interface MyMissions {
 export type MissionOrigin = 'own' | 'received'
 export interface ApproveMission {
   offer: string
+  /** The same plan is then done again at these dates (spec 063). */
+  regular?: Schedule
+}
+/** `app/schemas/regular_tasks.py` (spec 063). */
+export type Cadence = 'daily' | 'weekdays' | 'weekly' | 'monthly'
+/** `weekday`: from 0, Monday, of « weekly » only. `month_day`: of « monthly » only. `at_minute`: of
+ * the day, from midnight. */
+export interface Rhythm {
+  cadence: Cadence
+  weekday: number | null
+  month_day: number | null
+  at_minute: number
+}
+export interface Schedule extends Rhythm {
+  timezone: string
+}
+/** Why it is paused: « person », or what Forge found before a run. */
+export type PauseReason = 'person' | 'unread' | 'bases' | 'rights' | 'model' | 'changed'
+/** What doing a Mission again agrees to, each time; `terms` stands for all of it. */
+export interface RegularOffer {
+  terms: string
+  rhythm: Rhythm
+  knowledge_bases: string[]
+  models: ModelRef[]
+  max_cost_usd: number
+}
+/** `request`: what the person wrote. `next_at`: null while it is paused. */
+export interface RegularTask {
+  id: string
+  request: string
+  schedule: Schedule
+  status: 'active' | 'paused'
+  reason: PauseReason | null
+  next_at: string | null
+  last_at: string | null
+  /** Where its results go; null once that one is gone, until the next time. */
+  conversation_id: string | null
+  max_cost_usd: number
 }
 /** The most a preparation can cost, for each usable model. */
 export interface PreparationCost {
@@ -3957,6 +4009,8 @@ function toMissionTask(value: unknown): MissionTask | null {
   }
 }
 
+const CADENCES: readonly Cadence[] = ['daily', 'weekdays', 'weekly', 'monthly']
+
 function toMissionOffer(value: unknown): MissionOffer | null {
   if (!isObject(value)) return null
   const { fingerprint, max_documents, max_minutes, max_cost_usd } = value
@@ -3972,6 +4026,23 @@ function toMissionOffer(value: unknown): MissionOffer | null {
   if (!isCount(max_documents, 1) || !isCount(max_minutes, 1)) return null
   if (typeof max_cost_usd !== 'number' || max_cost_usd < 0) return null
   return { fingerprint, knowledge_bases, model, models, max_documents, max_minutes, max_cost_usd }
+}
+
+/** A rhythm that cannot be read whole proposes none (spec 063). */
+function toRhythm(value: unknown): Rhythm | null {
+  if (!isObject(value)) return null
+  const { weekday = null, month_day = null, at_minute } = value
+  const cadence = CADENCES.find((known) => known === value.cadence)
+  if (cadence === undefined || !isCount(at_minute) || at_minute >= 1440) return null
+  const isDay = (day: unknown, least: number, most: number): day is number =>
+    isCount(day, least) && day <= most
+  if (cadence === 'weekly') {
+    return isDay(weekday, 0, 6) ? { cadence, weekday, month_day: null, at_minute } : null
+  }
+  if (cadence === 'monthly') {
+    return isDay(month_day, 1, 31) ? { cadence, weekday: null, month_day, at_minute } : null
+  }
+  return { cadence, weekday: null, month_day: null, at_minute }
 }
 
 /**
@@ -4030,6 +4101,9 @@ function toMissionView(payload: Record<string, unknown>): MissionView | null {
     offer,
     expires_at,
     from_method,
+    regular: toRhythm(payload.regular),
+    can_be_regular: payload.can_be_regular === true,
+    is_regular: payload.is_regular === true,
   }
 }
 
@@ -4813,8 +4887,9 @@ export function approveMission(
   missionId: string,
   fingerprint: string,
   signal?: AbortSignal,
+  regular: Schedule | null = null,
 ): AsyncGenerator<MissionEvent> {
-  const body: ApproveMission = { offer: fingerprint }
+  const body: ApproveMission = { offer: fingerprint, ...(regular && { regular }) }
   return streamEvents(`/missions/${id(missionId)}/approve`, orgId, body, toMissionEvent, signal)
 }
 
@@ -4834,6 +4909,44 @@ export function followMission(
 /** What I am told of my Missions outside of their conversations (spec 059). */
 export function listMyMissions(orgId: string, signal?: AbortSignal): Promise<MyMissions> {
   return requestJson('/missions/mine', { orgId, signal })
+}
+
+/** What Forge does again at regular dates for me (spec 063), the next one first. */
+export function listRegularTasks(orgId: string, signal?: AbortSignal): Promise<RegularTask[]> {
+  return requestJson('/regular-tasks', { orgId, signal })
+}
+
+/** What doing this Mission again would agree to. */
+export function getRegularOffer(
+  orgId: string,
+  missionId: string,
+  signal?: AbortSignal,
+): Promise<RegularOffer> {
+  return requestJson(`/regular-tasks/offer?mission_id=${id(missionId)}`, { orgId, signal })
+}
+
+/** 409 `mission_changed`: no longer what was shown. */
+export function createRegularTask(
+  orgId: string,
+  missionId: string,
+  terms: string,
+  schedule: Schedule,
+): Promise<RegularTask[]> {
+  const body = { mission_id: missionId, terms, schedule }
+  return requestJson('/regular-tasks', { method: 'POST', orgId, body })
+}
+
+export function changeRegularTask(
+  orgId: string,
+  taskId: string,
+  change: { schedule?: Schedule; status?: RegularTask['status'] },
+): Promise<void> {
+  return requestVoid(`/regular-tasks/${id(taskId)}`, { method: 'PATCH', orgId, body: change })
+}
+
+/** What it gave stays, and a Mission at work goes on. */
+export function endRegularTask(orgId: string, taskId: string): Promise<void> {
+  return requestVoid(`/regular-tasks/${id(taskId)}`, { method: 'DELETE', orgId })
 }
 
 /** I know how it ended: told no more, on any device. */

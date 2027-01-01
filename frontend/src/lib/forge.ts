@@ -33,6 +33,7 @@ export const SCREEN_LABELS: Readonly<Record<ForgeScreen, string>> = {
   audit: 'Journal',
   models: 'Modèles',
   organization: 'Organisation',
+  regular_tasks: 'Tâches régulières',
 }
 
 export const MESSAGE_MODE_LABELS: Readonly<Record<MessageMode, string>> = {
@@ -66,6 +67,7 @@ export function actionTitle({ kind, screen, allowed, candidates }: ForgeAction):
     case 'find':
       return 'Trouvé :'
     case 'open_screen':
+      if (screen === 'regular_tasks') return SCREEN_LABELS.regular_tasks
       return screen === null ? NOT_ALLOWED : `Cela se fait dans « ${SCREEN_LABELS[screen]} ».`
   }
 }

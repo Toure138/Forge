@@ -116,6 +116,7 @@ import type {
   AuditTargetType,
   KnowledgeBasePermission,
   MissionEnding,
+  PauseReason,
   ModelProvider,
   ChoiceRule,
   ChosenBy,
@@ -126,6 +127,7 @@ import type {
 } from '../../lib/api'
 import { AGENT_FIELD_LABELS } from '../../lib/agents'
 import { MODE_LABELS as CHOICE_MODE_LABELS, STRENGTH_LABELS } from '../../lib/choice'
+import { CADENCE_LABELS } from '../../lib/regularTasks'
 import { ACTION_LABELS as FORGE_ACTION_LABELS, FOUND_LABELS, SCREEN_LABELS } from '../../lib/forge'
 import { ANALYSIS_LIMIT_LABELS } from '../../lib/errors'
 import { formatBytes, formatDate } from '../../lib/format'
@@ -200,6 +202,10 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'agent.deleted': 'Assistant supprimé',
   // Spec 012 (FR-24).
   'agent.plan_decided': 'Plan approuvé, refusé ou abandonné',
+  // Spec 063 (FR-13).
+  'agent.regular_created': 'Tâche régulière créée',
+  'agent.regular_paused': 'Tâche régulière mise en pause',
+  'agent.regular_ended': 'Tâche régulière arrêtée',
   'agent.mode_chosen': 'Mode choisi pour une demande',
   // Spec 040 (FR-21).
   'agent.action_opened': 'Action ouverte depuis Forge',
@@ -705,7 +711,17 @@ const RULE_LABELS: Readonly<Record<ChoiceRule, string>> = {
   unclear: 'demande peu claire',
   mission_not_offered: 'plusieurs étapes, sans Mission proposée',
   mission_waiting: 'mission en attente',
+  regular: 'à refaire à des dates régulières',
   fallback: 'demande non lue',
+}
+/** Why Forge, or the person, paused a regular task (spec 063). */
+const PAUSE_SENTENCES_OF_JOURNAL: Readonly<Record<PauseReason, string>> = {
+  person: 'Raison : la personne',
+  unread: 'Raison : résultats jamais ouverts',
+  bases: 'Raison : base non accessible',
+  rights: 'Raison : droits changés',
+  model: 'Raison : modèle non permis',
+  changed: 'Raison : base, modèle ou prix changé',
 }
 const ENDING_LABELS: Readonly<Record<MissionEnding, string>> = {
   complete: 'complet',
@@ -804,6 +820,7 @@ const AGENT_KEYS: ReadonlySet<string> = new Set([
   // The Analyst (spec 012).
   'stage',
   'decision',
+  'cadence',
   'documents_kept',
   'documents_removed',
   // The Missions (spec 033).
@@ -1370,6 +1387,13 @@ export function detailLines(event: AuditEntry): string[] {
   // The Analyst (spec 012): which of its two runs, or what became of its plan.
   const stage = take('stage')
   if (stage !== undefined) lines.push(`Étape : ${lookup(STAGE_LABELS, stage)}`)
+  // A regular task (spec 063, FR-13): its rhythm, or why it is paused.
+  const cadence = take('cadence')
+  if (cadence !== undefined) lines.push(`Rythme : ${lookup(CADENCE_LABELS, cadence)}`)
+  if (event.action === 'agent.regular_paused') {
+    const why = take('reason')
+    if (why !== undefined) lines.push(lookup(PAUSE_SENTENCES_OF_JOURNAL, why))
+  }
   const decision = take('decision')
   if (decision !== undefined) lines.push(`Décision : ${lookup(DECISION_LABELS, decision)}`)
   // An agent run (FR-29): model, provider, mode, result.

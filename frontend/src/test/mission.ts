@@ -81,6 +81,9 @@ export const PENDING: MissionView = {
   },
   expires_at: '2026-12-30T12:00:00Z',
   from_method: null,
+  regular: null,
+  can_be_regular: false,
+  is_regular: false,
 }
 const without = { tasks: [], not_possible: [], expected_items: [], offer: null }
 export const ASKING: MissionView = {

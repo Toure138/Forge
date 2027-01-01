@@ -194,6 +194,12 @@ const MESSAGES: Readonly<Record<string, string>> = {
     "La mission s'est arrêtée : vous n'avez plus accès aux bases du plan. Aucun résultat n'a été rédigé.",
   mission_model_not_allowed:
     "La mission s'est arrêtée : le modèle choisi n'est plus permis pour ces documents. Aucun autre modèle n'a été utilisé.",
+  // Spec 063.
+  regular_task_not_found: "Cette tâche régulière n'existe plus.",
+  mission_not_regular: 'Cette mission ne peut pas se refaire toute seule.',
+  already_regular: 'Cette mission se refait déjà régulièrement.',
+  too_many_regular_tasks:
+    'Vous avez déjà 10 tâches régulières. Arrêtez-en une pour en ajouter une autre.',
   mission_not_running:
     "La mission ne travaille plus. Rouvrez la conversation pour voir ce qu'elle a donné.",
   mission_stopped: "La mission a été arrêtée. Aucun résultat n'a été rédigé.",

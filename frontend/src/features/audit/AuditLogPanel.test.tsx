@@ -324,6 +324,10 @@ const NEW_ACTION_LABELS = [
   ['agent.deleted', 'Assistant supprimé'],
   // Spec 012.
   ['agent.plan_decided', 'Plan approuvé, refusé ou abandonné'],
+  // Spec 063.
+  ['agent.regular_created', 'Tâche régulière créée'],
+  ['agent.regular_paused', 'Tâche régulière mise en pause'],
+  ['agent.regular_ended', 'Tâche régulière arrêtée'],
   // Spec 038.
   ['agent.mode_chosen', 'Mode choisi pour une demande'],
   // Spec 040.

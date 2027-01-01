@@ -42,6 +42,7 @@ import {
   prepared,
   step,
 } from '../../test/mission'
+import { LIST, MONDAY, REGULAR } from '../../test/regular'
 import { ForgeNavigationProvider } from '../../lib/forgeNavigation'
 import { SaveAsMethodProvider } from '../../lib/methodNavigation'
 import { ChatPanel } from './ChatPanel'
@@ -740,5 +741,82 @@ describe('garder une mission comme méthode (spec 039, FR-1, FR-12)', () => {
   ])('jamais sous un résultat %s', async (_, view, final) => {
     await finished(view, final)
     expect(screen.queryByRole('button', { name })).toBeNull()
+  })
+})
+
+describe('refaire une mission à des dates régulières (spec 063, AC-9)', () => {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const WEEKLY: MissionView = { ...PENDING, regular: MONDAY, can_be_regular: true }
+  const again = { name: 'Refaire régulièrement' }
+  const OFFER = 'GET /api/regular-tasks/offer'
+  const CREATE = 'POST /api/regular-tasks'
+  const offer = {
+    terms: 'a'.repeat(64),
+    rhythm: MONDAY,
+    knowledge_bases: [KB_CONTRATS.name],
+    models: [PLAN.model],
+    max_cost_usd: 1.25,
+  }
+
+  it("l'horaire se relit sur le plan, et part avec l'accord", async () => {
+    const spy = await open({ [PREPARE]: prepared(WEEKLY), [APPROVE]: done(), [LIST]: json([REGULAR]) })
+    await send()
+    await userEvent.selectOptions(await screen.findByLabelText('Jour'), 'vendredi')
+    expect(screen.getByText(/1,25 \$ au plus chaque fois/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Lancer et répéter' }))
+    await result()
+    expect(callsTo(spy, APPROVE)[0].body).toEqual({
+      offer: 'empreinte-1',
+      regular: { ...MONDAY, weekday: 4, timezone: zone },
+    })
+    expect(screen.queryByRole('button', again)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Voir la tâche régulière' }))
+    expect(await screen.findByRole('button', { name: /^Arrêter/ })).toBeInTheDocument()
+  })
+
+  it('« Lancer une seule fois » ne répète rien', async () => {
+    const spy = await open({ [PREPARE]: prepared(WEEKLY), [APPROVE]: done() })
+    await send()
+    await userEvent.click(await screen.findByRole('button', { name: 'Lancer une seule fois' }))
+    await result()
+    expect(callsTo(spy, APPROVE)[0].body).toEqual({ offer: 'empreinte-1' })
+  })
+
+  it('un plan qui fait sortir quelque chose ne se répète pas, et c’est dit', async () => {
+    await open({ [PREPARE]: prepared({ ...WEEKLY, can_be_regular: false }), [APPROVE]: done() })
+    await send()
+    expect(await screen.findByText(/ne peut pas se refaire tout seul/)).toBeInTheDocument()
+    expect(screen.queryByLabelText('Rythme')).toBeNull()
+    await userEvent.click(await approveButton())
+    await result()
+    expect(screen.queryByRole('button', again)).toBeNull()
+  })
+
+  it('sous un résultat : le coût et les bases d’abord, puis l’accord sur eux', async () => {
+    const spy = await open({
+      [PREPARE]: prepared({ ...PENDING, can_be_regular: true }),
+      [APPROVE]: done(),
+      [OFFER]: json(offer),
+      [CREATE]: [apiError(409, 'mission_changed'), json([REGULAR], 201)],
+      [LIST]: json([REGULAR]),
+    })
+    await send()
+    await userEvent.click(await approveButton())
+    await result()
+    await userEvent.click(screen.getByRole('button', again))
+    const form = await screen.findByRole('form', again)
+    expect(form).toHaveTextContent(/1,25 \$ au plus chaque fois/)
+    expect(form).toHaveTextContent(KB_CONTRATS.name)
+    await userEvent.click(within(form).getByRole('button', { name: 'Répéter' }))
+    expect(await screen.findByText(messageFor('mission_changed'))).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', again))
+    await userEvent.click(await screen.findByRole('button', { name: 'Répéter' }))
+    expect(await screen.findByRole('button', { name: /^Arrêter/ })).toBeInTheDocument()
+    expect(callsTo(spy, CREATE)[1].body).toEqual({
+      mission_id: MISSION,
+      terms: offer.terms,
+      schedule: { ...MONDAY, timezone: zone },
+    })
   })
 })

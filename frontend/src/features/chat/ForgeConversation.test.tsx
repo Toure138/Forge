@@ -21,6 +21,7 @@ import {
   OPUS_MODEL,
   refusedByLimit,
 } from '../../test/fixtures'
+import { LIST, REGULAR } from '../../test/regular'
 import { ChatPanel } from './ChatPanel'
 import { HOME_TITLE } from './ForgeConversation'
 
@@ -447,6 +448,20 @@ describe('la carte d’action (AC-4)', () => {
       'Répondre ici',
     ])
     expect(within(card).getByRole('heading')).toHaveTextContent("Vous n'avez pas accès à cet écran.")
+  })
+
+  it('« arrête le point du lundi » : la liste est là, et rien ne s’arrête seul (spec 063, AC-10)', async () => {
+    const { spy, goTo } = await open({
+      [CHOOSE]: json(proposing({ kind: 'open_screen', screen: 'regular_tasks' })),
+      [LIST]: json([REGULAR]),
+    })
+    await send('Arrête le point du lundi')
+    const card = await screen.findByRole('region', { name: 'Action proposée' })
+    expect(within(card).getByRole('heading')).toHaveTextContent('Tâches régulières')
+    expect(await within(card).findByRole('button', { name: /^Arrêter/ })).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: "Ouvrir l'écran" })).toBeNull()
+    expect(callsTo(spy, `DELETE /api/regular-tasks/${REGULAR.id}`)).toHaveLength(0)
+    expect(goTo).not.toHaveBeenCalled()
   })
 
   it('« Répondre ici » répond au lieu d’ouvrir', async () => {

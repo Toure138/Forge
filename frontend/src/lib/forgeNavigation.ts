@@ -1,9 +1,12 @@
 import { createContext, useContext } from 'react'
 import type { ForgeScreen, FoundKind } from './api'
 
+/** Those of the menu: the regular tasks are shown where they are asked for (spec 063). */
+export type MenuScreen = Exclude<ForgeScreen, 'regular_tasks'>
+
 /** Where an action of a discussion with « Forge » is done (spec 040): always a screen. */
 export type Destination =
-  | { to: 'screen'; screen: ForgeScreen }
+  | { to: 'screen'; screen: MenuScreen }
   /** `answers`: those already in the request; the person reads them again. */
   | { to: 'launch'; workflowId: string; answers: readonly (string | null)[] }
   | { to: 'describe'; need: string }
@@ -14,7 +17,7 @@ export type Destination =
 
 export interface ForgeNavigation {
   /** Whether the menu has this screen. */
-  offers: (screen: ForgeScreen) => boolean
+  offers: (screen: MenuScreen) => boolean
   open: (destination: Destination) => void
   /** « Applications » (spec 051); none: this person has no such screen. */
   openApplications?: () => void

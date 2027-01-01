@@ -65,13 +65,12 @@ import { StopRunBox } from './features/workflows/StopRunBox'
 import type {
   ActiveOrganization,
   DriveCallbackResult,
-  ForgeScreen,
   PluggableApplication,
   Permission,
   User,
 } from './lib/api'
 import { OpenMyDriveProvider } from './lib/driveNavigation'
-import { type Destination, ForgeNavigationProvider } from './lib/forgeNavigation'
+import { type Destination, ForgeNavigationProvider, type MenuScreen } from './lib/forgeNavigation'
 import { SaveAsMethodProvider } from './lib/methodNavigation'
 import { errorMessage, messageFor } from './lib/errors'
 import { AUTHORIZATION_WINDOW } from './features/workflows/useGoogleAuthorization'
@@ -468,7 +467,7 @@ interface Visit {
   plug?: PluggableApplication
 }
 
-const TAB_OF: Readonly<Record<ForgeScreen, TabId>> = {
+const TAB_OF: Readonly<Record<MenuScreen, TabId>> = {
   history: 'history',
   agents: 'agents',
   knowledge_bases: 'knowledge-bases',

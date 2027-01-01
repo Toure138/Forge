@@ -5,7 +5,6 @@ import {
   type Application,
   type ApplicationKey,
   type Applications,
-  type ForgeScreen,
   type PluggableApplication,
   type PlannedApplication,
   type PlannedReason,
@@ -14,6 +13,7 @@ import {
   removeToolServerConnection,
 } from '../../lib/api'
 import { errorMessage } from '../../lib/errors'
+import type { MenuScreen } from '../../lib/forgeNavigation'
 import { ACCEPT_ATTRIBUTE } from '../../lib/knowledgeBases'
 import { AUTHORIZATIONS } from '../../lib/personalSources'
 import { BADGE, BUTTON, FIELD, QUIET_BUTTON, SMALL_BUTTON } from '../agents/styles'
@@ -37,7 +37,7 @@ interface Props {
   orgId: string
   /** Opens a new discussion. */
   onChat: (wish: Wish) => void
-  onScreen: (screen: ForgeScreen) => void
+  onScreen: (screen: MenuScreen) => void
   /** To the form of a server (spec 055). */
   onPlug: (application: PluggableApplication) => void
 }
@@ -271,7 +271,7 @@ function State({
 /** Where each one is used; the words say what happens (FR-2: no card without an effect). */
 interface Use {
   label: string
-  go: Wish | ForgeScreen
+  go: Wish | MenuScreen
 }
 
 const USES: Readonly<
