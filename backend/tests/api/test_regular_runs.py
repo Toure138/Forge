@@ -110,7 +110,7 @@ async def test_its_date_comes_without_any_page(desk: World) -> None:
         task = forge.task()
         assert (second["regular_task_id"], task["last_at"]) == (task["id"], due)
         assert task["next_at"] == due + timedelta(days=7)
-        mine = json.loads((await forge.page("/api/missions/mine")).text)
+        mine = json.loads((await forge.page("/api/activity")).text)
         assert [one["mission_id"] for one in mine["unseen"]] == [str(second["id"])]
         asked = [row for row in rows(desk, "conversation_messages") if row["role"] == "user"]
         assert [row["content"] for row in asked] == [ASKED, ASKED]

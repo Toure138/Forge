@@ -43,6 +43,7 @@ from app.services import (
     galleries,
     knowledge_bases,
     missions,
+    regular_tasks,
 )
 from app.services.answer_access import AnswerReferences, CitationRef, SourceKey, check_answers
 from app.services.answer_blocks import blocks_of
@@ -394,6 +395,7 @@ async def _mission_page(
     recorded = await conversations.knowledge_bases_of(db, conversation_id)
     readable = await knowledge_bases.readable_now(db, ctx, recorded)
     names = {base.knowledge_base_id: base.name for base in readable}
+    origins = await regular_tasks.origins(db, [row.id for row in rows])
     stored = []
     for row in rows:
         answer = None if row.answer_id is None else _Answer(row)
@@ -409,7 +411,9 @@ async def _mission_page(
                 answer,
                 None if answer is None else _references(row.citations, conversation_id, read),
                 row.limits,
-                mission=missions.view(missions.from_row(row), names, now=now),
+                mission=missions.view(
+                    missions.from_row(row), names, now=now, is_regular=row.id in origins
+                ),
                 calculations=read_calculations(row.calculations),
                 web=missions.read_web(row.web),
                 outside=missions.read_outside(row.outside),

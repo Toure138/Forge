@@ -1,13 +1,15 @@
 import { useEffect } from 'react'
-import type { MyMissions } from '../../lib/api'
+import type { Activity } from '../../lib/api'
 import { BUTTON } from '../agents/styles'
 
 interface Props {
-  mine: MyMissions
+  activity: Pick<Activity, 'running' | 'unseen'>
   /** The conversation on the screen, if it was opened again. */
   openedId: string | null
   onOpen: (conversationId: string) => void
   onSeen: (missionId: string) => void
+  /** The panel already says it (spec 064): only what is on the screen becomes known. */
+  isSaid?: boolean
 }
 
 /**
@@ -15,7 +17,7 @@ interface Props {
  * is on the screen is not told: opening its conversation is knowing. A request is what the person
  * wrote: React text only.
  */
-export function MissionNotice({ mine: { running, unseen }, openedId, onOpen, onSeen }: Props) {
+export function MissionNotice({ activity: { running, unseen }, openedId, onOpen, onSeen, isSaid = false }: Props) {
   const shown = unseen.find((one) => one.conversation_id === openedId)?.mission_id
   useEffect(() => {
     if (shown !== undefined) onSeen(shown)
@@ -35,7 +37,7 @@ export function MissionNotice({ mine: { running, unseen }, openedId, onOpen, onS
   return (
     // Always here: what appears in it is announced.
     <div role="status" className="shrink-0">
-      {told.map(({ mission_id, conversation_id, request, says, isOver }) => (
+      {(isSaid ? [] : told).map(({ mission_id, conversation_id, request, says, isOver }) => (
         <div
           key={mission_id}
           className="flex items-center justify-between gap-x-4 border-b border-line px-4 py-2 split:px-7"

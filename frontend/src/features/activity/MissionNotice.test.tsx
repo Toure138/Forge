@@ -1,12 +1,12 @@
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { MyMissions } from '../../lib/api'
+import type { Activity } from '../../lib/api'
 import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
 import { MissionNotice } from './MissionNotice'
-import { useMyMissions } from './useMyMissions'
+import { useActivity } from './useActivity'
 
-const MINE = 'GET /api/missions/mine'
+const MINE = 'GET /api/activity'
 const SEEN = 'POST /api/missions/m1/seen'
 const HOSTILE = '<img src="https://blocked.test/x"> Compare'
 const over = (completed = true) => ({
@@ -15,11 +15,13 @@ const over = (completed = true) => ({
   request: HOSTILE,
   completed,
 })
-const atWork = (asks: boolean): MyMissions => ({
+const REST = { waiting: [], runs: [], regular: [] }
+const atWork = (asks: boolean): Activity => ({
+  ...REST,
   running: { mission_id: 'm2', conversation_id: 'c2', request: 'Écris à Paul', asks },
   unseen: [],
 })
-const NONE: MyMissions = { running: null, unseen: [] }
+const NONE: Activity = { ...REST, running: null, unseen: [] }
 
 const onOpen = vi.fn()
 
@@ -28,8 +30,8 @@ function Shell({ enabled = true, openedId = null, moment = 0 }: {
   openedId?: string | null
   moment?: number
 }) {
-  const { mine, see } = useMyMissions('org-acme', enabled, moment)
-  return <MissionNotice mine={mine} openedId={openedId} onOpen={onOpen} onSeen={see} />
+  const { activity, see } = useActivity('org-acme', enabled, moment)
+  return <MissionNotice activity={activity} openedId={openedId} onOpen={onOpen} onSeen={see} />
 }
 
 const show = (mine: Handler | Handler[]) => mockFetch({ [MINE]: mine, [SEEN]: noContent() })
@@ -45,7 +47,7 @@ describe('mes missions hors de leur conversation (spec 059, AC-5, AC-9)', () => 
     [true, 'Votre mission est terminée'],
     [false, "Votre mission s'est arrêtée"],
   ])('finie sans moi (résultat : %s) : dite, ouverte, fermée', async (completed, says) => {
-    const spy = show(json({ running: null, unseen: [over(completed)] }))
+    const spy = show(json({ ...NONE, unseen: [over(completed)] }))
     render(<Shell />)
     await userEvent.click(await open())
     expect(onOpen).toHaveBeenCalledExactlyOnceWith('c1')
@@ -58,7 +60,7 @@ describe('mes missions hors de leur conversation (spec 059, AC-5, AC-9)', () => 
   })
 
   it('sa conversation à l’écran : rien n’est dit, et c’est vu', async () => {
-    const spy = show(json({ running: null, unseen: [over()] }))
+    const spy = show(json({ ...NONE, unseen: [over()] }))
     render(<Shell openedId="c1" />)
     await waitFor(() => expect(callsTo(spy, SEEN)).toHaveLength(1))
     expect(screen.getByRole('status')).toBeEmptyDOMElement()

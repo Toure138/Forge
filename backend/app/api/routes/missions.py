@@ -2,7 +2,6 @@
 
 GET  /missions/preparation-costs     -> the most a preparation can cost, for each model usable for
                                         them in the active organization
-GET  /missions/mine                  -> `MyMissions`: at work, and ended without their person (059)
 GET  /missions/{mission_id}          -> `MissionView`, with the offer of the moment
 GET  /missions/{mission_id}/follow   -> the run again, from its first event, then the rest (059);
                                         409 `mission_not_running` when it is over
@@ -65,7 +64,6 @@ from app.schemas.missions import (
     ApproveMission,
     MissionOffer,
     MissionView,
-    MyMissions,
     PreparationCost,
     TaskModels,
 )
@@ -134,20 +132,6 @@ async def preparation_costs(
         )
         for entry in usable
     ]
-
-
-@router.get("/mine", name="my_missions", response_model=MyMissions)
-async def my_missions(
-    ctx: MissionsUse, db: RequestDbDep, clock: ClockDep, settings: SettingsDep, request: Request
-) -> MyMissions:
-    mine = await missions.mine(
-        db, ctx, now=clock.now(), retention_days=settings.conversation_retention_days
-    )
-    if mine.running is not None and mine.running.asks:
-        at_work: RunsAtWork = request.app.state.runs_at_work
-        run = at_work.get(mine.running.mission_id)
-        mine.running.asks = run is not None and not run.is_followed
-    return mine
 
 
 @router.get("/{mission_id}", name="get_mission", response_model=MissionView)

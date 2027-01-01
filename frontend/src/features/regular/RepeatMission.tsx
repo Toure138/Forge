@@ -61,7 +61,7 @@ export function RepeatMission({ orgId, mission }: { orgId: string; mission: Miss
   }
 
   return (
-    <div className="space-y-3">
+    <div className={`space-y-3 ${state.status === 'offered' || state.status === 'listed' ? 'w-full' : ''}`}>
       {error !== null && (
         <p role="alert" className="text-pretty text-danger">
           {messageFor(error)}

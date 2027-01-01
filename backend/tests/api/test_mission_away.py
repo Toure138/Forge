@@ -66,8 +66,8 @@ class Away:
         return await Page(self.app, self.world, path, method="GET").read()
 
     async def mine(self) -> dict[str, Any]:
-        found: dict[str, Any] = json.loads((await self.get("/api/missions/mine")).text)
-        return found
+        found: dict[str, Any] = json.loads((await self.get("/api/activity")).text)
+        return {part: found[part] for part in NOTHING}
 
     async def is_over(self) -> bool:
         return (await self.mine())["running"] is None
@@ -139,7 +139,7 @@ async def test_what_waits_for_an_agreement_comes_back(desk: World) -> None:
             asked = await stage.question(page, 0)
             page.closed.set()
             await page.over.wait()
-            mine = await Page(stage.app, desk, "/api/missions/mine", method="GET").read()
+            mine = await Page(stage.app, desk, "/api/activity", method="GET").read()
             assert json.loads(mine.text)["running"]["asks"] is True
             assert WITNESS not in mine.text
 

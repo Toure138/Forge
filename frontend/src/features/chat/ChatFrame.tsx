@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { ActivityButton } from '../activity/ActivityButton'
 import { PageHeader } from '../layout/PageHeader'
 
 const NO_SHARED_AGENT = "Aucun assistant ne vous est partagé pour l'instant."
@@ -22,6 +23,7 @@ export function ChatFrame({
     <div className="relative isolate flex h-full flex-col [--source:0%] split:has-data-source:[--source:51%]">
       <PageHeader className={`mr-(--source) ${actionRoom}`}>
         <div className="min-w-0 text-xl leading-tight font-bold">{title}</div>
+        <ActivityButton />
       </PageHeader>
       {children}
     </div>

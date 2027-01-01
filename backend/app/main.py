@@ -14,6 +14,7 @@ from app.agents.registry import AgentRegistry
 from app.api.following import RunsAtWork
 from app.api.regular_runs import RegularRuns
 from app.api.routes import (
+    activity,
     agent_guide,
     agents,
     analyses,
@@ -314,6 +315,7 @@ def create_app(
     app.include_router(photo_readings.router, prefix="/api")
     app.include_router(public_data.router, prefix="/api")
     app.include_router(data_sources.router, prefix="/api")
+    app.include_router(activity.router, prefix="/api")
     app.include_router(applications.router, prefix="/api")
     app.include_router(agent_guide.router, prefix="/api")
     app.include_router(previews.router, prefix="/api")

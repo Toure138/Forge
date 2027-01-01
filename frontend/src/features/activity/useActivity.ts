@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { type MyMissions, listMyMissions, seeMission } from '../../lib/api'
+import { type Activity, getActivity, seeMission } from '../../lib/api'
 
-const NONE: MyMissions = { running: null, unseen: [] }
+const NONE: Activity = { running: null, unseen: [], waiting: [], runs: [], regular: [] }
 const AT_WORK_MS = 10_000
 const IDLE_MS = 60_000
 
 /**
- * My Missions outside of their conversations (spec 059, FR-5, FR-6), in the active organization: the
- * one at work, and those that ended without me. Read again at each `moment` (another screen, another
- * conversation), when the page comes back in sight, and often while one works. A reading that fails
- * keeps what was known; without the permission, nothing is asked.
+ * What Forge does, will do and waits for, for me (spec 064), in the active organization; among it,
+ * my Missions outside of their conversations (spec 059, FR-5, FR-6). Read again at each `moment`
+ * (another screen, another conversation), when the page comes back in sight, and often while one
+ * works or waits, or while the panel is open (`isShown`). A reading that fails keeps what was
+ * known; without the permission, nothing is asked.
  */
-export function useMyMissions(orgId: string, enabled: boolean, moment: unknown) {
-  const [mine, setMine] = useState(NONE)
-  const isAtWork = mine.running !== null
+export function useActivity(orgId: string, enabled: boolean, moment: unknown, isShown = false) {
+  const [activity, setActivity] = useState(NONE)
+  const isAtWork = isShown || activity.running !== null || activity.waiting.length > 0
 
   /** The reading in progress: a later one replaces it. */
   const reading = useRef<AbortController | null>(null)
@@ -22,9 +23,9 @@ export function useMyMissions(orgId: string, enabled: boolean, moment: unknown) 
     reading.current?.abort()
     const controller = new AbortController()
     reading.current = controller
-    listMyMissions(orgId, controller.signal).then(
+    getActivity(orgId, controller.signal).then(
       (now) => {
-        if (!controller.signal.aborted) setMine(now)
+        if (!controller.signal.aborted) setActivity(now)
       },
       () => undefined,
     )
@@ -35,7 +36,13 @@ export function useMyMissions(orgId: string, enabled: boolean, moment: unknown) 
     return () => reading.current?.abort()
   }, [read, moment])
   useEffect(() => {
-    const timer = window.setInterval(read, isAtWork ? AT_WORK_MS : IDLE_MS)
+    const timer = window.setInterval(
+      () => {
+        // Out of sight, it is read on its way back.
+        if (document.visibilityState === 'visible') read()
+      },
+      isAtWork ? AT_WORK_MS : IDLE_MS,
+    )
     const onBack = () => {
       if (document.visibilityState === 'visible') read()
     }
@@ -51,7 +58,7 @@ export function useMyMissions(orgId: string, enabled: boolean, moment: unknown) 
   /** I know how it ended. One that could not be told to the server comes back. */
   const see = useCallback(
     (missionId: string) => {
-      setMine((known) => ({
+      setActivity((known) => ({
         ...known,
         unseen: known.unseen.filter((one) => one.mission_id !== missionId),
       }))
@@ -60,5 +67,5 @@ export function useMyMissions(orgId: string, enabled: boolean, moment: unknown) 
     [orgId],
   )
 
-  return { mine, see }
+  return { activity, see, read }
 }

@@ -29,6 +29,7 @@ from tests.factories import SeededFile, World
 from tests.fakes.drive import FakeDrive
 from tests.fakes.models import FakeModels
 
+NOTHING: dict[str, Any] = {"running": None, "unseen": [], "waiting": [], "runs": [], "regular": []}
 NO_AGENT = (404, "agent_not_found")
 NOT_FOUND = (404, "conversation_not_found")
 
@@ -43,7 +44,6 @@ def every_route(client: TestClient, mission: Any, world: World) -> list[httpx.Re
         client.post(f"{path}/approve", json={"offer": "x"}),
         client.post(f"{path}/refuse"),
         client.post(f"{path}/stop"),
-        client.get("/api/missions/mine"),
         client.get(f"{path}/follow"),
         client.post(f"{path}/seen"),
         client.get(f"{path}/calculations/1"),
@@ -61,7 +61,7 @@ def test_missions_that_are_off_do_not_exist(kb_world: World) -> None:
     shown = plan_of(desk_of(world, models), world.contrats)
     off = world.client_as(world.carole, world.acme, models=models)
     assert "mission" not in [agent["name"] for agent in off.get("/api/agents").json()]
-    assert [code(r) for r in every_route(off, shown["mission_id"], world)] == [NO_AGENT] * 14
+    assert [code(r) for r in every_route(off, shown["mission_id"], world)] == [NO_AGENT] * 13
     assert len(models.received) == 1
 
 
@@ -75,7 +75,7 @@ def test_missions_are_for_owners_admins_and_members(kb_world: World) -> None:
         assert client.get("/api/missions/preparation-costs").status_code == 200
     guest = desk_of(world, FakeModels(), world.dave)
     refused = every_route(guest, uuid.uuid4(), world)
-    assert [response.status_code for response in refused] == [403] * 14
+    assert [response.status_code for response in refused] == [403] * 13
 
 
 def test_mission_of_another_person_looks_missing(kb_world: World) -> None:
@@ -117,8 +117,7 @@ def test_mission_of_another_person_looks_missing(kb_world: World) -> None:
                 known = attempts(client, row["conversation_id"], row["id"], offer)
                 missing = attempts(client, uuid.uuid4(), uuid.uuid4(), offer)
                 assert known == missing == [NOT_FOUND] * 8, key
-                mine = client.get("/api/missions/mine").json()
-                assert mine == {"running": None, "unseen": []}, key
+                assert client.get("/api/activity").json() == NOTHING, key
 
     def reading(messages: list[BaseMessage]) -> str:
         assert [row["status"] for row in rows(world, "missions")] == ["running"]

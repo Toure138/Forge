@@ -118,6 +118,9 @@ def test_a_mission_that_is_over_is_done_again(desk: World) -> None:
     created = carole.post(PATH, json=body)
     assert created.status_code == 201 and len(created.json()) == 1
     assert code(carole.post(PATH, json=body)) == (409, "already_regular")
+    (talk,) = rows(desk, "conversations")
+    (past,) = carole.get(f"/api/conversations/{talk['id']}").json()["exchanges"]
+    assert past["mission"]["is_regular"]  # opened again, it says so
     assert code(carole.get(offer_path)) == (409, "already_regular")
 
 

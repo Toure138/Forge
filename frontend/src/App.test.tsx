@@ -66,6 +66,8 @@ const INVITATION: MyInvitation = {
 /** An organization that has said nothing yet of mail nor of the copilot. */
 const SETTINGS = { result_export_enabled: true, result_files_enabled: true, public_data: true, mail_access: 'off', calendar_access: 'off', mail_sending: 'off', copilot_access: 'off', support_available: false, forge_home: false }
 
+const NO_ACTIVITY = { running: null, unseen: [], waiting: [], runs: [], regular: [] }
+
 /** A signed-in backend: `organizations` with their roles, `GET /organization` by header. */
 function backend(
   organizations: OrganizationSummary[],
@@ -91,7 +93,7 @@ function backend(
     'POST /api/auth/logout': noContent(),
     'GET /api/configured-agents': json([]),
     'GET /api/workflows': json([]),
-    'GET /api/missions/mine': json({ running: null, unseen: [] }),
+    'GET /api/activity': json(NO_ACTIVITY),
     'GET /api/applications': json({ applications: [{ key: 'files', state: 'ready', account: null, fix: null, server_id: null, server_name: null, server_host: null }], planned: null }),
     'GET /api/agents': json([{ name: 'assistant', description: 'General assistant' }]),
     'POST /api/conversations/list': json({ entries: [], next: null, retention_days: 365, deletable_count: 0 }),
@@ -143,6 +145,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   setCsrfToken(null)
+  localStorage.removeItem('forge.activity')
   vi.restoreAllMocks()
 })
 
@@ -416,10 +419,10 @@ describe('App', () => {
     const mission = { mission_id: 'm1', conversation_id: 'c1', request: 'Compare' }
     const spy = backend([ACME], {
       'POST /api/conversations/list': json({ entries: [conversation], next: null, retention_days: 365, deletable_count: 1 }),
-      'GET /api/missions/mine': [
-        json({ running: { ...mission, asks: false }, unseen: [] }),
-        json({ running: null, unseen: [{ ...mission, completed: true }] }),
-        json({ running: null, unseen: [] }),
+      'GET /api/activity': [
+        json({ ...NO_ACTIVITY, running: { ...mission, asks: false } }),
+        json({ ...NO_ACTIVITY, unseen: [{ ...mission, completed: true }] }),
+        json(NO_ACTIVITY),
       ],
       'POST /api/missions/m1/seen': noContent(),
       'GET /api/conversations/c1': apiError(404, 'conversation_not_found'),
@@ -433,6 +436,26 @@ describe('App', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Voir' }))
     await waitFor(() => expect(callsTo(spy, 'POST /api/missions/m1/seen')).toHaveLength(1))
     expect(callsTo(spy, 'GET /api/conversations/c1')).toHaveLength(1)
+  })
+
+  it('le panneau remplace le bandeau, et mène à la discussion (spec 064, AC-3)', async () => {
+    const over = { mission_id: 'm1', conversation_id: 'c1', request: 'Compare', completed: true }
+    let unseen = [over]
+    const spy = backend([ACME], {
+      'GET /api/activity': () => jsonResponse({ ...NO_ACTIVITY, unseen }),
+      'POST /api/missions/m1/seen': () => {
+        unseen = []
+        return new Response(null, { status: 204 })
+      },
+      'GET /api/conversations/c1': apiError(404, 'conversation_not_found'),
+    })
+    render(<App />)
+    expect(await screen.findByText('Votre mission est terminée')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Activité' }))
+    expect(screen.queryByText('Votre mission est terminée')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /Résultat prêt/ }))
+    await waitFor(() => expect(callsTo(spy, 'GET /api/conversations/c1')).toHaveLength(1))
+    await waitFor(() => expect(callsTo(spy, 'POST /api/missions/m1/seen')).toHaveLength(1))
   })
 
   it('changer d’onglet demande avant de perdre un assistant non enregistré', async () => {

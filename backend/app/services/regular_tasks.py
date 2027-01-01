@@ -168,8 +168,15 @@ def _view(task: RegularTask, *, is_there: bool) -> RegularTaskView:
 
 async def comes_from(db: RequestDb, mission_id: UUID) -> bool:
     """Whether a regular task of the current person was made from this Mission."""
-    statement = select(_tasks.c.id).where(_mine(db), _tasks.c.first_mission_id == mission_id)
-    return (await db.connection.execute(statement)).first() is not None
+    return mission_id in await origins(db, [mission_id])
+
+
+async def origins(db: RequestDb, mission_ids: Sequence[UUID]) -> frozenset[UUID]:
+    """Those of these Missions that a regular task of the current person was made from."""
+    statement = select(_tasks.c.first_mission_id).where(
+        _mine(db), _tasks.c.first_mission_id.in_(mission_ids)
+    )
+    return frozenset((await db.connection.execute(statement)).scalars())
 
 
 async def unread(db: RequestDb, task_id: UUID) -> int:

@@ -1,7 +1,7 @@
 ---
 id: "064"
 title: Un panneau à côté de la discussion
-status: ready
+status: in-progress
 created: 2027-01-01
 owner: utilisateur
 ---
@@ -22,7 +22,7 @@ Des missions continuent sans la page (059) et d'autres partent seules (063). Il 
 ## Exigences
 
 - **FR-1** : Quatre groupes, dans cet ordre, montrés seulement s'ils ne sont pas vides : **À valider**, **En cours**, **Terminé**, **Prévu**. Sans rien : une courte phrase.
-- **FR-2** : À valider : plan de mission ou questions qui attendent, accord demandé par une mission, exécution de workflow en attente, tâche régulière en pause.
+- **FR-2** : À valider : plan de mission ou questions qui attendent, accord demandé par une mission, exécution de workflow en attente, tâche régulière mise en pause par Forge. Celle que la personne a mise en pause reste dans « Prévu ».
 - **FR-3** : En cours : ma mission au travail. Terminé : mes missions finies sans moi, jusqu'à ce que je les voie.
 - **FR-4** : Prévu : mes tâches régulières, la plus proche d'abord, avec leur prochaine date.
 - **FR-5** : Chaque ligne DOIT mener à sa discussion ou à son exécution.

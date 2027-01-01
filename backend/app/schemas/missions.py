@@ -350,30 +350,6 @@ class MissionView(BaseModel):
     is_regular: bool = False
 
 
-class MissionAtWork(BaseModel):
-    """`asks`: it waits for an agreement that no page of its person shows."""
-
-    mission_id: UUID
-    conversation_id: UUID
-    request: str
-    asks: bool
-
-
-class MissionOver(BaseModel):
-    mission_id: UUID
-    conversation_id: UUID
-    request: str
-    completed: bool  # it gave a result
-
-
-class MyMissions(BaseModel):
-    """What the current person is told of their Missions outside of their conversations (spec 059):
-    the one at work, and those that ended without them."""
-
-    running: MissionAtWork | None
-    unseen: list[MissionOver]
-
-
 class ApproveMission(BaseModel):
     """Body of the approval: the offer that was shown, and nothing else. `regular`: the same plan is
     then done again at these dates (spec 063)."""

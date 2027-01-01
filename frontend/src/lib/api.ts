@@ -1754,9 +1754,28 @@ export interface MissionOver {
   request: string
   completed: boolean
 }
-export interface MyMissions {
+/** A plan to approve, or questions to answer, until `expires_at` (spec 064). */
+export interface MissionWaiting {
+  mission_id: string
+  conversation_id: string
+  request: string
+  asks_questions: boolean
+  expires_at: string
+}
+/** A run of a workflow that waits for my approval, until `deadline`. */
+export interface RunWaiting {
+  run_id: string
+  workflow_id: string
+  name: string
+  deadline: string
+}
+/** `app/schemas/activity.py`: what Forge does, will do and waits for, for me. */
+export interface Activity {
   running: MissionAtWork | null
   unseen: MissionOver[]
+  waiting: MissionWaiting[]
+  runs: RunWaiting[]
+  regular: RegularTask[]
 }
 export type MissionOrigin = 'own' | 'received'
 export interface ApproveMission {
@@ -4906,9 +4925,9 @@ export function followMission(
   return streamEvents(path, orgId, undefined, toMissionEvent, signal, 'GET')
 }
 
-/** What I am told of my Missions outside of their conversations (spec 059). */
-export function listMyMissions(orgId: string, signal?: AbortSignal): Promise<MyMissions> {
-  return requestJson('/missions/mine', { orgId, signal })
+/** What Forge does, will do and waits for, for me (spec 064). */
+export function getActivity(orgId: string, signal?: AbortSignal): Promise<Activity> {
+  return requestJson('/activity', { orgId, signal })
 }
 
 /** What Forge does again at regular dates for me (spec 063), the next one first. */

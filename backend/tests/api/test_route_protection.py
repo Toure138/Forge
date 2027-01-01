@@ -193,11 +193,12 @@ def test_agent_routes_declare_agents_use() -> None:
         for r in agent_routes.values()
         if r.path.startswith("/api/missions") and r.name not in MISSION_EMAIL_ROUTES
     }
-    assert len(of_missions) == 14
+    assert len(of_missions) == 13
     for name, route in of_missions.items():
         # Spec 036: a workbook is a file made from a result.
         expected = "results:download" if name == "download_workbook" else "agents:use"
         assert declared_permissions(route.dependant) == {expected}, name
+    assert declared_permissions(agent_routes["my_activity"].dependant) == {"agents:use"}  # 064
     regular = [r for r in agent_routes.values() if r.path.startswith("/api/regular-tasks")]
     assert len(regular) == 5  # spec 063
     assert all(declared_permissions(route.dependant) == {"agents:use"} for route in regular)

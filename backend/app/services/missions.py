@@ -40,19 +40,18 @@ from app.core.llm import Catalog, ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
 from app.regular.schedule import read_or_weekly
+from app.schemas.activity import Activity, MissionAtWork, MissionOver, MissionWaiting
 from app.schemas.agents import RagOutcome
 from app.schemas.calculations import KeptCalculation, read_calculations
 from app.schemas.missions import (
     MAX_FULL_REQUEST,
     AnswerSending,
     Finding,
-    MissionAtWork,
     MissionBase,
     MissionEnding,
     MissionLimit,
     MissionOffer,
     MissionOrigin,
-    MissionOver,
     MissionPlan,
     MissionRevision,
     MissionStatus,
@@ -60,7 +59,6 @@ from app.schemas.missions import (
     MissionTool,
     MissionToolView,
     MissionView,
-    MyMissions,
     TaskModels,
     TaskState,
 )
@@ -387,22 +385,27 @@ async def outside_of(
     return kept
 
 
-_MOST_UNSEEN: Final = 5
+_MOST_TOLD: Final = 5
 
 
-async def mine(db: RequestDb, ctx: OrgContext, *, now: datetime, retention_days: int) -> MyMissions:
-    """The current person's Mission at work, and those that ended without them, the last first
-    (spec 059), as long as their conversation is in the history."""
+async def mine(db: RequestDb, ctx: OrgContext, *, now: datetime, retention_days: int) -> Activity:
+    """The Missions of the current person that they are told of (specs 059, 064): at work, ended
+    without them, and waiting for them; as long as their conversation is in the history."""
     m, c = _missions, tables.conversations
     statement = (
-        select(m.c.id, m.c.conversation_id, m.c.request, m.c.status, m.c.sending)
+        select(m.c.id, m.c.conversation_id, m.c.request, m.c.status, m.c.sending, m.c.expires_at)
         .select_from(m.join(c, c.c.id == m.c.conversation_id))
         .where(_of_person(db), visible(ctx, now, retention_days))
     )
     at_work = statement.where(m.c.status == "running", m.c.lease_expires_at > now)
-    over = statement.where(m.c.unseen).order_by(m.c.finished_at.desc(), m.c.id).limit(_MOST_UNSEEN)
+    over = statement.where(m.c.unseen).order_by(m.c.finished_at.desc(), m.c.id).limit(_MOST_TOLD)
+    wait = (
+        statement.where(m.c.status.in_(_WAITING), m.c.expires_at > now)
+        .order_by(m.c.expires_at, m.c.id)
+        .limit(_MOST_TOLD)
+    )
     running = (await db.connection.execute(at_work)).one_or_none()
-    return MyMissions(
+    return Activity(
         running=None
         if running is None
         else MissionAtWork(
@@ -419,6 +422,16 @@ async def mine(db: RequestDb, ctx: OrgContext, *, now: datetime, retention_days:
                 completed=row.status == "completed",
             )
             for row in (await db.connection.execute(over)).all()
+        ],
+        waiting=[
+            MissionWaiting(
+                mission_id=row.id,
+                conversation_id=row.conversation_id,
+                request=row.request,
+                asks_questions=row.status == "asking",
+                expires_at=row.expires_at,
+            )
+            for row in (await db.connection.execute(wait)).all()
         ],
     )
 

@@ -215,6 +215,7 @@ SECURITY: Final = (
     "api/test_mission_logs.py",
     "api/test_mission_rights.py",
     "api/test_mission_away.py",
+    "api/test_activity.py",
     "api/test_regular_tasks.py",
     "api/test_regular_runs.py",
     "api/test_answer_blocks.py",

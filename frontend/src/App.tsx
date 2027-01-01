@@ -9,6 +9,11 @@ import {
   useRef,
   useState,
 } from 'react'
+import { ActivityPanel } from './features/activity/ActivityPanel'
+import { MissionNotice } from './features/activity/MissionNotice'
+import { ActivityToggleContext, toValidate } from './features/activity/activity'
+import { useActivity } from './features/activity/useActivity'
+import { useActivityPanel } from './features/activity/useActivityPanel'
 import { createPortal, flushSync } from 'react-dom'
 import { AgentsPanel, type AgentsStart } from './features/agents/AgentsPanel'
 import { UnsavedAgentBox } from './features/agents/UnsavedAgentBox'
@@ -35,9 +40,7 @@ import {
 } from './features/chat/chatDraft'
 import { SCREEN_LABELS } from './lib/forge'
 import { HistoryPanel } from './features/history/HistoryPanel'
-import { MissionNotice } from './features/history/MissionNotice'
 import { RecentConversations } from './features/history/RecentConversations'
-import { useMyMissions } from './features/history/useMyMissions'
 import { useRecent } from './features/history/useRecent'
 import { MyBrowsers } from './features/copilot/MyBrowsers'
 import { MyDrivePanel } from './features/drive/MyDrivePanel'
@@ -553,11 +556,23 @@ function OrganizationShell({
   )
   // `visited` is another one at each change of screen.
   const moment = useMemo(() => ({ visited, historyVersion }), [visited, historyVersion])
-  const missions = useMyMissions(
+  const hasActivity = organization.permissions.includes('agents:use')
+  const panel = useActivityPanel()
+  const isPanelShown = hasActivity && current === 'chat' && panel.open
+  const { activity, see, read: readActivity } = useActivity(
     organization.id,
-    organization.permissions.includes('agents:use'),
+    hasActivity,
     moment,
+    isPanelShown,
   )
+  const activityToggle = hasActivity
+    ? {
+        open: panel.open,
+        count: toValidate(activity),
+        toggle: panel.toggle,
+        buttonRef: panel.buttonRef,
+      }
+    : null
   /** Spec 031: a decision about the support access, taken in the settings or in the banner. */
   const [supportVersion, setSupportVersion] = useState(0)
   const onSupportDecided = useCallback(() => setSupportVersion((version) => version + 1), [])
@@ -701,7 +716,7 @@ function OrganizationShell({
               <RecentConversations
                 entries={recent}
                 openedId={openedId}
-                runningId={missions.mine.running?.conversation_id}
+                runningId={activity.running?.conversation_id}
                 onOpen={openRecent}
               />
             </div>
@@ -732,10 +747,11 @@ function OrganizationShell({
         />
       )}
       <MissionNotice
-        mine={missions.mine}
+        activity={activity}
         openedId={openedId}
         onOpen={openRecent}
-        onSeen={missions.see}
+        onSeen={see}
+        isSaid={isPanelShown}
       />
       {current === 'chat' && (
         // The chat has its own header: the agent and the conversation.
@@ -805,6 +821,10 @@ function OrganizationShell({
                         : undefined,
                     }}
                   >
+                    <ActivityToggleContext value={activityToggle}>
+                    {/* The sources of an answer take the place of the panel. */}
+                    <div className="flex h-full split:has-data-source:*:data-activity:hidden">
+                    <div inert={isPanelShown && !panel.isWide} className="min-w-0 flex-1">
                     <ChatPanel
                       key={`${visited.agentId ?? 'chat'} ${visited.fresh ?? 0}`}
                       orgId={organization.id}
@@ -815,6 +835,28 @@ function OrganizationShell({
                       onNewConversation={() => setVisited({ tab: 'chat' })}
                       forgeHome={organization.forge_home}
                     />
+                    </div>
+                    {isPanelShown && (
+                      <ActivityPanel
+                        orgId={organization.id}
+                        activity={activity}
+                        isOver={!panel.isWide}
+                        onClose={panel.close}
+                        onConversation={(id) => {
+                          // Already there: the focus must not be lost with the panel.
+                          if (id === openedId && !panel.isWide) panel.close()
+                          else panel.leave()
+                          openRecent(id)
+                        }}
+                        onWorkflow={(id) => {
+                          panel.leave()
+                          leaveFor({ tab: 'agents', agents: { to: 'item', id } })
+                        }}
+                        onChanged={readActivity}
+                      />
+                    )}
+                    </div>
+                    </ActivityToggleContext>
                   </ForgeNavigationProvider>
                 </SaveAsMethodProvider>
               </ConversationChangedContext>

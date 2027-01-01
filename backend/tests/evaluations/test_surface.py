@@ -565,7 +565,7 @@ ROUTES_ADDED_BY_056: frozenset[tuple[str, str]] = frozenset(
 # Spec 059: a Mission goes on without its page.
 ROUTES_ADDED_BY_059: frozenset[tuple[str, str]] = frozenset(
     {
-        ("GET", "/api/missions/mine"),
+        ("GET", "/api/activity"),  # « /missions/mine » before spec 064
         ("GET", "/api/missions/{mission_id}/follow"),
         ("POST", "/api/missions/{mission_id}/seen"),
     }
