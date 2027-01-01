@@ -63,9 +63,8 @@ DriveOperation = Literal[
     "permissions.list",
     "oauth.token",
     "oauth.revoke",
-    # Spec 022: the creations of the sending of a result, and nothing else.
+    # Spec 022: the creation of the file of a result, a Doc or a Sheet, and nothing else.
     "files.create",
-    "spreadsheets.create",
     "messages.send",  # spec 041: one email
 ]
 

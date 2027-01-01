@@ -92,7 +92,7 @@ class ExportDocument:
 
 @dataclass(frozen=True)
 class ExportSpreadsheet:
-    sheets: list[dict[str, Any]]  # the `sheets` of a new spreadsheet, as the Sheets API takes them
+    sheets: list[dict[str, Any]]  # its tabs, written in a file by `spreadsheet_file`
     counts: Counts
 
 

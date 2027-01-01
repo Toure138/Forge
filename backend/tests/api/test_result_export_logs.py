@@ -102,7 +102,7 @@ def test_every_outcome_is_logged_without_content(
     for fault in ({"kind": "refused", "reason": "storageQuotaExceeded"}, {"kind": "network"}):
         fake_drive.fail(operation="files.create", times=1, **fault)  # type: ignore[arg-type]
         send("document")
-    fake_drive.fail("timeout", operation="spreadsheets.create", times=1, seconds=21)
+    fake_drive.fail("timeout", operation="files.create", times=1, seconds=21)
     assert code_of(send("spreadsheet")) == (503, "export_uncertain")
     world.execute(world.acme, CONFIDENTIAL, "confidential", world.contrats.id)
     assert code_of(send("document")) == (409, "result_confidential")

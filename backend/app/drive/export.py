@@ -2,11 +2,11 @@
 FR-24).
 
 `GoogleExport` does two things, with the access token of the person's authorization to send
-(`drive.file`: only the files Forge creates): it uploads an HTML written by Forge and has Drive
-convert it into a Doc (`files.create`, multipart), or creates a Sheet with its tabs and values
-(`spreadsheets.create`). It never reads, changes, deletes nor shares a file, and never chooses a
-folder. Each call is sent ONCE: no retry, whatever happens (Q8), since a second try after a cut
-could create a second file.
+(`drive.file`: only the files Forge creates): it uploads a file written by Forge and has Drive
+convert it (`files.create`, multipart), an HTML into a Doc or an Excel file into a Sheet. The Sheets
+API is never used: an installation would have to turn it on apart (ADR-0045). It never reads,
+changes, deletes nor shares a file, and never chooses a folder. Each call is sent ONCE: no retry,
+whatever happens (Q8), since a second try after a cut could create a second file.
 
 The outcome is closed (`ExportOutcome`): `created` with the link to open the file; `refused` (a 4xx
 answer; 401 says the authorization must be given again, `token_refused`); `unreachable` (nothing
@@ -24,19 +24,21 @@ import asyncio
 import json
 import logging
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
 import httpx
 
 from app.drive.client import categorize, is_drive_id
-from app.drive.log import DriveErrorCategory, DriveOperation, log_event
+from app.drive.log import DriveErrorCategory, log_event
 from app.drive.transport import HostNotAllowed
 
 UPLOAD_URL: Final = "https://www.googleapis.com/upload/drive/v3/files"
-SHEETS_URL: Final = "https://sheets.googleapis.com/v4/spreadsheets"
 DOCUMENT_TYPE: Final = "application/vnd.google-apps.document"
+SPREADSHEET_TYPE: Final = "application/vnd.google-apps.spreadsheet"
+HTML_TYPE: Final = "text/html; charset=UTF-8"
+XLSX_TYPE: Final = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 DOCS_HOST: Final = "docs.google.com"
 # The whole call, the answer included (spec 022, « Durée »).
 EXPORT_TIMEOUT_SECONDS: Final = 20.0
@@ -72,37 +74,37 @@ def checked_link(url: object) -> str | None:
     return url
 
 
-def _document_link(payload: Any) -> str | None:
+def _link(payload: Any, kind: Literal["document", "spreadsheets"]) -> str | None:
     file_id = payload.get("id") if isinstance(payload, dict) else None
     if not is_drive_id(file_id):
         return None
-    return checked_link(f"https://{DOCS_HOST}/document/d/{file_id}/edit")
+    return checked_link(f"https://{DOCS_HOST}/{kind}/d/{file_id}/edit")
 
 
-def _spreadsheet_link(payload: Any) -> str | None:
-    if not isinstance(payload, dict) or not is_drive_id(payload.get("spreadsheetId")):
-        return None
-    return checked_link(payload.get("spreadsheetUrl"))
-
-
-def _multipart(title: str, html: str) -> tuple[bytes, str]:
-    """The body of a multipart upload: the metadata (title, conversion to a Doc), then the HTML.
-    The boundary is drawn at random, again if the content happened to hold it."""
-    metadata = json.dumps({"name": title, "mimeType": DOCUMENT_TYPE}, ensure_ascii=False)
+def _multipart(title: str, converted_to: str, content: bytes, media_type: str) -> tuple[bytes, str]:
+    """The body of a multipart upload: the metadata (title, conversion), then the file. The
+    boundary is drawn at random, again if the content happened to hold it."""
+    metadata = json.dumps({"name": title, "mimeType": converted_to}, ensure_ascii=False).encode()
     while True:
         boundary = f"forge-{secrets.token_hex(16)}"
-        if boundary not in html and boundary not in metadata:
+        if boundary.encode() not in content and boundary.encode() not in metadata:
             break
-    body = (
-        f"--{boundary}\r\n"
-        "Content-Type: application/json; charset=UTF-8\r\n\r\n"
-        f"{metadata}\r\n"
-        f"--{boundary}\r\n"
-        "Content-Type: text/html; charset=UTF-8\r\n\r\n"
-        f"{html}\r\n"
-        f"--{boundary}--\r\n"
+    line = f"--{boundary}".encode()
+    body = b"\r\n".join(
+        [
+            line,
+            b"Content-Type: application/json; charset=UTF-8",
+            b"",
+            metadata,
+            line,
+            f"Content-Type: {media_type}".encode(),
+            b"",
+            content,
+            line + b"--",
+            b"",
+        ]
     )
-    return body.encode("utf-8"), f"multipart/related; boundary={boundary}"
+    return body, f"multipart/related; boundary={boundary}"
 
 
 class GoogleExport:
@@ -120,51 +122,37 @@ class GoogleExport:
 
     async def create_document(self, token: str, title: str, html: str) -> Exported:
         """A new Doc named `title`, converted by Drive from `html` (written by Forge)."""
-        body, content_type = _multipart(title, html)
-        return await self._create(
-            "files.create",
-            _document_link,
-            lambda: self._http.post(
-                UPLOAD_URL,
-                params={"uploadType": "multipart", "fields": "id"},
-                content=body,
-                headers={"Authorization": f"Bearer {token}", "Content-Type": content_type},
-                timeout=self._timeout,
-            ),
-        )
+        body, content_type = _multipart(title, DOCUMENT_TYPE, html.encode(), HTML_TYPE)
+        return await self._create(token, body, content_type, lambda found: _link(found, "document"))
 
-    async def create_spreadsheet(
-        self, token: str, title: str, sheets: list[dict[str, Any]]
-    ) -> Exported:
-        """A new Sheet named `title`, with its tabs (`export_content.spreadsheet_of`)."""
+    async def create_spreadsheet(self, token: str, title: str, workbook: bytes) -> Exported:
+        """A new Sheet named `title`, converted by Drive from `workbook`, an Excel file written by
+        Forge (`services.spreadsheet_file`)."""
+        body, content_type = _multipart(title, SPREADSHEET_TYPE, workbook, XLSX_TYPE)
         return await self._create(
-            "spreadsheets.create",
-            _spreadsheet_link,
-            lambda: self._http.post(
-                SHEETS_URL,
-                json={"properties": {"title": title}, "sheets": sheets},
-                headers={"Authorization": f"Bearer {token}"},
-                timeout=self._timeout,
-            ),
+            token, body, content_type, lambda found: _link(found, "spreadsheets")
         )
 
     async def _create(
-        self,
-        operation: DriveOperation,
-        link_of: Callable[[Any], str | None],
-        send: Callable[[], Awaitable[httpx.Response]],
+        self, token: str, body: bytes, content_type: str, link_of: Callable[[Any], str | None]
     ) -> Exported:
         try:
             async with asyncio.timeout(self._timeout):
-                response = await send()
+                response = await self._http.post(
+                    UPLOAD_URL,
+                    params={"uploadType": "multipart", "fields": "id"},
+                    content=body,
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": content_type},
+                    timeout=self._timeout,
+                )
         except (*_NOT_SENT, HostNotAllowed):  # nothing left: nothing can have been created
-            return _failed(operation, "unreachable", "network")
+            return _failed("unreachable", "network")
         except (httpx.TimeoutException, TimeoutError):  # the request left: the file may exist
-            return _failed(operation, "uncertain", "timeout")
+            return _failed("uncertain", "timeout")
         except httpx.TransportError:  # cut while it was sent or answered
-            return _failed(operation, "uncertain", "network")
+            return _failed("uncertain", "network")
         except httpx.HTTPError:  # an answer that cannot be read (`DecodingError`, ...)
-            return _failed(operation, "uncertain", "unexpected")
+            return _failed("uncertain", "unexpected")
         status = response.status_code
         if 200 <= status <= 299:
             try:
@@ -172,22 +160,21 @@ class GoogleExport:
             except ValueError:
                 url = None
             if url is None:
-                return _failed(operation, "uncertain", "unexpected", status)
+                return _failed("uncertain", "unexpected", status)
             return Exported("created", url)
         try:
             payload: Any = response.json()
         except ValueError:
             payload = None
         if 400 <= status <= 499:
-            _failed(operation, "refused", categorize(status, payload), status)
+            _failed("refused", categorize(status, payload), status)
             return Exported("refused", token_refused=status == 401)
         if 500 <= status <= 599:  # Google got the request: the file may have been created
-            return _failed(operation, "uncertain", "unavailable", status)
-        return _failed(operation, "uncertain", "unexpected", status)
+            return _failed("uncertain", "unavailable", status)
+        return _failed("uncertain", "unexpected", status)
 
 
 def _failed(
-    operation: DriveOperation,
     outcome: ExportOutcome,
     category: DriveErrorCategory,
     http_status: int | None = None,
@@ -195,7 +182,7 @@ def _failed(
     log_event(
         "google_error",
         level=logging.WARNING,
-        operation=operation,
+        operation="files.create",
         category=category,
         http_status=http_status,
     )

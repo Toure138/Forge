@@ -9,6 +9,7 @@ and records every request: method, path, parameters, account of the token, body.
 write.
 """
 
+import io
 import json
 import socket
 from collections.abc import Iterator
@@ -16,6 +17,7 @@ from typing import Any
 
 import httpx
 import pytest
+from openpyxl import Workbook
 
 from tests.fakes.clock import FakeClock
 from tests.fakes.drive import (
@@ -664,26 +666,37 @@ async def test_no_real_google_host_is_contacted(
 def test_creations_are_recorded_and_need_drive_file(
     drive: FakeDrive, google: FakeGoogle, http: httpx.Client
 ) -> None:
-    """A Doc uploaded as HTML and a new Sheet are created for the token's account, recorded in
-    `created` and in `requests` as writes; a token without `drive.file` (Drive read-only) creates
-    nothing; any other write is still refused."""
+    """A Doc uploaded as HTML and a Sheet uploaded as an Excel file are created for the token's
+    account, recorded in `created` and in `requests` as writes; a token without `drive.file` (Drive
+    read-only) creates nothing; any other write is still refused."""
     upload = "https://www.googleapis.com/upload/drive/v3/files"
-    sheets = "https://sheets.googleapis.com/v4/spreadsheets"
     send = {"Authorization": f"Bearer {token_of(google, CAROLE, scopes=('openid', DRIVE_FILE))}"}
     boundary = "fake-boundary"
-    metadata = json.dumps({"name": "Bilan", "mimeType": DOCUMENT})
-    body = (
-        f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n"
-        f"--{boundary}\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>Texte</p>\r\n"
-        f"--{boundary}--\r\n"
-    ).encode()
     headers = send | {"Content-Type": f"multipart/related; boundary={boundary}"}
 
-    doc = http.post(upload, params={"uploadType": "multipart"}, content=body, headers=headers)
-    tabs = [{"properties": {"title": "Tableau 1"}}]
-    sheet = http.post(
-        sheets, json={"properties": {"title": "Chiffres"}, "sheets": tabs}, headers=send
-    )
+    def body(name: str, converted_to: str, sent_as: str, content: bytes) -> bytes:
+        metadata = json.dumps({"name": name, "mimeType": converted_to})
+        return (
+            (
+                f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+                f"{metadata}\r\n"
+                f"--{boundary}\r\nContent-Type: {sent_as}\r\n\r\n"
+            ).encode()
+            + content
+            + f"\r\n--{boundary}--\r\n".encode()
+        )
+
+    def post(content: bytes, sent_with: dict[str, str] = headers) -> httpx.Response:
+        params = {"uploadType": "multipart"}
+        return http.post(upload, params=params, content=content, headers=sent_with)
+
+    book, file = Workbook(), io.BytesIO()
+    book.worksheets[0].title = "Tableau 1"
+    book.worksheets[0].append(["Pays", 12])
+    book.save(file)
+    chart = body("Chiffres", SPREADSHEET, XLSX, file.getvalue())
+    doc = post(body("Bilan", DOCUMENT, "text/html; charset=UTF-8", b"<p>Texte</p>"))
+    sheet = post(chart)
 
     assert doc.status_code == 200 and sheet.status_code == 200
     first, second = drive.created
@@ -694,13 +707,32 @@ def test_creations_are_recorded_and_need_drive_file(
         "<p>Texte</p>",
     )
     assert doc.json()["id"] == first.file_id
-    assert (second.kind, second.title, second.sheets) == ("spreadsheet", "Chiffres", tabs)
-    assert sheet.json()["spreadsheetUrl"].startswith("https://docs.google.com/spreadsheets/d/")
-    assert [r.operation for r in drive.writes] == ["files.create", "spreadsheets.create"]
+    assert (second.kind, second.title, second.mime_type) == ("spreadsheet", "Chiffres", SPREADSHEET)
+    assert second.sheets == [
+        {
+            "properties": {"title": "Tableau 1"},
+            "data": [
+                {
+                    "rowData": [
+                        {
+                            "values": [
+                                {"userEnteredValue": {"stringValue": "Pays"}},
+                                {"userEnteredValue": {"numberValue": 12}},
+                            ]
+                        }
+                    ]
+                }
+            ],
+        }
+    ]
+    assert [r.operation for r in drive.writes] == ["files.create", "files.create"]
 
-    read_only = {"Authorization": f"Bearer {token_of(google, EVE)}"}
-    refused = http.post(sheets, json={"properties": {"title": "x"}}, headers=read_only)
+    content_type = {"Content-Type": headers["Content-Type"]}
+    read_only = {"Authorization": f"Bearer {token_of(google, EVE)}"} | content_type
+    refused = post(chart, read_only)
     assert (refused.status_code, reason(refused)) == (403, "insufficientPermissions")
-    assert http.post(sheets, json={}).status_code == 401
+    assert post(chart, content_type).status_code == 401
+    off = http.post("https://sheets.googleapis.com/v4/spreadsheets", json={}, headers=send)
+    assert (off.status_code, reason(off)) == (403, "accessNotConfigured")
     assert http.post(f"{DRIVE_API}/files", json={"name": "x"}, headers=send).status_code == 403
     assert len(drive.created) == 2

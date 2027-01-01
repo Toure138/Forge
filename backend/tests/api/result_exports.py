@@ -203,7 +203,7 @@ def creation_requests(world: World) -> list[Any]:
     """Every request of a creation that reached the fake Google, created or not."""
     drive = world.fake_drive
     assert isinstance(drive, FakeDrive)
-    return [r for r in drive.requests if r.operation in ("files.create", "spreadsheets.create")]
+    return [r for r in drive.requests if r.operation == "files.create"]
 
 
 def journal(world: World, org: uuid.UUID | None = None) -> list[dict[str, Any]]:

@@ -36,7 +36,7 @@ LAST_SHEET: Final = "Calculs et sources"
 INCOMPLETE: Final = "Résultat incomplet : des lignes ont été écartées (voir la dernière feuille)."
 _MAX_DIGITS: Final = 15  # beyond, Excel would change the number
 _FIRST_DAY: Final = datetime(1900, 3, 1)  # Excel counts a day that never was just before it
-_MAX_TEXT: Final = 32_767  # of a cell
+MAX_TEXT: Final = 32_767  # of a cell
 _FORBIDDEN: Final = re.compile(r"[\[\]:*?/\\'\x00-\x1f]")
 _CONTROL: Final = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _PARTS: Final = re.compile(
@@ -133,7 +133,12 @@ def _text(sheet: Any, value: str, *, bold: bool = False, wrapped: bool = False) 
 
 
 def _plain(text: str) -> str:
-    return _CONTROL.sub(" ", text)[:_MAX_TEXT]
+    return without_controls(text)[:MAX_TEXT]
+
+
+def without_controls(text: str) -> str:
+    """Without the characters that a file of Excel cannot hold."""
+    return _CONTROL.sub(" ", text)
 
 
 def is_exact(value: Cell) -> bool:

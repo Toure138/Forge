@@ -24,8 +24,9 @@ They are escaped in their own zone, `<agent_instructions>`, at the start of the 
 `build_messages` receives them. Without instructions, the messages are byte for byte those of
 `RAG_PROMPT_VERSION`.
 
-Spec 027: `TABLE_RULE`, fixed, ends the system message when the user asked for a table. It is a
-rule of Forge: no text of a person nor of a document enters it. Only `build_messages` adds it.
+Spec 027: `TABLE_RULE`, fixed, ends the system message when the user asked for a table, and
+`TABLE_REMINDER` the last message. They are rules of Forge: no text of a person nor of a document
+enters them. Only `build_messages` adds them.
 
 Spec 042: a page shared by the browser copilot has a zone of its own, `<shared_page>`, before
 `<documents>` (absent when no base was chosen), escaped like the rest. `PAGE_RULE`, fixed, joins the
@@ -127,21 +128,29 @@ INSTRUCTIONS_TEMPLATE: Final = (
 )
 
 # Spec 027: the fixed text added when the user asks for a table. A changed text is a new version.
-TABLE_RULE_VERSION: Final = "table-rule-v1"
+TABLE_RULE_VERSION: Final = "table-rule-v2"
 
 TABLE_RULE: Final = """\
 
-For this answer only, the user asked for a table.
-- When the extracts give comparable values (amounts, durations, dates, rates) for several items, \
-present them in one Markdown table: one item per row, its name in the first column, one kind of \
-value per column.
+For this answer only, the user asked for a table: give it, not a list.
+- As soon as the extracts speak of several items (people, documents, files, products, steps, \
+dates...), write one Markdown table: one item per row, its name in the first column, one kind of \
+information per column, in a few words or as a value. If they speak of one item only, write one \
+piece of information per row, its name in the first column.
 - Copy each number exactly as the extract writes it, with its unit. Put the id of the extract in \
-the same cell, right after the value. Never calculate, round, convert or guess a value: leave the \
-cell empty if the extracts do not give it.
-- If the information does not suit a table, answer as usual, without a table.
+the same cell, right after the information. Never calculate, round, convert or guess a value: \
+leave the cell empty if the extracts do not give it.
+- Write no table in two cases only: the whole answer is one single piece of information, or the \
+extracts do not hold it.
 - This only changes the form of the answer, and takes precedence over any other form asked for by \
 <agent_instructions>. Rules 1 to 6 stay unchanged, including the ids to cite and [NOT_FOUND].
 """
+
+# Repeated at the very end of the request: a small model forgets a rule given before long extracts.
+TABLE_REMINDER: Final = (
+    "\nThe user asked for a table: answer with one Markdown table, the id of the extract in each "
+    "cell it fills."
+)
 
 # Spec 042: the fixed texts added with a page. A changed text is a new version.
 PAGE_RULE_VERSION: Final = "page-rule-v1"
@@ -334,6 +343,8 @@ def build_messages(
         request = INSTRUCTIONS_TEMPLATE.format(
             instructions=escape_text(instructions), request=request
         )
+    if as_table:
+        request += TABLE_REMINDER
     messages.append(HumanMessage(request))
     return messages
 

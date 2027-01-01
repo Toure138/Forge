@@ -23,8 +23,6 @@ GOOGLE_HOSTS: Final = frozenset(
         "oauth2.googleapis.com",
         "www.googleapis.com",
         "accounts.google.com",
-        # Spec 022 (plan P5): the creation of a Sheet, for the sending of a result.
-        "sheets.googleapis.com",
         # Spec 023 (plan P4): reading Gmail.
         "gmail.googleapis.com",
     }

@@ -103,6 +103,10 @@ Aucune n'est bloquante. À ajouter à `tasks.md` si l'utilisateur les accepte :
 | m5 | `workflowFinal.case.json` est lu par pytest et vitest, avec une égalité stricte | T026 |
 | m6 | Une exception imprévue écrit `uncertain` et l'entrée `error`, puis répond 503 `export_uncertain` | T025 |
 
+## Correctif du 2027-01-01
+
+Deux envois réels vers Google Sheets refusés le 2026-12-30, alors que Google Docs passait : le Sheet se crée désormais par Drive ([ADR-0045](../../docs/adr/0045-un-tableur-google-cree-par-drive.md)). Preuves : `services/test_export_client.py`, `test_export_content.py`, `api/test_result_exports.py`. Conversion par le vrai Google : non essayée.
+
 ## Clôture
 
 **Contrôle complet du 2026-12-29 : vert** sur `828f7c1`, le code fusionné : format, ruff, mypy, scripts d'infra, 6 813 tests backend (60 sautés : essais `live`, `models` et `infra`) ; lint, typage et 1 985 tests de l'interface. Un premier passage avait montré 23 échecs backend : 22 attentes de tests en retard et la source d'un résultat scellé, que l'interface rend maintenant telle quelle ; ni fuite, ni droit en trop.

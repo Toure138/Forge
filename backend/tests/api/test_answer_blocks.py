@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, BaseMessage
 
 from app.agents.blocks.prompts import READ_PROMPT
-from app.agents.rag.prompts import TABLE_RULE, answer_bytes
+from app.agents.rag.prompts import TABLE_REMINDER, TABLE_RULE, answer_bytes
 from app.agents.registry import AGENTS
 from app.agents.workflow import prompts as workflow_prompts
 from app.api.routes import agents as agents_routes
@@ -415,7 +415,7 @@ def test_table_rule_is_paid_and_never_kept(desk: Desk, place: str) -> None:
     plain, without, (paid,) = asking(desk, place, text)
     found, models, (reserved,) = asking(desk, place, text, as_table=True)
     assert (ruled(without), ruled(models)) == ([False], [True])
-    size = len(TABLE_RULE.encode())
+    size = len(f"{TABLE_RULE}{TABLE_REMINDER}".encode())
     assert answer_bytes(QUESTION, [], "", True) == answer_bytes(QUESTION, []) + size
     capped = AGENTS["rag"].capped(TEST_CATALOG.require(GEMINI))
     assert paid[0] == reserved_micros(capped, answer_bytes(QUESTION, []))

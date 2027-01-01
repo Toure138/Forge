@@ -2,9 +2,9 @@
 AC-3 client side, AC-13 client side).
 
 `GoogleExport` creates a Doc (an HTML written by Forge, uploaded and converted by Drive) or a Sheet
-(its tabs and values), and nothing else. It talks to the fake Drive (`tests/fakes/drive.py`)
-through `GoogleOnlyTransport` over an `httpx.MockTransport`: nothing leaves the process. Each call
-is sent once, never again, and ends in one of four closed outcomes.
+(an Excel file, converted too), and nothing else. It talks to the fake Drive
+(`tests/fakes/drive.py`) through `GoogleOnlyTransport` over an `httpx.MockTransport`: nothing leaves
+the process. Each call is sent once, never again, and ends in one of four closed outcomes.
 """
 
 import json
@@ -18,13 +18,16 @@ import pytest
 from app.drive import export
 from app.drive.export import GoogleExport
 from app.drive.transport import GOOGLE_HOSTS, GoogleOnlyTransport
+from app.services.export_content import Sent, spreadsheet_of
+from app.services.spreadsheet_file import spreadsheet_file
 from tests.fakes.clock import FakeClock
-from tests.fakes.drive import DOCUMENT, FakeDrive
+from tests.fakes.drive import DOCUMENT, SPREADSHEET, XLSX, FakeDrive, sheets_of
 from tests.fakes.google import DRIVE_FILE, USERINFO_EMAIL, FakeGoogle, GoogleAccount
 
 CAROLE = GoogleAccount(sub="100000000000000000003", email="carole@acme.example", name="Carole")
 HTML = "<html><body><h1>Bilan</h1><p>Texte</p></body></html>"
-TABS = [{"properties": {"title": "Tableau 1"}, "data": []}]
+TABS = spreadsheet_of(Sent("| A | B |\n|---|---|\n| x | 1 |", frozenset(), False)).sheets
+WORKBOOK = spreadsheet_file(TABS)
 
 
 @dataclass
@@ -80,16 +83,19 @@ async def test_document_is_an_html_upload_converted_to_a_doc(setup: Setup) -> No
     assert "parents" not in metadata.get_payload()  # no folder is chosen (FR-4)
 
 
-async def test_spreadsheet_is_created_with_its_values(setup: Setup) -> None:
-    done = await setup.export.create_spreadsheet(setup.token, "Chiffres", TABS)
+async def test_spreadsheet_is_an_excel_file_converted_to_a_sheet(setup: Setup) -> None:
+    """ADR-0045: by Drive too, since the Sheets API is one more to turn on."""
+    done = await setup.export.create_spreadsheet(setup.token, "Chiffres", WORKBOOK)
 
     (created,) = setup.drive.created
     assert done.outcome == "created"
     assert done.url == f"https://docs.google.com/spreadsheets/d/{created.file_id}/edit"
-    assert (created.kind, created.title, created.sheets) == ("spreadsheet", "Chiffres", TABS)
+    assert (created.kind, created.title) == ("spreadsheet", "Chiffres")
+    assert created.sheets == sheets_of(WORKBOOK)
     (request,) = setup.sent
-    assert str(request.url) == "https://sheets.googleapis.com/v4/spreadsheets"
-    assert json.loads(request.content) == {"properties": {"title": "Chiffres"}, "sheets": TABS}
+    assert str(request.url).startswith("https://www.googleapis.com/upload/drive/v3/files?")
+    assert json.dumps({"name": "Chiffres", "mimeType": SPREADSHEET}).encode() in request.content
+    assert f"Content-Type: {XLSX}".encode() in request.content
 
 
 @pytest.mark.parametrize(
@@ -108,12 +114,12 @@ async def test_outcomes_without_retry(setup: Setup, fault: dict[str, object], ou
     """FR-23, FR-24: refused (4xx), unreachable (nothing sent), uncertain (the request reached
     Google and no usable answer came back: a 5xx, which may follow a creation, a cut, an answer
     that does not say what was created or that cannot be read); one request, never two."""
-    for operation, create in (
-        ("files.create", lambda: setup.export.create_document(setup.token, "Bilan", HTML)),
-        ("spreadsheets.create", lambda: setup.export.create_spreadsheet(setup.token, "T", TABS)),
+    for create in (
+        lambda: setup.export.create_document(setup.token, "Bilan", HTML),
+        lambda: setup.export.create_spreadsheet(setup.token, "T", WORKBOOK),
     ):
         setup.drive.clear_faults()
-        setup.drive.fail(operation=operation, times=1, **fault)  # type: ignore[arg-type]
+        setup.drive.fail(operation="files.create", times=1, **fault)  # type: ignore[arg-type]
         setup.sent.clear()
         done = await create()
         assert (done.outcome, done.url, done.token_refused) == (outcome, None, False)
@@ -131,33 +137,22 @@ async def test_token_refused_is_a_refusal_to_renew(setup: Setup) -> None:
 async def test_host_outside_the_list_is_never_reached(
     setup: Setup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert "sheets.googleapis.com" in GOOGLE_HOSTS
-    monkeypatch.setattr(export, "SHEETS_URL", "https://sheets.evil.example/v4/spreadsheets")
-    done = await setup.export.create_spreadsheet(setup.token, "Chiffres", TABS)
+    assert "sheets.googleapis.com" not in GOOGLE_HOSTS
+    monkeypatch.setattr(export, "UPLOAD_URL", "https://www.evil.example/upload/drive/v3/files")
+    done = await setup.export.create_spreadsheet(setup.token, "Chiffres", WORKBOOK)
     assert (done.outcome, done.url) == ("unreachable", None)
     assert setup.sent == []
 
 
-@pytest.mark.parametrize(
-    "answer",
-    [
-        pytest.param({"spreadsheetId": "1abcdefghijk", "spreadsheetUrl": "https://evil.example/x"}),
-        pytest.param(
-            {"spreadsheetId": "1abcdefghijk", "spreadsheetUrl": "http://docs.google.com/x"}
-        ),
-        pytest.param({"spreadsheetId": "1abcdefghijk"}),
-        pytest.param({"id": "../../evil"}),  # the Doc's identifier, not a Drive id
-    ],
-)
+@pytest.mark.parametrize("answer", [{}, {"id": "../../evil"}, {"id": "https://evil.example/x"}])
 async def test_link_is_checked(answer: dict[str, str]) -> None:
     """The link given back opens Google, nothing else: https, host `docs.google.com`. An answer
     that does not give one says the file may exist (`uncertain`)."""
     found = await _setup(lambda _: httpx.Response(200, json=answer))
     try:
-        if "id" in answer:
-            done = await found.export.create_document(found.token, "Bilan", HTML)
-        else:
-            done = await found.export.create_spreadsheet(found.token, "Chiffres", TABS)
+        doc = await found.export.create_document(found.token, "Bilan", HTML)
+        sheet = await found.export.create_spreadsheet(found.token, "Chiffres", WORKBOOK)
     finally:
         await found.export.aclose()
-    assert (done.outcome, done.url) == ("uncertain", None)
+    for done in (doc, sheet):
+        assert (done.outcome, done.url) == ("uncertain", None)

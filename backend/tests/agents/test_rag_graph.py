@@ -26,7 +26,7 @@ from app.agents.rag import graph as rag
 from app.agents.rag.citations import short_id
 from app.agents.rag.context import ModelCall, QueryEmbeddingError, RagContext, RetrievalError
 from app.agents.rag.graph import RagState
-from app.agents.rag.prompts import PASSAGES_BYTES, TABLE_RULE, answer_bytes
+from app.agents.rag.prompts import PASSAGES_BYTES, TABLE_REMINDER, TABLE_RULE, answer_bytes
 from app.agents.registry import AGENTS, AgentRegistry
 from app.core.llm import ModelEntry, classify_provider_error, reserved_micros
 from app.services.search import Passage
@@ -767,8 +767,9 @@ async def test_table_rule_in_every_writing_and_nowhere_else(
     assert all("asked for a table" not in str(messages) for messages in plain)
     assert "asked for a table" not in str(state)
     for without, with_rule, ruled in zip(plain, asked, given, strict=True):
-        assert with_rule[1:] == without[1:]
-        assert with_rule[0].content == str(without[0].content) + (TABLE_RULE if ruled else "")
+        assert with_rule[1:-1] == without[1:-1]
+        for place, added in ((0, TABLE_RULE), (-1, TABLE_REMINDER)):
+            assert with_rule[place].content == str(without[place].content) + (added * ruled)
 
 
 # --- Spec 013: what the answer costs, and a cut answer --------------------------------------------

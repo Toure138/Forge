@@ -42,7 +42,6 @@ EXPORT_SCOPES = set(expand_scopes(("openid", "email", DRIVE_FILE)))
 READ_SCOPES = set(expand_scopes(DRIVE_GRANT_SCOPES))
 TABLE = "| Pays | Ventes |\n|---|---|\n| France | 1 200 |"
 UPLOAD = "/upload/drive/v3/files"
-SHEETS = "/v4/spreadsheets"
 
 
 def scopes_of(google: FakeGoogle, request: DriveRequest) -> set[str]:
@@ -85,13 +84,12 @@ def test_only_creations_with_drive_file(
     assert send("spreadsheet").status_code == 201
     assert code_of(send("spreadsheet", "# Bilan")) == (422, "result_has_no_table")
     faults: list[tuple[str, dict[str, Any], str]] = [
-        ("files.create", {"kind": "refused", "reason": "storageQuotaExceeded"}, "export_refused"),
-        ("spreadsheets.create", {"kind": "network"}, "export_unreachable"),
-        ("files.create", {"kind": "timeout", "seconds": 21}, "export_uncertain"),
+        ("document", {"kind": "refused", "reason": "storageQuotaExceeded"}, "export_refused"),
+        ("spreadsheet", {"kind": "network"}, "export_unreachable"),
+        ("document", {"kind": "timeout", "seconds": 21}, "export_uncertain"),
     ]
-    for operation, fault, code in faults:
-        fake_drive.fail(operation=operation, times=1, **fault)
-        kind = "spreadsheet" if operation == "spreadsheets.create" else "document"
+    for kind, fault, code in faults:
+        fake_drive.fail(operation="files.create", times=1, **fault)
         assert code_of(send(kind)) == (503, code)
     fake_google.forget_access_tokens()
     assert code_of(send("document")) == (409, "export_reconnect_required")
@@ -112,26 +110,13 @@ def test_only_creations_with_drive_file(
     for request in creations:
         assert scopes_of(fake_google, request) == EXPORT_SCOPES
         assert (request.method, request.file_id) == ("POST", None)
-        if request.operation == "files.create":
-            assert request.path == UPLOAD
-            assert request.params == {"uploadType": "multipart", "fields": "id"}
-        else:
-            assert (request.operation, request.path, request.params) == (
-                "spreadsheets.create",
-                SHEETS,
-                {},
-            )
+        assert request.path == UPLOAD
+        assert request.params == {"uploadType": "multipart", "fields": "id"}
     # A title and a type: no folder (`parents`), no sharing, no other file named.
     for done in created(world):
         assert done.account == world.carole.email
     for request in creations:
-        if request.operation == "spreadsheets.create":
-            body = json.loads(request.body)
-            assert set(body) == {"properties", "sheets"}
-            assert set(body["properties"]) == {"title"}
-    documents = [r for r in creations if r.operation == "files.create"]
-    boundaries = [r.body.split(b"\r\n", 1)[0].decode()[2:] for r in documents]
-    for request, boundary in zip(documents, boundaries, strict=True):
+        boundary = request.body.split(b"\r\n", 1)[0].decode()[2:]
         content_type = f"multipart/related; boundary={boundary}"
         assert set(metadata_of(request, content_type)) == {"name", "mimeType"}
 

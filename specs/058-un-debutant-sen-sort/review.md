@@ -35,7 +35,7 @@ Avec l'accord de l'utilisateur, le 2027-01-01, Claude Haiku 5.5 seul, environ 0,
 ## Limites connues
 
 - Documents a répondu une fois « service indisponible », l'ordinateur étant saturé ; la même question a réussi ensuite.
-- Un tableau demandé à Documents peut revenir en liste.
+- Un tableau demandé à Documents pouvait revenir en liste. Corrigé ensuite (`table-rule-v2` : le tableau devient la règle, rappelée à la fin de la demande) ; non rejoué avec un vrai modèle.
 - Un parcours joué par l'agent ne remplace pas l'essai d'une vraie personne débutante.
 - Un serveur qui n'annonce aucun outil en lecture seule n'a pas de proposition : la liste des outils s'ouvre, comme avant.
 - Sans faits ni document, une demande qui visait un document sans le joindre reçoit une réponse directe.

@@ -4,6 +4,8 @@
 **Date** : 26 décembre 2026  
 **Spec** : [022](../../specs/022-envoyer-vers-google/spec.md)
 
+> Modifié par l'[ADR-0045](0045-un-tableur-google-cree-par-drive.md) : un Google Sheets se crée aussi par Drive, sans l'API Sheets.
+
 ## Contexte
 
 L'ADR-0002 (sixième amendement) exige un ADR avant toute nouvelle autorisation Google. La 022 est la première écriture de Forge hors de lui-même : créer un Google Doc ou un Google Sheet à partir du résultat d'un workflow, avec l'accord de la personne à chaque envoi.

@@ -132,7 +132,6 @@ def test_refusal_is_an_httpx_transport_error() -> None:
                 "oauth2.googleapis.com",
                 "www.googleapis.com",
                 "accounts.google.com",
-                "sheets.googleapis.com",  # spec 022: the creation of a Sheet
                 "gmail.googleapis.com",  # spec 023: reading mail
             }
         )

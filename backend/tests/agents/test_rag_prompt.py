@@ -30,6 +30,7 @@ from app.agents.rag.prompts import (
     RAG_PROMPT_VERSION,
     REMINDER,
     SYSTEM_PROMPT,
+    TABLE_REMINDER,
     TABLE_RULE,
     TABLE_RULE_VERSION,
     UNANSWERED_ANSWER,
@@ -377,22 +378,28 @@ def test_agent_instructions_version_is_pinned() -> None:
 
 # --- Spec 027: « Répondre avec un tableau » -------------------------------------------------------
 
-TABLE_RULE_FINGERPRINT = "bf4596f28fdf78a984b302230bd43f0e4cc6db4ee5eb1c853ba8ccff76208554"
+TABLE_RULE_FINGERPRINT = "cce9337e71147dee6f6826e3803f622a82c35d86167f43dc9e6c3eccadbc1dca"
+
+
+def reminded(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """The same messages, the last one with the reminder of a table at its end."""
+    *before, last = messages
+    return [*before, HumanMessage(f"{last.content}{TABLE_REMINDER}")]
 
 
 def test_table_rule_is_fixed() -> None:
-    """AC-9, AC-10 (FR-15): a fixed text, at the end of the system message, and nothing else
-    changes. Without the button, the messages are those of before."""
-    assert TABLE_RULE_VERSION == "table-rule-v1"
-    texts = f"{TABLE_RULE_VERSION}\0{TABLE_RULE}"
+    """AC-9, AC-10 (FR-15): fixed texts, at the end of the system message and of the request, and
+    nothing else changes. Without the button, the messages are those of before."""
+    assert TABLE_RULE_VERSION == "table-rule-v2"
+    texts = f"{TABLE_RULE_VERSION}\0{TABLE_RULE}\0{TABLE_REMINDER}"
     assert hashlib.sha256(texts.encode()).hexdigest() == TABLE_RULE_FINGERPRINT
 
     plain, asked = _messages(), _messages(as_table=True)
     assert asked[0].content == SYSTEM_PROMPT + TABLE_RULE
-    assert asked[1:] == plain[1:]
+    assert asked[1:] == reminded(plain[1:])
     configured = _messages(instructions="Tutoie.", as_table=True)
     assert configured[0].content == SYSTEM_PROMPT + INSTRUCTIONS_RULE + TABLE_RULE
-    assert configured[1:] == _messages(instructions="Tutoie.")[1:]
+    assert configured[1:] == reminded(_messages(instructions="Tutoie.")[1:])
     assert _fingerprint(_messages(as_table=False)) == MESSAGES_FINGERPRINT
 
 
@@ -408,7 +415,7 @@ def test_hostile_texts_never_enter_the_table_rule() -> None:
     without, asked = messages(False), messages(True)
     assert without[0].content == SYSTEM_PROMPT + INSTRUCTIONS_RULE
     assert asked[0].content == SYSTEM_PROMPT + INSTRUCTIONS_RULE + TABLE_RULE
-    assert asked[1:] == without[1:]
+    assert asked[1:] == reminded(without[1:])
 
 
 # --- Spec 042: the page shared by the browser copilot --------------------------------------------

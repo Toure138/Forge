@@ -33,6 +33,7 @@ title, the content, the file's identifier or link, a document's name nor the sea
 logged or put in an error (FR-26). The authorization to send itself never reaches this log (FR-25).
 """
 
+import asyncio
 import hashlib
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -93,6 +94,7 @@ from app.services.export_content import (
 )
 from app.services.google_grants import GoogleGrants, status_of
 from app.services.mail_connections import MailConnections
+from app.services.spreadsheet_file import spreadsheet_file
 from app.services.workflow_runs import Run
 
 ACTION: Final = "workflow_run.result_exported"
@@ -426,24 +428,29 @@ async def deliver(
 ) -> ResultExportDone:
     """Steps 8 to 10, for a result whose rights were just checked. `titles`: of its sources;
     `sheets`: what it gives for a spreadsheet."""
-    html = ""
+    content: str | bytes
     if body.kind == "document":
         sources = [Source(n, title) for n, title in titles.items()] if body.with_sources else []
         try:
-            html = document_of(sent, with_sources=body.with_sources, sources=sources).html
+            content = document_of(sent, with_sources=body.with_sources, sources=sources).html
+        except ResultTooLarge:
+            await deny_apart(services, ctx, journal, "result_too_large", now)
+    else:
+        try:
+            content = await asyncio.to_thread(spreadsheet_file, sheets)
         except ResultTooLarge:
             await deny_apart(services, ctx, journal, "result_too_large", now)
 
     connection, export_id = await _start(ctx, origin, body, journal, services, now)  # 8, 9
     try:
         exported: Exported | ResultExportErrorCode = await _create(
-            ctx, connection, body, html, sheets, services
+            ctx, connection, body, content, services
         )  # 10
     except Exception:  # a defect, an answer nobody foresaw: the file may exist (FR-24)
         log_event(
             "google_error",
             level=logging.ERROR,
-            operation="files.create" if body.kind == "document" else "spreadsheets.create",
+            operation="files.create",
             category="unexpected",
         )
         exported = Exported("uncertain")
@@ -591,8 +598,7 @@ async def _create(
     ctx: OrgContext,
     connection: ExportConnection,
     body: MissionExportRequest,
-    html: str,
-    sheets: list[dict[str, Any]],
+    content: str | bytes,
     services: Services,
 ) -> Exported | ResultExportErrorCode:
     """The access token of the authorization, then the creation: once. No connection is held."""
@@ -607,10 +613,10 @@ async def _create(
         return "export_not_authorized"
     except DriveError:
         return "export_unreachable"
-    if body.kind == "document":
-        exported = await services.google.create_document(token, body.title, html)
+    if isinstance(content, str):
+        exported = await services.google.create_document(token, body.title, content)
     else:
-        exported = await services.google.create_spreadsheet(token, body.title, sheets)
+        exported = await services.google.create_spreadsheet(token, body.title, content)
     if exported.token_refused:
         exports.tokens.forget(principal.user_id, refused=token)
         await exports.to_be_renewed(principal, connection)
