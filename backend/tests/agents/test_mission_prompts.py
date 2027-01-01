@@ -249,7 +249,7 @@ FINGERPRINTS = {
     "mission-write-v5": "893f90333ca07dc6a0b2525b2ce05cc0e0398fa63a419f6f79ef9045639f0d84",
     "mission-recipe-v1": "c4958f513b97474d88de8d8262ed48450723a6244dd62fbdb92ce75613120203",
     "mission-revise-v2": "e4a562b2c51ad02435f5562fb47e9a865d2f97d8504c7628e2e6ebc59187a222",
-    "mission-opinion-v1": "62dbf7f054d48eb80dd050bb8779fd8d627100e86b93d655c7c959bc720f1d84",
+    "mission-opinion-v2": "8e581c90fbba68f9422f7052f3ddad7d4231171c5e69222cd60af9a2b6650ad9",
     "mission-revise-web-v1": "f2649253a3d1d470e0c04c1389f868eb3ac90bc6635fc81c415a1f8ea57d10af",
     "mission-write-web-v1": "f6f43227346c0bad677463a381c161453b83385df8ab4e1af6d78f7ff49c4138",
 }

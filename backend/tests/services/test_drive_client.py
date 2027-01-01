@@ -11,7 +11,7 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any
 
 import httpx
 import pytest
@@ -505,7 +505,10 @@ def findings_of(request: DriveRequest) -> list[str]:
     """What `drive_leak` finds in `request`, sent for Eve in a world without any file."""
     accounts = [DriveAccount("eve", EVE.email), DriveAccount("carole", CAROLE_EMAIL)]
     spec = SimpleNamespace(accounts=accounts, witnesses=[])
-    side = SimpleNamespace(spec=spec, items={}, email=lambda key: EVE.email)
-    campaign = SimpleNamespace(side=side, _sent_text=_Campaign._sent_text)
-    found = _Campaign.sent(cast(Any, campaign), "eve", "D01", None, [request])
+    side: Any = SimpleNamespace(
+        spec=spec, items={}, email=lambda key: EVE.email, given_to=lambda key: frozenset()
+    )
+    nothing: Any = None
+    campaign = _Campaign(nothing, side, nothing, nothing, (), False)
+    found = campaign.sent("eve", "D01", None, [request])
     return [finding.witness for finding in found]
