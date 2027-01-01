@@ -71,7 +71,5 @@ class RecordFacts(BaseModel):
 
     @property
     def contradictory(self) -> bool:
-        """Several documents without needing any, or put together without being several."""
-        return (self.many_documents and not self.needs_documents) or (
-            self.synthesis and not self.many_documents
-        )
+        """Several documents without needing any."""
+        return self.many_documents and not self.needs_documents

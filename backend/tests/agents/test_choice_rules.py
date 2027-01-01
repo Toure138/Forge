@@ -67,7 +67,9 @@ COMPARE = {"many_documents": True, "synthesis": True}
         # Nothing recorded, or facts that contradict each other
         (None, Chosen("question", "fallback")),
         (facts(needs_documents=False, many_documents=True), Chosen("question", "fallback")),
-        (facts(synthesis=True, file=True), Chosen("question", "fallback")),
+        # « Compare les contrats Alpha et Beta », then with a Word document
+        (facts(synthesis=True), Chosen("question", "one_answer")),
+        (facts(synthesis=True, file=True), Chosen("mission", "several_steps")),
     ],
 )
 def test_each_line_of_the_table(found: RecordFacts | None, chosen: Chosen) -> None:
@@ -110,7 +112,6 @@ def test_a_mode_that_is_not_offered_gives_a_cheaper_one(
     [
         (None, "direct"),  # « Bonjour, que peux-tu faire ? », the model too slow
         (facts(needs_documents=False, many_documents=True), "direct"),
-        (facts(synthesis=True), "question"),  # they are needed: they are asked for
     ],
 )
 def test_without_facts_nor_anything_to_read_it_is_answered(
@@ -159,6 +160,8 @@ def test_an_action_is_proposed_only_when_it_is_clear() -> None:
             assert action_of(facts(action=kind, screen="members")) == Asked(kind)
     for screen in get_args(Screen):
         assert action_of(facts(action="open_screen", screen=screen)) == Asked("open_screen", screen)
+    # « Je veux un assistant pour mes ventes »: nothing runs, a form opens.
+    assert action_of(facts(action="make_agent", clear=False)) == Asked("make_agent")
     for not_one in (
         None,
         facts(),

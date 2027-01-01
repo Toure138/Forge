@@ -25,6 +25,9 @@ _CHEAPER: Final[dict[Mode, Mode]] = {
 }
 
 
+_RUNS: Final[frozenset[ActionKind]] = frozenset({"launch", "ask_agent"})
+
+
 @dataclass(frozen=True)
 class Chosen:
     """`strength`: of the model of the conversation. `suggested`: a mode that goes further."""
@@ -59,7 +62,8 @@ def choose(
         return _with_strength(_nearest(instead, offered), "mission_not_offered", facts)
     if not facts.needs_documents:
         return Chosen("direct", "no_document")
-    if facts.synthesis:
+    # Two or three documents, compared: one question reads them all, and costs less.
+    if facts.synthesis and facts.many_documents:
         return _with_strength(_nearest("analysis", offered), "several_documents", facts)
     return Chosen(_nearest("question", offered), "one_answer")
 
@@ -73,10 +77,12 @@ class Asked:
 
 
 def action_of(facts: RecordFacts | None) -> Asked | None:
-    """The action to propose before any answer, or None: without a clear one, the request is
-    answered. A request with several results or steps is a Mission, with one plan and one agreement
-    (FR-16)."""
-    if facts is None or not facts.clear or facts.action == "none":
+    """The action to propose before any answer, or None: the request is then answered. What runs
+    something must be clear; a screen or a form to fill in costs and records nothing. A request
+    with several results or steps is a Mission, with one plan and one agreement (FR-16)."""
+    if facts is None or facts.action == "none":
+        return None
+    if not facts.clear and facts.action in _RUNS:
         return None
     if facts.deliverables > 1 or facts.dependent_steps:
         return None

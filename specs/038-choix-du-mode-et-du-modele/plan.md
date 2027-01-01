@@ -25,7 +25,7 @@ Décision d'architecture : [ADR-0030](../../docs/adr/0030-des-faits-puis-une-reg
   | 6 | sinon | question | `one_answer` |
 
   La ligne 3 passe avant la ligne 4 : « Fais un Excel de ces chiffres » ne demande aucun document mais demande un fichier. Une demande peu claire ne part jamais en Mission.
-- Contradictions : plusieurs documents sans besoin de document ; synthèse sans plusieurs documents.
+- Contradiction : plusieurs documents sans besoin de document. Comparer deux ou trois documents n'en est pas une (jusqu'à `choice-v3`, si : « fais un Word qui compare Alpha et Beta » partait en simple question) : c'est une question, ou une Mission s'il faut un fichier.
 - Missions coupées (`MISSIONS_ENABLED`) : la ligne 3 donne « analyse » si plusieurs documents, sinon « question », règle `mission_not_offered`, dite à l'écran.
 - `reader.py` : un appel, sans second essai. La demande est coupée à 1 500 caractères (le début et la fin), échappée, dans sa zone. Sortie : ce qui reste sous 2 000 millionièmes de dollar après l'entrée comptée au maximum, 1 000 tokens au plus, 100 au moins ; sinon aucun appel. Raisonnement « low », chez Claude aussi. Abandon à 4 secondes. Toute erreur donne « pas de faits ».
 - Agent caché `choice` dans `AGENTS` : même passage payant que les autres (ADR-0015).
