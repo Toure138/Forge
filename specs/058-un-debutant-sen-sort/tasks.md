@@ -15,4 +15,4 @@
 - [x] T014 Revue de chaque module avec chaque rôle, dans l'application réelle aux services fictifs
 - [x] T015 Élément attendu écrit comme une phrase — `tests/agents/test_mission_plan.py` (AC-12)
 - [x] T016 Ce que l'assistant dit savoir faire — essai réel (AC-13)
-- [ ] T009 `review.md`, `check.ps1` complet, fusion
+- [x] T009 `review.md`, `check.ps1` complet, fusion

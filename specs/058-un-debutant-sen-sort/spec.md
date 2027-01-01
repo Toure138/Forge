@@ -1,7 +1,7 @@
 ---
 id: "058"
 title: Un débutant s'en sort
-status: in-progress
+status: done
 created: 2027-01-01
 owner: utilisateur
 ---

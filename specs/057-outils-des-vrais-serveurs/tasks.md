@@ -7,4 +7,4 @@
 - [x] T005 « Utiliser » choisit l'application — `initialServer.test.tsx`, `ApplicationsPanel.test.tsx` (AC-6)
 - [x] T006 Essai réel de la liste d'outils de Notion
 - [x] T007 Une vraie question posée à Notion par un modèle (Claude Haiku 5.5, accord de l’utilisateur)
-- [ ] T008 `review.md`, `check.ps1` complet, fusion
+- [x] T008 `review.md`, `check.ps1` complet, fusion

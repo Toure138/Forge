@@ -1,6 +1,6 @@
 # Revue de la spec 058 : un débutant s'en sort
 
-**Verdict : prête**, sous réserve du `check.ps1` complet avant toute fusion. Relecture du 2027-01-01.
+**Verdict : prête.** `check.ps1` complet vert le 2027-01-01 sur 25ae7cd, qui contient aussi la spec 057 : 9354 tests du backend, 2590 de l'interface. Relecture du 2027-01-01.
 
 `B` = `backend/tests/`, `F` = `frontend/src/features/`.
 
@@ -36,7 +36,6 @@ Avec l'accord de l'utilisateur, le 2027-01-01, Claude Haiku 5.5 seul, environ 0,
 
 - Documents a répondu une fois « service indisponible », l'ordinateur étant saturé ; la même question a réussi ensuite.
 - Un tableau demandé à Documents peut revenir en liste.
-
 - Un parcours joué par l'agent ne remplace pas l'essai d'une vraie personne débutante.
 - Un serveur qui n'annonce aucun outil en lecture seule n'a pas de proposition : la liste des outils s'ouvre, comme avant.
 - Sans faits ni document, une demande qui visait un document sans le joindre reçoit une réponse directe.
