@@ -5,6 +5,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -26,7 +27,7 @@ import { AuthProvider } from './features/auth/AuthProvider'
 import { LoginPage } from './features/auth/LoginPage'
 import { useAuth } from './features/auth/useAuth'
 import { ChatPanel } from './features/chat/ChatPanel'
-import { FORGE_AGENT } from './features/chat/ForgeConversation'
+import { FORGE_AGENT } from './features/chat/useChat'
 import {
   ConversationChangedContext,
   DraftMemoryContext,
@@ -34,7 +35,9 @@ import {
 } from './features/chat/chatDraft'
 import { SCREEN_LABELS } from './lib/forge'
 import { HistoryPanel } from './features/history/HistoryPanel'
+import { MissionNotice } from './features/history/MissionNotice'
 import { RecentConversations } from './features/history/RecentConversations'
+import { useMyMissions } from './features/history/useMyMissions'
 import { useRecent } from './features/history/useRecent'
 import { MyBrowsers } from './features/copilot/MyBrowsers'
 import { MyDrivePanel } from './features/drive/MyDrivePanel'
@@ -549,6 +552,13 @@ function OrganizationShell({
     organization.permissions.includes('conversations:manage_own'),
     historyVersion,
   )
+  // `visited` is another one at each change of screen.
+  const moment = useMemo(() => ({ visited, historyVersion }), [visited, historyVersion])
+  const missions = useMyMissions(
+    organization.id,
+    organization.permissions.includes('agents:use'),
+    moment,
+  )
   /** Spec 031: a decision about the support access, taken in the settings or in the banner. */
   const [supportVersion, setSupportVersion] = useState(0)
   const onSupportDecided = useCallback(() => setSupportVersion((version) => version + 1), [])
@@ -689,7 +699,12 @@ function OrganizationShell({
           <>
             {/* Shown below the sections, read before them: Tab goes from a section to its content. */}
             <div className="order-last empty:hidden">
-              <RecentConversations entries={recent} openedId={openedId} onOpen={openRecent} />
+              <RecentConversations
+                entries={recent}
+                openedId={openedId}
+                runningId={missions.mine.running?.conversation_id}
+                onOpen={openRecent}
+              />
             </div>
             <div className="flex flex-col gap-0.5">
               {tabList("Sections de l'organisation", mainTabs)}
@@ -717,6 +732,12 @@ function OrganizationShell({
           onStopped={onSupportDecided}
         />
       )}
+      <MissionNotice
+        mine={missions.mine}
+        openedId={openedId}
+        onOpen={openRecent}
+        onSeen={missions.see}
+      />
       {current === 'chat' && (
         // The chat has its own header: the agent and the conversation.
         <h1 tabIndex={-1} className="sr-only">

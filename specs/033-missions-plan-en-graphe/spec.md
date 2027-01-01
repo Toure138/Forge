@@ -70,7 +70,7 @@ Une **Mission** construit ce déroulé pour la demande : un modèle propose des 
 
 - **FR-15** : Forge DOIT exécuter les tâches une par une, dans un ordre qui respecte les dépendances. Une tâche ne reçoit que la demande, ses consignes et les résultats des tâches dont elle dépend.
 - **FR-16** : Une Mission DOIT respecter les limites d'un workflow : 20 documents, 600 pages, 30 minutes de travail, 5 $. Elle compte dans la règle « une seule exécution au travail par personne » (018, FR-14).
-- **FR-17** : La personne DOIT voir chaque tâche avec son état (en attente, en cours, finie, échouée, non faite) et pouvoir arrêter. Arrêter ou fermer la page ne lance plus aucun appel.
+- **FR-17** : La personne DOIT voir chaque tâche avec son état (en attente, en cours, finie, échouée, non faite) et pouvoir arrêter. Arrêter ne lance plus aucun appel. *(Modifiée par la [059](../059-une-mission-continue-sans-la-page/spec.md) : fermer la page n'arrête plus la Mission.)*
 - **FR-18** : Une tâche qui échoue DOIT être essayée une seconde fois. Après deux échecs, les tâches qui en dépendent sont « non faites ». Les autres continuent. Le résultat final est rédigé avec ce qui existe s'il reste au moins une source, et marqué « incomplet » avec ce qui manque.
 - **FR-19** : Le résultat DOIT suivre les règles des réponses sur documents : sources vérifiées et ouvrables, mise en forme (025), graphiques (027), documents lus en entier, en partie ou non lus (012, FR-9).
 

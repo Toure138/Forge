@@ -14,6 +14,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -60,6 +61,8 @@ QUESTIONS: Final = {
     2: ("Montrez-moi une page de votre cahier.", []),
 }
 
+WRITING_SECONDS = 6
+
 
 class NowClock(FakeClock):
     def now(self) -> datetime:
@@ -88,6 +91,7 @@ def reply(messages: list[BaseMessage]) -> Reply:
             suggested_questions=[FIRST, "Qui ne m'a pas encore payé ?"],
         )
     if messages[0].text == WRITE_PROMPT:  # of a Mission, whose sources are passages here
+        time.sleep(WRITING_SECONDS)  # long enough to leave its page, and to come back
         return free_reply(messages)
     if "RecordTable" in messages[0].text:
         rows = [["Awa", "12500", "Payé"], ["Koffi", "7500", "Payé"], ["Moussa", "4000", "Annulé"]]
@@ -227,6 +231,9 @@ def main(port: int, origin: str, world_file: Path) -> None:
         with conftest.connect_test_database("TEST_DATABASE_URL") as conn:
             world = World(clock, FakeGoogle(clock), conn, store=store).populate()
             world.populate_knowledge_bases()
+            conn.commit()
+            lease = ["Le préavis est de trois mois"]
+            world.indexed_document(world.contrats, lease, name="Bail.pdf")
             conn.commit()
             app = _application(world, clock, origin)
             sessions = {"admin": world.alice.session_token, "member": world.carole.session_token}

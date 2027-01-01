@@ -2,7 +2,11 @@
 
 GET  /missions/preparation-costs     -> the most a preparation can cost, for each model usable for
                                         them in the active organization
+GET  /missions/mine                  -> `MyMissions`: at work, and ended without their person (059)
 GET  /missions/{mission_id}          -> `MissionView`, with the offer of the moment
+GET  /missions/{mission_id}/follow   -> the run again, from its first event, then the rest (059);
+                                        409 `mission_not_running` when it is over
+POST /missions/{mission_id}/seen     -> 204: the person knows how it ended (059)
 POST /missions/{mission_id}/approve  -> the run, as Server-Sent Events (`api/mission_runs.py`)
 POST /missions/{mission_id}/refuse   -> 204: nothing was read, and nothing will be
 POST /missions/{mission_id}/stop     -> 204, even if it is over: no other call to the model
@@ -31,17 +35,19 @@ from collections.abc import Sequence
 from typing import Annotated, Final
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request, Response, status
 from sse_starlette.sse import EventSourceResponse
 
 from app.agents.mission.cost import preparation_micros
 from app.api import mission_runs
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
+from app.api.following import FollowingResponse, RunsAtWork
 from app.api.plan_runs import PlanRun
 from app.api.routes.agents import AgentsUse, approved_mission, mission_view, pay_mission
 from app.calculation.process import Answer
 from app.calculation.values import MAX_ROWS
 from app.core.authz import OrgContext, agent_not_found, require
+from app.core.errors import ApiError
 from app.db.context import RequestDb, RequestDbDep
 from app.schemas.calculations import (
     CalculationRows,
@@ -53,6 +59,7 @@ from app.schemas.missions import (
     ApproveMission,
     MissionOffer,
     MissionView,
+    MyMissions,
     PreparationCost,
     TaskModels,
 )
@@ -121,6 +128,20 @@ async def preparation_costs(
         )
         for entry in usable
     ]
+
+
+@router.get("/mine", name="my_missions", response_model=MyMissions)
+async def my_missions(
+    ctx: MissionsUse, db: RequestDbDep, clock: ClockDep, settings: SettingsDep, request: Request
+) -> MyMissions:
+    mine = await missions.mine(
+        db, ctx, now=clock.now(), retention_days=settings.conversation_retention_days
+    )
+    if mine.running is not None and mine.running.asks:
+        at_work: RunsAtWork = request.app.state.runs_at_work
+        run = at_work.get(mine.running.mission_id)
+        mine.running.asks = run is not None and not run.is_followed
+    return mine
 
 
 @router.get("/{mission_id}", name="get_mission", response_model=MissionView)
@@ -328,9 +349,34 @@ async def refuse_mission(
     await missions.refuse(db, mission_id, catalog=catalog, now=clock.now())
 
 
+@router.get("/{mission_id}/follow", name="follow_mission")
+async def follow_mission(
+    mission_id: UUID, ctx: MissionsUse, db: RequestDbDep, request: Request
+) -> EventSourceResponse:
+    await missions.find(db, mission_id)
+    at_work: RunsAtWork = request.app.state.runs_at_work
+    run = at_work.get(mission_id)
+    if run is None:
+        raise ApiError(409, "mission_not_running", "This Mission is not at work any more.")
+    return FollowingResponse(run)
+
+
+@router.post("/{mission_id}/seen", name="see_mission", status_code=status.HTTP_204_NO_CONTENT)
+async def see_mission(mission_id: UUID, ctx: MissionsUse, db: RequestDbDep) -> None:
+    await missions.seen(db, mission_id)
+
+
 @router.post("/{mission_id}/stop", name="stop_mission", status_code=status.HTTP_204_NO_CONTENT)
-async def stop_mission(mission_id: UUID, ctx: MissionsUse, db: RequestDbDep) -> None:
+async def stop_mission(
+    mission_id: UUID,
+    ctx: MissionsUse,
+    db: RequestDbDep,
+    request: Request,
+    background: BackgroundTasks,
+) -> None:
     await missions.stop(db, mission_id)
+    at_work: RunsAtWork = request.app.state.runs_at_work
+    background.add_task(at_work.stop, mission_id)  # once this is committed: its end reads it
 
 
 @router.post("/{mission_id}/sending", name="answer_sending", status_code=status.HTTP_204_NO_CONTENT)

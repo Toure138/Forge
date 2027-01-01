@@ -112,7 +112,11 @@ def test_questions_are_asked_once(desk: World) -> None:
 
 @pytest.mark.parametrize(
     ("outcome", "more"),
-    [("simple", {}), ("impossible", {"not_possible": ["Envoyer un message"]})],
+    [
+        ("simple", {}),
+        ("impossible", {"not_possible": ["Envoyer un message"]}),
+        ("impossible", {"assistant": True}),
+    ],
 )
 def test_nothing_to_approve(desk: World, outcome: str, more: dict[str, Any]) -> None:
     """FR-10: a simple request, or one that nothing here can do, says so, without any task."""
@@ -120,6 +124,7 @@ def test_nothing_to_approve(desk: World, outcome: str, more: dict[str, Any]) -> 
     shown = data_of(events_of(ask(desk_of(desk, models), desk.contrats)), "mission")
     assert (shown["status"], shown["tasks"], shown["offer"]) == (outcome, [], None)
     assert shown["not_possible"] == more.get("not_possible", [])
+    assert shown["assistant"] is more.get("assistant", False)  # spec 060
     (row,) = rows(desk, "missions")
     assert row["finished_at"] is not None
 

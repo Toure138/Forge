@@ -5,7 +5,7 @@
 ## Rejouer la démonstration
 
 ```powershell
-.\scripts\demo.ps1          # joue les six parcours, sur téléphone et ordinateur
+.\scripts\demo.ps1          # joue les sept parcours, sur téléphone et ordinateur
 .\scripts\demo.ps1 -Open    # ouvre Forge dans une fenêtre, en propriétaire, avec des données fictives
 ```
 
@@ -19,6 +19,7 @@ Il faut Docker, un `.env` avec les variables `TEST_*`, et Edge ou Chrome. Rien n
 | Brancher un serveur MCP (administrateur) | 9 actions, 6,3 s | 8 actions, 0,9 s | « Connecté » après un vrai échange avec le faux serveur |
 | Brancher une application avec une clé (administrateur) | 6 actions, 1,3 s | déjà branchée : « Gérer » | « Connecté », avec un faux serveur à l'adresse de Notion |
 | Se connecter à une application avec son compte (administrateur) | 7 actions, 3,6 s | 5 actions, 3,6 s : se déconnecter, puis revenir | « Connecté », après l'accord sur la page d'un éditeur fictif |
+| Quitter une mission au travail, puis la retrouver | 7 actions, 17,7 s | 7 actions, 9,9 s | Page rechargée : « Votre mission est terminée », ou la mission suivie depuis « Récentes », puis son résultat |
 
 Une action est un appui, une saisie ou un choix de fichier. Les durées sont celles d'un automate **avec un faux modèle** : un vrai modèle ajoute les siennes, et une personne lit. Sur téléphone, le quatrième parcours attend la première copie du registre.
 

@@ -1407,8 +1407,10 @@ async def test_interrupted_rag_stream_is_logged(kb_world: World) -> None:
     assert messages_of(world, world.eve, str(conversation["id"])) == []
 
 
-def asgi_scope(world: World, person: Person, path: str, body: bytes) -> dict[str, Any]:
-    """The ASGI scope of `person` who posts `body` to `path`, in Acme."""
+def asgi_scope(
+    world: World, person: Person, path: str, body: bytes, method: str = "POST"
+) -> dict[str, Any]:
+    """The ASGI scope of `person` who sends `body` to `path`, in Acme."""
     headers = [
         (b"host", b"testserver"),
         (b"content-type", b"application/json"),
@@ -1421,7 +1423,7 @@ def asgi_scope(world: World, person: Person, path: str, body: bytes) -> dict[str
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": "2.4"},
         "http_version": "1.1",
-        "method": "POST",
+        "method": method,
         "scheme": "https",
         "path": path,
         "raw_path": path.encode(),

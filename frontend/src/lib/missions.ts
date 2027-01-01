@@ -51,6 +51,10 @@ export function countTasks(states: readonly MissionTaskState[]): string {
     .join(', ')
 }
 
+/** Spec 060: what a request for an assistant is told. */
+export const MAKES_ASSISTANT = 'Un assistant se crée avec Forge, en quelques questions.'
+export const CANNOT_MAKE_ASSISTANT = "Vous n'avez pas la permission de créer un assistant."
+
 /** Spec 033, FR-10. */
 export const SIMPLE_REQUEST =
   "C'est une question simple : l'assistant Documents y répond sans plan à approuver."

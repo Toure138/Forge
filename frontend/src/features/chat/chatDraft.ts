@@ -25,6 +25,7 @@ export function createDraftMemory() {
   let arrival: Arrival | null = null
   let picking: Picking | null = null
   let server: string | null = null
+  let making: string | null = null
   return {
     text: () => text,
     keepText: (value: string) => {
@@ -54,6 +55,15 @@ export function createDraftMemory() {
     takeServer: () => {
       const asked = server
       server = null
+      return asked
+    },
+    /** « Forge » opens on the making of the assistant that this asks for (spec 060): once. */
+    askMaking: (request: string) => {
+      making = request
+    },
+    takeMaking: () => {
+      const asked = making
+      making = null
       return asked
     },
     /** The next discussion opens with data to choose (specs 051 and 052): once. */

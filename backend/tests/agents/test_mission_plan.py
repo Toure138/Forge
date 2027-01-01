@@ -188,6 +188,15 @@ async def test_simple_and_impossible_requests(bench: Bench) -> None:
     assert checked(silent, BASES, may_ask=True) == ("empty_text",)
 
 
+@pytest.mark.parametrize("outcome", ["impossible", "plan"])
+async def test_an_assistant_is_made_elsewhere(bench: Bench, outcome: str) -> None:
+    """Spec 060, AC-1: no plan, whatever else the model wrote, nor that Forge cannot make one."""
+    wanted = answer(outcome, tasks=THREE, not_possible=["Créer un assistant"], assistant=True)
+    found = await prepare(bench, FakeModels(default=[prepared(wanted)]))
+    assert found.outcome == "impossible"
+    assert found.plan == MissionPlan(understanding=UNDERSTOOD, assistant=True)
+
+
 @pytest.mark.parametrize(("web", "services"), [(False, False), (True, False), (True, True)])
 async def test_the_most_a_preparation_costs_is_known(
     bench: Bench, web: bool, services: bool

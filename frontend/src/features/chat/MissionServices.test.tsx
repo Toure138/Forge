@@ -90,7 +90,7 @@ async function planned(routes: Record<string, Handler | Handler[]> = {}, openMyD
     id: THREAD,
     model: PENDING.offer!.model,
     automatic: false,
-    waiting: { missionId: MISSION, request: 'Compare' },
+    waiting: { missionId: MISSION, request: 'Compare', onOver: vi.fn() },
   }
   render(
     <OpenMyDriveProvider value={openMyDrive}>

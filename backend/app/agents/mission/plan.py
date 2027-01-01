@@ -237,6 +237,11 @@ class PrepareMission(_Flat):
         description="plan and impossible: what the request asks for that Forge cannot do yet, 0 "
         "to 5 short sentences; at least one for impossible.",
     )
+    assistant: bool | None = Field(
+        default=None,
+        description="impossible only: true when the person wants an assistant to be made, to use "
+        "again; not a text about one.",
+    )
 
 
 # What the model is given when the plan may use the web (spec 037): the same tool, by its name.
@@ -306,6 +311,8 @@ def checked(
     not_possible = _sentences(answer.not_possible, MAX_SENTENCES)
     if understanding is None:
         return ("empty_text",)
+    if answer.assistant:  # whatever else was written: it is made elsewhere (spec 060)
+        return Prepared("impossible", MissionPlan(understanding=understanding, assistant=True))
     named = getattr(answer, "closed_services", None) or []
     needed = [cast(Closable, name.strip().lower()) for name in named]
     emails = bool(getattr(answer, "emails", None))

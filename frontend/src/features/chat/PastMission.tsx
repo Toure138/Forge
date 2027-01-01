@@ -1,6 +1,6 @@
 import type { MissionView } from '../../lib/api'
 import { useSaveAsMethod } from '../../lib/methodNavigation'
-import { ENDING_TITLES, PAST_MISSION, allTasks } from '../../lib/missions'
+import { ENDING_TITLES, MAKES_ASSISTANT, PAST_MISSION, allTasks } from '../../lib/missions'
 import { BUTTON } from '../agents/styles'
 import { Missing, NotPossible, Understood } from './MissionPlanCard'
 import { FoldedTasks, Revisions } from './MissionTasks'
@@ -16,6 +16,7 @@ export function PastMission({ mission }: { mission: MissionView }) {
       {status === 'impossible' && (
         <>
           {understanding !== null && <Understood of={understanding} />}
+          {mission.assistant && <p>{MAKES_ASSISTANT}</p>}
           <NotPossible mission={mission} />
         </>
       )}

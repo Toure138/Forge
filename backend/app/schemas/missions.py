@@ -229,7 +229,7 @@ class MissionPlan(_Strict):
     a presentation (spec 036); `deposit`: the person wants it in Google Docs or Sheets, which they
     confirm once they have it (spec 044, Q6); `emails`: they want emails, that Forge prepares from
     the result and that they send themselves (spec 041); `closed`: why the plan does without a
-    service that the request needs."""
+    service that the request needs; `assistant`: the person wants one to be made (spec 060)."""
 
     understanding: Understanding
     questions: Annotated[tuple[Sentence, ...], Field(max_length=MAX_QUESTIONS)] = ()
@@ -241,6 +241,7 @@ class MissionPlan(_Strict):
     deposit: ResultExportKind | None = None
     emails: bool = False
     closed: tuple[ServiceReason, ...] = ()
+    assistant: bool = False
 
     @model_validator(mode="after")
     def _each_task_waits_for_those_before(self) -> Self:
@@ -316,7 +317,7 @@ class MissionView(BaseModel):
     `instructions` and `expected` of its tasks are empty, but for the words of a web search.
     `tasks`: those of the plan; `added`: those of its revisions, in their order. `ending`: of a
     Mission that gave a result. `closed`: why the plan could not use, or can no longer use, a
-    service (spec 044, FR-2)."""
+    service (spec 044, FR-2). `assistant`: no plan, the person wants one to be made (spec 060)."""
 
     mission_id: UUID
     status: MissionStatus
@@ -336,6 +337,31 @@ class MissionView(BaseModel):
     expires_at: datetime
     from_method: MissionOrigin | None = None
     closed: list[ServiceReason] = []
+    assistant: bool = False
+
+
+class MissionAtWork(BaseModel):
+    """`asks`: it waits for an agreement that no page of its person shows."""
+
+    mission_id: UUID
+    conversation_id: UUID
+    request: str
+    asks: bool
+
+
+class MissionOver(BaseModel):
+    mission_id: UUID
+    conversation_id: UUID
+    request: str
+    completed: bool  # it gave a result
+
+
+class MyMissions(BaseModel):
+    """What the current person is told of their Missions outside of their conversations (spec 059):
+    the one at work, and those that ended without them."""
+
+    running: MissionAtWork | None
+    unseen: list[MissionOver]
 
 
 class ApproveMission(BaseModel):

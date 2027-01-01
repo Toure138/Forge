@@ -245,10 +245,10 @@ async def approval_page(app: FastAPI, world: World) -> tuple[str, Page]:
     return path, Page(app, world, f"{path}/approve", {"offer": shown["offer"]["fingerprint"]})
 
 
-@pytest.mark.parametrize(("stage", "how"), [("read", "stop"), ("write", "close")])
-async def test_stop_and_disconnect_end_the_mission(desk: World, stage: str, how: str) -> None:
-    """AC-8, FR-18: Carole stops, or closes the page, while the model works: no call follows,
-    nothing is recorded, and the end is logged once."""
+@pytest.mark.parametrize(("stage", "page_is"), [("read", "open"), ("write", "closed")])
+async def test_stop_ends_the_mission(desk: World, stage: str, page_is: str) -> None:
+    """AC-8, FR-18 (spec 059, AC-2): Carole stops while the model works, before her page or once it
+    is closed: the call is cut, none follows, nothing is recorded, and the end is logged once."""
     desk.indexed_document(desk.contrats, ["Préavis de trois mois"], name="Bail.pdf")
     worker = MissionWorker()
     blocked = worker.steps[stage] = Blocked(worker.steps[stage])
@@ -262,21 +262,22 @@ async def test_stop_and_disconnect_end_the_mission(desk: World, stage: str, how:
             tasks.start_soon(page.read)
             try:
                 await blocked.reached()
-                if how == "stop":
-                    assert (await Page(app, desk, f"{path}/stop").read()).status == 204
-                else:
+                if page_is == "closed":
                     page.closed.set()
                     await page.over.wait()
+                # Before the model answers: nothing waits for it.
+                assert (await Page(app, desk, f"{path}/stop").read()).status == 204
             finally:
                 blocked.release.set()
         assert "event: final" not in page.text
-        if how == "stop":
+        if page_is == "open":
             assert data_of(page.events, "error")["code"] == "mission_stopped"
+            assert page.events[-1][0] == "done"
         assert (await Page(app, desk, f"{path}/stop").read()).status == 204
         assert (await Page(app, desk, f"/api/missions/{uuid.uuid4()}/stop").read()).status == 404
     (row,) = rows(desk, "missions")
     assert (row["status"], row["lease_expires_at"]) == ("interrupted", None)
-    assert row["finished_at"] is not None
+    assert row["finished_at"] is not None and not row["unseen"]  # she knows
     assert rows(desk, "conversation_messages") == []
     assert mission_run(desk)["result"] == "interrupted"
     assert worker.stages == ["prepare", "read", "write"][: 2 if stage == "read" else 3]

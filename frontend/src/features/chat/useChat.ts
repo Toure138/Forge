@@ -32,6 +32,8 @@ export type AgentTarget =
 
 /** The agent that answers from knowledge bases (spec 004): its own events and its own screen. */
 export const RAG_AGENT = 'rag'
+/** « Forge », in the list of the agents; the server calls so the discussions, not an agent. */
+export const FORGE_AGENT = 'forge'
 
 /**
  * The answer of the RAG agent (FR-50, AC-60). The streamed text is an unverified DRAFT, kept only

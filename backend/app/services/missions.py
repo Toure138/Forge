@@ -45,11 +45,13 @@ from app.schemas.missions import (
     MAX_FULL_REQUEST,
     AnswerSending,
     Finding,
+    MissionAtWork,
     MissionBase,
     MissionEnding,
     MissionLimit,
     MissionOffer,
     MissionOrigin,
+    MissionOver,
     MissionPlan,
     MissionRevision,
     MissionStatus,
@@ -57,6 +59,7 @@ from app.schemas.missions import (
     MissionTool,
     MissionToolView,
     MissionView,
+    MyMissions,
     TaskModels,
     TaskState,
 )
@@ -380,6 +383,51 @@ async def outside_of(
     return kept
 
 
+_MOST_UNSEEN: Final = 5
+
+
+async def mine(db: RequestDb, ctx: OrgContext, *, now: datetime, retention_days: int) -> MyMissions:
+    """The current person's Mission at work, and those that ended without them, the last first
+    (spec 059), as long as their conversation is in the history."""
+    m, c = _missions, tables.conversations
+    statement = (
+        select(m.c.id, m.c.conversation_id, m.c.request, m.c.status, m.c.sending)
+        .select_from(m.join(c, c.c.id == m.c.conversation_id))
+        .where(_of_person(db), visible(ctx, now, retention_days))
+    )
+    at_work = statement.where(m.c.status == "running", m.c.lease_expires_at > now)
+    over = statement.where(m.c.unseen).order_by(m.c.finished_at.desc(), m.c.id).limit(_MOST_UNSEEN)
+    running = (await db.connection.execute(at_work)).one_or_none()
+    return MyMissions(
+        running=None
+        if running is None
+        else MissionAtWork(
+            mission_id=running.id,
+            conversation_id=running.conversation_id,
+            request=running.request,
+            asks=running.sending is not None and "agreed" not in running.sending,
+        ),
+        unseen=[
+            MissionOver(
+                mission_id=row.id,
+                conversation_id=row.conversation_id,
+                request=row.request,
+                completed=row.status == "completed",
+            )
+            for row in (await db.connection.execute(over)).all()
+        ],
+    )
+
+
+async def seen(db: RequestDb, mission_id: UUID) -> None:
+    """The person knows how their Mission ended; 404 for any other."""
+    await find(db, mission_id)
+    m = _missions
+    await db.connection.execute(
+        update(m).where(_of_person(db), m.c.id == mission_id, m.c.unseen).values(unseen=False)
+    )
+
+
 async def waits(db: RequestDb, conversation_id: UUID, *, now: datetime) -> bool:
     """Whether a message goes on with something in this conversation: questions, or a plan that is
     not that of a method (`next_preparation`)."""
@@ -686,14 +734,22 @@ async def close(
     mission_id: UUID,
     status: Literal["interrupted", "failed"],
     *,
+    unseen: bool = False,
     now: datetime,
 ) -> Literal["interrupted", "failed"] | None:
     """The end of a Mission without a result, for its stream: how it ended, which the caller logs in
     this same transaction. « interrupted », whatever `status`, once its person stopped it. None: its
-    end is already logged."""
+    end is already logged. `unseen`: no page of the person shows it; that it was stopped, they
+    know."""
     await person_runs.lock(db)
     if await _change(
-        db, mission_id, "running", status=status, lease_expires_at=None, finished_at=now
+        db,
+        mission_id,
+        "running",
+        status=status,
+        unseen=unseen,
+        lease_expires_at=None,
+        finished_at=now,
     ):
         return status
     m = _missions
@@ -724,12 +780,13 @@ async def finish(
     web: WebUse | None = None,
     outside: KeptOutside | None = None,
     executed: MissionPlan | None = None,
+    unseen: bool = False,
     now: datetime,
 ) -> UUID | None:
     """Record the verified result, in one transaction: the exchange, the states of the tasks, how
     each document was read, what gives its calculations again, and what it took from the `web` and
     from `outside`. `executed`: the plan that really gave the result, when it is not the one
-    approved (spec 039).
+    approved (spec 039). `unseen`: no page of the person shows it (spec 059).
     `citations` and `readings`: of documents only. Returns the id of the answer;
     None, with nothing written, if the Mission is not at work any more."""
     await person_runs.lock(db)
@@ -751,6 +808,7 @@ async def finish(
         mission.id,
         "running",
         status="completed",
+        unseen=unseen,
         lease_expires_at=None,
         finished_at=now,
         task_states=list(states),
@@ -928,6 +986,7 @@ def view(
         deposit=plan.deposit,
         emails=plan.emails,
         closed=list(dict.fromkeys([*plan.closed, *closed])),
+        assistant=plan.assistant,
         revisions=list(mission.revisions),
         added=states[len(plan.tasks) :],
         ending=mission.ending,

@@ -1704,6 +1704,8 @@ missions = Table(
     # Spec 040 (migration 0035): of this plan; null, those of its conversation.
     Column("model_id", Text),
     Column("automatic", Boolean),
+    # Spec 059 (migration 0050): it ended while no page of its person followed it.
+    Column("unseen", Boolean, nullable=False, server_default=text("false")),
     CheckConstraint("(model_id IS NULL) = (automatic IS NULL)", name="model"),
     _conversation_fk(),
     CheckConstraint(

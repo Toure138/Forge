@@ -74,7 +74,7 @@ async function running(routes: Record<string, Handler | Handler[]> = {}) {
     id: 'conv',
     model: PENDING.offer!.model,
     automatic: false,
-    waiting: { missionId: MISSION, request: 'Compare' },
+    waiting: { missionId: MISSION, request: 'Compare', onOver: vi.fn() },
   }
   render(<MissionConversation orgId="org-acme" initial={initial} />)
   await userEvent.click(await screen.findByRole('button', { name: 'Approuver et lancer' }))
@@ -104,7 +104,7 @@ it('le plan montre les mots envoyés et les adresses, sans base (AC-4)', async (
   render(
     <MissionConversation
       orgId="org-acme"
-      initial={{ id: 'conv', model: PENDING.offer!.model, automatic: false, waiting: { missionId: MISSION, request: 'Compare' } }}
+      initial={{ id: 'conv', model: PENDING.offer!.model, automatic: false, waiting: { missionId: MISSION, request: 'Compare', onOver: vi.fn() } }}
     />,
   )
   const plan = within(await screen.findByRole('region', { name: 'Plan à approuver' }))

@@ -1710,6 +1710,8 @@ export interface MissionView {
   emails: boolean
   /** The services that the plan could not use, or can no longer use. */
   closed: ServiceReason[]
+  /** The person wants an assistant: no plan, it is made elsewhere (spec 060). */
+  assistant: boolean
   revisions: MissionRevision[]
   /** Where the tasks of the revisions are, in their order. */
   added: MissionTaskState[]
@@ -1723,6 +1725,24 @@ export interface MissionView {
    * `expected` of its tasks are empty, but for the words of a web search.
    */
   from_method: MissionOrigin | null
+}
+/** At work outside of its page (spec 059). `asks`: it waits for an agreement that no page shows. */
+export interface MissionAtWork {
+  mission_id: string
+  conversation_id: string
+  request: string
+  asks: boolean
+}
+/** Ended without its person. `completed`: it gave a result. */
+export interface MissionOver {
+  mission_id: string
+  conversation_id: string
+  request: string
+  completed: boolean
+}
+export interface MyMissions {
+  running: MissionAtWork | null
+  unseen: MissionOver[]
 }
 export type MissionOrigin = 'own' | 'received'
 export interface ApproveMission {
@@ -4002,6 +4022,7 @@ function toMissionView(payload: Record<string, unknown>): MissionView | null {
     deposit,
     emails: payload.emails === true,
     closed,
+    assistant: payload.assistant === true,
     revisions,
     added,
     ending,
@@ -4688,8 +4709,9 @@ async function* streamEvents<T>(
   body: unknown,
   read: (event: string, data: string) => T | null,
   signal: AbortSignal | undefined,
+  method: 'GET' | 'POST' = 'POST',
 ): AsyncGenerator<T> {
-  const res = await request(path, { method: 'POST', orgId, body, signal })
+  const res = await request(path, { method, orgId, body, signal })
   if (res.body === null) throw new ApiError(res.status, 'http_error', 'Empty stream.')
   for await (const msg of readSSE(res.body)) {
     if (msg.event === 'error' && toPayload(msg.data)?.code === ORGANIZATION_SUSPENDED) {
@@ -4794,6 +4816,29 @@ export function approveMission(
 ): AsyncGenerator<MissionEvent> {
   const body: ApproveMission = { offer: fingerprint }
   return streamEvents(`/missions/${id(missionId)}/approve`, orgId, body, toMissionEvent, signal)
+}
+
+/**
+ * The events of a Mission at work, from the first one, then the rest (spec 059): nothing is run nor
+ * paid again. 409 `mission_not_running`: it is over, and the conversation has what it gave.
+ */
+export function followMission(
+  orgId: string,
+  missionId: string,
+  signal?: AbortSignal,
+): AsyncGenerator<MissionEvent> {
+  const path = `/missions/${id(missionId)}/follow`
+  return streamEvents(path, orgId, undefined, toMissionEvent, signal, 'GET')
+}
+
+/** What I am told of my Missions outside of their conversations (spec 059). */
+export function listMyMissions(orgId: string, signal?: AbortSignal): Promise<MyMissions> {
+  return requestJson('/missions/mine', { orgId, signal })
+}
+
+/** I know how it ended: told no more, on any device. */
+export function seeMission(orgId: string, missionId: string): Promise<void> {
+  return requestVoid(`/missions/${id(missionId)}/seen`, { method: 'POST', orgId })
 }
 
 export function refuseMission(orgId: string, missionId: string): Promise<void> {

@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.agents.capabilities import actions
 from app.agents.capabilities import registry as capabilities
 from app.agents.registry import AgentRegistry
+from app.api.following import RunsAtWork
 from app.api.routes import (
     agent_guide,
     agents,
@@ -231,6 +232,7 @@ def create_app(
             )
             yield
         finally:
+            await app.state.runs_at_work.close()  # their end is written: before the engine
             await app.state.immediate_reading.close()
             await drive_http.aclose()
             await google_http.aclose()
@@ -244,6 +246,7 @@ def create_app(
         openapi_url="/openapi.json" if docs else None,
     )
     app.state.settings = settings
+    app.state.runs_at_work = RunsAtWork()  # spec 059
     app.state.tool_limits = mcp_limits if mcp_limits is not None else ToolLimits()
     app.state.tool_secret_cipher = SecretCipher.from_settings(settings)
     app.state.catalog = catalog

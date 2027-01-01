@@ -7,12 +7,13 @@ import {
 } from '../../lib/api'
 import { MISSION_PROBLEM_MESSAGES, messageFor } from '../../lib/errors'
 import { readCount } from '../../lib/format'
-import { ENDING_TITLES, SIMPLE_REQUEST, allTasks } from '../../lib/missions'
+import { CANNOT_MAKE_ASSISTANT, ENDING_TITLES, MAKES_ASSISTANT, SIMPLE_REQUEST, allTasks } from '../../lib/missions'
 import { formatSpending } from '../../lib/models'
+import { useForgeNavigation } from '../../lib/forgeNavigation'
 import { BUTTON } from '../agents/styles'
 import { AnalysisResult } from './AnalysisResult'
 import { BasesChoice, ModelChoice } from './BasesAndModel'
-import { ChatDraftContext } from './chatDraft'
+import { ChatDraftContext, DraftMemoryContext } from './chatDraft'
 import { NoSharedAgent } from './ChatFrame'
 import { ConversationFrame, RequestTitle } from './ConversationFrame'
 import { Missing, MissionPlanCard, NotPossible, Understood } from './MissionPlanCard'
@@ -25,7 +26,7 @@ import { TryAgain } from './TryAgain'
 import { Ending, Notices } from './TurnParts'
 import { useArrival } from './useArrival'
 import { useBasesAndModel } from './useBasesAndModel'
-import { RAG_AGENT } from './useChat'
+import { FORGE_AGENT, RAG_AGENT } from './useChat'
 import { OpenedAnswerContext } from './useCitationViewer'
 import { useFollowEnd } from './useFollowEnd'
 import { type MissionStart, type MissionState, type MissionTurn, useMission } from './useMission'
@@ -145,15 +146,19 @@ function isQuestion({ state }: MissionTurn): boolean {
   return state.status === 'answered' && state.mission.status === 'asking'
 }
 
-/** A request and what came of it. `tryAgain`: under a failure. `line`, `onQuestion`: of a discussion with « Forge » (spec 040),
- * how it is treated, and the question asked there when a plan is not needed. */
-export function MissionExchange({ orgId, turn, mission, line, tryAgain, onQuestion }: {
+type OnMake = ((request: string) => void) | null
+
+/** A request and what came of it. `tryAgain`: under a failure. `line`, `onQuestion`, `onMake`: of a discussion with « Forge »
+ * (spec 040), how it is treated, the question asked there when a plan is not needed, and the assistant
+ * made there, null without the permission. */
+export function MissionExchange({ orgId, turn, mission, line, tryAgain, onQuestion, onMake }: {
   orgId: string
   turn: MissionTurn
   mission: ReturnType<typeof useMission>
   line?: ReactNode
   tryAgain?: ReactNode
   onQuestion?: (request: string) => void
+  onMake?: OnMake
 }) {
   return (
     <div data-turn className="mb-9 scroll-mt-6">
@@ -167,6 +172,7 @@ export function MissionExchange({ orgId, turn, mission, line, tryAgain, onQuesti
           model={mission.model?.display_name}
           actions={mission}
           onQuestion={onQuestion}
+          onMake={onMake}
         />
         {tryAgain}
       </div>
@@ -195,12 +201,13 @@ function usePreparationCosts(orgId: string) {
       ?.max_cost_usd
 }
 
-function Turn({ orgId, turn: { request, state }, model, actions, onQuestion }: {
+function Turn({ orgId, turn: { request, state }, model, actions, onQuestion, onMake }: {
   orgId: string
   turn: MissionTurn
   model: string | undefined
   actions: Pick<ReturnType<typeof useMission>, 'approve' | 'refuse' | 'answer' | 'stop'>
   onQuestion?: (request: string) => void
+  onMake?: OnMake
 }) {
   switch (state.status) {
     case 'resuming':
@@ -230,7 +237,11 @@ function Turn({ orgId, turn: { request, state }, model, actions, onQuestion }: {
         />
       )
     case 'answered':
-      return <WithoutPlan request={request} mission={state.mission} onQuestion={onQuestion} />
+      return state.mission.assistant ? (
+        <ToMake request={request} onMake={onMake} />
+      ) : (
+        <WithoutPlan request={request} mission={state.mission} onQuestion={onQuestion} />
+      )
     case 'running':
       return (
         <Running
@@ -283,6 +294,35 @@ function Turn({ orgId, turn: { request, state }, model, actions, onQuestion }: {
   }
 }
 
+/** An assistant is made with « Forge » (spec 060), with the request as it was written. */
+function ToMake({ request, onMake }: { request: string; onMake?: OnMake }) {
+  const zone = useArrival<HTMLDivElement>()
+  const draft = useContext(ChatDraftContext)
+  const shared = useContext(DraftMemoryContext)
+  const navigation = useForgeNavigation()
+  const memory = draft?.memory ?? shared
+  const isHere = draft?.agents.some((agent) => agent.key === FORGE_AGENT) ?? false
+  const elsewhere =
+    memory !== null && navigation?.offers('agents') === true
+      ? () => {
+          memory.askMaking(request)
+          if (draft !== null && isHere) draft.choose(FORGE_AGENT, 'field')
+          else navigation.open({ to: 'assistant', id: FORGE_AGENT })
+        }
+      : null
+  const make = onMake === undefined ? elsewhere : onMake
+  return (
+    <div ref={zone} tabIndex={-1} className="scroll-my-6 space-y-4 outline-none">
+      <p>{make === null ? CANNOT_MAKE_ASSISTANT : MAKES_ASSISTANT}</p>
+      {make !== null && (
+        <button type="button" onClick={() => make(request)} className={BUTTON}>
+          Créer l'assistant
+        </button>
+      )}
+    </div>
+  )
+}
+
 /** The questions of Forge, or why there is nothing to approve (FR-6, FR-9, FR-10). */
 function WithoutPlan({ request, mission, onQuestion }: {
   request: string
@@ -320,11 +360,12 @@ function WithoutPlan({ request, mission, onQuestion }: {
   )
 }
 
-function Running({ state: { mission, states, revisions, reads, redone, asked, stopping }, onAnswer, onStop }: {
+function Running({ state: { mission, states, revisions, reads, redone, asked, stopping, notStopped }, onAnswer, onStop }: {
   state: Extract<MissionState, { status: 'running' }>
   onAnswer: OnAnswer
   onStop: () => void
 }) {
+  const refusalMessage = useRefusalMessage()
   const tasks = allTasks(mission.tasks, revisions)
   const running = tasks.filter((_, place) => states[place] === 'running')
   // Between two tasks, the next one: the words announced do not go back and forth.
@@ -347,11 +388,15 @@ function Running({ state: { mission, states, revisions, reads, redone, asked, st
         step={now.map((task) => task.name).join(', ') || 'Vérification du résultat'}
         details={read === null ? [place] : [place, readCount(read.done, read.total)]}
         read={read}
-        hint="Quitter cet écran arrête la mission."
         stopping={stopping}
         onStop={onStop}
         takesFocus
       />
+      {notStopped !== null && (
+        <p role="alert" className="text-danger">
+          {refusalMessage(notStopped, undefined)}
+        </p>
+      )}
       {asked !== null && <Sending asked={asked} onAnswer={onAnswer} />}
       <div role="status">
         <Revisions revisions={revisions} expected={mission.expected_items} />

@@ -10,6 +10,9 @@ and `done`. When neither answer of the model can be proposed: `error` `mission_n
 tasks are added, `final`, `done`. `sending` (`MissionSending`, spec 037) asks the person whether an
 exact text may leave for the web, or which emails, events or calls they agree to (spec 044),
 answered by `POST /missions/{id}/sending`; `sending_over` says that it is not asked any more.
+
+The run goes on without the page (`following.py`, spec 059): only `POST /missions/{id}/stop`, its
+own end or that of the server ends it. `GET /missions/{id}/follow` gives the same events again.
 """
 
 import asyncio
@@ -38,6 +41,7 @@ from app.agents.mission.crew import Team
 from app.agents.mission.offered import NOTHING, Offered
 from app.agents.mission.plan import Prepared
 from app.api.events import sse
+from app.api.following import FollowedRun, FollowingResponse, RunsAtWork
 from app.api.plan_runs import (
     COMMON_MESSAGES,
     ApprovedStream,
@@ -145,9 +149,16 @@ def execution(
     account: PrepaidAccount,
     rule: ApprovedRule | None = None,
 ) -> EventSourceResponse:
-    """The stream of a Mission that is `running`: from here on, it ends with this response.
-    `account` holds what its approval set aside; `rule`: the one its emails may leave by."""
-    return response(_Execution(run, mission, approved_at, account, rule))
+    """The stream of a Mission that is `running`: it starts with this response, and goes on without
+    it. `account` holds what its approval set aside; `rule`: the one its emails may leave by."""
+    stream = _Execution(run, mission, approved_at, account, rule)
+    stopped = {"code": CODES.stopped, "message": MESSAGES[CODES.stopped]}
+    followed = FollowedRun(
+        stream.events(), stream.interrupted, (sse("error", stopped), sse("done", {}))
+    )
+    stream.is_followed = lambda: followed.is_followed
+    at_work: RunsAtWork = run.state.runs_at_work
+    return FollowingResponse(followed, lambda: at_work.start(mission.id, followed))
 
 
 def _tasks(
@@ -267,6 +278,7 @@ class _Execution(ApprovedStream):
     outputs = ("done",)
     told = frozenset({"step", "revision", "sending", "sending_over"})
     codes, messages = CODES, MESSAGES
+    is_followed: Callable[[], bool]  # a page shows it now: its end is seen (spec 059)
 
     def __init__(
         self,
@@ -385,7 +397,9 @@ class _Execution(ApprovedStream):
     async def _close_row(
         self, db: RequestDb, status: Unfinished, now: datetime
     ) -> Unfinished | None:
-        return await missions.close(db, self._mission.id, status, now=now)
+        return await missions.close(
+            db, self._mission.id, status, unseen=not self.is_followed(), now=now
+        )
 
     def _context(self) -> Executing:
         settings = self.run.state.settings
@@ -614,6 +628,7 @@ class _Execution(ApprovedStream):
             web=web,
             outside=None if outside is None else outside[1],
             executed=done.executed,
+            unseen=not self.is_followed(),
             now=self.run.state.clock.now(),
         )
         if message_id is None:  # stopped, or replaced, during the last step

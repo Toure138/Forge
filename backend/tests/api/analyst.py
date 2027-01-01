@@ -149,7 +149,7 @@ def rows(world: World, table: str, person: Person | None = None) -> list[dict[st
 
 
 class Page:
-    """What a person's page does without waiting for the answer: a POST, straight through ASGI,
+    """What a person's page does without waiting for the answer: a request, straight through ASGI,
     whose messages can be read as they come, and which can be closed. The lifespan of `app` runs."""
 
     def __init__(
@@ -160,11 +160,12 @@ class Page:
         body: dict[str, Any] | None = None,
         *,
         person: Person | None = None,
+        method: str = "POST",
         on_message: Callable[[dict[str, Any]], None] = lambda message: None,
     ) -> None:
         content = json.dumps(body or {}).encode()
         self.app, self._content, self._on_message = app, content, on_message
-        self._scope = asgi_scope(world, person or world.carole, path, content)
+        self._scope = asgi_scope(world, person or world.carole, path, content, method)
         self.messages: list[dict[str, Any]] = []
         self.closed = asyncio.Event()  # by the person
         self.over = asyncio.Event()  # for the server

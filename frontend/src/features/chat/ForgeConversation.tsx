@@ -47,9 +47,6 @@ import { useForgeBases } from './useForgeBases'
 import { type MissionStart, useMission } from './useMission'
 import { usePickers } from './usePickers'
 
-/** Its key in the list of the agents; the server calls so the discussions, not an agent. */
-export const FORGE_AGENT = 'forge'
-
 /** Its hyphen does not break: « voulez- » is never left alone at the end of a line. */
 export const HOME_TITLE = "Bonjour, que voulez\u2011vous faire aujourd'hui ?"
 
@@ -91,7 +88,7 @@ interface Props {
   canAttach: boolean
   /** `configured_agents:create`. */
   canMakeAgent?: boolean
-  /** Opened again from the history, with its exchanges; `waiting`: its Mission that still waits. */
+  /** Opened again from the history, with its exchanges; `waiting`: its Mission that waits or works. */
   initial?: { view: ConversationView; waiting: MissionStart['waiting'] }
   past?: ReactNode
   onNewConversation?: () => void
@@ -168,6 +165,17 @@ export function ForgeConversation({
 
   // Making an assistant (spec 049): `tried` holds the id of the guide whose card was tried.
   const guide = useAssistantGuide(orgId, canMakeAgent && agents.includes(RAG_AGENT))
+  // From « Mission » (spec 060): the assistant asked for there.
+  const startGuide = useRef(guide.start)
+  useEffect(() => {
+    startGuide.current = guide.start
+  })
+  const isGuideRead = guide.isRead
+  useEffect(() => {
+    if (!isGuideRead) return
+    const request = memory?.takeMaking() ?? null
+    if (request !== null) void startGuide.current({ request })
+  }, [memory, isGuideRead])
   const [tried, setTried] = useState<string | null>(null)
   const [writing, setWriting] = useState(0)
 
@@ -621,6 +629,13 @@ export function ForgeConversation({
                     onQuestion={(request) => {
                       if (!isBusy) void again(request, { mode: 'question', modelId: null })
                     }}
+                    onMake={
+                      canMake
+                        ? (request) => {
+                            if (!isBusy) void guide.start({ request, ...placeOf(discussion.id) })
+                          }
+                        : null
+                    }
                   />
                 )
               case 'proposal': {

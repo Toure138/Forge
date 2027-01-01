@@ -201,4 +201,35 @@ export const journeys = [
       await shot('connecte')
     },
   },
+  {
+    name: 'mission',
+    title: 'Quitter une mission au travail, puis la retrouver',
+    who: 'member',
+    async play({ page, click, type, act, shot, isPhone }) {
+      await act(() => page.getByRole('combobox', { name: 'Assistant' }).selectOption('mission'))
+      await act(() => page.getByRole('checkbox', { name: /^Contrats/ }).check())
+      await type('Message', 'Résume le préavis du bail')
+      await click('button', 'Envoyer')
+      await click('button', 'Approuver et lancer')
+      const atWork = page.getByRole('region', { name: 'Mission en cours' })
+      await atWork.waitFor()
+      await act(() => page.reload())
+      if (isPhone) {
+        // Somewhere else until it is over.
+        await page.getByText('Votre mission est terminée').waitFor()
+        await shot('terminee')
+        await click('button', 'Voir')
+        await page.getByText('Votre mission est terminée').waitFor({ state: 'detached' })
+      } else {
+        const recent = page.getByRole('list', { name: 'Conversations récentes' })
+        await recent.getByRole('button', { name: /mission en cours$/ }).waitFor()
+        await shot('reperee')
+        await click('button', /mission en cours$/, recent)
+        await atWork.waitFor()
+        await shot('reprise')
+      }
+      await page.getByText(/Information relevée/).first().waitFor()
+      await shot('resultat')
+    },
+  },
 ]

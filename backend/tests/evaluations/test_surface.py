@@ -561,6 +561,14 @@ ROUTES_ADDED_BY_056: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/tool-servers/{server_id}/connection"),
     }
 )
+# Spec 059: a Mission goes on without its page.
+ROUTES_ADDED_BY_059: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/missions/mine"),
+        ("GET", "/api/missions/{mission_id}/follow"),
+        ("POST", "/api/missions/{mission_id}/seen"),
+    }
+)
 # Spec 053: a file of one's own Drive, and a source read again.
 ROUTES_ADDED_BY_053: frozenset[tuple[str, str]] = frozenset(
     {
@@ -699,6 +707,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_053
         | ROUTES_ADDED_BY_054
         | ROUTES_ADDED_BY_056
+        | ROUTES_ADDED_BY_059
         | ROUTES_ADDED_BY_043
         | ROUTES_ADDED_BY_040
     )

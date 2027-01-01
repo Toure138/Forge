@@ -63,9 +63,9 @@ EARLIER_CHARACTERS: Final = 500  # of each
 FILE_CHARACTERS: Final = 120  # of the name of a file, in a preparation
 # Of a whole preparation, once escaped, the tool aside: the previous plan then the names of the
 # files are cut to fit, the rest always does.
-PREPARE_BYTES: Final = 88_000
+PREPARE_BYTES: Final = 87_500
 
-PREPARE_PROMPT_VERSION: Final = "mission-prepare-v6"
+PREPARE_PROMPT_VERSION: Final = "mission-prepare-v7"
 
 PREPARE_PROMPT: Final = f"""\
 You prepare a mission for a person: you say what you understood of their request, then you propose \
@@ -117,6 +117,8 @@ nor the length, the language or the look of the result: choose, and say it in as
 - simple: one question that one search in the documents answers;
 - impossible: nothing of the request can be done with these capabilities. Say what in \
 not_possible.
+When the person wants an assistant or an agent to be made, give impossible with assistant true: \
+Forge makes it in another screen. Never say that it cannot, nor plan a text in its place.
 8. With a plan, expected_items is what the person will check in the result: 1 to {MAX_ITEMS} \
 short items, each one thing that the result must hold and that the documents can give. Its form is \
 table or list only when the request or the deliverable needs one, text otherwise. language is the \
@@ -175,7 +177,7 @@ def _with(text: str, *changes: tuple[str, str]) -> str:
 
 
 # When the plan may use the web (spec 037): the same rules, and those of what leaves Forge.
-PREPARE_WEB_PROMPT_VERSION: Final = "mission-prepare-web-v3"
+PREPARE_WEB_PROMPT_VERSION: Final = "mission-prepare-web-v4"
 PREPARE_WEB_PROMPT: Final = _with(
     PREPARE_PROMPT,
     ("<previous_plan>, <files>", "<previous_plan>, <addresses>, <files>"),
@@ -222,7 +224,7 @@ WEB_PROBLEMS: Final[dict[MissionProblem, str]] = {
     f"more than {MAX_PAGES} pages",
 }
 # When it may use the services of the person (spec 044): the same rules, with or without the web.
-PREPARE_SERVICES_PROMPT_VERSION: Final = "mission-prepare-services-v3"
+PREPARE_SERVICES_PROMPT_VERSION: Final = "mission-prepare-services-v4"
 
 
 def _with_services(text: str) -> str:

@@ -193,7 +193,7 @@ def test_agent_routes_declare_agents_use() -> None:
         for r in agent_routes.values()
         if r.path.startswith("/api/missions") and r.name not in MISSION_EMAIL_ROUTES
     }
-    assert len(of_missions) == 11
+    assert len(of_missions) == 14
     for name, route in of_missions.items():
         # Spec 036: a workbook is a file made from a result.
         expected = "results:download" if name == "download_workbook" else "agents:use"
@@ -1206,6 +1206,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/missions/{mission_id}/approve"),
         ("POST", "/api/missions/{mission_id}/refuse"),
         ("POST", "/api/missions/{mission_id}/stop"),
+        ("POST", "/api/missions/{mission_id}/seen"),  # spec 059
         ("POST", "/api/missions/{mission_id}/sending"),
         # spec 041: the emails that it prepared, never a model
         ("PUT", "/api/missions/{mission_id}/emails/messages/{n}"),

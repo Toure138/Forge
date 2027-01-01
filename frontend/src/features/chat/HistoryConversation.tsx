@@ -9,6 +9,7 @@ import { ConversationLayout } from './ConversationLayout'
 import { useChat } from './useChat'
 import { ChatFrame } from './ChatFrame'
 import { ForgeConversation } from './ForgeConversation'
+import type { WaitingMission } from './useMission'
 import { MissionConversation } from './MissionConversation'
 import { PastExchanges } from './PastExchanges'
 import { useAgents } from './useAgents'
@@ -21,6 +22,7 @@ export function HistoryConversation({ orgId, conversationId, canDownload, canAtt
 }) {
   const history = useConversationHistory(orgId, conversationId)
   const view = history.view
+  const again = history.reload
   const canContinue = view?.continuation.possible === true &&
     (view.agent.kind !== 'configured' || view.configured_agent_id !== null)
   return <ChatFrame title={view?.title ?? 'Conversation'}>
@@ -43,7 +45,7 @@ export function HistoryConversation({ orgId, conversationId, canDownload, canAtt
     </div></div>
     {view && (canContinue
       ? view.agent.kind === 'forge'
-        ? <ResumeForge orgId={orgId} view={view} canUseBases={canDownload} canAttach={canAttach} canMakeAgent={canMakeAgent} onNew={onNew}
+        ? <ResumeForge orgId={orgId} view={view} canUseBases={canDownload} canAttach={canAttach} canMakeAgent={canMakeAgent} onNew={onNew} onOver={again}
             past={(exchanges) => <PastExchanges embedded orgId={orgId} conversationId={conversationId}
               exchanges={exchanges} hasOlder={view.has_older} olderLoading={history.olderLoading}
               olderError={history.olderError} onOlder={history.older} canDownload={canDownload} />} />
@@ -53,7 +55,7 @@ export function HistoryConversation({ orgId, conversationId, canDownload, canAtt
               exchanges={view.exchanges} hasOlder={view.has_older} olderLoading={history.olderLoading}
               olderError={history.olderError} onOlder={history.older} canDownload={canDownload} givesResults />} />
         : view.agent.kind === 'mission'
-        ? <ResumeMission orgId={orgId} view={view} onNew={onNew} past={(exchanges) =>
+        ? <ResumeMission orgId={orgId} view={view} onNew={onNew} onOver={again} past={(exchanges) =>
             <PastExchanges embedded orgId={orgId} conversationId={conversationId}
               exchanges={exchanges} hasOlder={view.has_older} olderLoading={history.olderLoading}
               olderError={history.olderError} onOlder={history.older} canDownload={canDownload} givesResults />} />
@@ -97,21 +99,21 @@ function takesFiles(view: ConversationView): boolean {
   return view.agent.kind === 'rag' || view.agent.kind === 'configured' || view.agent.kind === 'forge'
 }
 
-/** The last Mission of a conversation, if it still waits. */
-function waitingIn(view: ConversationView): { missionId: string; request: string } | null {
+/** The last Mission of a conversation, if it still waits or works. */
+function waitingIn(view: ConversationView, onOver: () => void): WaitingMission | null {
   const last = view.exchanges.at(-1)
-  return last?.mission && isWaiting(last.mission)
-    ? { missionId: last.mission.mission_id, request: last.question } : null
+  return last?.mission && (isWaiting(last.mission) || last.mission.status === 'running')
+    ? { missionId: last.mission.mission_id, request: last.question, onOver } : null
 }
 
 /** A discussion with « Forge » (spec 040): its next message may go to any agent offered now. */
-function ResumeForge({ orgId, view, past, canUseBases, canAttach, canMakeAgent, onNew }: {
+function ResumeForge({ orgId, view, past, canUseBases, canAttach, canMakeAgent, onNew, onOver }: {
   orgId: string; view: ConversationView; past: (exchanges: HistoryExchange[]) => ReactNode
-  canUseBases: boolean; canAttach: boolean; canMakeAgent: boolean; onNew: () => void
+  canUseBases: boolean; canAttach: boolean; canMakeAgent: boolean; onNew: () => void; onOver: () => void
 }) {
   const { state } = useAgents(orgId, { configured: false, builtin: true })
   // Only that of the opening: the older pages come before it.
-  const [waiting] = useState(() => waitingIn(view))
+  const [waiting] = useState(() => waitingIn(view, onOver))
   if (state.status === 'loading') return <p role="status" className="px-4 split:px-7">Chargement...</p>
   const agents = state.status === 'ready' ? (state.builtin ?? []).map((agent) => agent.name) : []
   return <ForgeConversation orgId={orgId} canAttach={canAttach} canMakeAgent={canMakeAgent} onNewConversation={onNew}
@@ -121,13 +123,13 @@ function ResumeForge({ orgId, view, past, canUseBases, canAttach, canMakeAgent, 
     past={past(waiting === null ? view.exchanges : view.exchanges.slice(0, -1))} />
 }
 
-/** Its last Mission, if it still waits, goes on where it was (spec 033): with its offer of now. */
-function ResumeMission({ orgId, view, past, onNew }: {
+/** Its last Mission goes on where it is: waiting, with its offer of now (spec 033), or at work (059). */
+function ResumeMission({ orgId, view, past, onNew, onOver }: {
   orgId: string; view: ConversationView; past: (exchanges: HistoryExchange[]) => ReactNode
-  onNew: () => void
+  onNew: () => void; onOver: () => void
 }) {
   // Only that of the opening: the older pages come before it.
-  const [waiting] = useState(() => waitingIn(view))
+  const [waiting] = useState(() => waitingIn(view, onOver))
   return <MissionConversation orgId={orgId} initial={{ id: view.id, model: view.model, automatic: view.automatic, waiting }}
     past={past(waiting === null ? view.exchanges : view.exchanges.slice(0, -1))} onNewConversation={onNew} />
 }

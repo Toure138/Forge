@@ -538,6 +538,7 @@ ANALYSIS_WRITES = {
         "sending",
         "models",  # spec 038 (migration 0033)
         "executed",  # spec 039 (migration 0034)
+        "unseen",  # spec 059 (migration 0050)
         "lease_expires_at",
         "finished_at",
         "message_id",

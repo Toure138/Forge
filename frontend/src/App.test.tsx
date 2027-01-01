@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PLUGGABLE } from './test/toolServers'
@@ -91,6 +91,7 @@ function backend(
     'POST /api/auth/logout': noContent(),
     'GET /api/configured-agents': json([]),
     'GET /api/workflows': json([]),
+    'GET /api/missions/mine': json({ running: null, unseen: [] }),
     'GET /api/applications': json({ applications: [{ key: 'files', state: 'ready', account: null, fix: null, server_id: null, server_name: null, server_host: null }], planned: null }),
     'GET /api/agents': json([{ name: 'assistant', description: 'General assistant' }]),
     'POST /api/conversations/list': json({ entries: [], next: null, retention_days: 365, deletable_count: 0 }),
@@ -407,6 +408,31 @@ describe('App', () => {
     await userEvent.type(screen.getByLabelText('Message'), 'Combien ai-je dépensé ?{Enter}')
     await userEvent.click(await screen.findByRole('button', { name: "Ouvrir l'écran" }))
     expect(await screen.findByRole('tab', { name: 'Dépenses', selected: true })).toHaveFocus()
+  })
+
+  // Spec 059 (AC-9).
+  it('une mission au travail est repérée ; finie sans moi, elle est dite sur tout écran', async () => {
+    const conversation = { id: 'c1', title: 'Contrats', agent: { kind: 'mission', name: null }, last_message_at: '2026-12-29T10:00:00Z' }
+    const mission = { mission_id: 'm1', conversation_id: 'c1', request: 'Compare' }
+    const spy = backend([ACME], {
+      'POST /api/conversations/list': json({ entries: [conversation], next: null, retention_days: 365, deletable_count: 1 }),
+      'GET /api/missions/mine': [
+        json({ running: { ...mission, asks: false }, unseen: [] }),
+        json({ running: null, unseen: [{ ...mission, completed: true }] }),
+        json({ running: null, unseen: [] }),
+      ],
+      'POST /api/missions/m1/seen': noContent(),
+      'GET /api/conversations/c1': apiError(404, 'conversation_not_found'),
+    })
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /^Contrats\s*, mission en cours$/ })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Mes assistants' }))
+    expect(await screen.findByText('Votre mission est terminée')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Contrats' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Voir' }))
+    await waitFor(() => expect(callsTo(spy, 'POST /api/missions/m1/seen')).toHaveLength(1))
+    expect(callsTo(spy, 'GET /api/conversations/c1')).toHaveLength(1)
   })
 
   it('changer d’onglet demande avant de perdre un assistant non enregistré', async () => {
@@ -1043,8 +1069,8 @@ describe('App', () => {
     backend([ACME], { 'GET /api/drive/connection': json(DRIVE_CONNECTED) })
     render(<App />)
 
-    expect(await screen.findByRole('tabpanel', { name: 'Mon Drive' })).toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveTextContent('Votre Drive est connecté.')
+    const panel = await screen.findByRole('tabpanel', { name: 'Mon Drive' })
+    expect(within(panel).getByRole('status')).toHaveTextContent('Votre Drive est connecté.')
     expect(window.location.search).toBe('')
 
     await userEvent.click(screen.getByRole('tab', { name: 'Nouvelle discussion' }))

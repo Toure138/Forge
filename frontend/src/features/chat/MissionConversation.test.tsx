@@ -10,9 +10,9 @@ import {
   setCsrfToken,
 } from '../../lib/api'
 import { MISSION_PROBLEM_MESSAGES, messageFor } from '../../lib/errors'
-import { SIMPLE_REQUEST } from '../../lib/missions'
+import { CANNOT_MAKE_ASSISTANT, SIMPLE_REQUEST } from '../../lib/missions'
 import { MESSAGE, NORD, PLAN, SOURCE, THREAD, controlledStream, ev } from '../../test/analysis'
-import { type Handler, apiError, callsTo, json, mockFetch, noContent } from '../../test/fetch'
+import { type Handler, apiError, callsTo, json, mockFetch, noContent, sse } from '../../test/fetch'
 import {
   GEMINI_MODEL,
   HOSTILE_NAME,
@@ -25,6 +25,7 @@ import {
   APPROVE,
   ASKING,
   COSTS,
+  FOLLOW,
   FINAL,
   GET,
   IMPOSSIBLE,
@@ -41,8 +42,10 @@ import {
   prepared,
   step,
 } from '../../test/mission'
+import { ForgeNavigationProvider } from '../../lib/forgeNavigation'
 import { SaveAsMethodProvider } from '../../lib/methodNavigation'
 import { ChatPanel } from './ChatPanel'
+import { DraftMemoryContext, createDraftMemory } from './chatDraft'
 import { HistoryConversation } from './HistoryConversation'
 
 const ORG = 'org-acme'
@@ -497,6 +500,70 @@ describe('Mission : suivre et arrêter', () => {
     expect(callsTo(spy, APPROVE)[0].signal?.aborted).toBe(true)
     expect(screen.queryByRole('region', { name: /^Résultat/ })).toBeNull()
   })
+
+  // Spec 059 (FR-1, FR-2): only the route stops it.
+  it('un arrêt que le serveur n’a pas reçu est dit, et se demande encore', async () => {
+    const { spy, progress } = await running({
+      [STOP]: [apiError(503, 'service_unavailable'), noContent()],
+    })
+    const stop = within(progress).getByRole('button', { name: 'Arrêter' })
+    await userEvent.click(stop)
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(callsTo(spy, APPROVE)[0].signal?.aborted).toBe(false)
+    await userEvent.click(stop)
+    expect(await screen.findByText(messageFor('mission_stopped'))).toBeInTheDocument()
+  })
+
+  it('une connexion perdue est reprise, sans rien approuver de nouveau', async () => {
+    const { spy, stream } = await running({
+      [FOLLOW]: sse(METADATA + step(0, 'done') + ev('final', FINAL) + ev('done')),
+    })
+    act(() => stream.cut())
+    expect(await screen.findByRole('region', { name: /^Résultat/ }, { timeout: 3000 })).toBeVisible()
+    expect(callsTo(spy, APPROVE)).toHaveLength(1)
+  })
+})
+
+describe('Mission : un assistant demandé (spec 060)', () => {
+  const WANTED: MissionView = { ...IMPOSSIBLE, not_possible: [], assistant: true }
+  const ask = async (canMake: boolean) => {
+    const spy = mockFetch({
+      ...ROUTES,
+      [PREPARE]: prepared(WANTED),
+      'GET /api/forge': json({ knowledge_bases: [] }),
+      'GET /api/agent-guide': json({ guide: null }),
+      'POST /api/agent-guide': apiError(503, 'service_unavailable'),
+    })
+    render(
+      <DraftMemoryContext value={createDraftMemory()}>
+        <ForgeNavigationProvider value={{ offers: () => canMake, open: vi.fn() }}>
+          <ChatPanel orgId={ORG} permissions={MEMBER_PERMISSIONS} />
+        </ForgeNavigationProvider>
+      </DraftMemoryContext>,
+    )
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Assistant' }), 'Mission')
+    await userEvent.click(await screen.findByRole('checkbox', { name: /^Contrats/ }))
+    await screen.findByText(GEMINI.display_name)
+    await send('Je veux créer un assistant')
+    return spy
+  }
+
+  it('le bouton ouvre la création, avec la demande (AC-2)', async () => {
+    const spy = await ask(true)
+    await userEvent.click(await screen.findByRole('button', { name: "Créer l'assistant" }))
+    await waitFor(() =>
+      expect(callsTo(spy, 'POST /api/agent-guide').map((call) => call.body)).toEqual([
+        { request: 'Je veux créer un assistant' },
+      ]),
+    )
+    expect(screen.getByRole('combobox', { name: 'Assistant' })).toHaveDisplayValue('Forge')
+  })
+
+  it('sans la permission : dit, sans bouton (AC-3)', async () => {
+    await ask(false)
+    expect(await screen.findByText(CANNOT_MAKE_ASSISTANT)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: "Créer l'assistant" })).toBeNull()
+  })
 })
 
 describe('Mission : dans l’historique (FR-25)', () => {
@@ -539,6 +606,52 @@ describe('Mission : dans l’historique (FR-25)', () => {
     await result()
     expect(screen.getAllByRole('heading', { level: 2, name: REQUEST })).toHaveLength(1)
     expect(callsTo(spy, APPROVE)[0].body).toEqual({ offer: 'empreinte-1' })
+  })
+
+  // Spec 059 (AC-9).
+  it('une Mission au travail est suivie depuis son début, et rien ne la relance', async () => {
+    const atWork: MissionView = {
+      ...PENDING,
+      status: 'running',
+      offer: null,
+      // The events tell it again.
+      tasks: TASKS.map((task) => ({ ...task, state: 'done' })),
+    }
+    const stream = controlledStream()
+    const spy = reopen([past(atWork)], { [GET]: json(atWork), [FOLLOW]: stream.handler })
+    await waitFor(() => expect(callsTo(spy, FOLLOW)).toHaveLength(1))
+    act(() => stream.push(METADATA + step(0, 'done') + step(1, 'running')))
+    const progress = await screen.findByRole('region', { name: 'Mission en cours' })
+    await waitFor(() => expect(progress).toHaveTextContent('1 tâche terminée sur 4'))
+    expect(screen.queryByText(/Quitter cet écran/)).toBeNull()
+    act(() => {
+      stream.push(ev('final', FINAL) + ev('done'))
+      stream.end()
+    })
+    await result()
+    expect(screen.getAllByRole('heading', { level: 2, name: REQUEST })).toHaveLength(1)
+    expect(callsTo(spy, APPROVE)).toHaveLength(0)
+  })
+
+  it('finie avant d’être suivie : la conversation est relue', async () => {
+    const atWork: MissionView = { ...PENDING, status: 'running', offer: null }
+    const over: MissionView = { ...atWork, status: 'interrupted' }
+    const conversation = `GET /api/conversations/${THREAD}`
+    const spy = reopen([past(atWork)], {
+      [GET]: [json(atWork), json(over)],
+      [FOLLOW]: apiError(409, 'mission_not_running'),
+    })
+    await waitFor(() => expect(callsTo(spy, conversation)).toHaveLength(2))
+  })
+
+  it('un serveur reparti sans elle : c’est dit, une fois', async () => {
+    const atWork: MissionView = { ...PENDING, status: 'running', offer: null }
+    const spy = reopen([past(atWork)], {
+      [GET]: json(atWork),
+      [FOLLOW]: apiError(409, 'mission_not_running'),
+    })
+    expect(await screen.findByText(messageFor('mission_not_running'))).toBeInTheDocument()
+    expect(callsTo(spy, FOLLOW)).toHaveLength(1)
   })
 
   // Spec 038: the plan is the work of the strong model, whatever that of the conversation.

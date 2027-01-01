@@ -26,6 +26,8 @@ export function useAssistantGuide(orgId: string, enabled: boolean) {
   /** Shown in the discussion; otherwise, only offered to be taken up again. */
   const [isOpen, setIsOpen] = useState(false)
   const [isBusy, setIsBusy] = useState(false)
+  /** Whether one is not over is known, or cannot be. */
+  const [isRead, setIsRead] = useState(false)
   const [refusal, setRefusal] = useState<Refusal | null>(null)
   /** Another one is not over: what was asked waits for the choice of the person. */
   const [waiting, setWaiting] = useState<GuideStart | null>(null)
@@ -49,7 +51,10 @@ export function useAssistantGuide(orgId: string, enabled: boolean) {
   }, [orgId])
   useEffect(() => {
     // Nothing is said of a failure: the person has not asked for it.
-    if (enabled) read().catch(() => undefined)
+    if (!enabled) return
+    void read()
+      .catch(() => undefined)
+      .then(() => alive.current && setIsRead(true))
   }, [enabled, read])
 
   /** Null: refused, or already busy. */
@@ -98,6 +103,7 @@ export function useAssistantGuide(orgId: string, enabled: boolean) {
     guide,
     isOpen,
     isBusy,
+    isRead,
     refusal,
     waiting,
     start,

@@ -9,6 +9,7 @@ export const PREPARE = 'POST /api/agents/mission/stream'
 export const COSTS = 'GET /api/missions/preparation-costs'
 export const GET = `GET /api/missions/${MISSION}`
 export const APPROVE = `POST /api/missions/${MISSION}/approve`
+export const FOLLOW = `GET /api/missions/${MISSION}/follow`
 export const REFUSE = `POST /api/missions/${MISSION}/refuse`
 export const STOP = `POST /api/missions/${MISSION}/stop`
 
@@ -60,6 +61,7 @@ export const PENDING: MissionView = {
   deposit: null,
   emails: false,
   closed: [],
+  assistant: false,
   expected_items: [
     { text: 'Les préavis comparés', form: 'table' },
     { text: 'Le montant des pénalités', form: 'text' },

@@ -11,6 +11,7 @@ import {
   type PartialAccess,
   answerSending,
   approveMission,
+  followMission,
   getMission,
   prepareMission,
   refuseMission,
@@ -22,7 +23,7 @@ import type { ConversationStart } from './useChat'
 import { type Discussion, useDiscussion } from './useDiscussion'
 
 export type MissionState =
-  /** A Mission of the history that still waits, read again: only the server knows its offer. */
+  /** A Mission of the history that still waits or works, read again: only the server knows. */
   | { status: 'resuming' }
   | { status: 'preparing' }
   /** Waits for the plan to be approved. `refusal` and `replacing`: as for the Analyst. */
@@ -46,6 +47,8 @@ export type MissionState =
       redone: readonly number[]
       asked: AskedSending | null
       stopping: boolean
+      /** Why « Arrêter » did not reach the server: the Mission still works. */
+      notStopped: Refusal | null
     }
   | {
       status: 'finished'
@@ -79,19 +82,38 @@ export interface MissionTurn {
   state: MissionState
 }
 
-/** A conversation opened again; `waiting`: its last Mission, when it still waits. */
+/** A conversation opened again; `waiting`: its last Mission, when it still waits or works. */
 export interface MissionStart {
   id: string
   model: ModelRef
   /** Forge chose the models (spec 038). */
   automatic: boolean
-  waiting: { missionId: string; request: string } | null
+  waiting: WaitingMission | null
+}
+
+export interface WaitingMission {
+  missionId: string
+  request: string
+  /** It ended before it could be followed: the conversation is to be read again. */
+  onOver: () => void
+}
+
+/** The stream in progress; `missionId` is null while preparing, `previous` still waiting then. */
+interface Run {
+  turnId: number
+  missionId: string | null
+  previous: { turnId: number; mission: MissionView } | null
+  abort: AbortController
+  stopping: boolean
 }
 
 type Update = (turn: MissionTurn) => MissionTurn
 
 const PLAN_IS_OVER: readonly string[] = ['plan_not_pending', 'conversation_not_found']
 const LOST = 'network_error'
+/** The Mission goes on without its page (spec 059): the page that lost it asks for it again. */
+const AGAIN_AFTER_MS = [1_000, 3_000, 10_000]
+const ENDED: readonly MissionView['status'][] = ['completed', 'interrupted', 'failed']
 const NO_PLAN: { turnId: number; mission: MissionView } | null = null
 
 function isAbort(error: unknown): boolean {
@@ -177,15 +199,9 @@ export function useMission(orgId: string, initial?: MissionStart, discussion?: D
   const [refusedRequest, setRefusedRequest] = useState<Refusal | null>(null)
   /** The plan that may be answered: a ref, so a second click finds it already taken. */
   const waiting = useRef(NO_PLAN)
-  /** The stream in progress; `missionId` is null while preparing, `previous` still waiting then. */
-  const running = useRef<{
-    turnId: number
-    missionId: string | null
-    previous: typeof waiting.current
-    abort: AbortController
-    stopping: boolean
-  } | null>(null)
+  const running = useRef<Run | null>(null)
 
+  // Ends a preparation; an approved Mission goes on (spec 059).
   useEffect(() => () => running.current?.abort.abort(), [])
 
   const update = useCallback((turnId: number, fn: Update) => {
@@ -200,18 +216,6 @@ export function useMission(orgId: string, initial?: MissionStart, discussion?: D
     },
     [update],
   )
-
-  const resumed = initial?.waiting?.missionId
-  useEffect(() => {
-    if (resumed === undefined) return
-    let active = true
-    getMission(orgId, resumed)
-      .then((mission) => active && show(0, stateOf(mission)))
-      .catch((error: unknown) => active && show(0, failed(refusalOf(error, LOST))))
-    return () => {
-      active = false
-    }
-  }, [orgId, resumed, show])
 
   /** The plan that waited: replaced, or back as it was. */
   const settle = useCallback((run: { previous: typeof waiting.current }, over: boolean) => {
@@ -230,7 +234,7 @@ export function useMission(orgId: string, initial?: MissionStart, discussion?: D
       if (running.current !== null) return true
       const turnId = nextNumber()
       const abort = new AbortController()
-      const run = {
+      const run: Run = {
         turnId,
         missionId: null,
         previous: waiting.current,
@@ -324,6 +328,127 @@ export function useMission(orgId: string, initial?: MissionStart, discussion?: D
     [orgId, show],
   )
 
+  /** The events of a Mission at work, until its end. Each stream tells it from the start. */
+  const watch = useCallback(
+    async (run: Run, mission: MissionView, events: AsyncGenerator<MissionEvent>, onOpen: () => void) => {
+      const { turnId, abort } = run
+      let opened = false
+      const revisions: MissionRevision[] = []
+      const redone: number[] = []
+      for await (const ev of events) {
+        if (abort.signal.aborted) return null
+        if (!opened) {
+          opened = true
+          onOpen()
+          show(turnId, {
+            status: 'running',
+            mission,
+            states: mission.tasks.map(() => 'waiting'),
+            revisions: [],
+            reads: {},
+            redone: [],
+            asked: null,
+            stopping: run.stopping,
+            notStopped: null,
+          })
+        }
+        const conversationId = current()
+        if (ev.type === 'error') {
+          return ev.code === 'mission_stopped'
+            ? ({ status: 'stopped', during: 'mission' } as const)
+            : failedBy(ev)
+        }
+        if (ev.type === 'final' && conversationId !== undefined) {
+          const { type: _, ...final } = ev
+          return { status: 'finished', mission, revisions, redone, final, conversationId } as const
+        }
+        if (ev.type === 'revision') revisions.push(ev)
+        if (ev.type === 'step' && ev.task !== null && ev.redone) redone.push(ev.task)
+        update(turnId, (turn) => applyEvent(turn, ev))
+      }
+      return failed({ code: 'agent_error' })
+    },
+    [current, show, update],
+  )
+
+  /** From its approval of `offer`, or, without one, at work since before this page. A connection
+   * that is lost is opened again: the Mission did not stop. */
+  const attend = useCallback(
+    async (run: Run, mission: MissionView, offer: string | null, onOver?: () => void) => {
+      const { turnId, abort } = run
+      const missionId = mission.mission_id
+      running.current = run
+      let approved = offer === null
+      let lost = 0
+      let end: MissionState | null = null
+      try {
+        while (end === null) {
+          try {
+            const events =
+              approved || offer === null
+                ? followMission(orgId, missionId, abort.signal)
+                : approveMission(orgId, missionId, offer, abort.signal)
+            end = await watch(run, mission, events, () => {
+              approved = true
+              lost = 0
+            })
+          } catch (error) {
+            if (abort.signal.aborted || isAbort(error)) return
+            if (!approved) {
+              await refused(turnId, mission, error)
+              return
+            }
+            const why = refusalOf(error, LOST)
+            if (why.code === 'mission_not_running' && onOver !== undefined) {
+              const now = await getMission(orgId, missionId).catch(() => null)
+              if (abort.signal.aborted) return
+              // Else its server went away: only time will tell.
+              if (now !== null && ENDED.includes(now.status)) {
+                onOver()
+                return
+              }
+            }
+            if (why.code !== LOST || lost === AGAIN_AFTER_MS.length) end = failed(why)
+            else {
+              const delay = AGAIN_AFTER_MS[lost++]
+              await new Promise((resolve) => window.setTimeout(resolve, delay))
+            }
+          }
+          if (abort.signal.aborted) return
+        }
+      } finally {
+        if (running.current === run) running.current = null
+      }
+      show(turnId, end)
+    },
+    [orgId, refused, show, watch],
+  )
+
+  const resumed = initial?.waiting?.missionId
+  const onOver = initial?.waiting?.onOver
+  useEffect(() => {
+    if (resumed === undefined) return
+    const abort = new AbortController()
+    const resume = async () => {
+      let mission: MissionView
+      try {
+        mission = await getMission(orgId, resumed)
+      } catch (error) {
+        if (!abort.signal.aborted) show(0, failed(refusalOf(error, LOST)))
+        return
+      }
+      if (abort.signal.aborted) return
+      if (ENDED.includes(mission.status)) onOver?.()
+      else if (mission.status !== 'running') show(0, stateOf(mission))
+      else {
+        const run = { turnId: 0, missionId: resumed, previous: null, abort, stopping: false }
+        await attend(run, mission, null, onOver)
+      }
+    }
+    void resume()
+    return () => abort.abort()
+  }, [orgId, resumed, onOver, show, attend])
+
   const approve = useCallback(async () => {
     const answered = waiting.current
     const offer = answered?.mission.offer
@@ -331,66 +456,11 @@ export function useMission(orgId: string, initial?: MissionStart, discussion?: D
     waiting.current = null
     setRefusedRequest(null)
     const { turnId, mission } = answered
-    const missionId = mission.mission_id
-    const abort = new AbortController()
-    const run = { turnId, missionId, previous: null, abort, stopping: false }
-    running.current = run
     show(turnId, { status: 'planned', mission, busy: 'approving', refusal: null })
-    let end: MissionState | null = null
-    let opened = false
-    const revisions: MissionRevision[] = []
-    const redone: number[] = []
-    try {
-      for await (const ev of approveMission(orgId, missionId, offer.fingerprint, abort.signal)) {
-        if (abort.signal.aborted) return
-        if (!opened) {
-          opened = true
-          const states = mission.tasks.map((task) => task.state)
-          show(turnId, {
-            status: 'running',
-            mission,
-            states,
-            revisions: [],
-            reads: {},
-            redone: [],
-            asked: null,
-            stopping: false,
-          })
-        }
-        const conversationId = current()
-        if (ev.type === 'error') {
-          end =
-            ev.code === 'mission_stopped' ? { status: 'stopped', during: 'mission' } : failedBy(ev)
-        } else if (ev.type === 'final' && conversationId !== undefined) {
-          const { type: _, ...final } = ev
-          end = {
-            status: 'finished',
-            mission,
-            revisions,
-            redone,
-            final,
-            conversationId,
-          }
-        } else {
-          if (ev.type === 'revision') revisions.push(ev)
-          if (ev.type === 'step' && ev.task !== null && ev.redone) redone.push(ev.task)
-          update(turnId, (turn) => applyEvent(turn, ev))
-        }
-        if (end !== null) break
-      }
-      end ??= failed({ code: 'agent_error' })
-    } catch (error) {
-      if (isAbort(error)) return
-      if (!opened) {
-        await refused(turnId, mission, error)
-        return
-      }
-      end = failed(refusalOf(error, LOST))
-    } finally {
-      if (running.current === run) running.current = null
-    }
-    if (!abort.signal.aborted) show(turnId, end)
-  }, [orgId, current, refused, show, update])
+    const abort = new AbortController()
+    const run = { turnId, missionId: mission.mission_id, previous: null, abort, stopping: false }
+    await attend(run, mission, offer.fingerprint)
+  }, [attend, show])
 
   const refuse = useCallback(async () => {
     const answered = waiting.current
@@ -438,21 +508,23 @@ export function useMission(orgId: string, initial?: MissionStart, discussion?: D
     [orgId, update],
   )
 
-  /** The route first, then the stream: as `useAnalysis`. */
+  /** A preparation ends with its stream; a Mission, only by the route (spec 059). */
   const stop = useCallback(async () => {
     const run = running.current
     if (run === null || run.stopping) return
     run.stopping = true
     if (run.missionId !== null) {
-      update(run.turnId, (turn) =>
-        turn.state.status === 'running'
-          ? { ...turn, state: { ...turn.state, stopping: true } }
-          : turn,
-      )
+      const say = (told: { stopping: boolean; notStopped: Refusal | null }) =>
+        update(run.turnId, (turn) =>
+          turn.state.status === 'running' ? { ...turn, state: { ...turn.state, ...told } } : turn,
+        )
+      say({ stopping: true, notStopped: null })
       try {
         await stopMission(orgId, run.missionId)
-      } catch {
-        // Closing the stream, just below, ends the Mission too.
+      } catch (error) {
+        run.stopping = false
+        say({ stopping: false, notStopped: refusalOf(error, LOST) })
+        return
       }
       if (running.current !== run) return
     }
