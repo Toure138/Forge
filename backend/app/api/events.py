@@ -21,7 +21,10 @@ from app.core.llm import ModelEntry
 from app.schemas.models import ModelRef
 from app.schemas.spending import SpendingRefusal
 from app.services import drive_access
+from app.services.attached_tables import AnswerOriginals, AttachedOriginals
+from app.services.document_access import DocumentAccess
 from app.services.drive_access import DriveScope
+from app.services.search import AttachedTo
 from app.services.spending import (
     MICROS_PER_DOLLAR,
     Caps,
@@ -62,6 +65,25 @@ async def drive_scope(
         drive=getattr(state, "drive", None),
         permitted="drive:connect" in ctx.permissions,
     )
+
+
+def answer_originals(
+    state: State, ctx: OrgContext, knowledge_base_ids: Sequence[UUID], attached: AttachedTo | None
+) -> AnswerOriginals:
+    """The sheets that the calculation of an answer may open (specs 048 and 061), with the rights of
+    the moment: of these bases, and among the files of its conversation."""
+    of = state.engine, ctx.principal, ctx.organization_id
+    documents = DocumentAccess(
+        *of,
+        knowledge_base_ids,
+        drive=getattr(state, "drive", None),
+        embedder=state.embedder,
+        settings=state.settings,
+        clock=state.clock,
+        store=state.store,
+    )
+    files = None if attached is None else AttachedOriginals(*of, attached, state.store)
+    return AnswerOriginals(files, documents, *of)
 
 
 def run_account(

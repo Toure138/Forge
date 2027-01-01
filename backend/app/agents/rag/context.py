@@ -105,8 +105,11 @@ class MadeCalculation(Protocol):
 
 
 class Calculator(Protocol):
-    async def make(self, question: str, ask: AskForm) -> MadeCalculation | None:
-        """None: the question asks for no calculation."""
+    async def make(
+        self, question: str, passages: Sequence[Passage], ask: AskForm, begin: Callable[[], None]
+    ) -> MadeCalculation | None:
+        """None: the question asks for no calculation, or nothing found can be calculated on.
+        `passages`: those of the search; `begin`: to call once there is something to do."""
         ...
 
 
@@ -125,3 +128,6 @@ class RagContext:
     # Spec 038 (FR-7): the model that words the searches; None: the one that answers.
     preparing: BaseChatModel | None = None
     calculator: Calculator | None = None
+    # Spec 061 (FR-6): what Forge writes of the assistant when it is asked about; None: no one to
+    # introduce, the question is searched like any other.
+    about: Callable[[], Awaitable[str]] | None = None

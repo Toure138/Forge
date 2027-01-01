@@ -940,6 +940,40 @@ async def attached_tables(db: RequestDb, user_id: UUID, attached: AttachedTo) ->
     return [row.id for row in await _rows(db, user_id, statement)]
 
 
+async def tables_among(db: RequestDb, user_id: UUID, document_ids: Collection[UUID]) -> set[UUID]:
+    """Of documents of the bases that a search just gave this person, those that are sheets (spec
+    061). Opening one reads the rights again, those of Drive included."""
+    if not document_ids:
+        return set()
+    organization_id, d = _organization(db), tables.documents
+    statement = (
+        select(d.c.id)
+        .where(d.c.organization_id == organization_id)
+        .where(d.c.id.in_(list(document_ids)))
+        .where(d.c.knowledge_base_id.in_(_member_bases(organization_id, user_id)))
+        .where(d.c.media_type.in_(TABLE_MEDIA))
+    )
+    return {row.id for row in await _rows(db, user_id, statement)}
+
+
+async def may_hold_tables(db: RequestDb, user_id: UUID, kb_ids: Sequence[UUID]) -> bool:
+    """Whether a question on these bases may need a calculation, for its cost (spec 061, FR-5). A
+    base with a folder of Drive always may: the cost must not tell that a sheet is there to someone
+    who cannot open it."""
+    if not kb_ids:
+        return False
+    if await mounted(db, user_id, kb_ids):
+        return True
+    c, d = tables.chunks, tables.documents
+    statement = (
+        _citable_chunks(_organization(db), user_id, None, kb_ids=kb_ids)
+        .add_columns(d.c.id)
+        .where(d.c.media_type.in_(TABLE_MEDIA), c.c.ordinal == 0)
+        .limit(1)
+    )
+    return bool(await _rows(db, user_id, statement))
+
+
 async def original_file(
     db: RequestDb,
     user_id: UUID,

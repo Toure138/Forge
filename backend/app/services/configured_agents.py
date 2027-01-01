@@ -13,6 +13,7 @@ of the agent (`FOR UPDATE`), which also stands for its bases and its shares. `se
 takes the membership `FOR UPDATE` before it touches the agents (`release_person`).
 """
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -460,6 +461,42 @@ async def trial_configuration(db: RequestDb, ctx: OrgContext, agent_id: UUID) ->
         version=None,
         revision=row.revision,
     )
+
+
+_MARKUP: Final = re.compile(r"([\\`*_\[\]<>#|$~!&])")
+
+
+def _plain(text: str) -> str:
+    """A text that people wrote, as one line of Markdown that shows it as it is."""
+    return _MARKUP.sub(r"\\\1", " ".join(text.split()))
+
+
+async def introduction(
+    db: RequestDb, ctx: OrgContext, agent: RunConfiguration, searched: Sequence[UUID]
+) -> str:
+    """What Forge answers to a question about the agent itself (spec 061, FR-6): its name, its
+    description and, of the bases `searched`, those this person can read now. Never its
+    instructions."""
+    a, d = tables.configured_agents, tables.configured_agent_drafts
+    of = a if agent.version is not None else d
+    key = a.c.id if agent.version is not None else d.c.agent_id
+    row = (
+        await db.connection.execute(
+            select(of.c.name, of.c.description)
+            .where(of.c.organization_id == ctx.organization_id)
+            .where(key == agent.agent_id)
+        )
+    ).one_or_none()
+    if row is None:
+        raise agent_not_found()
+    said = f"Je suis **{_plain(row.name)}**."
+    if described := _plain(row.description or ""):
+        said += f"\n\n{described}"
+    bases = await knowledge_bases.readable_now(db, ctx, searched)
+    if bases:
+        named = "\n".join(f"- {_plain(base.name)}" for base in bases)
+        said += f"\n\nJe réponds à partir de :\n\n{named}"
+    return said
 
 
 # --- creation (T005) ---

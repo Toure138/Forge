@@ -65,6 +65,7 @@ from langgraph.runtime import Runtime
 from pydantic import BaseModel
 
 from app.agents.rag.citations import (
+    asks_about,
     cited_chunk_ids,
     strip_citation_markers,
     verify_citations,
@@ -248,6 +249,16 @@ async def no_documents(state: RagState) -> dict[str, Any]:
 async def verify(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
     context = _context(runtime)
     runtime.stream_writer(_step("verification"))
+    if context.about is not None and asks_about(state["draft"]):
+        # Nothing that the model wrote is kept: it has no source to check (spec 061, FR-6).
+        return {
+            "answer": await context.about(),
+            "outcome": "unsourced",
+            "citations": [],
+            "citations_removed": 0,
+            "calculation": None,
+            "truncated": False,
+        }
     draft, page, made = state["draft"], context.page, state.get("calculation")
     of_page = () if page is None else page.passages
     provided = [*state.get("passages", ()), *of_page]
@@ -339,15 +350,18 @@ def build(
         return {"query": None if same_query(query, question) else query}
 
     async def calculate(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
-        runtime.stream_writer(_step("calculation"))
         context = _context(runtime)
         assert context.calculator is not None  # `_after_retrieve`
 
         async def filled(messages: list[BaseMessage], form: type[BaseModel]) -> AIMessage:
             return await ask(messages, context, model.bind_tools([form]))
 
-        question = state.get("query") or state["question"]
-        return {"calculation": await context.calculator.make(question, filled)}
+        def begin() -> None:
+            runtime.stream_writer(_step("calculation"))
+
+        question, passages = state.get("query") or state["question"], state.get("passages", [])
+        made = await context.calculator.make(question, passages, filled, begin)
+        return {"calculation": made}
 
     async def generate(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any]:
         runtime.stream_writer(_step("generation"))
@@ -360,6 +374,7 @@ def build(
             context.as_table,
             context.page,
             None if made is None else (made.rule, made.zone),
+            about=context.about is not None,
         )
         first = state.get("first")
         try:

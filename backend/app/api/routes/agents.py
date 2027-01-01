@@ -153,6 +153,7 @@ from app.api.events import (
     MODEL_UNAVAILABLE_MESSAGE,
     SPENDING_LIMIT_MESSAGE,
     RunStream,
+    answer_originals,
     drive_scope,
     model_ref,
     paying,
@@ -246,8 +247,8 @@ from app.services import (
 from app.services import forge as forge_bases
 from app.services.analyses import Analysis
 from app.services.answer_blocks import blocks_of
-from app.services.attached_tables import AttachedOriginals
-from app.services.calculations import NotCalculable, refs_of
+from app.services.attached_tables import AnswerOriginals
+from app.services.calculations import refs_of
 from app.services.configured_agents import RunConfiguration
 from app.services.conversations import NO_FILES, ConversationFiles
 from app.services.document_access import PREPARATION, BasesNow, plugged_bases
@@ -824,10 +825,14 @@ class RagRun:
     calls: list[ModelCall] = field(default_factory=list)
     # Spec 009: the untrusted instructions of the configured agent, for the prompt alone.
     instructions: str = ""
+    # Spec 061: the configured agent to introduce when the question is about it.
+    introduced: RunConfiguration | None = field(default=None, repr=False)
     # Spec 027: a table was asked for, for this question only: never kept nor shown.
     as_table: bool = False
     # Spec 017: the files of the conversation, as they were when the question came.
     files: ConversationFiles = NO_FILES
+    # Spec 061: a sheet of the conversation or of its bases may be calculated on.
+    calculates: bool = False
     # Spec 047: what was given of the files read at once, when it is not all of them.
     partly_read: list[AttachmentsPartlyRead] = field(default_factory=list)
     # Spec 025: the id of the answer, if it is saved; told before the graph runs.
@@ -1731,7 +1736,12 @@ async def _start_rag(
             )
         history = [(asked, answer or "") for asked, answer in checked]
     calculates = scope.files.tables > 0 and copilot is None
-    size = answer_bytes(question, history, instructions, as_table, page, calculates)
+    if not calculates and copilot is None:
+        async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
+            user_id = ctx.principal.user_id
+            calculates = await search.may_hold_tables(tx, user_id, scope.knowledge_base_ids)
+    about = agent.configured is not None
+    size = answer_bytes(question, history, instructions, as_table, page, calculates, about)
     agent_name, configured_agent_id = agent.conversation_key
     with _opening(ctx, agent, mode, entry):
         async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
@@ -1777,6 +1787,8 @@ async def _start_rag(
         instructions=instructions,
         as_table=as_table,
         files=scope.files,
+        calculates=calculates,
+        introduced=agent.configured,
         copilot=copilot,
         given_by=given_by,
     )
@@ -2779,8 +2791,10 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, run: PreparedRu
             if run.confidential:
                 await require_confidential(tx, request, RAG_NAME, entry)
 
+    searched: Sequence[UUID] = rag.knowledge_base_ids
+
     async def find(query: str | None) -> list[search.Passage]:
-        nonlocal attached
+        nonlocal attached, searched
         vector = rag.vector
         if query is not None and vector:
             try:
@@ -2796,6 +2810,7 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, run: PreparedRu
         kb_ids, drive = rag.knowledge_base_ids, scope
         if query is not None or rag.history or rag.retrieval:
             kb_ids, attached = await _scope_for_model(request, ctx, rag, entry, attached)
+            searched = kb_ids
             if not kb_ids and attached is None:
                 return []
             drive = await drive_access.scope_now(engine, ctx.principal, ctx.organization_id, scope)
@@ -2845,23 +2860,29 @@ def _rag_context(request: Request, ctx: OrgContext, rag: RagRun, run: PreparedRu
                 attached=attached,
             )
 
-    def sheets() -> AttachedOriginals:
-        if attached is None:  # the confidential ones are out of reach of this model by now
-            raise NotCalculable("no_table")
-        return AttachedOriginals(
-            engine, ctx.principal, ctx.organization_id, attached, request.app.state.store
-        )
+    def sheets() -> AnswerOriginals:
+        # Of the bases and the files that this model may still be given: `find` came before.
+        return answer_originals(request.app.state, ctx, searched, attached)
+
+    async def about() -> str:
+        assert rag.introduced is not None
+        async with organization_transaction(engine, ctx.principal, ctx.organization_id) as tx:
+            return await configured_agents.introduction(
+                tx, ctx, rag.introduced, rag.knowledge_base_ids
+            )
 
     calculator = None
-    if rag.files.tables and rag.copilot is None:
+    if rag.calculates:
         calculator = QuestionCalculator(
             request.app.state.calculations,
             sheets,
             request.app.state.clock.now().date(),
+            attached=rag.files.tables > 0,
             able="tools" in entry.capabilities,
         )
     return RagContext(
         calculator=calculator,
+        about=None if rag.introduced is None else about,
         search=find,
         still_citable=citable,
         top_k=settings.rag_top_k + (search.IMMEDIATE_WHOLE if rag.files.immediate else 0),

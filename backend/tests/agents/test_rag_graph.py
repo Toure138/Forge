@@ -417,6 +417,7 @@ async def test_dependencies_live_in_context_not_state() -> None:
         "record_call",
         "calculator",
         "instructions",
+        "about",
         "as_table",  # spec 027
         "check_alive",  # spec 014: the conversation may be deleted during the run
         "page",  # spec 042: never in the state

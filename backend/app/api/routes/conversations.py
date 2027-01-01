@@ -38,6 +38,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
 from app.api.dependencies import CatalogDep, ClockDep, FileAccessDep, SettingsDep, StoreDep
+from app.api.events import answer_originals
 from app.api.routes.agents import model_chooser
 from app.calculation.process import Answer
 from app.calculation.values import MAX_ROWS
@@ -68,7 +69,7 @@ from app.services import (
     mission_exports,
     result_files,
 )
-from app.services.attached_tables import AttachedOriginals
+from app.services.attached_tables import AnswerOriginals
 from app.services.calculations import (
     Calculations,
     OutOfReach,
@@ -125,7 +126,7 @@ class CalculationOfAnswer:
 
     n: int
     calculation: Calculation
-    access: AttachedOriginals
+    access: AnswerOriginals
     calculations: Calculations
 
     async def again(
@@ -166,7 +167,9 @@ async def _calculation_of_answer(
     await drive_files.require_open(files, ctx, conversation_id, store)
     state = request.app.state
     attached = AttachedTo(conversation_id, drive_checked=True)
-    access = AttachedOriginals(state.engine, ctx.principal, ctx.organization_id, attached, store)
+    tables = one.calculation.tables
+    bases = {t.knowledge_base_id for t in tables if t.knowledge_base_id is not None}
+    access = answer_originals(state, ctx, sorted(bases), attached)
     return CalculationOfAnswer(n, one.calculation, access, state.calculations)
 
 

@@ -53,6 +53,7 @@ if TYPE_CHECKING:  # a plain dataclass; its module needs the database, this one 
 
 MAX_MARKER_LENGTH: Final = 40
 NOT_FOUND: Final = "[NOT_FOUND]"
+ABOUT: Final = "[ABOUT]"  # spec 061: the question is about the assistant, which Forge introduces
 
 # A marker, with the blanks before it on the same line (removed with a removed marker).
 # Never tried from the middle of blanks: a long line of them would take minutes.
@@ -126,6 +127,11 @@ def _not_found_body(draft: str) -> str | None:
     if body[: len(NOT_FOUND)].upper() == NOT_FOUND:
         return body[len(NOT_FOUND) :]
     return None
+
+
+def asks_about(draft: str) -> bool:
+    """The model says that the question is about the assistant (spec 061)."""
+    return draft.lstrip()[: len(ABOUT)].upper() == ABOUT
 
 
 def _by_short_id(provided: Sequence["Passage"]) -> dict[str, "Passage"]:

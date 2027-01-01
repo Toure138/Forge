@@ -59,6 +59,7 @@ from app.services import (
     forge_actions,
     knowledge_bases,
     missions,
+    search,
 )
 from app.services.model_gateway import ModelRefusal
 
@@ -192,7 +193,7 @@ async def _action(
 @dataclass(frozen=True)
 class _Asked:
     """What a request comes with. `files_only`: files attached to a discussion without any base;
-    `sheets`: one of the files can be calculated on (spec 048).
+    `sheets`: a file or a document of the bases may be calculated on (specs 048 and 061).
     `history`: the size of what goes with it, for its cost, never its content. `earlier`: the last
     requests of the person, the oldest first."""
 
@@ -224,7 +225,8 @@ async def _asked(
             has_bases,
             scope.confidential,
             files_only,
-            scope.files.tables > 0,
+            scope.files.tables > 0
+            or await search.may_hold_tables(db, ctx.principal.user_id, scope.knowledge_base_ids),
             waits,
             history,
             earlier[::-1],
@@ -235,7 +237,8 @@ async def _asked(
     bases = await knowledge_bases.require_readable(
         db, ctx, body.knowledge_base_ids, now=clock.now()
     )
-    return _Asked(True, knowledge_bases.confidential_scope(bases))
+    sheets = await search.may_hold_tables(db, ctx.principal.user_id, body.knowledge_base_ids)
+    return _Asked(True, knowledge_bases.confidential_scope(bases), sheets=sheets)
 
 
 def _offered(ctx: OrgContext, registry: AgentRegistry) -> frozenset[Mode]:

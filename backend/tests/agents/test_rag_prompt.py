@@ -307,6 +307,23 @@ def test_prompt_version_is_rag_v3() -> None:
     assert hashlib.sha256(texts.encode()).hexdigest() == PROMPT_FINGERPRINT
 
 
+def test_the_rules_of_spec_061_are_pinned() -> None:
+    """Changing one of these texts without a new version fails here."""
+    texts = {
+        prompts.ABOUT_RULE_VERSION: prompts.ABOUT_RULE,
+        prompts.CALCULATION_RULE_VERSION: prompts.CALCULATION_RULE
+        + prompts.CALCULATION_FAILED_RULE,
+    }
+    assert {
+        name: hashlib.sha256(text.encode()).hexdigest()[:16] for name, text in texts.items()
+    } == {
+        "about-rule-v1": "2d48ff3faf1383bc",
+        "calculation-rule-v2": "dc5c7b03ca04d6b3",
+    }
+    assert prompts.ABOUT_RULE in str(_messages(about=True)[0].content)
+    assert prompts.ABOUT_RULE not in str(_messages()[0].content)
+
+
 # --- Spec 009: the instructions of a configured agent ---------------------------------------------
 
 # sha256 of the messages below, taken on the code BEFORE the instructions existed (T010).
