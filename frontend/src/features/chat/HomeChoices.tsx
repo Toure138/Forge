@@ -23,8 +23,8 @@ export function HomeChoices({ onMake, onChooseFiles, onApplications, waiting }: 
   const draft = useContext(ChatDraftContext)
   const favorites = draft?.agents.filter((agent) => agent.isFavorite).slice(0, MOST_FAVORITES) ?? []
   return (
-    <div className="mt-6 space-y-4">
-      <div className="grid gap-2.5 split:grid-flow-col split:auto-cols-fr">
+    <div className="@container mt-6 space-y-4">
+      <div className="grid gap-2.5 @min-[34rem]:grid-flow-col @min-[34rem]:auto-cols-fr">
         {onMake !== null && (
           <button type="button" onClick={onMake} className={CHOICE}>
             <Face icon="agents">Créer mon assistant</Face>

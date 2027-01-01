@@ -102,10 +102,11 @@ export function ConversationFrame({
           setConversation((n) => n + 1)
           onNew()
         }}
-        className="absolute top-4 right-[calc(var(--source)+1rem)] inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full bg-control px-4 text-[0.9375rem] font-medium hover:bg-control-hover split:right-[calc(var(--source)+1.75rem)]"
+        className={`${newButton === NEW ? 'max-split:size-11 max-split:justify-center split:px-4' : 'px-4'} absolute top-4 right-[calc(var(--source)+1rem)] inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full bg-control text-[0.9375rem] font-medium hover:bg-control-hover split:right-[calc(var(--source)+1.75rem)]`}
       >
         <Icon name="add" />
-        {newButton.text}
+        {/* On a phone, the sign alone: the room is for the title. */}
+        <span className={newButton === NEW ? 'max-split:hidden' : ''}>{newButton.text}</span>
       </button>
       {/* The room of the scroll bar is kept: its arrival would move every line of the answer. */}
       <div

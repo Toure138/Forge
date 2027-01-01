@@ -11,7 +11,7 @@ const NO_SHARED_AGENT = "Aucun assistant ne vous est partagé pour l'instant."
  */
 export function ChatFrame({
   title,
-  actionRoom = 'pr-34 split:pr-36',
+  actionRoom = 'pr-17 split:pr-40',
   children,
 }: {
   title: ReactNode
@@ -22,7 +22,9 @@ export function ChatFrame({
   return (
     <div className="relative isolate flex h-full flex-col [--source:0%] split:has-data-source:[--source:51%]">
       <PageHeader className={`mr-(--source) ${actionRoom}`}>
-        <div className="min-w-0 text-xl leading-tight font-bold">{title}</div>
+        <div className="min-w-0 text-xl leading-tight font-bold">
+          {typeof title === 'string' ? <p className="line-clamp-2 wrap-anywhere">{title}</p> : title}
+        </div>
         <ActivityButton />
       </PageHeader>
       {children}
