@@ -79,6 +79,7 @@ export function KnowledgeBasesPanel({ organization, currentUser, initialBaseId }
   }) => {
     setReturnTo(code === null && left === null && deleted === null ? openId : null)
     setDeletedName(deleted)
+    setCreated(null)
     setGoneCode(code)
     setLeftName(left)
     setOpenId(null)
