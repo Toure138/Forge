@@ -53,7 +53,9 @@ COMPARE = {"many_documents": True, "synthesis": True}
             Chosen("mission", "several_steps"),
         ),
         *((facts(**{one: True}), Chosen("mission", "several_steps")) for one in ("web", "file")),
-        (facts(calculation=True), Chosen("mission", "several_steps")),
+        # « Quel est le total de mes dépenses ? »: a question calculates (spec 061)
+        (facts(calculation=True), Chosen("question", "one_answer")),
+        (facts(needs_documents=False, calculation=True), Chosen("direct", "no_document")),
         (facts(needs_documents=False, file=True), Chosen("mission", "several_steps")),
         # « Parle-moi des contrats »
         (facts(clear=False), Chosen("question", "unclear", suggested="analysis")),

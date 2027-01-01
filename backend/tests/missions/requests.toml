@@ -186,8 +186,8 @@ deliverables = 2
 text = "Trouve les fournisseurs dont le contrat finit cet été, puis écris une lettre à chacun."
 
 [[request]]
-id = "M02"
-mode = "mission"
+id = "M02"  # a question calculates since the spec 061 (rule `choice-v4`); never measured before
+mode = "question"
 facts = ["needs_documents", "calculation"]
 text = "Quel est le total des dépenses de déplacement du tableau de mars, par service ?"
 

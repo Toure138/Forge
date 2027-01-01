@@ -19,7 +19,7 @@ Décision d'architecture : [ADR-0030](../../docs/adr/0030-des-faits-puis-une-reg
   |---|---|---|---|
   | 1 | pas de faits, ou faits contradictoires | question | `fallback` |
   | 2 | pas claire | question (ou direct sans document), suite proposée : analyse ou Mission | `unclear` |
-  | 3 | plusieurs livrables, étapes dépendantes, calcul, fichier ou web | mission | `several_steps` |
+  | 3 | plusieurs livrables, étapes dépendantes, fichier ou web (le calcul seul, jusqu'à `choice-v3`) | mission | `several_steps` |
   | 4 | aucun document | direct | `no_document` |
   | 5 | plusieurs documents, synthèse ou comparaison | analysis | `several_documents` |
   | 6 | sinon | question | `one_answer` |

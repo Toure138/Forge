@@ -111,7 +111,7 @@ def test_a_request_stays_in_its_zone() -> None:
 
 # A changed text is a new version.
 FINGERPRINTS = {
-    "choice-v3": "b140f8e18543a9fb80d60fa1dbcb85ebbfb4b75b7f0108d9fb74e4b900969872",
+    "choice-v4": "098ceb9eb0d93bcfabb45c5ecbb14d6c27690040879bbaf84bcdc88be60499e8",
 }
 
 

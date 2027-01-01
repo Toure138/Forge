@@ -20,8 +20,9 @@ class RecordFacts(BaseModel):
 
     needs_documents: bool = Field(
         description="Answering needs the documents of the organization: a contract, a policy, a "
-        "report... false for a general question, a rewording, a translation or a text given in "
-        "the request."
+        "report, or what only its files can tell: its sales, expenses, payments, clients, rent... "
+        "false for a general question, a greeting, a rewording, a translation, a text to write or "
+        "figures given in the request."
     )
     many_documents: bool = Field(
         description="More than three documents must be read, or all those of a kind. false when "
@@ -47,29 +48,26 @@ class RecordFacts(BaseModel):
     file: bool = Field(description="A file is to be made: Excel, Word, PowerPoint.")
     web: bool = Field(description="It asks for something from the web, or gives a web address.")
     clear: bool = Field(
-        description="What is expected is clear. false when the subject is named without saying "
-        "what to find."
+        description="What is expected is clear, even in a few words. false only when a subject is "
+        "named without saying what to find or to do. Always true with an action."
     )
     action: ActionKind | Literal["none"] = Field(
         default="none",
         description="What the person tells this application to do, not to answer. launch: run "
         "something set up beforehand, by its name or usual purpose. ask_agent: ask an agent, named "
-        "as such. make_workflow, make_agent: set one up to use again. find: get back to a "
-        "discussion, a file, an agent or a workflow. open_screen: see or change a setting, a "
-        "member, a right, a budget, a model, a connection, or delete something. none: all the "
-        "rest, and when in doubt.",
+        "as such. make_workflow, make_agent: set one up to use again. find: only to get back to a "
+        "discussion, a file, an agent or a workflow itself: « where is the file X ». open_screen: "
+        "see or change a setting, a member, a right, a budget, a model, a connection, or delete "
+        "something. none: all the rest, and when in doubt; always for a question whose answer is "
+        "written in files, even in a named one (« what is the total in the file X », « what is the "
+        "rent »), for a search on the web and for a text to write.",
     )
     screen: Screen | Literal["none"] = Field(default="none", description="For open_screen only.")
 
     @property
     def several_steps(self) -> bool:
-        return (
-            self.deliverables > 1
-            or self.dependent_steps
-            or self.calculation
-            or self.file
-            or self.web
-        )
+        """Not a calculation alone: a question makes it too, on all the rows (spec 061)."""
+        return self.deliverables > 1 or self.dependent_steps or self.file or self.web
 
     @property
     def contradictory(self) -> bool:

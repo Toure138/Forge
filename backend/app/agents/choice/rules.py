@@ -15,7 +15,7 @@ from app.schemas.choices import ChoiceRule, Mode
 from app.schemas.forge import ActionKind, Screen
 from app.schemas.models import Strength
 
-RULES_VERSION: Final = "choice-v3"
+RULES_VERSION: Final = "choice-v4"
 
 # What takes the place of a mode that does not exist here: always a cheaper one.
 _CHEAPER: Final[dict[Mode, Mode]] = {
