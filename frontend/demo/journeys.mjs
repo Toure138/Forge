@@ -114,9 +114,9 @@ export const journeys = [
   },
   {
     name: 'cle',
-    title: 'Brancher une application avec une clé',
+    title: 'Brancher une application avec une clé, et s\'en servir',
     who: 'admin',
-    async play({ page, click, act, shot, isPhone }) {
+    async play({ page, click, type, act, shot, isPhone }) {
       if (isPhone) await click('button', /menu/i)
       await click('tab', 'Applications')
       const keyed = page.getByRole('list', { name: 'À brancher' })
@@ -124,15 +124,30 @@ export const journeys = [
       await shot('applications')
       // The second device finds it there.
       const row = keyed.getByRole('listitem').filter({ hasText: 'Notion' })
-      if (await row.getByText('Connecté').isVisible()) return
-      await click('button', /^Brancher.*Notion$/, keyed)
-      await act(() => page.getByLabel('Une clé partagée').check())
-      await act(() => page.getByLabel('Niveau').selectOption('standard'))
-      await act(() => page.getByLabel('Clé', { exact: true }).fill('cle-fictive'))
-      await shot('formulaire')
-      await click('button', 'Enregistrer')
-      await page.getByRole('region', { name: 'Notion' }).getByText('Connecté').waitFor()
-      await shot('connecte')
+      if (!(await row.getByText('Connecté').isVisible())) {
+        await click('button', /^Brancher.*Notion$/, keyed)
+        await act(() => page.getByLabel('Une clé partagée').check())
+        await act(() => page.getByLabel('Niveau').selectOption('standard'))
+        await act(() => page.getByLabel('Clé', { exact: true }).fill('cle-fictive'))
+        await shot('formulaire')
+        await click('button', 'Enregistrer')
+        const notion = page.getByRole('region', { name: 'Notion' })
+        await notion.getByText('Connecté').waitFor()
+        await shot('connecte')
+        await click('button', 'Ouvrir cet outil', notion)
+        await notion.getByText('Outils (1/20 ouverts)').waitFor()
+      }
+      if (isPhone) await click('button', /menu/i)
+      await click('tab', 'Nouvelle discussion')
+      await type('Message', 'Cherche le loyer dans mon Notion')
+      await click('button', 'Utiliser Notion')
+      await shot('notion-choisi')
+      await click('button', 'Envoyer')
+      await page.getByRole('button', { name: 'Autoriser cet appel' }).waitFor()
+      await shot('accord')
+      await click('button', 'Autoriser cet appel')
+      await page.getByText('900 euros').first().waitFor()
+      await shot('reponse')
     },
   },
   {

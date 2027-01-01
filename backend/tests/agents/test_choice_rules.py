@@ -103,6 +103,21 @@ def test_a_mode_that_is_not_offered_gives_a_cheaper_one(
     assert choose(found, offered) == chosen
 
 
+@pytest.mark.parametrize(
+    ("found", "mode"),
+    [
+        (None, "direct"),  # « Bonjour, que peux-tu faire ? », the model too slow
+        (facts(needs_documents=False, many_documents=True), "direct"),
+        (facts(synthesis=True), "question"),  # they are needed: they are asked for
+    ],
+)
+def test_without_facts_nor_anything_to_read_it_is_answered(
+    found: RecordFacts | None, mode: Mode
+) -> None:
+    """Spec 058, FR-8."""
+    assert choose(found, ALL, can_read=False) == Chosen(mode, "fallback")
+
+
 def test_whatever_the_facts_the_choice_is_one_of_those_offered() -> None:
     """Every combination: a mode that exists here, the same each time, and never a Mission for an
     unclear request nor for one fact of one document."""

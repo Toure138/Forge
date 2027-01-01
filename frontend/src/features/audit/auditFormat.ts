@@ -249,9 +249,9 @@ export const ACTION_LABELS: Readonly<Record<AuditAction, string>> = {
   'support.ended': 'Accès de support terminé',
   'support.viewed': 'Fiche consultée par le support',
   'support.code_replaced': 'Code de support remplacé',
-  'tool_server.created': 'Serveur MCP ajouté',
-  'tool_server.updated': 'Serveur MCP modifié',
-  'tool_server.deleted': 'Serveur MCP supprimé',
+  'tool_server.created': 'Connecteur ajouté',
+  'tool_server.updated': 'Connecteur modifié',
+  'tool_server.deleted': 'Connecteur supprimé',
   'tool_server.secret_replaced': 'Secret du serveur remplacé',
   'tool_server.secret_cleared': 'Secret du serveur retiré',
   'tool_server.tool_opened': 'Outil externe ouvert',
@@ -294,7 +294,7 @@ const TARGET_LABELS: Readonly<Record<AuditTargetType, string>> = {
   drive_mount: 'Dossier Drive branché',
   // Spec 018: by id only (never its name).
   workflow: 'Workflow',
-  tool_server: 'Serveur MCP',
+  tool_server: 'Connecteur',
   data_source: 'Base de données',
 }
 
@@ -337,7 +337,7 @@ const PERMISSION_LABELS: Readonly<
   'calendar:connect': 'autoriser la lecture de son agenda',
   'conversations:manage_own': 'gérer ses conversations',
   'attachments:add': 'joindre des fichiers',
-  'tool_servers:manage': 'gérer les serveurs MCP',
+  'tool_servers:manage': 'gérer les connecteurs',
   'data_sources:manage': 'gérer les bases de données',
   'mail:manage': 'gérer la lecture des courriels dans l’organisation',
   'mail:send': 'envoyer des courriels',

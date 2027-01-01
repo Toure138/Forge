@@ -113,7 +113,7 @@ const WORDS: Readonly<Record<ApplicationKey, Words>> = {
     goals: ['base de données', 'sql', 'postgres', 'ventes', 'commandes', 'clients', 'stock', 'total'],
   },
   tool_server: {
-    name: 'Serveur MCP',
+    name: 'Application',
     publisher: '',
     icon: 'servers',
     use: "Utiliser les outils ouverts par votre organisation.",

@@ -10,9 +10,11 @@ import {
 } from '../agents/styles'
 import { AuthorizeAt } from '../applications/Authorize'
 import { Icon } from '../layout/Icon'
+import { FirstTools } from './FirstTools'
 import { RegistryCatalogue, State } from './RegistryCatalogue'
 import { count } from './serverWords'
 import { serverAuthorization } from './serverAuthorization'
+import { firstTools } from './startingTools'
 import { ToolList } from './ToolList'
 import { type ServerStart, ToolServerForm } from './ToolServerForm'
 import { useToolServers } from './useToolServers'
@@ -58,9 +60,10 @@ function ServerCard({ orgId, server, busy, available, run }: {
   const id = server.id
   const from = origin(server)
   const open = server.tools.filter((tool) => tool.open).length
+  const starters = firstTools(server)
   /** Until the person says otherwise: open when a tool is waiting for a decision. */
   const [shown, setShown] = useState<boolean | null>(null)
-  const toolsShown = shown ?? (server.tools.some((tool) => tool.changed) || (open === 0 && server.tools.length > 0))
+  const toolsShown = shown ?? (server.tools.some((tool) => tool.changed) || (open === 0 && server.tools.length > 0 && starters.length === 0))
   const byPerson = server.sign_in === 'person'
   const isConnected = server.connection === 'connected'
   return <section aria-label={server.name} className="space-y-4 rounded-xl border border-line p-4">
@@ -92,6 +95,13 @@ function ServerCard({ orgId, server, busy, available, run }: {
         onClick={() => void run(() => removeToolServerConnection(orgId, id))}>Se déconnecter<span className="sr-only"> : {server.name}</span></button>}
       <button type="button" className={QUIET_DANGER} disabled={busy} onClick={() => setDeleting(true)}>Supprimer<span className="sr-only"> {server.name}</span></button>
     </div>
+    {starters.length > 0 && !server.disabled && server.host_allowed && available &&
+      <FirstTools tools={starters} serverName={server.name} disabled={busy}
+        onOpen={() => void run(async () => {
+          for (const { name, fingerprint } of starters) {
+            await setToolServerTool(orgId, id, name, { open: true, kind: 'action', fingerprint })
+          }
+        })} />}
     {edit && <ToolServerForm server={server} busy={busy} onCancel={() => setEdit(false)}
       onSave={async ({ name, url, level }) => {
         const ok = await run(() => updateToolServer(orgId, id, byPerson ? { name, level } : { name, url, level }))

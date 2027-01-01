@@ -91,7 +91,7 @@ async def choose_mode(
         offered = _offered(ctx, state.registry)
         if asked.files_only:
             offered -= {"analysis", "mission"}
-        chosen = choose(facts, offered)
+        chosen = choose(facts, offered, can_read=asked.has_bases or asked.files_only)
     else:
         await db.release()
         chosen = Chosen(body.mode, "person")

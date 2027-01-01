@@ -23,7 +23,7 @@ import httpx
 import uvicorn
 from alembic import command
 from cryptography.fernet import Fernet
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import BaseMessage, ToolMessage
 
 from app.core.aio import selector_loop_factory
 from app.core.llm import PLATFORM_CATALOG
@@ -47,6 +47,13 @@ HOST: Final = "tools.example.com"
 NOTION: Final = "mcp.notion.com"  # its address; a fake server answers
 LINEAR: Final = "mcp.linear.app"
 FIRST: Final = "Qu'est-ce que j'ai vendu cette semaine ?"
+SEARCH: Final = {
+    "name": "search",
+    "description": "Cherche dans les pages.",
+    "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
+    "annotations": {"readOnlyHint": True},
+}
+RENT: Final = "Page « Bail du bureau » : le loyer est de 900 euros."
 QUESTIONS: Final = {
     1: ("Où notez-vous vos ventes ?", ["Dans un cahier", "Dans un tableau Excel"]),
     2: ("Montrez-moi une page de votre cahier.", []),
@@ -62,6 +69,10 @@ def reply(messages: list[BaseMessage]) -> Reply:
     """What the fake model says: it recognises the prompts of the three journeys. The totals are
     those that Forge calculated, never written here."""
     last = messages[-1].text
+    if isinstance(messages[-1], ToolMessage) and messages[-1].name == "ext_search":
+        return "Votre loyer est de **900 euros**, d'après la page « Bail du bureau »."
+    if "dans mon Notion" in last:
+        return called("ext_search", query="loyer")
     if "ProposeAssistant, once" in last:
         if (asked := last.count("<asked>")) in QUESTIONS:
             question, choices = QUESTIONS[asked]
@@ -155,7 +166,11 @@ class Server(uvicorn.Server):
         service.resolver = FakeResolver(
             {HOST: ["8.8.8.8"], NOTION: ["8.8.4.4"], LINEAR: ["8.8.4.4"]}
         )
-        shared = FakeMcpServer(resources=[["Tickets ouverts"]])
+        shared = FakeMcpServer(
+            resources=[["Tickets ouverts"]],
+            pages=[[SEARCH]],
+            tool_result={"content": [{"type": "text", "text": RENT}]},
+        )
         linear = Publisher(url=f"https://{LINEAR}/mcp/readonly", login_host=LINEAR)
 
         async def answer(request: httpx.Request) -> httpx.Response:

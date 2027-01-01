@@ -7,5 +7,7 @@
 - [x] T005 Appel plié — `ExternalCall.test.tsx` (AC-5)
 - [x] T006 Application nommée — `NamedApplication.test.tsx` (AC-6)
 - [x] T007 Mots — tests des écrans touchés (AC-7)
-- [ ] T008 Parcours de la démonstration rejoués
+- [x] T008 Parcours de la démonstration rejoués
+- [x] T010 Réponse directe sans faits ni document — `test_choice_rules.py`, `test_choices.py` (AC-8)
+- [x] T011 Premiers outils d'une application en un clic — `ToolServersPanel.test.tsx` (AC-9)
 - [ ] T009 `review.md`, `check.ps1` complet, fusion

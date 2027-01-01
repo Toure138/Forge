@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import type { ToolServerAdmin } from '../../lib/api'
@@ -130,4 +130,34 @@ it('beaucoup d’outils : la liste reste ouverte, se cherche, et abrège les lon
   expect(await screen.findByRole('button', { name: 'Fermer tool_3' })).toBeVisible()
   await user.click(screen.getByText(/^Outils \(1/))
   expect(screen.getByText('Cherche dans vos pages.', { exact: false })).not.toBeVisible()
+})
+
+it('branchée sans outil ouvert : les premiers outils de lecture s’ouvrent d’un clic, en « Action » (spec 058, AC-9)', async () => {
+  const tool = (name: string, reads: boolean | null = true) => ({
+    name, description: name, input_schema_text: '{}', fingerprint: `f-${name}`, declares_read_only: reads,
+    present: true, unusable_reason: null, open: false, kind: 'action' as const, changed: false, approved: null,
+  })
+  const tools = [
+    tool('notion-get-self'), tool('notion-create-pages', false), tool('notion-search-trash', null), tool('notion-get-teams'),
+    tool('notion-list-pages'), tool('notion-fetch'), tool('notion-view-version'), tool('notion-search'),
+  ]
+  const first = ['notion-search', 'notion-fetch', 'notion-get-self', 'notion-get-teams', 'notion-list-pages']
+  const notion = { ...TOOL_SERVER, name: 'Notion', tools }
+  const fetch = mockFetch({
+    ['GET ' + path]: [
+      json({ ...available, servers: [notion] }),
+      json({ ...available, servers: [{ ...notion, tools: tools.map((one) => ({ ...one, open: first.includes(one.name) })) }] }),
+    ],
+    ...Object.fromEntries(first.map((name) => [`PUT /api/tool-servers/tickets/tools/${name}`, json(notion)])),
+  })
+  render(<ToolServersPanel orgId="org" />)
+  const group = await screen.findByRole('group', { name: 'Premiers outils de Notion' })
+  expect(within(group).getAllByRole('listitem').map((one) => one.textContent)).toEqual(first)
+  await userEvent.click(within(group).getByRole('button', { name: 'Ouvrir ces 5 outils' }))
+  expect(await screen.findByText('Outils (5/20 ouverts)')).toBeVisible()
+  expect(screen.queryByRole('group', { name: 'Premiers outils de Notion' })).not.toBeInTheDocument()
+  for (const name of first) {
+    expect(callsTo(fetch, `PUT /api/tool-servers/tickets/tools/${name}`)[0]?.body).toEqual(
+      { open: true, kind: 'action', fingerprint: `f-${name}` })
+  }
 })

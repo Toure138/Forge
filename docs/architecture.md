@@ -548,7 +548,7 @@ Une méthode est un plan figé, relu par une personne, avec des questions à la 
 ## Choix automatique (spec 038, ADR-0030)
 
 1. « Forge » (040) envoie la demande à `POST /choices`. Un appel au modèle « rapide » relève des **faits** : documents nécessaires, plusieurs documents, comparaison, nombre de résultats, étapes liées, calcul, fichier, web, clarté. Ni texte libre, ni mode, ni modèle dans sa réponse. 0,002 $ et 2 secondes au plus ; sinon aucun appel.
-2. Une **règle** pure (`choice-v2` depuis la 040) donne le mode : réponse directe, question sur documents, Analyse ou Mission. Sans faits, ou s'ils se contredisent : question sur documents. Une demande peu claire commence par le plus simple, et une suite est proposée, jamais lancée seule.
+2. Une **règle** pure (`choice-v3` depuis la 058) donne le mode : réponse directe, question sur documents, Analyse ou Mission. Sans faits, ou s'ils se contredisent : question sur documents, ou réponse directe quand la demande vient sans base ni fichier. Une demande peu claire commence par le plus simple, et une suite est proposée, jamais lancée seule.
 3. Le modèle vient du **rang** de l'organisation (rapide, équilibré, fort), sinon de son modèle par défaut. `decide()` reste la seule décision : un modèle retiré, incapable ou non permis pour le confidentiel est refusé, jamais remplacé.
 4. L'écran le dit en une ligne, avec le coût maximal, puis envoie. « Changer » refait la demande, dans la même discussion depuis la 040.
 

@@ -94,6 +94,15 @@ def test_bases_are_asked_for_when_the_mode_reads(kb_world: World) -> None:
     assert (body["mode"], body["needs_bases"]) == ("question", True)
 
 
+def test_a_greeting_without_facts_asks_for_no_file(kb_world: World) -> None:
+    """Spec 058, FR-8: the model « rapide » gave nothing, and there is nothing to read."""
+    ranked(kb_world)
+
+    body = choose(chooser(kb_world, reading(None))).json()
+
+    assert (body["mode"], body["rule"], body["needs_bases"]) == ("direct", "fallback", False)
+
+
 def test_without_missions_a_cheaper_mode_takes_its_place(kb_world: World) -> None:
     ranked(kb_world)
     models = reading(facts(many_documents=True, synthesis=True, deliverables=2))

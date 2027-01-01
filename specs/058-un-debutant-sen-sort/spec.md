@@ -19,6 +19,8 @@ Le 2027-01-01, l'utilisateur demande que Forge soit essayé « comme une personn
 | Poser une question quand le modèle est saturé | Il faut ouvrir une autre discussion, choisir un modèle et tout retaper |
 | Lire la réponse d'une application | `filters {"edited_by_user_ids":["me"]}` au-dessus de la réponse |
 | Parler de Notion dans « Forge » | Rien ne mène à Notion : il faut passer par « Applications » |
+| « Bonjour, que peux-tu faire ? » dans « Forge », le modèle rapide étant lent | « Joignez un fichier ou choisissez une base » |
+| Brancher Notion | « Connecté », mais aucun outil ouvert : rien ne permet de s'en servir, et rien ne le dit |
 | Lire les écrans | « Serveur externe », « Serveurs MCP », « Indexé » |
 
 ## Exigences
@@ -30,6 +32,8 @@ Le 2027-01-01, l'utilisateur demande que Forge soit essayé « comme une personn
 - **FR-5** : L'appel fait à une application tient en une ligne ; l'outil, l'adresse et ce qui est parti s'ouvrent à la demande. La carte qui demande un accord montre toujours tout.
 - **FR-6** : Dans « Forge », un message qui nomme une application branchée DOIT offrir un bouton pour la poser à cette application, le texte étant gardé.
 - **FR-7** : L'interface dit « Application » pour un serveur externe, « Connecteurs » pour leur réglage, et « Prêt » pour un document indexé.
+- **FR-8** : Quand Forge n'a pas pu relever les faits d'une demande faite sans base ni fichier, il DOIT y répondre directement, sauf si les faits disent que des documents sont nécessaires.
+- **FR-9** : Une application branchée sans aucun outil ouvert DOIT le dire, et proposer à l'administrateur d'ouvrir d'un clic cinq outils au plus, nommés, parmi ceux qui se déclarent en lecture seule, la recherche d'abord. Ils s'ouvrent classés « Action » : un accord reste demandé avant chaque appel (ADR-0020).
 
 ## Critères d'acceptation
 
@@ -40,6 +44,8 @@ Le 2027-01-01, l'utilisateur demande que Forge soit essayé « comme une personn
 - **AC-5** : Un appel fini est plié, et s'ouvre ; la carte d'accord est inchangée.
 - **AC-6** : « cherche dans mon Notion » offre « Utiliser Notion » ; un clic ouvre la discussion avec Notion choisi et le texte gardé. Un nom contenu dans un autre mot n'offre rien.
 - **AC-7** : Les mots de FR-7, dans l'interface.
+- **AC-8** : Sans faits, sans base ni fichier, le mode est « réponse directe » et aucun fichier n'est demandé ; avec une base, rien ne change.
+- **AC-9** : Cinq outils au plus sont proposés, aucun qui n'annonce la lecture seule, et un clic les ouvre en « Action ».
 
 ## Questions tranchées par l'agent
 
@@ -48,6 +54,7 @@ Le 2027-01-01, l'utilisateur demande que Forge soit essayé « comme une personn
 | Changer de modèle tout seul après une panne ? | Non | Le coût et la destination des données changent : la personne clique |
 | Dire à Mission qu'il y a aussi des fichiers de Drive ? | Non | Le doute exclut, et rien ne le révèle |
 | Router « Forge » vers une application par un modèle ? | Non, par le nom écrit | Gratuit, prévisible, et rien ne part vers l'application sans clic |
+| Ouvrir ces premiers outils sans clic, ou en « Lecture » ? | Non | « Lecture seule » est une déclaration du serveur, pas une preuve |
 
 ## Hors périmètre
 

@@ -46,7 +46,7 @@ Forge choisit donc, **avec des règles lisibles**, dit son choix, et laisse la p
   | a plusieurs livrables, des étapes qui dépendent les unes des autres, un calcul, un fichier ou le web | Mission |
   | est ambiguë | Le mode le moins cher, avec une proposition d'aller plus loin |
 
-- **FR-2** : Un modèle rapide PEUT relever les faits (nombre de livrables, documents, calcul, fichier), mais NE DOIT pas choisir : la règle décide. S'il échoue ou se contredit, « Question sur documents » est choisi (Q1).
+- **FR-2** : Un modèle rapide PEUT relever les faits (nombre de livrables, documents, calcul, fichier), mais NE DOIT pas choisir : la règle décide. S'il échoue ou se contredit, « Question sur documents » est choisi (Q1). *(Spec 058, FR-8 : sans base ni fichier, et si rien ne dit qu'il en faut, la réponse est directe.)*
 - **FR-3** : Le choix DOIT être affiché avant la dépense principale, en une ligne : mode, modèle, coût maximal. Une réponse directe ou une question part aussitôt, comme aujourd'hui. Une analyse ou une Mission garde son accord.
 - **FR-4** : La personne DOIT pouvoir changer le mode ou le modèle en un geste, avant ou après, et retrouver « Automatique ». Un choix fait par elle l'emporte toujours.
 - **FR-5** : Le choix DOIT coûter moins de 0,002 $ et ajouter moins de 2 secondes.

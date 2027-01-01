@@ -1,9 +1,10 @@
 """The rule that chooses the mode of a request (spec 038, plan P1; FR-1, FR-2, FR-14; ADR-0030).
 
 Pure: it reads facts and the modes that exist here, never a text, a score nor what people did
-before. Facts that are missing or contradict each other give « Question sur documents ». An unclear
-request takes the cheapest mode, and the next one is only suggested. A changed rule is a new
-version."""
+before. Facts that are missing or contradict each other give « Question sur documents », or a
+direct answer when there is nothing to read and nothing says that documents are needed (spec 058).
+An unclear request takes the cheapest mode, and the next one is only suggested. A changed rule is a
+new version."""
 
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
@@ -14,7 +15,7 @@ from app.schemas.choices import ChoiceRule, Mode
 from app.schemas.forge import ActionKind, Screen
 from app.schemas.models import Strength
 
-RULES_VERSION: Final = "choice-v2"
+RULES_VERSION: Final = "choice-v3"
 
 # What takes the place of a mode that does not exist here: always a cheaper one.
 _CHEAPER: Final[dict[Mode, Mode]] = {
@@ -34,9 +35,13 @@ class Chosen:
     suggested: Mode | None = None
 
 
-def choose(facts: RecordFacts | None, offered: AbstractSet[Mode]) -> Chosen:
-    """« direct » is always offered."""
+def choose(
+    facts: RecordFacts | None, offered: AbstractSet[Mode], *, can_read: bool = True
+) -> Chosen:
+    """« direct » is always offered. `can_read`: the request comes with a base or a file."""
     if facts is None or facts.contradictory:
+        if not can_read and (facts is None or not facts.needs_documents):
+            return Chosen("direct", "fallback")
         return Chosen(_nearest("question", offered), "fallback")
     if not facts.clear:
         if not facts.needs_documents and not facts.several_steps:
