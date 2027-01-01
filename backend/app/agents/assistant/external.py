@@ -17,6 +17,7 @@ from langgraph.types import Command, interrupt
 
 from app.agents.assistant.prompts import EXTERNAL_TOOLS_RULES
 from app.agents.rag.prompts import escape_text
+from app.core.llm import EXTERNAL_PREFIX
 from app.schemas.tool_servers import (
     ExternalArgument,
     ExternalCallEvent,
@@ -28,6 +29,7 @@ from app.tool_servers.catalog import CatalogTool, canonical_json
 from app.tool_servers.client import ToolServerSession
 from app.tool_servers.limits import ToolLimits
 from app.tool_servers.network import ToolServerError
+from app.tool_servers.portable import portable_schema, portable_text
 from app.tool_servers.results import reduce_result
 
 
@@ -41,7 +43,7 @@ class ExternalToolDefinition:
 
     @property
     def model_name(self) -> str:
-        return f"ext_{self.name}"
+        return f"{EXTERNAL_PREFIX}{self.name}"
 
 
 def _description(server: str, tool: str) -> str:
@@ -56,7 +58,7 @@ def reserved_external_bytes(server: ToolServerAdmin) -> int:
     return len(EXTERNAL_TOOLS_RULES.encode("utf-8")) + sum(
         len(("ext_" + tool.name).encode("utf-8"))
         + len(_description(server.name, tool.description).encode("utf-8"))
-        + len(tool.input_schema_text.encode("utf-8"))
+        + len(portable_text(tool.input_schema_text).encode("utf-8"))
         + 200
         for tool in server.tools
         if tool.open
@@ -185,7 +187,7 @@ class ExternalTools:
             definition = ExternalToolDefinition(
                 name=approved.name,
                 description=_description(server.name, current.description),
-                args_schema=json.loads(current.input_schema_text),
+                args_schema=portable_schema(json.loads(current.input_schema_text)),
                 fingerprint=approved.fingerprint,
                 kind=approved.kind,
             )

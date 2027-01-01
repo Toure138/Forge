@@ -11,6 +11,7 @@
 ## Catalogue et autorisations
 
 - `tool_servers` et `tool_server_tools` ont un RLS d'organisation forcé. Seuls les détenteurs de `tool_servers:manage` administrent la liste. Une empreinte SHA-256 couvre le nom, la description et le schéma canonique des paramètres. Les outils non utilisables restent visibles avec leur raison. L'indice de lecture seule du serveur ne détermine aucun droit.
+- **Paramètres** (spec 057) : `portable.portable_schema` réécrit ce que le serveur annonce en une forme que tous les fournisseurs lisent ; c'est elle que reçoivent l'assistant et les missions. Le texte d'origine reste celui qu'on montre et dont on prend l'empreinte. Gemini reçoit les outils `ext_` dans `parameters_json_schema` (`core/llm/factory.py`). Les outils ouverts tiennent ensemble dans `max_open_chars`.
 - Ouvrir un outil exige l'empreinte vue par l'administrateur. Une modification ferme l'outil au prochain contrôle, conserve l'ancienne version et déclenche un audit unique. L'adresse modifiée efface le secret et ferme les outils. Les secrets sont chiffrés avec la clé Fernet, liés à leur organisation et à leur serveur ; seul `secret_set` est rendu.
 - Un choix de serveur est figé dans une conversation d'assistant. Un serveur confidentiel implique un modèle confidentiel autorisé. Aucun document Forge, outil de sous-agent ou outil externe d'un autre agent. Le résultat textuel est borné et échappé comme donnée ; aucun média, ressource ou lien chargé.
 

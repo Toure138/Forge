@@ -42,6 +42,7 @@ from app.services.personal_access import (
     source_level_now,
 )
 from app.services.tool_servers import ToolServers
+from app.tool_servers.portable import portable_text
 
 # Transactions of the person of a run.
 Transaction = Callable[[], AbstractAsyncContextManager[RequestDb]]
@@ -149,7 +150,7 @@ async def _tools(db: RequestDb, ctx: OrgContext, state: State) -> tuple[OfferedT
                 kind=tool.kind,
                 fingerprint=tool.fingerprint,
                 description=tool.description,
-                schema=tool.input_schema_text,
+                schema=portable_text(tool.input_schema_text),
             )
             size = len(tool_shown(one, 100).encode("utf-8", "surrogatepass")) + 1
             if size <= room:
@@ -265,7 +266,7 @@ class _Servers:
     async def schema(self, tool: MissionTool) -> tuple[str, str]:
         found = _tool_of(await self._now(tool), tool)
         assert found is not None
-        return found.description, found.input_schema_text
+        return found.description, portable_text(found.input_schema_text)
 
     @asynccontextmanager
     async def connect(self, tool: MissionTool, level: Level) -> AsyncIterator[Send]:

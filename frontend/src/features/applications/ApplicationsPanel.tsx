@@ -29,8 +29,8 @@ import { FAMILY_LABELS, REASON_LABELS, isAbout, isNamed, wordsOf } from './words
 export interface Wish {
   files?: readonly File[]
   picking?: Picking
-  /** The external servers are chosen with the assistant. */
-  servers?: boolean
+  /** The external server to ask, with the assistant (spec 057). */
+  serverId?: string
 }
 
 interface Props {
@@ -269,8 +269,13 @@ function State({
 }
 
 /** Where each one is used; the words say what happens (FR-2: no card without an effect). */
+interface Use {
+  label: string
+  go: Wish | ForgeScreen
+}
+
 const USES: Readonly<
-  Record<Exclude<ApplicationKey, 'files'>, { label: string; go: Wish | ForgeScreen }>
+  Record<Exclude<ApplicationKey, 'files' | 'tool_server'>, Use>
 > = {
   result_files: { label: 'Demander un document', go: {} },
   public_data: { label: 'Chercher des données', go: { picking: { what: 'public' } } },
@@ -283,11 +288,10 @@ const USES: Readonly<
   browser: { label: 'Relier un navigateur', go: 'browsers' },
   postgresql: { label: 'Choisir des données', go: { picking: { what: 'company' } } },
   supabase: { label: 'Choisir des données', go: { picking: { what: 'company' } } },
-  tool_server: { label: 'Utiliser', go: { servers: true } },
 }
 
 function UseIt({
-  application: { key, source_id },
+  application: { key, server_id, source_id },
   name,
   onChat,
   onScreen,
@@ -316,8 +320,12 @@ function UseIt({
       </label>
     )
   }
-  const { label } = USES[key]
-  const go = source_id === null ? USES[key].go : { picking: { what: 'company', sourceId: source_id } as const }
+  const { label, go }: Use =
+    key === 'tool_server'
+      ? { label: 'Utiliser', go: { serverId: server_id ?? undefined } }
+      : source_id === null
+        ? USES[key]
+        : { ...USES[key], go: { picking: { what: 'company', sourceId: source_id } } }
   return (
     <button
       type="button"

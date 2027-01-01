@@ -37,6 +37,8 @@ interface Props {
   permissions: readonly Permission[]
   /** The agent to open with (« Discuter »), if it is in the list; by default, the usual one. */
   initialAgent?: string | null
+  /** The external server already chosen for « Assistant » (spec 057). */
+  initialServer?: string | null
   initialConversationId?: string | null
   onNewConversation?: () => void
   /** The chat opens with « Forge » (`FORGE_HOME`, spec 040). */
@@ -87,7 +89,7 @@ const READS_BASES: readonly string[] = [RAG_AGENT, ANALYST_AGENT, MISSION_AGENT]
  * (specs 038 and 040). */
 const FORGE: AgentInfo = { name: FORGE_AGENT, description: '' }
 
-function AgentChat({ orgId, permissions, initialAgent = null, forgeHome = false }: Props) {
+function AgentChat({ orgId, permissions, initialAgent = null, initialServer = null, forgeHome = false }: Props) {
   const canUseBuiltin = permissions.includes('agents:use')
   const canUseConfigured = permissions.includes('configured_agents:use')
   const canUseBases = permissions.includes('knowledge_bases:use')
@@ -219,7 +221,7 @@ function AgentChat({ orgId, permissions, initialAgent = null, forgeHome = false 
         <BuiltinConversation
           key={current.key}
           agent={current.key}
-          {...{ orgId, canAttach, hasDocuments }}
+          {...{ orgId, canAttach, hasDocuments, initialServer }}
         />
       )}
       </ChatDraftContext>
@@ -227,9 +229,10 @@ function AgentChat({ orgId, permissions, initialAgent = null, forgeHome = false 
   )
 }
 
-function BuiltinConversation({ orgId, agent, canAttach, hasDocuments }: {
+function BuiltinConversation({ orgId, agent, canAttach, hasDocuments, initialServer }: {
   orgId: string
   agent: string
+  initialServer: string | null
   canAttach: boolean
   hasDocuments: boolean
 }) {
@@ -243,7 +246,7 @@ function BuiltinConversation({ orgId, agent, canAttach, hasDocuments }: {
     default:
       return (
         <Conversation
-          {...{ orgId, agent }}
+          {...{ orgId, agent, initialServer }}
           toDocuments={agent === 'assistant' && hasDocuments ? { canAttach } : null}
         />
       )
@@ -291,14 +294,16 @@ function choiceOf(choice: Choice): AgentChoice {
 function Conversation({
   orgId,
   agent,
+  initialServer,
   toDocuments,
 }: {
   orgId: string
   agent: string
+  initialServer: string | null
   toDocuments: { canAttach: boolean } | null
 }) {
   const chat = useChat(orgId, { kind: 'builtin', name: agent })
-  const tools = useToolServerChoices(orgId, agent === 'assistant')
+  const tools = useToolServerChoices(orgId, agent === 'assistant', initialServer)
   const usable = useUsableModels(orgId, { kind: 'builtin', name: agent }, undefined, tools.selected?.id)
 
   if (chat.forbidden) return <NoSharedAgent />

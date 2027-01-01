@@ -11,13 +11,16 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
+from langchain_core.tools import StructuredTool
 
 from app.agents.assistant import graph as assistant
+from app.agents.assistant.tools import get_current_time
 from app.core.config import Settings
 from app.core.llm import PLATFORM_CATALOG, ModelEntry, get_chat_model
 from app.core.llm.catalog import GenerationSetting, Provider
 from app.core.llm.costs import bounded
 from app.core.llm.errors import classify_provider_error
+from app.tool_servers.portable import portable_schema
 from tests.fakes.catalog import TEST_KEYS
 from tests.fakes.provider_server import (
     FakeProviderServer,
@@ -25,6 +28,7 @@ from tests.fakes.provider_server import (
     refused_setting_present,
     supported_settings,
 )
+from tests.test_tool_portable_schemas import REAL
 
 PROVIDER_ENV = (
     "ANTHROPIC_API_KEY",
@@ -89,6 +93,41 @@ def _model_request(server: FakeProviderServer) -> RecordedRequest:
     assert len(requests) == 1, [r.path for r in requests]
     assert isinstance(requests[0].json, dict), requests[0].body[:200]
     return requests[0]
+
+
+# --- the tools of external servers (spec 057) ---------------------------------------------------
+
+
+async def _never(**_: Any) -> None:
+    raise AssertionError
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+async def test_an_external_tool_leaves_with_what_it_requires_and_no_more(
+    server: FakeProviderServer, provider: str
+) -> None:
+    """At every depth: a filter called optional by its server must not be filled by the model."""
+    schema = portable_schema(REAL)
+    external = StructuredTool(name="ext_x", description="d", args_schema=schema, coroutine=_never)
+    model = get_chat_model(_entry(provider), _settings(server.base_url))
+    with pytest.raises(Exception):  # noqa: B017 - the fake provider answers with an error
+        await model.bind_tools([external, get_current_time]).ainvoke("Hello")
+    body = _model_request(server).json
+    assert isinstance(body, dict)
+    if provider == "google_genai":
+        first, second = body["tools"][0]["functionDeclarations"]
+        assert "parameters" not in first and "parameters_json_schema" not in second
+        sent = first["parameters_json_schema"]
+    elif provider == "anthropic":
+        sent = body["tools"][0]["input_schema"]
+    else:
+        sent = body["tools"][0]["function"]["parameters"]
+    assert sent["required"] == ["query"]
+    if provider == "ollama":  # its client sends nothing below the root
+        return
+    filters = sent["properties"]["filters"]
+    assert not filters.get("required")
+    assert filters["properties"]["created"]["required"] == ["start"]
 
 
 # --- the detector itself (guard: seen red on synthetic bodies) ---------------------------------

@@ -9,7 +9,7 @@ Agents never build a model: they receive one built here, through a `ModelFactory
 """
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Final
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.language_models import BaseChatModel
@@ -30,6 +30,31 @@ _CONFIGURATION_VARIABLE: dict[Provider, str] = {
     "openai": "OPENAI_API_KEY",
     "ollama": "OLLAMA_BASE_URL",
 }
+
+
+EXTERNAL_PREFIX: Final = "ext_"
+"""The names of the tools of external servers (specs 024 and 057), as a model sees them."""
+
+
+class _Gemini(ChatGoogleGenerativeAI):
+    """`langchain-google-genai` rewrites the parameters of a tool for the `parameters` field, and
+    requires there what a server calls optional, below the root. Gemini also reads JSON Schema as it
+    is: the tools of external servers go that way, the others as before (spec 057)."""
+
+    def _format_tools(self, tools: Any = None, functions: Any = None) -> list[Any] | None:
+        formatted = super()._format_tools(tools, functions)
+        schemas = {
+            tool["function"]["name"]: tool["function"].get("parameters")
+            for tool in tools or ()
+            if isinstance(tool, dict) and isinstance(tool.get("function"), dict)
+        }
+        for tool in formatted or ():
+            for declared in getattr(tool, "function_declarations", None) or ():
+                schema = schemas.get(declared.name)
+                if schema and (declared.name or "").startswith(EXTERNAL_PREFIX):
+                    declared.parameters = None
+                    declared.parameters_json_schema = schema
+        return formatted
 
 
 def get_chat_model(entry: ModelEntry, settings: Settings) -> BaseChatModel:
@@ -58,7 +83,7 @@ def get_chat_model(entry: ModelEntry, settings: Settings) -> BaseChatModel:
                 **_optional(base_url=settings.anthropic_base_url, max_retries=entry.max_retries),
             )
         case "google_genai":
-            return ChatGoogleGenerativeAI(  # type: ignore[call-arg]  # pydantic aliases
+            return _Gemini(  # type: ignore[call-arg]  # pydantic aliases
                 model=entry.model_name,
                 api_key=_key(settings.google_api_key),
                 max_tokens=max_tokens,
@@ -91,7 +116,7 @@ def get_chat_model(entry: ModelEntry, settings: Settings) -> BaseChatModel:
             )
 
 
-def _level(entry: ModelEntry) -> str:
+def _level(entry: ModelEntry) -> Any:
     if not isinstance(entry.reasoning, str):
         raise RuntimeError(f"Model {entry.id!r}: its catalog entry must fix a reasoning level.")
     return entry.reasoning

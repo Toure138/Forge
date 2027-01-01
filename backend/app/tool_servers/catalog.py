@@ -10,6 +10,7 @@ from typing import Any, Final
 
 from app.schemas.tool_servers import ToolUnusableReason
 from app.tool_servers.limits import ToolLimits
+from app.tool_servers.portable import portable_schema, portable_text
 
 FORGE_TOOL_NAMES: Final = frozenset(
     {
@@ -25,27 +26,6 @@ FORGE_TOOL_NAMES: Final = frozenset(
         "task",
     }
 )
-SCHEMA_KEYS: Final = frozenset(
-    {
-        "type",
-        "properties",
-        "required",
-        "description",
-        "title",
-        "items",
-        "enum",
-        "default",
-        "minimum",
-        "maximum",
-        "minLength",
-        "maxLength",
-        "minItems",
-        "maxItems",
-        "format",
-        "additionalProperties",
-    }
-)
-JSON_TYPES: Final = frozenset({"object", "array", "string", "number", "integer", "boolean", "null"})
 DEFAULT_LIMITS = ToolLimits()
 
 
@@ -60,39 +40,6 @@ def fingerprint(name: str, description: str, input_schema: Any) -> str:
         {"name": name, "description": description, "inputSchema": input_schema}
     )
     return hashlib.sha256(version.encode("utf-8")).hexdigest()
-
-
-def _supported_schema(schema: Any) -> bool:
-    if not isinstance(schema, dict) or not schema.keys() <= SCHEMA_KEYS:
-        return False
-    if "type" in schema and (
-        not isinstance(schema["type"], str) or schema["type"] not in JSON_TYPES
-    ):
-        return False
-    if "properties" in schema:
-        properties = schema["properties"]
-        if not isinstance(properties, dict) or not all(
-            _supported_schema(value) for value in properties.values()
-        ):
-            return False
-    if "items" in schema and not _supported_schema(schema["items"]):
-        return False
-    additional = schema.get("additionalProperties", True)
-    if not isinstance(additional, bool) and not _supported_schema(additional):
-        return False
-    required = schema.get("required", [])
-    if not isinstance(required, list) or not all(isinstance(value, str) for value in required):
-        return False
-    for key in ("description", "title", "format"):
-        if key in schema and not isinstance(schema[key], str):
-            return False
-    for key in ("minLength", "maxLength", "minItems", "maxItems"):
-        if key in schema and (type(schema[key]) is not int or schema[key] < 0):
-            return False
-    for key in ("minimum", "maximum"):
-        if key in schema and type(schema[key]) not in (int, float):
-            return False
-    return "enum" not in schema or isinstance(schema["enum"], list)
 
 
 def usable(
@@ -116,12 +63,8 @@ def usable(
     try:
         if len(canonical_json(schema)) > limits.max_schema_chars:
             return "schema_too_long"
-        if (
-            not isinstance(schema, dict)
-            or schema.get("type") != "object"
-            or not _supported_schema(schema)
-        ):
-            return "schema_unsupported"
+        if len(canonical_json(portable_schema(schema))) > limits.max_schema_chars:
+            return "schema_too_long"  # once its references are written out
     except (ValueError, TypeError, RecursionError):
         return "schema_unsupported"
     return None
@@ -135,6 +78,11 @@ class CatalogTool:
     declares_read_only: bool | None
     fingerprint: str
     unusable_reason: ToolUnusableReason | None
+
+
+def shown_length(description: str, schema_text: str) -> int:
+    """What an open tool adds to each call of a model, in characters."""
+    return len(description) + len(portable_text(schema_text))
 
 
 def _name(tool: Mapping[str, Any]) -> str:

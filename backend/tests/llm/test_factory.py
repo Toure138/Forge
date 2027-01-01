@@ -68,7 +68,7 @@ def _ids(entry: ModelEntry) -> str:
 @pytest.mark.parametrize("entry", ENTRIES, ids=_ids)
 def test_builds_provider_class(entry: ModelEntry) -> None:
     model = get_chat_model(entry, _settings())
-    assert type(model) is CLASSES[entry.provider]
+    assert isinstance(model, CLASSES[entry.provider])
     name = getattr(model, "model_name", None) or getattr(model, "model", None)
     assert name in (entry.model_name, f"models/{entry.model_name}")
 

@@ -52,7 +52,7 @@ from app.schemas.tool_servers import (
 )
 from app.services import audit
 from app.services.tool_connections import NotConnected, PublisherUnreachable, ToolConnections
-from app.tool_servers.catalog import CatalogTool, catalog_tools
+from app.tool_servers.catalog import CatalogTool, catalog_tools, shown_length
 from app.tool_servers.client import ToolServerSession
 from app.tool_servers.limits import ToolLimits
 from app.tool_servers.network import (
@@ -923,6 +923,13 @@ class ToolServers:
                 and sum(bool(row["open"]) for row in rows) >= self.limits.max_open_tools
             ):
                 raise ApiError(409, "too_many_open_tools", "Too many open tools.")
+            together = sum(
+                shown_length(row["description"], row["input_schema_text"])
+                for row in rows
+                if row["open"] or row["name"] == tool_name
+            )
+            if not tool["open"] and together > self.limits.max_open_chars:
+                raise ApiError(409, "open_tools_too_long", "The open tools are too long.")
         if (tool["open"], tool["kind"]) == (setting.open, setting.kind):
             return await self._view(db, server)
         now = self.clock.now()

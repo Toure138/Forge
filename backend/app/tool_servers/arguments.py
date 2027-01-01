@@ -69,6 +69,8 @@ def _refused(name: str) -> None:
 def _follows(value: Any, schema: Any) -> bool:
     if not isinstance(schema, dict):
         return True
+    if "anyOf" in schema:
+        return any(_follows(value, one) for one in schema["anyOf"])
     kind = schema.get("type")
     if kind is not None and not _is(value, kind):
         return False

@@ -10,8 +10,10 @@ class ToolLimits:
     max_tools: int = 100
     max_pages: int = 10
     max_name_chars: int = 60
-    max_description_chars: int = 1000
-    max_schema_chars: int = 4000
+    max_description_chars: int = 4000
+    max_schema_chars: int = 20000
+    max_open_chars: int = 100_000
+    """Of the open tools of a server together: what bounds the cost of a message (spec 057)."""
     max_calls: int = 10
     list_timeout: float = 10
     call_timeout: float = 30

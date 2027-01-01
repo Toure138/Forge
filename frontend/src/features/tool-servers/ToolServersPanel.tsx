@@ -58,6 +58,9 @@ function ServerCard({ orgId, server, busy, available, run }: {
   const id = server.id
   const from = origin(server)
   const open = server.tools.filter((tool) => tool.open).length
+  /** Until the person says otherwise: open when a tool is waiting for a decision. */
+  const [shown, setShown] = useState<boolean | null>(null)
+  const toolsShown = shown ?? (server.tools.some((tool) => tool.changed) || (open === 0 && server.tools.length > 0))
   const byPerson = server.sign_in === 'person'
   const isConnected = server.connection === 'connected'
   return <section aria-label={server.name} className="space-y-4 rounded-xl border border-line p-4">
@@ -118,10 +121,11 @@ function ServerCard({ orgId, server, busy, available, run }: {
           onClick={() => void run(() => clearToolServerSecret(orgId, id))}>Effacer le secret</button>}
       </form>
     </details>}
-    <details open={server.tools.some((tool) => tool.changed) || (open === 0 && server.tools.length > 0) || undefined}>
-      <summary className="w-fit cursor-pointer py-1 text-sm font-semibold underline pointer-coarse:py-3">Outils ({open}/20 ouverts)</summary>
+    <details open={toolsShown}>
+      <summary className="w-fit cursor-pointer py-1 text-sm font-semibold underline pointer-coarse:py-3"
+        onClick={(e) => { e.preventDefault(); setShown(!toolsShown) }}>Outils ({open}/20 ouverts)</summary>
       <ToolList server={server} busy={busy} available={available && !server.disabled}
-        onSave={(name, setting) => run(() => setToolServerTool(orgId, id, name, setting))} />
+        onSave={(name, setting) => { setShown(true); return run(() => setToolServerTool(orgId, id, name, setting)) }} />
     </details>
   </section>
 }

@@ -27,4 +27,4 @@ Huit applications demandées n'acceptent pas de clé partagée. Le protocole dé
 ## Conséquences
 
 - Une déclaration automatique laisse une application « Forge » chez l'éditeur ; la retirer se fait chez lui.
-- Certains éditeurs refusent une adresse de retour en `http://localhost`.
+- Certains éditeurs refusent une adresse de retour en `http://localhost`. Notion l'accepte (essai réel du 2027-01-01).

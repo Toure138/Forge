@@ -17,7 +17,7 @@ from app.core.config import Settings
 from app.core.errors import ApiError
 from app.db import tables
 from app.db.context import organization_transaction
-from app.schemas.tool_servers import ToolServerInput, ToolServerUpdate, ToolSetting
+from app.schemas.tool_servers import ToolServerInput, ToolServerUpdate, ToolSetting, ToolView
 from app.tool_servers.secrets import SecretCipher
 from tests.conftest import connect_test_database, create_test_engine
 from tests.db.conftest import NOW, insert, insert_user, org_row, set_context
@@ -134,6 +134,27 @@ async def test_twenty_first_tool_refused(setup: Setup) -> None:
                 last.name,
                 ToolSetting(open=True, kind="read", fingerprint=last.fingerprint),
             )
+
+
+async def test_open_tools_are_bounded_together(setup: Setup) -> None:
+    """Spec 057: each may be long, not all of them."""
+    long = {**SEARCH["inputSchema"], "description": "a" * 19_000}
+    setup.fake.pages = [[{**SEARCH, "name": f"tool_{i}", "inputSchema": long} for i in range(6)]]
+    server = await setup.create()
+
+    async def open_(tool: ToolView) -> None:
+        async with setup.transaction() as db:
+            await setup.service.set_tool(
+                db,
+                server.id,
+                tool.name,
+                ToolSetting(open=True, kind="read", fingerprint=tool.fingerprint),
+            )
+
+    for tool in server.tools[:5]:
+        await open_(tool)
+    with pytest.raises(ApiError, match="open_tools_too_long"):
+        await open_(server.tools[5])
 
 
 async def test_open_needs_seen_fingerprint(setup: Setup) -> None:

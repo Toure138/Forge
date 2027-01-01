@@ -19,7 +19,8 @@ Source : le prompt 02 de l'utilisateur (2026-12-31), « Refonte UX/UI, création
 | [054](../specs/054-registre-mcp/spec.md) | Registre MCP officiel, états des serveurs, [démonstration et bilan](demonstration.md) (faite) |
 | [055](../specs/055-applications-avec-une-cle/spec.md) | Brancher une application avec une clé : onze applications, serveurs MCP officiels (faite) |
 | [056](../specs/056-se-connecter-avec-son-compte/spec.md) | Se connecter à une application avec son compte : quatorze applications, dont Slack, Notion, Jira, Trello, HubSpot (faite) |
-| 057 et suivantes | Les autres familles d'intégrations, une par une, quand un compte ou une licence existe (Microsoft 365, BigQuery…) |
+| [057](../specs/057-outils-des-vrais-serveurs/spec.md) | Les outils des vrais serveurs : premier essai réel, avec Notion (en cours) |
+| 058 et suivantes | Les autres familles d'intégrations, une par une, quand un compte ou une licence existe (Microsoft 365, BigQuery…) |
 
 ## Demande par demande
 

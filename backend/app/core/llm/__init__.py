@@ -17,10 +17,11 @@ from app.core.llm.costs import (
     stopped_by_maximum,
 )
 from app.core.llm.errors import ProviderErrorCategory, SpendingError, classify_provider_error
-from app.core.llm.factory import get_chat_model
+from app.core.llm.factory import EXTERNAL_PREFIX, get_chat_model
 from app.core.llm.metered import Account, MeteredModel
 
 __all__ = [
+    "EXTERNAL_PREFIX",
     "PLATFORM_CATALOG",
     "Account",
     "Catalog",

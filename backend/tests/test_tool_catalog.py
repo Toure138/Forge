@@ -19,8 +19,8 @@ TOOL = {
 @pytest.mark.parametrize(
     "patch,reason",
     [
-        ({"description": "a" * 1001}, "description_too_long"),
-        ({"inputSchema": {"type": "object", "description": "a" * 4001}}, "schema_too_long"),
+        ({"description": "a" * 4001}, "description_too_long"),
+        ({"inputSchema": {"type": "object", "description": "a" * 20001}}, "schema_too_long"),
         ({"name": "bad name"}, "name_invalid"),
         ({"name": "a" * 61}, "name_invalid"),
         ({"name": "get_current_time"}, "name_reserved"),

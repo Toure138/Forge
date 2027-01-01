@@ -455,6 +455,8 @@ interface Visit {
   fresh?: number
   /** « Discuter » (spec 009): the agent that the chat opens with. */
   agentId?: string
+  /** The external server that it asks (spec 057). */
+  serverId?: string
   conversationId?: string | null
   /** What the agents open with: a Mission to keep (spec 039), or what « Forge » opens (spec 040). */
   agents?: AgentsStart
@@ -600,13 +602,14 @@ function OrganizationShell({
     menu?.close()
   }
   /** From « Applications »: a new discussion, on what was chosen there (spec 051). */
-  const startChat = ({ files = [], picking, servers = false }: Wish) => {
+  const startChat = ({ files = [], picking, serverId }: Wish) => {
     draftMemory.giveFiles(files)
     if (picking !== undefined) draftMemory.askPicking(picking)
-    draftMemory.arriveAt(servers ? 'add' : 'field')
+    draftMemory.arriveAt('field')
     show({
       tab: 'chat',
-      agentId: servers ? 'assistant' : FORGE_AGENT,
+      agentId: serverId === undefined ? FORGE_AGENT : 'assistant',
+      serverId,
       fresh: (visited.fresh ?? 0) + 1,
     })
   }
@@ -787,6 +790,7 @@ function OrganizationShell({
                       orgId={organization.id}
                       permissions={organization.permissions}
                       initialAgent={visited.agentId}
+                      initialServer={visited.serverId}
                       initialConversationId={openedHistory}
                       onNewConversation={() => setVisited({ tab: 'chat' })}
                       forgeHome={organization.forge_home}

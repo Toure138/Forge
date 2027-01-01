@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { listToolServerChoices, type ToolServerChoices } from '../../lib/api'
 
-export function useToolServerChoices(orgId: string, enabled: boolean) {
+export function useToolServerChoices(orgId: string, enabled: boolean, initialId: string | null = null) {
   const [data, setData] = useState<ToolServerChoices | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState(initialId)
   const [version, setVersion] = useState(0)
   useEffect(() => {
     if (!enabled) return

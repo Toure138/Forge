@@ -269,6 +269,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   tool_changed: 'Cet outil a changé. Consultez sa nouvelle version.',
   tool_not_usable: 'Cet outil ne peut pas être utilisé.',
   too_many_open_tools: 'Le nombre maximal d’outils ouverts est atteint.',
+  open_tools_too_long: 'Les outils ouverts sont trop longs ensemble. Fermez-en un avant d’ouvrir celui-ci.',
   // Spec 042: the browser copilot.
   copilot_links_limit: 'Vous avez déjà relié cinq navigateurs. Coupez-en un.',
   copilot_link_not_found: "Ce navigateur n'est plus relié.",

@@ -246,7 +246,7 @@ describe('Applications (spec 051)', () => {
     const server = await card(name)
     expect(document.querySelector('img')).toBeNull()
     await userEvent.click(server.getByRole('button', { name: /Utiliser/ }))
-    expect(onChat).toHaveBeenCalledWith({ servers: true })
+    expect(onChat).toHaveBeenCalledWith({ serverId: 's-1' })
   })
 
   it('un refus du serveur est dit, avec « Réessayer »', async () => {

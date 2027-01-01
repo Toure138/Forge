@@ -104,3 +104,30 @@ it('chacun avec son compte : ni secret, ni essai, avant de s’être connecté (
   expect(await screen.findByRole('button', { name: /Se déconnecter/ })).toBeVisible()
   expect(screen.getByRole('button', { name: /^Tester/ })).toBeEnabled()
 })
+
+it('beaucoup d’outils : la liste reste ouverte, se cherche, et abrège les longs textes (spec 057, AC-5)', async () => {
+  const long = 'Cherche dans vos pages. '.repeat(20)
+  const tools = Array.from({ length: 12 }, (_, i) => ({
+    ...server.tools[0], name: `tool_${i}`, description: i === 3 ? long : 'Court', changed: false, approved: null,
+  }))
+  const opened = tools.map((tool, i) => (i === 3 ? { ...tool, open: true } : tool))
+  mockFetch({
+    ['GET ' + path]: [
+      json({ ...available, servers: [{ ...server, tools }] }),
+      json({ ...available, servers: [{ ...server, tools: opened }] }),
+    ],
+    'PUT /api/tool-servers/tickets/tools/tool_3': json(server),
+  })
+  render(<ToolServersPanel orgId="org" />)
+  const user = userEvent.setup()
+  await user.type(await screen.findByRole('searchbox', { name: /Chercher un outil/ }), 'PAGES')
+  expect(screen.getAllByRole('article')).toHaveLength(1)
+  const whole = screen.getByRole('button', { name: /Tout lire/ })
+  expect(whole).toHaveAttribute('aria-expanded', 'false')
+  await user.click(whole)
+  expect(screen.getByRole('button', { name: /Réduire/ })).toHaveAttribute('aria-expanded', 'true')
+  await user.click(screen.getByRole('button', { name: 'Ouvrir tool_3' }))
+  expect(await screen.findByRole('button', { name: 'Fermer tool_3' })).toBeVisible()
+  await user.click(screen.getByText(/^Outils \(1/))
+  expect(screen.getByText('Cherche dans vos pages.', { exact: false })).not.toBeVisible()
+})

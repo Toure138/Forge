@@ -8,14 +8,23 @@ const reasons: Record<ToolUnusableReason, string> = {
   schema_unsupported: 'Description des paramètres incompatible',
 }
 
+const LONG = 200
+/** Beyond, a field to find a tool. */
+const MANY = 10
+
 function ToolRow({ tool, limit, busy, available, onSave }: {
   tool: ToolView; limit: boolean; busy: boolean; available: boolean; onSave: (setting: ToolSetting) => Promise<boolean>
 }) {
   const [kind, setKind] = useState<ToolKind>(tool.kind)
+  const isLong = tool.description.length > LONG
+  // What changed is read whole before it is approved again.
+  const [isWhole, setIsWhole] = useState(tool.changed)
   const usable = tool.present && tool.unusable_reason === null
   return <article className="space-y-2 rounded-lg border border-line p-3 break-words">
     <h3 className="font-semibold">{tool.name}</h3>
-    <p className="whitespace-pre-wrap">{tool.description}</p>
+    <p className={`whitespace-pre-wrap ${isLong && !isWhole ? 'line-clamp-2' : ''}`}>{tool.description}</p>
+    {isLong && <button type="button" aria-expanded={isWhole} onClick={() => setIsWhole(!isWhole)}
+      className="w-fit cursor-pointer text-sm underline pointer-coarse:py-3">{isWhole ? 'Réduire' : 'Tout lire'}<span className="sr-only"> : {tool.name}</span></button>}
     <details><summary className="w-fit cursor-pointer text-sm underline pointer-coarse:py-3">Paramètres</summary>
       <pre className="whitespace-pre-wrap break-all text-sm">{tool.input_schema_text}</pre></details>
     {tool.declares_read_only && <p className="text-sm text-muted">Le serveur déclare lecture seule.</p>}
@@ -53,8 +62,14 @@ export function ToolList({ server, busy, available, onSave }: {
   onSave: (name: string, setting: ToolSetting) => Promise<boolean>
 }) {
   const limit = server.tools.filter((tool) => tool.open).length >= 20
+  const [words, setWords] = useState('')
+  const sought = words.trim().toLowerCase()
+  const found = server.tools.filter((tool) => `${tool.name} ${tool.description}`.toLowerCase().includes(sought))
   return <div className="space-y-3 pt-2">
-    {server.tools.map((tool) => <ToolRow key={tool.name + tool.fingerprint + tool.kind}
+    {server.tools.length > MANY && <input type="search" className={FIELD} value={words} aria-label={`Chercher un outil de ${server.name}`}
+      placeholder="Chercher un outil" onChange={(e) => setWords(e.target.value)} />}
+    {found.length === 0 && sought !== '' && <p className="text-muted">Aucun outil trouvé.</p>}
+    {found.map((tool) => <ToolRow key={tool.name + tool.fingerprint + tool.kind}
       tool={tool} limit={limit} busy={busy} available={available && server.host_allowed}
       onSave={(setting) => onSave(tool.name, setting)} />)}
   </div>
