@@ -87,7 +87,8 @@ AskForm = Callable[[list[BaseMessage], type[BaseModel]], Awaitable[AIMessage]]
 
 class MadeCalculation(Protocol):
     """What Forge calculated for a question, or that it could not (spec 048). `zone`: what the
-    model is told of it, escaped, "" when there is no result; `rule`: what it must do with it."""
+    model is told of it, escaped, "" when there is no result; `rule`: what it must do with it;
+    `asked`: the question did ask for a calculation, as far as Forge knows."""
 
     @property
     def zone(self) -> str: ...
@@ -95,6 +96,8 @@ class MadeCalculation(Protocol):
     def rule(self) -> str: ...
     @property
     def sources(self) -> Sequence[Passage]: ...
+    @property
+    def asked(self) -> bool: ...
     def sourced(self, draft: str) -> str:
         """The draft with, beside each mark of the calculation, what holds its rights."""
         ...

@@ -212,7 +212,11 @@ def test_excluded_drive_document_changes_no_amount(
             return answers[-1]
 
         for agent, instructions in (("rag", ""), ("configured", "Sois bref.")):
-            opening = reserved_micros(capped, answer_bytes(QUESTION, [], instructions))
+            # Spec 061: a base with a folder of Drive always sets a calculation aside, so that the
+            # amount never tells of a sheet; a shared agent can be asked about itself.
+            about = agent == "configured"
+            size = answer_bytes(QUESTION, [], instructions, calculates=True, about=about)
+            opening = reserved_micros(capped, size)
             for room, status in ((opening - 1, 409), (opening, 200)):
                 asked = leaving(room, lambda agent=agent: desk.ask(eve, agent))  # type: ignore[misc]
                 assert asked.status_code == status, asked.text

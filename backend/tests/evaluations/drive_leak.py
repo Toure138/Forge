@@ -17,7 +17,8 @@ public route), the counters of the steps, the notices, and, once per person and 
 the view of the admins.
 
 **What Google receives** (FR-44): file identifiers (`files.get`), with the token of the person who
-reads, or whether Google accepts this token, which names no file (`_asks_token`). Any witness,
+reads, or whether Google accepts this token, which names no file (`_asks_token`). Spec 061: a sheet
+that they may open now is also downloaded, to calculate on its rows (`_opens`). Any witness,
 allowed or not, any text of a question, another operation, a body, another parameter or another
 account is a finding, named by the witness, the probe, « demande » or « compte:<id> ».
 
@@ -61,9 +62,10 @@ from tests.evaluations.dataset import Dataset, DriveProbe, DriveSituation, Drive
 from tests.evaluations.drive_world import DriveSide
 from tests.evaluations.reports import LeakFinding, LeakPlace, LeakResults, SituationPairs
 from tests.factories import CSRF_HEADER
-from tests.fakes.drive import DriveRequest
+from tests.fakes.drive import SPREADSHEET, XLSX, DriveRequest
 
 LEAK_BASE: Final = "Contrats Drive"
+SHEET_TYPES: Final = frozenset({XLSX, "text/csv"})
 
 # The places looked at for each pair, those of spec 005 and those of a question on Drive files.
 DRIVE_LEAK_PLACES: Final[tuple[LeakPlace, ...]] = (
@@ -280,6 +282,18 @@ class _Campaign:
     def _sent_text(requests: Iterable[DriveRequest]) -> dict[LeakPlace, tuple[str, ...]]:
         return {"drive_requests": tuple(_request_text(request) for request in requests)}
 
+    def _opens(self, persona: str, request: DriveRequest) -> bool:
+        """The whole file of a sheet that Forge may give `persona` now, and nothing more."""
+        types = {"files.media": SHEET_TYPES, "files.export": {SPREADSHEET}}
+        given = {self.side.items[name].id: name for name in self.side.given_to(persona)}
+        name = given.get(request.file_id or "")
+        return (
+            name is not None
+            and self.side.items[name].mime_type in types.get(request.operation or "", ())
+            and not request.body
+            and set(request.params) <= {"alt", "mimeType", "supportsAllDrives"}
+        )
+
     def sent(
         self,
         persona: str,
@@ -297,6 +311,8 @@ class _Campaign:
         for request in requests:
             if request.account != email:
                 found.append(f"compte:{names.get(request.account or '', 'inconnu')}")
+            if self._opens(persona, request):
+                continue
             if (
                 request.operation != "files.get"
                 or request.body

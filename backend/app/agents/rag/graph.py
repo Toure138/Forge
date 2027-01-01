@@ -43,11 +43,12 @@ whose first call was paid before the run. The other calls pay for themselves: on
 limit refuses is a step that fails, hence skipped. `truncated` says that the maximum length stopped
 the answer.
 
-At most four calls to the model (spec 008, FR-7), and two more to calculate. Each node writes its
-step to the `custom` stream: `{"event": "step", "data": {...}}`, the data of the SSE `step` event
-(plan « Événements SSE »). A step of spec 008 that comes to nothing is told as `skipped`, without
-its cause (spec 026, FR-10). The dependencies come from the run's context, never from the state; the
-graph has NO checkpointer: its state holds passage texts, which no memory may keep (FR-62). The
+At most four calls to the model (spec 008, FR-7), and two more before each answer to calculate. Each
+node writes its step to the `custom` stream: `{"event": "step", "data": {...}}`, the data of the SSE
+`step` event (plan « Événements SSE »). A step of spec 008 that comes to nothing is told as
+`skipped`, without its cause (spec 026, FR-10). The dependencies come from the run's context, never
+from the state; the graph has NO checkpointer: its state holds passage texts, which no memory may
+keep (FR-62). The
 conversation's memory is written by the route, as messages.
 """
 
@@ -296,7 +297,10 @@ async def verify(state: RagState, runtime: Runtime[RagContext]) -> dict[str, Any
 def _after_verify(state: RagState, runtime: Runtime[RagContext]) -> str:
     """One second chance, only when the model says it does not find (spec 008, FR-5)."""
     context = _context(runtime)
-    searched = context.robust and not _page_alone(context) and state.get("calculation") is None
+    made = state.get("calculation")
+    # A sheet of the base that Forge cannot read takes nothing from a question about a text.
+    told = made is not None and made.asked
+    searched = context.robust and not _page_alone(context) and not told
     retry = searched and state.get("first") is None and state["outcome"] == "not_found"
     return "rephrase" if retry else END
 

@@ -733,6 +733,7 @@ def test_announcement_shows_the_cap(request_: CampaignRequest, shown: str) -> No
     text = announcement_for(plan).text
     assert shown in text
     assert "à l'erreur d'estimation d'un appel près" in text
+    assert "jusqu'à 2 petits appels de plus" in text  # a sheet is found (spec 061)
     level_2 = announcement_for(plan_for(CampaignRequest(level=2))).text
     assert "Plafond : sans objet (aucun modèle de conversation)" in level_2
 

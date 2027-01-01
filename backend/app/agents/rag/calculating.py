@@ -100,6 +100,7 @@ class Made:
     one: NamedCalculation = field(repr=False)
     rule: str = CALCULATION_RULE
     kept: list[KeptCalculation] = field(default_factory=list, repr=False)
+    asked: bool = True
 
     @property
     def zone(self) -> str:

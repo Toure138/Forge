@@ -304,8 +304,8 @@ def _most(
                 contextualize_messages(message, history) if history else rephrase_messages(message)
             )
             most = reserved_micros(entry, input_bytes(rewritten))
-            if calculates:  # spec 048: twice the operations, then one answer from the result
-                most += CALCULATION_ATTEMPTS * reserved_micros(entry, form_bytes())
+            if calculates:  # specs 048 and 061: twice the operations, before each answer
+                most += 2 * CALCULATION_ATTEMPTS * reserved_micros(entry, form_bytes())
             size = answer_bytes(message, history, calculates=calculates)
             return 2 * reserved_micros(entry, size) + most, "answer"
         case "analysis":

@@ -50,6 +50,7 @@ from langchain_core.messages import BaseMessage
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
+from app.agents.rag.calculating import ATTEMPTS
 from app.core.config import Settings
 from app.core.llm.catalog import PLATFORM_CATALOG, Catalog, ModelEntry, Provider, model_status
 from app.ingestion.embedding_input import EmbeddingInputPolicy
@@ -783,6 +784,10 @@ def announce(
     unknown = []
     if entries:
         lines.append("Coût estimé :")
+        lines.append(
+            "  - non compté : une question dont la recherche trouve un tableau fait avant chaque "
+            f"réponse jusqu'à {ATTEMPTS} petits appels de plus (spec 061) ; le plafond les compte"
+        )
         for entry in entries:
             cost, input_tokens, output_tokens = model_estimate(entry, calls[entry.id], measures)
             if cost.status == "estimated":

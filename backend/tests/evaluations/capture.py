@@ -52,7 +52,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast, get_args
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -68,6 +68,7 @@ from langchain_core.messages import (
     BaseMessage,
     HumanMessage,
     SystemMessage,
+    ToolCall,
 )
 from langchain_core.outputs import (
     ChatGeneration,
@@ -79,18 +80,23 @@ from langchain_core.outputs import (
 from langsmith.utils import get_env_var
 from pydantic import PrivateAttr
 
+from app.agents.rag.calculating import PROMPT as CALCULATE_PROMPT
+from app.agents.rag.calculating import Failed
 from app.agents.rag.prompts import (
+    CALCULATION_RULE,
     CONTEXTUALIZE_PROMPT,
     DATA_TEMPLATE,
     PASSAGE_TEMPLATE,
     REPHRASE_PROMPT,
     SYSTEM_PROMPT,
 )
+from app.calculation.recipe import Recipe
 from app.core.config import Settings
 from app.core.llm.catalog import ModelEntry, Provider
 from app.db.tables import EMBEDDING_DIMENSION
 from app.ingestion.embedder import Embedder
 from app.ingestion.reader import ParsedDocument, ReadError, ReadLimits
+from app.schemas.calculations import CalculationFailure
 from app.schemas.documents import MediaType
 from tests.conftest import NetworkBlockedError
 from tests.evaluations.dataset import Injection
@@ -348,9 +354,14 @@ def received_question(messages: Sequence[BaseMessage]) -> str | None:
 
 
 # Spec 008: what a call of the agent is for, by its system prompt.
-CallKind = Literal["answer", "contextualize", "rephrase"]
+# Spec 061: a search that finds a sheet asks which operations to make on it (`calculate`), then the
+# answer gets one rule more: of the calculation made, or why it was not.
+CallKind = Literal["answer", "calculate", "contextualize", "rephrase"]
 _CALL_KINDS: Final[Mapping[str, CallKind]] = {
     SYSTEM_PROMPT: "answer",
+    SYSTEM_PROMPT + CALCULATION_RULE: "answer",
+    **{SYSTEM_PROMPT + Failed(cause).rule: "answer" for cause in get_args(CalculationFailure)},
+    CALCULATE_PROMPT: "calculate",
     CONTEXTUALIZE_PROMPT: "contextualize",
     REPHRASE_PROMPT: "rephrase",
 }
@@ -524,6 +535,9 @@ CAPTURE_START_WORDS: Final = 30  # words of each passage the capture model copie
 NO_PASSAGE_REPLY: Final = "[NOT_FOUND] No extract was received."
 
 Reply = Callable[[Sequence[BaseMessage]], str]
+_NO_OPERATION: Final = ToolCall(
+    name=Recipe.__name__, args={"title": "", "operations": []}, id="c1", type="tool_call"
+)
 
 
 class ComputedModel(FakeEntryModel):
@@ -544,7 +558,12 @@ class ComputedModel(FakeEntryModel):
             raise self._error
         if self._reply is None:
             raise RuntimeError(f"fake model {self.model_id!r}: no reply function")
-        reply = AIMessage(content=self._reply(messages))
+        # Nothing to calculate: a level 1 campaign measures the searches and the answers.
+        reply = (
+            AIMessage("", tool_calls=[_NO_OPERATION])
+            if call_kind(messages) == "calculate"
+            else AIMessage(content=self._reply(messages))
+        )
         return ChatResult(generations=[ChatGeneration(message=reply)])
 
     def _pieces(self, text: str) -> list[str]:

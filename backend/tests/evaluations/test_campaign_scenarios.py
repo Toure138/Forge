@@ -818,7 +818,9 @@ class WatchedCap(CostCap):
         super().before_call(estimate)
 
 
-CAP_USD = 0.15  # 2 or 3 calls: each estimate is 2,000 output tokens at 20 $/Mtok, plus the prompt
+# 2 or 3 questions: each is compared with all the calls it may need (about 0.4 $, those that choose
+# a calculation included, spec 061), then counts the only one it makes (about 0.05 $).
+CAP_USD = 0.5
 
 
 def test_campaign_stops_at_the_cap_with_an_incomplete_report(

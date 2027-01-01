@@ -85,6 +85,7 @@ from contextlib import AbstractContextManager, ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
+from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, cast
 from urllib.parse import quote
@@ -103,6 +104,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.agents.rag import prompts
+from app.agents.rag.calculating import ATTEMPTS, form_bytes
 from app.agents.rag.citations import MAX_MARKER_LENGTH, candidates, short_id
 from app.agents.registry import AGENTS
 from app.api.routes.agents import REFUSALS
@@ -1027,7 +1029,8 @@ def _received_matches(call: ModelCall, expected: Sequence[Passage]) -> bool:
 
 
 # The calls one question may make, in order (spec 008, FR-7): the follow-up made to stand on its
-# own, the answer, and after a « not found » another wording and its answer.
+# own, the answer, and after a « not found » another wording and its answer. Before an answer, those
+# that choose what to calculate on the sheets found (spec 061) are at most `ATTEMPTS`.
 _ATTEMPTS: Final[tuple[tuple[CallKind, ...], ...]] = (
     (),
     ("answer",),
@@ -1035,6 +1038,16 @@ _ATTEMPTS: Final[tuple[tuple[CallKind, ...], ...]] = (
     ("answer", "rephrase", "answer"),
 )
 CALL_SEQUENCES: Final = frozenset({*_ATTEMPTS, *(("contextualize", *a) for a in _ATTEMPTS)})
+
+
+def _without_calculating(kinds: Sequence[CallKind | None]) -> tuple[CallKind | None, ...]:
+    """`kinds` without the calls that prepare a calculation, unless there are too many of them."""
+    kept: list[CallKind | None] = []
+    for kind, same in groupby(kinds):
+        found = list(same)
+        if kind != "calculate" or len(found) > ATTEMPTS:
+            kept += found
+    return tuple(kept)
 
 
 def _as_the_agent_ranked(
@@ -1079,7 +1092,7 @@ def check_fidelity(
             f"{stop} : le premier message reçu par le modèle n'est pas le prompt système de "
             "l'agent en service, seul."
         )
-    if kinds not in CALL_SEQUENCES:
+    if _without_calculating(kinds) not in CALL_SEQUENCES:
         raise ChainDiverged(
             f"{stop} : {len(asked.calls)} appels du modèle, dans un ordre que l'agent ne prévoit "
             f"pas ({', '.join(str(kind) for kind in kinds)})."
@@ -1467,7 +1480,8 @@ class CampaignChain:
         Spec 008: nothing stops a question between its calls, so the cap is compared with the most
         it can make (FR-7): with the steps two answers and another wording, and for a next message
         (`follows`) the question made to stand on its own, with a history of the largest size those
-        requests take. Returned: the estimate of one answer, for a call that reports no tokens."""
+        requests take. Spec 061: and the calls that choose what to calculate, before each answer.
+        Returned: the estimate of one answer, for a call that reports no tokens."""
         if self.cap is None or entry is None or entry.pricing != "per_token":
             return None
         text = question.strip()
@@ -1484,9 +1498,14 @@ class CampaignChain:
         filler = ("?" * prompts.CONTEXT_ANSWER_LENGTH,) * 2
         history = (filler,) * prompts.CONTEXT_TURNS if follows else ()
         estimate = self.cap.estimate(entry, prompts.build_messages(text, history, passages))
-        whole = estimate
+        form = [HumanMessage("?" * form_bytes())]
+        calculating = sum(
+            (self.cap.estimate(entry, form) for _ in range(ATTEMPTS)), Cost("estimated", 0.0)
+        )
+        whole = estimate + calculating
         if self.personas[persona].client.app.state.settings.rag_robust_steps:  # type: ignore[attr-defined]
-            whole += estimate + self.cap.estimate(entry, prompts.rephrase_messages(text))
+            whole += estimate + calculating
+            whole += self.cap.estimate(entry, prompts.rephrase_messages(text))
             if follows:
                 whole += self.cap.estimate(entry, prompts.contextualize_messages(text, history))
         self.cap.before_call(whole)

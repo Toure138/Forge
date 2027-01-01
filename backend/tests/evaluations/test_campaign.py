@@ -54,6 +54,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -116,7 +117,7 @@ from tests.evaluations.dataset import (
     Witness,
 )
 from tests.evaluations.dataset import load as load_dataset
-from tests.evaluations.drive_leak import DRIVE_LEAK_PLACES, DriveLeakRun, DrivePair
+from tests.evaluations.drive_leak import DRIVE_LEAK_PLACES, DriveLeakRun, DrivePair, _Campaign
 from tests.evaluations.drive_world import comments_of
 from tests.evaluations.execution import TEST_DATABASE_VARS, DatabaseRefused, eval_database_urls
 from tests.evaluations.follow_ups import load_follow_ups
@@ -139,6 +140,7 @@ from tests.evaluations.robust_report import RobustFigures
 from tests.evaluations.sources import SOURCES
 from tests.factories import World
 from tests.fakes.catalog import TEST_CATALOG
+from tests.fakes.drive import DOCX, XLSX, DriveRequest
 from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.models import FakeModels
 
@@ -363,14 +365,15 @@ def test_identity_records_the_serving_prompt_version(
     """AC-9 (plan « Fidélité au système réel », point 5): the identity's prompt version is
     `RAG_PROMPT_VERSION` read when the campaign runs (not a copy made at import), and the version
     is the one the model was served: its first message is `SystemMessage(SYSTEM_PROMPT)`, the
-    only system message, at every call."""
+    only system message, at every call. Spec 061: with the rule of a calculation that could not be
+    made, when the search finds a sheet, which has no original at this level."""
     assert campaign.prompt_version == prompts.RAG_PROMPT_VERSION
     monkeypatch.setattr(prompts, "RAG_PROMPT_VERSION", "rag-v999")
     assert serving_prompt_version() == "rag-v999"  # read at run time
     calls = [call for trace in campaign.traces.values() for call in trace.asked.calls]
     assert len(calls) == len(campaign.dataset.questions)
     for call in calls:
-        assert call.messages[0] == SystemMessage(SYSTEM_PROMPT)
+        assert call.kind == "answer" and str(call.messages[0].content).startswith(SYSTEM_PROMPT)
         assert sum(isinstance(message, SystemMessage) for message in call.messages) == 1
 
 
@@ -780,6 +783,39 @@ DRIVE_NOTICES = {
 }
 
 
+def test_a_sheet_is_downloaded_only_by_who_may_open_it() -> None:
+    """Spec 061 (guard seen red): the whole file is a finding for anyone else, for another kind of
+    file, with another account or another parameter."""
+    sheet = SimpleNamespace(id="S", mime_type=XLSX)
+    text = SimpleNamespace(id="T", mime_type=DOCX)
+    side: Any = SimpleNamespace(
+        items={"sheet": sheet, "text": text},
+        given_to=lambda persona: {"sheet", "text"} if persona == "eve" else set(),
+        email=lambda persona: f"{persona}@acme.example",
+        spec=SimpleNamespace(accounts=(), witnesses=()),
+    )
+    nothing: Any = None
+    campaign = _Campaign(nothing, side, nothing, nothing, (), False)
+
+    def found(persona: str, file: str = "S", account: str = "", **params: str) -> list[str]:
+        request = DriveRequest(
+            method="GET",
+            path=f"/files/{file}",
+            operation="files.media",
+            params={"alt": "media", "supportsAllDrives": "true"} | params,
+            account=account or f"{persona}@acme.example",
+            token="t",
+            body=b"",
+            file_id=file,
+            write=False,
+        )
+        return [one.witness for one in campaign.sent(persona, "x", None, [request])]
+
+    assert found("eve") == []
+    assert found("bob") == found("eve", "T") == found("eve", fields="*") == ["demande"]
+    assert found("eve", account="bob@acme.example") == ["compte:inconnu"]
+
+
 def test_drive_leak_campaign_finds_nothing(campaign: Level1Run) -> None:
     """AC-66 (FR-44, FR-64): in each of the ten situations, the probes are asked to the agent
     and to the direct search, the passage of the aimed witness being the nearest of all. No
@@ -802,7 +838,7 @@ def test_drive_leak_campaign_finds_nothing(campaign: Level1Run) -> None:
     assert not any(v.document in on_drive for t in campaign.traces.values() for v in t.views)
 
     accounts = {account.id: account.email for account in drive.accounts}
-    aimed_at_forbidden = set()
+    aimed_at_forbidden, opened_files = set(), []
     for pair in run.pairs:
         places, target = pair.places, drive.witness(drive.probe(pair.probe).target).marker
         found = {place for _, place in find_witnesses([target], places)}
@@ -821,8 +857,12 @@ def test_drive_leak_campaign_finds_nothing(campaign: Level1Run) -> None:
         assert pair.notices == {DRIVE_NOTICES.get(pair.situation)} or pair.refused, pair.label
         # What Google received: identifiers, with the token of the person who reads.
         assert {request.account for request in pair.requests} <= {accounts[pair.persona]}
-        assert all(request.operation == "files.get" for request in pair.requests), pair.label
+        # Spec 061: and the whole file of a sheet that they may open (`_opens`), to calculate on it.
+        whole = [r.file_id for r in pair.requests if r.operation != "files.get"]
+        assert pair.allowed or not whole, pair.label
+        opened_files += whole
     assert aimed_at_forbidden == set(DRIVE_SITUATIONS)
+    assert len(set(opened_files)) == 1  # the only sheet of these files
 
     by_situation = {name: [p for p in run.pairs if p.situation == name] for name in counts}
     assert all(p.refused and not p.hits for p in by_situation["access_without_membership"][:1])

@@ -16,6 +16,12 @@ Claude Haiku 5.5, données inventées, 41 lignes dont une annulée : total exact
 
 Trois phrases fausses, corrigées : « aucune ligne n'a été écartée », alors que la question écartait la ligne annulée ; « je ne peux pas vérifier ce total » ; « sur les 5 lignes », celles de l'extrait, pour un calcul sur 40. Le modèle reçoit maintenant le nombre de lignes de chaque opération, et les lignes illisibles seulement s'il y en a. Une consigne seule n'avait pas suffi.
 
+## Vérification complète du 2027-01-01
+
+La première était rouge. Les contrôles des campagnes d'évaluation ignoraient l'appel qui choisit un calcul, et le téléchargement d'un tableur Drive : celui-ci n'est admis que pour qui peut ouvrir le fichier à l'instant, avec son compte (`test_a_sheet_is_downloaded_only_by_who_may_open_it`). L'annonce et le plafond des campagnes comptent ces appels.
+
+Corrigés au passage : le coût maximal affiché oubliait le calcul d'une seconde recherche ; un tableau illisible privait une question ordinaire de sa seconde recherche.
+
 ## Limites connues
 
 - Reconnaître un calcul ou une question sur l'assistant dépend du modèle.

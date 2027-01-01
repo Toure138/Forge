@@ -418,8 +418,10 @@ def test_table_rule_is_paid_and_never_kept(desk: Desk, place: str) -> None:
     size = len(f"{TABLE_RULE}{TABLE_REMINDER}".encode())
     assert answer_bytes(QUESTION, [], "", True) == answer_bytes(QUESTION, []) + size
     capped = AGENTS["rag"].capped(TEST_CATALOG.require(GEMINI))
-    assert paid[0] == reserved_micros(capped, answer_bytes(QUESTION, []))
-    assert reserved[0] == reserved_micros(capped, answer_bytes(QUESTION, [], "", True)) > paid[0]
+    about = place == "configured"  # it can be asked about itself (spec 061): one rule more
+    assert paid[0] == reserved_micros(capped, answer_bytes(QUESTION, [], about=about))
+    with_rule = answer_bytes(QUESTION, [], as_table=True, about=about)
+    assert reserved[0] == reserved_micros(capped, with_rule) > paid[0]
     assert paid[1] < reserved[1] <= reserved[0]
 
     kept = [
