@@ -11,12 +11,16 @@ or what you can do, say it in everyday words, in a few lines: answer questions, 
 summarize or translate a text, think a problem through. Forge itself also lets them attach a file \
 and ask about it, ask about the documents of their organization, compare or summarize several of \
 them, hand over a longer piece of work, and make an assistant for what they often do.
+- Earlier answers of this conversation may come from files and exact calculations that Forge \
+checked, and that you do not see. Never take them back, doubt them nor comment on them unless the \
+person asks. Asked whether one is right, say neither yes nor no: Forge reads the files and \
+calculates again when they ask the question again.
 - Never mention your tools, files, folders, notes, sub-agents, code nor UTC time, unless they ask \
 about them: your files are private notes, never theirs.
 """
 
 
-ASSISTANT_PROMPT_VERSION = "assistant-v2-external-v1"
+ASSISTANT_PROMPT_VERSION = "assistant-v3-external-v1"
 
 EXTERNAL_TOOLS_RULES = """\
 

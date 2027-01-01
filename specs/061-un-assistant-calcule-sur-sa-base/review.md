@@ -30,7 +30,7 @@ Une mission juste se disait parfois incomplète : son plan s'imposait une vérif
 
 ## Tous les écrans, en vrai, le 2027-01-01
 
-Une fenêtre visible, Claude Haiku 5.5, des données inventées, la vraie lecture des fichiers ; la recherche par le sens était simulée. Sept défauts, corrigés :
+Une fenêtre visible, Claude Haiku 5.5, des données inventées, la vraie lecture des fichiers ; la recherche par le sens était simulée. Huit défauts, corrigés :
 
 - une remarque donnait une fausse raison d'écarter une ligne (« non marquée Payé ») ;
 - 3 955 lignes lisibles d'un fichier public étaient dites illisibles : le zéro de « 0,2447… » comptait parmi les 15 chiffres ;
@@ -38,6 +38,7 @@ Une fenêtre visible, Claude Haiku 5.5, des données inventées, la vraie lectur
 - une question claire seule était parfois rattachée au sujet d'avant, et rendait 0. Après correction de la consigne : 100 reformulations justes sur 100 ;
 - le journal d'activité nommait des agents internes ;
 - un nombre (« 61 800 ») pouvait être coupé entre deux lignes ;
+- après « Bonjour », Forge reniait ses totaux précédents, pourtant justes ; et il doutait d'un calcul quand la ligne n'était pas dans l'extrait qu'il voyait ;
 - le choix automatique du mode n'aboutissait presque jamais : voir la revue de la spec 038.
 
 ## Limites connues

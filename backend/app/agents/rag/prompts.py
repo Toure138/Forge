@@ -208,7 +208,7 @@ DOCUMENTS_TEMPLATE: Final = "<documents>\n{passages}\n</documents>\n"
 
 # Spec 048: the fixed texts added once Forge calculated on a sheet, or could not. A
 # changed text is a new version.
-CALCULATION_RULE_VERSION: Final = "calculation-rule-v3"
+CALCULATION_RULE_VERSION: Final = "calculation-rule-v4"
 CALCULATED_BYTES: Final = 12_000  # of the calculation given with a question
 
 CALCULATION_RULE: Final = """\
@@ -224,8 +224,9 @@ and how many: the number of rows written after that operation, never that of the
 <rows_set_aside>, when it is there, tells how many rows Forge could not read: say it.
 - About the rows that it does not keep, say at most which kind is left out, for example the \
 cancelled sales. Never name one of them, nor give its state or its date.
-- It covers all the rows, when the extracts show a few of them: never say that the extracts are \
-partial, nor that you cannot check the result.
+- It covers all the rows, when the extracts show a few of them. What it gives and the extracts do \
+not show, a name or a number, is right: give it plainly. Never say that it is not in the extracts, \
+that they are partial, nor that you cannot check the result.
 - Cite the extracts as usual for the rest. Start with [NOT_FOUND] only when neither the \
 calculation nor the extracts hold the answer.
 """
