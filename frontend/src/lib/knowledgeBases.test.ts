@@ -70,7 +70,7 @@ describe('lib/knowledgeBases', () => {
     expect(DOCUMENT_STATUS_LABELS).toEqual({
       pending: 'En attente',
       processing: 'En cours',
-      indexed: 'Indexé',
+      indexed: 'Prêt',
       error: 'En erreur',
     })
     expect(ERROR_REASON_LABELS).toEqual({

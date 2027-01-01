@@ -263,7 +263,7 @@ function Mount({
   )
 }
 
-/** « Indexés : 4 · En attente : 0 · En erreur : 0 · Ignorés : 2 (trop volumineux : 2) » (FR-24). */
+/** « Prêts : 4 · En attente : 0 · En erreur : 0 · Ignorés : 2 (trop volumineux : 2) » (FR-24). */
 function countsText({ indexed, pending, error, ignored }: DriveMountCounts): string {
   let total = 0
   const reasons: string[] = []
@@ -273,5 +273,5 @@ function countsText({ indexed, pending, error, ignored }: DriveMountCounts): str
     if (count > 0) reasons.push(`${SKIP_REASON_LABELS[reason]} : ${count}`)
   }
   const detail = reasons.length === 0 ? '' : ` (${reasons.join(', ')})`
-  return `Indexés : ${indexed} · En attente : ${pending} · En erreur : ${error} · Ignorés : ${total}${detail}`
+  return `Prêts : ${indexed} · En attente : ${pending} · En erreur : ${error} · Ignorés : ${total}${detail}`
 }

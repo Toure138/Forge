@@ -93,6 +93,14 @@ export type ChatMessage =
       answer: RagAnswer
     }
 
+/** An action may have reached an application: no button offers it a second time. */
+export function mayHaveActed(message: ChatMessage | undefined): boolean {
+  return (
+    message?.kind === 'assistant' &&
+    (message.externalCalls ?? []).some((call) => call.kind === 'action')
+  )
+}
+
 type RagMessage = Extract<ChatMessage, { kind: 'rag' }>
 type AssistantMessage = Extract<ChatMessage, { kind: 'assistant' }>
 
@@ -309,6 +317,8 @@ export function useChat(
     showText: () => void
   }
   const running = useRef<Running | null>(null)
+  /** What `again` sends: the last message, with all that went with it. */
+  const lastSent = useRef<{ text: string; options?: SendOptions } | null>(null)
   /** The answers stopped in this conversation, oldest first. */
   const stoppedIds = useRef<readonly string[]>([])
 
@@ -442,7 +452,25 @@ export function useChat(
     [orgId, ofConversation, inForge, current, startConversation, nextNumber, update, setPending],
   )
 
-  const send = useCallback((text: string, options?: SendOptions) => runMessage(text, options), [runMessage])
+  const send = useCallback((text: string, options?: SendOptions) => {
+    lastSent.current = { text, options }
+    return runMessage(text, options)
+  }, [runMessage])
+
+  /** Takes the last exchange, which failed, off the screen (spec 058, FR-4). */
+  const dropLast = useCallback(() => {
+    if (running.current !== null) return
+    setError(null)
+    setMessages((prev) => prev.slice(0, Math.max(0, prev.findLastIndex((m) => m.kind === 'user'))))
+  }, [])
+
+  /** The same message, in the place of the one that failed. */
+  const again = useCallback(async (): Promise<boolean> => {
+    const last = lastSent.current
+    if (last === null || running.current !== null) return true
+    dropLast()
+    return runMessage(last.text, last.options)
+  }, [dropLast, runMessage])
 
   const decide = useCallback((decision: ConfirmationDecision) => {
     const pending = pendingRef.current
@@ -497,6 +525,8 @@ export function useChat(
     conversationId,
     begin,
     send,
+    again,
+    dropLast,
     stop,
     reset,
     confirmation,

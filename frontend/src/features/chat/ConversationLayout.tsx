@@ -22,10 +22,11 @@ import { Calculations } from './Calculations'
 import { calculationFailedMessage } from './calculationWords'
 import { ConversationFrame, type FrameProps, RequestTitle } from './ConversationFrame'
 import { Sources } from './Sources'
+import { type OtherModels, TryAgain } from './TryAgain'
 import { useRefusalMessage } from './refusal'
 import { useAnnouncement } from './useAnnouncement'
 import { useCalculations } from './useCalculations'
-import type { AnswerNotice, ChatMessage, RagAnswer, useChat } from './useChat'
+import { type AnswerNotice, type ChatMessage, type RagAnswer, type useChat, mayHaveActed } from './useChat'
 import { MakeAssistantButton } from './MakeAssistantButton'
 import { OpenedAnswerContext, useCitationViewer } from './useCitationViewer'
 import { useFollowEnd } from './useFollowEnd'
@@ -42,6 +43,11 @@ interface LayoutProps extends FrameProps {
   /** The original of a cited document may be downloaded (`knowledge_bases:use`). */
   canDownload: boolean
   past?: ReactNode
+  /** What another model starts again with, `onChoose` being given the question that failed; none:
+   * only the same model may try again (spec 058). */
+  otherModels?: (Omit<OtherModels, 'orgId' | 'failed' | 'onChoose'> & {
+    onChoose: (modelId: string, question: string) => Promise<boolean>
+  }) | null
 }
 
 /** The thread of a conversation and its message field, whatever the agent. */
@@ -52,6 +58,7 @@ export function ConversationLayout({
   describePartialAccess = partialAccessMessage,
   canDownload,
   past,
+  otherModels = null,
   ...frame
 }: LayoutProps) {
   const { messages, isStreaming, error, model, stop } = chat
@@ -60,10 +67,17 @@ export function ConversationLayout({
   const announcement = useAnnouncement(messages.at(-1), isStreaming)
   const [answerId, setAnswerId] = useState<string | null>(null)
   const openedAnswer = useMemo(() => ({ answerId, setAnswerId }), [answerId])
+  const [givenBack, setGivenBack] = useState(frame.givenBack)
+  const question = lastQuestion(messages)
+  /** Refused by a limit: the question goes back to the field. */
+  const retry = async (sent: Promise<boolean>) => {
+    if (!(await sent) && question !== null) setGivenBack({ text: question })
+  }
 
   return (
     <ConversationFrame
       {...frame}
+      givenBack={givenBack}
       isEmpty={messages.length === 0 && past === undefined}
       isBusy={isStreaming}
       onStop={stop}
@@ -90,8 +104,27 @@ export function ConversationLayout({
           {describeError?.(error.code) ?? refusalMessage(error, model?.display_name)}
         </p>
       )}
+      {error !== null && question !== null && !mayHaveActed(messages.at(-1)) && (
+        <TryAgain
+          code={error.code}
+          onAgain={() => void retry(chat.again())}
+          others={
+            otherModels && {
+              ...otherModels,
+              orgId,
+              failed: model?.id ?? null,
+              onChoose: (modelId) => void retry(otherModels.onChoose(modelId, question)),
+            }
+          }
+        />
+      )}
     </ConversationFrame>
   )
+}
+
+function lastQuestion(messages: readonly ChatMessage[]): string | null {
+  const last = messages.findLast((m) => m.kind === 'user')
+  return last?.kind === 'user' ? last.content : null
 }
 
 const RAG_PROGRESS = {

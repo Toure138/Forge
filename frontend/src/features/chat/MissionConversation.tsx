@@ -21,6 +21,7 @@ import { PastMission, Questions, SaveAsMethod } from './PastMission'
 import { useRefusalMessage } from './refusal'
 import { type OnAnswer, Sending } from './SendingCard'
 import { RunProgress } from './RunProgress'
+import { TryAgain } from './TryAgain'
 import { Ending, Notices } from './TurnParts'
 import { useArrival } from './useArrival'
 import { useBasesAndModel } from './useBasesAndModel'
@@ -46,10 +47,43 @@ export function MissionConversation({ orgId, initial, past, onNewConversation }:
   const [answerId, setAnswerId] = useState<string | null>(null)
   const openedAnswer = useMemo(() => ({ answerId, setAnswerId }), [answerId])
 
+  const [givenBack, setGivenBack] = useState<{ text: string } | null>(null)
+
   if (mission.forbidden) return <NoSharedAgent />
 
   const started = model !== null
   const automatic = initial?.automatic ?? false
+  const send = async (text: string, modelId?: string) => {
+    const start = initial ? undefined : { ...choice.start, ...(modelId && { modelId }) }
+    if (!(await mission.send(text, start))) setGivenBack({ text })
+  }
+  const tryAgain = ({ id, request, state }: MissionTurn) =>
+    state.status === 'failed' &&
+    !isBusy && (
+      <TryAgain
+        code={state.code}
+        onAgain={() => {
+          mission.drop(id)
+          void send(request)
+        }}
+        others={
+          // Its model is fixed: another one starts again, with the questions already answered.
+          initial || !turns.slice(0, -1).every(isQuestion)
+            ? null
+            : {
+                orgId,
+                target: { kind: 'builtin', name: MISSION_AGENT },
+                knowledgeBaseIds: choice.chosen,
+                failed: model?.id ?? null,
+                onChoose: (modelId) => {
+                  mission.reset()
+                  choice.usable.select(modelId)
+                  void send(turns.map((turn) => turn.request).join('\n\n'), modelId)
+                },
+              }
+        }
+      />
+    )
   const cost = costOf(automatic ? AUTOMATIC : (model?.id ?? choice.usable.selected))
 
   return (
@@ -84,11 +118,18 @@ export function MissionConversation({ orgId, initial, past, onNewConversation }:
       isBusy={isBusy}
       model={model}
       follow={follow}
+      givenBack={givenBack}
     >
       <OpenedAnswerContext value={openedAnswer}>
         {past}
         {turns.map((turn) => (
-          <MissionExchange key={turn.id} orgId={orgId} turn={turn} mission={mission} />
+          <MissionExchange
+            key={turn.id}
+            orgId={orgId}
+            turn={turn}
+            mission={mission}
+            tryAgain={turn === turns.at(-1) && tryAgain(turn)}
+          />
         ))}
       </OpenedAnswerContext>
       {refusal !== null && (
@@ -100,13 +141,18 @@ export function MissionConversation({ orgId, initial, past, onNewConversation }:
   )
 }
 
-/** A request and what came of it. `line`, `onQuestion`: of a discussion with « Forge » (spec 040),
+function isQuestion({ state }: MissionTurn): boolean {
+  return state.status === 'answered' && state.mission.status === 'asking'
+}
+
+/** A request and what came of it. `tryAgain`: under a failure. `line`, `onQuestion`: of a discussion with « Forge » (spec 040),
  * how it is treated, and the question asked there when a plan is not needed. */
-export function MissionExchange({ orgId, turn, mission, line, onQuestion }: {
+export function MissionExchange({ orgId, turn, mission, line, tryAgain, onQuestion }: {
   orgId: string
   turn: MissionTurn
   mission: ReturnType<typeof useMission>
   line?: ReactNode
+  tryAgain?: ReactNode
   onQuestion?: (request: string) => void
 }) {
   return (
@@ -122,6 +168,7 @@ export function MissionExchange({ orgId, turn, mission, line, onQuestion }: {
           actions={mission}
           onQuestion={onQuestion}
         />
+        {tryAgain}
       </div>
     </div>
   )

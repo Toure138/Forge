@@ -158,9 +158,13 @@ async def test_questions_are_asked_once(bench: Bench) -> None:
     assert (found.outcome, found.plan.questions) == ("questions", ("Q0 ?", "Q1 ?", "Q2 ?"))
     models = FakeModels(default=[asks, prepared(answer(tasks=THREE))])
     assert (await prepare(bench, models, may_ask=False)).outcome == "plan"
-    with pytest.raises(PlanRejected) as refused:
-        await prepare(bench, FakeModels(default=[asks, asks]), may_ask=False)
-    assert refused.value.problems == ("already_asked",)
+    # Spec 058, FR-3: asked again twice, or a wrong plan then: the questions, never an error.
+    wrong = prepared(answer(tasks=THREE[:1]))
+    for answers in ([asks, asks], [asks, wrong], [wrong, asks]):
+        found = await prepare(bench, FakeModels(default=answers), may_ask=False)
+        assert (found.outcome, found.plan.questions) == ("questions", ("Q0 ?", "Q1 ?", "Q2 ?"))
+    with pytest.raises(PlanRejected):
+        await prepare(bench, FakeModels(default=[wrong, wrong]), may_ask=False)
 
 
 async def test_simple_and_impossible_requests(bench: Bench) -> None:
@@ -191,7 +195,8 @@ async def test_the_most_a_preparation_costs_is_known(
     context = Preparing(
         meter=meter,
         request=longest,
-        bases=[(uuid4(), '"' * 100) for _ in range(10)],
+        bases=(bases := [(uuid4(), '"' * 100) for _ in range(10)]),
+        files=[(base, '"' * 255) for base, _ in bases] * 3,
         earlier=[longest] * 5,
         previous=previous.plan,
         web=web,

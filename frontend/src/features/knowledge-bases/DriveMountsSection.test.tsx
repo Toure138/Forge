@@ -94,7 +94,7 @@ describe('DriveMountsSection : liste', () => {
     expect(within(upToDate).getByText(/^Dernière synchronisation réussie/)).toHaveTextContent(
       /16\/12\/2026/,
     )
-    expect(upToDate).toHaveTextContent('Indexés : 4 · En attente : 0 · En erreur : 0 · Ignorés : 0')
+    expect(upToDate).toHaveTextContent('Prêts : 4 · En attente : 0 · En erreur : 0 · Ignorés : 0')
     expect(upToDate).not.toHaveTextContent(/Suspendu|supprimé|Nouvel essai/)
 
     const syncing = await mount('Projets')
@@ -168,7 +168,7 @@ describe('DriveMountsSection : liste', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     await advance(3_000)
     expect(item()).toHaveTextContent('Statut : À jour')
-    expect(item()).toHaveTextContent('Indexés : 4')
+    expect(item()).toHaveTextContent('Prêts : 4')
 
     // Nothing in progress: no more requests.
     await advance(30_000)
@@ -419,11 +419,11 @@ describe('DriveMountsSection : brancher un dossier', () => {
     const item = () => screen.getByRole('listitem', { name: 'Contrats partagés' })
     expect(item()).toHaveTextContent('Titulaire : Carole')
     expect(item()).toHaveTextContent('Statut : Synchronisation en cours')
-    expect(item()).toHaveTextContent('Indexés : 1 · En attente : 3')
+    expect(item()).toHaveTextContent('Prêts : 1 · En attente : 3')
 
     await advance(3_000)
     expect(item()).toHaveTextContent('Statut : À jour')
-    expect(item()).toHaveTextContent('Indexés : 4 · En attente : 0')
+    expect(item()).toHaveTextContent('Prêts : 4 · En attente : 0')
   })
 
   it('sélecteur au clavier : Mon Drive, Partagés avec moi, Drives partagés', async () => {

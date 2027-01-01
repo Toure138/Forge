@@ -129,6 +129,19 @@ function OpenConversation({ orgId, agent, canDownload, canAttach, onReload }: Pr
       attach={canAttach && !gone && !needsFile && <AttachFile onChoose={files.choose} />}
       onDropFiles={canAttach && !gone ? files.choose : undefined}
       canDownload={canDownload}
+      otherModels={
+        // A file stays in its conversation, whose model is fixed.
+        !files.hasWaiting && (files.list?.attachments.length ?? 0) === 0
+          ? {
+              target,
+              onChoose: (modelId, question) => {
+                chat.reset()
+                usable.select(modelId)
+                return chat.send(question, { modelId })
+              },
+            }
+          : null
+      }
       offersTable
       pickers={gone ? undefined : pickers}
       onSend={(text, { asTable }) =>

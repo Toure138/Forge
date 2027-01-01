@@ -115,13 +115,13 @@ describe('DocumentList', () => {
     expect(row('Paie.pdf')).toHaveTextContent(PROCESSING_ERROR_MESSAGES.password_protected)
     expect(row('Notes.txt')).toHaveTextContent('En attente')
     expect(row('Notes.txt')).toHaveTextContent('Texte brut')
-    expect(row('Contrat.docx')).toHaveTextContent('Indexé')
+    expect(row('Contrat.docx')).toHaveTextContent('Prêt')
     expect(row('Contrat.docx')).toHaveTextContent('Word (DOCX)')
     expect(row('Contrat.docx')).toHaveTextContent('20 Ko')
     // The counts of the whole base, announced when they change.
     const counts = screen.getByRole('status', { name: 'Statuts des documents' })
     expect(counts).toHaveAttribute('aria-live', 'polite')
-    expect(counts).toHaveTextContent('4 documents · Indexé : 1 · En attente : 1 · En erreur : 2')
+    expect(counts).toHaveTextContent('4 documents · Prêt : 1 · En attente : 1 · En erreur : 2')
   })
 
   it('pagination', async () => {
@@ -184,7 +184,7 @@ describe('DocumentList', () => {
     // The counts already exist before: wait for the list read again after the deletion.
     await vi.waitFor(() =>
       expect(screen.getByRole('status', { name: 'Statuts des documents' })).toHaveTextContent(
-        '1 document · Indexé : 1',
+        '1 document · Prêt : 1',
       ),
     )
     expect(screen.queryByRole('row', { name: /config\.pdf/ })).not.toBeInTheDocument()

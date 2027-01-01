@@ -13,7 +13,7 @@ import {
   openAction,
   prefillAnswers,
 } from '../../lib/api'
-import { MODE_LABELS, choiceSentence } from '../../lib/choice'
+import { MODE_AGENTS, MODE_LABELS, choiceSentence } from '../../lib/choice'
 import { MESSAGE_MODE_LABELS } from '../../lib/forge'
 import { type Destination, useForgeNavigation } from '../../lib/forgeNavigation'
 import { ConfirmBox } from '../agents/ConfirmBox'
@@ -32,12 +32,14 @@ import { HomeChoices } from './HomeChoices'
 import { KnowledgeBasePicker } from './KnowledgeBasePicker'
 import { MissionExchange } from './MissionConversation'
 import { ModeAndModel } from './ModeAndModel'
+import { NamedApplication } from './NamedApplication'
 import { type Refusal, refusalOf, useRefusalMessage } from './refusal'
+import { TryAgain } from './TryAgain'
 import { useAnalysis } from './useAnalysis'
 import { useAnnouncement } from './useAnnouncement'
 import { useAssistantGuide } from './useAssistantGuide'
 import { useAttachments } from './useAttachments'
-import { type ChatMessage, RAG_AGENT, useChat } from './useChat'
+import { type ChatMessage, RAG_AGENT, mayHaveActed, useChat } from './useChat'
 import { OpenedAnswerContext } from './useCitationViewer'
 import { useDiscussion } from './useDiscussion'
 import { useFollowEnd } from './useFollowEnd'
@@ -347,6 +349,42 @@ export function ForgeConversation({
     setGivenBack({ text: request })
   }
 
+  /** Under the last exchange, when it failed (spec 058, FR-4). */
+  const tryAgain = (id: number, request: string, code: string, drop: () => void, same?: () => Promise<boolean>) => {
+    const one = treated[id]
+    if (isBusy || over || one === undefined) return null
+    const withModel = (modelId: string | null) => {
+      if (one.by !== 'mode') return
+      drop()
+      void again(request, { mode: one.choice.mode, modelId })
+    }
+    const { choice } = one.by === 'mode' ? one : { choice: null }
+    return (
+      <TryAgain
+        code={code}
+        onAgain={() => {
+          if (same === undefined) {
+            withModel(choice?.model_by === 'person' ? choice.model.id : null)
+            return
+          }
+          treat(one)
+          if (one.by === 'mode') noted(one.bases)
+          void same().then((sent) => sent || setGivenBack({ text: request }))
+        }}
+        others={
+          choice && {
+            orgId,
+            target: { kind: 'builtin', name: MODE_AGENTS[choice.mode] },
+            knowledgeBaseIds: choice.mode === 'direct' ? undefined : bases.ids,
+            failed: choice.model.id,
+            onChoose: withModel,
+          }
+        }
+      />
+    )
+  }
+  const lastChat = chat.messages.findLast((message) => message.kind === 'user')
+
   const without = (id: number) => setProposals((all) => all.filter((one) => one.id !== id))
 
   const open = async (
@@ -514,6 +552,7 @@ export function ForgeConversation({
             : making.draft === null ? 'Votre réponse…' : 'Essayez une question…'
         }
         focusAsked={writing}
+        above={making === null && ((text) => <NamedApplication orgId={orgId} text={text} />)}
         givenBack={givenBack}
         canSend={bases.ready && !over && !files.hasWaiting}
         onSend={(text, { asTable }) => onSend(text, asTable)}
@@ -555,6 +594,13 @@ export function ForgeConversation({
                     turn={entry.turn}
                     analysis={analysis}
                     line={lineOf(entry.id, entry.turn.request)}
+                    tryAgain={
+                      entry === entries.at(-1) &&
+                      entry.turn.state.status === 'failed' &&
+                      tryAgain(entry.id, entry.turn.request, entry.turn.state.code, () =>
+                        analysis.drop(entry.id),
+                      )
+                    }
                   />
                 )
               case 'mission':
@@ -565,6 +611,13 @@ export function ForgeConversation({
                     turn={entry.turn}
                     mission={mission}
                     line={lineOf(entry.id, entry.turn.request)}
+                    tryAgain={
+                      entry === entries.at(-1) &&
+                      entry.turn.state.status === 'failed' &&
+                      tryAgain(entry.id, entry.turn.request, entry.turn.state.code, () =>
+                        mission.drop(entry.id),
+                      )
+                    }
                     onQuestion={(request) => {
                       if (!isBusy) void again(request, { mode: 'question', modelId: null })
                     }}
@@ -681,6 +734,12 @@ export function ForgeConversation({
             {refusalMessage(refusal)}
           </p>
         )}
+        {refused === null &&
+          last === 'chat' &&
+          chat.error !== null &&
+          lastChat?.kind === 'user' &&
+          !mayHaveActed(chat.messages.at(-1)) &&
+          tryAgain(lastChat.id, lastChat.content, chat.error.code, chat.dropLast, chat.again)}
       </ConversationFrame>
     </>
   )

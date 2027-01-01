@@ -202,7 +202,7 @@ describe('App', () => {
       'Mon Drive',
       'Dépenses',
       'Membres',
-      'Serveurs MCP',
+      'Connecteurs',
       'Bases de données',
       'Journal',
       'Modèles',
@@ -241,7 +241,7 @@ describe('App', () => {
     'Mon Drive',
     'Dépenses',
     'Membres',
-    'Serveurs MCP',
+    'Connecteurs',
     'Bases de données',
     'Journal',
     'Modèles',
@@ -1172,6 +1172,6 @@ describe('retour drive_export dans la fenêtre ouverte par Forge (spec 022, FR-1
     await userEvent.click(await screen.findByRole('tab', { name: 'Applications' }))
     await userEvent.click(await screen.findByRole('button', { name: /^Brancher.*Notion$/ }))
     expect(await screen.findByLabelText('Adresse HTTPS')).toHaveValue(PLUGGABLE.url)
-    expect(screen.getByRole('tab', { name: 'Serveurs MCP' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: 'Connecteurs' })).toHaveAttribute('aria-selected', 'true')
   })
 })

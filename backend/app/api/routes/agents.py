@@ -2382,6 +2382,7 @@ async def _stream_mission(
             db, thread_id, question, forge=body.forge, now=clock.now()
         )
     readable = await knowledge_bases.readable_now(db, ctx, scope.knowledge_base_ids)
+    files = await missions.files_named(db, [base.knowledge_base_id for base in readable])
     engine = request.app.state.web_engine
     web = engine is not None and (await web_settings.rules_now(db, ctx.principal.user_id)).allowed
     offered = await mission_services.offered(
@@ -2426,7 +2427,7 @@ async def _stream_mission(
 
     bases = [(base.knowledge_base_id, base.name) for base in readable]
     return mission_runs.preparation(
-        run, preparation, bases, shown, account, web=web, offered=offered
+        run, preparation, bases, shown, account, web=web, offered=offered, files=files
     )
 
 

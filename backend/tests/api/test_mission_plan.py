@@ -60,7 +60,9 @@ def test_plan_shows_all_that_an_approval_agrees_to(desk: World) -> None:
     assert offer["model"] == GEMINI_REF
     assert offer["max_documents"] >= 1 and offer["max_minutes"] == 30
     assert 0 < offer["max_cost_usd"] <= 5
-    assert "Bail" not in str(events) and "Bail" not in sent(models.received[0])
+    # The name of a file the person can read (spec 058), and nothing of what it says.
+    assert zone(models.received[0], "files") == '<file base="b1">Bail.pdf</file>'
+    assert "Bail" not in str(events) and "Préavis" not in sent(models.received[0])
 
     path = f"/api/missions/{shown['mission_id']}"
     assert carole.get(path).json() == shown
@@ -76,7 +78,7 @@ def test_plan_shows_all_that_an_approval_agrees_to(desk: World) -> None:
 
 def test_questions_are_asked_once(desk: World) -> None:
     """AC-3, FR-6: the next message answers them, and what was asked first is not forgotten. A model
-    that asks again gives nothing."""
+    that asks again is asked for a plan first; then its questions are shown (spec 058, FR-3)."""
 
     def asking(messages: list[BaseMessage]) -> AIMessage:
         return prepared(answer("questions", questions=["Quels contrats ?"]))
@@ -90,19 +92,21 @@ def test_questions_are_asked_once(desk: World) -> None:
     assert code(approve(carole, shown, offer="x")) == (409, "plan_not_pending")
     thread = data_of(events, "metadata")["thread_id"]
 
-    again = data_of(events_of(ask(carole, message="Les baux", thread_id=thread)), "error")
-    assert (again["code"], again["problems"]) == ("mission_not_planned", ["already_asked"])
+    desk.clock.advance(seconds=1)
+    again = data_of(events_of(ask(carole, message="Les baux", thread_id=thread)), "mission")
+    assert (again["status"], again["questions"]) == ("asking", ["Quels contrats ?"])
     assert len(models.received) == 3
     assert REQUEST in sent(models.received[1]) and "Les baux" in sent(models.received[1])
-    assert [row["status"] for row in rows(desk, "missions")] == ["asking"]
+    kept = sorted(rows(desk, "missions"), key=lambda row: row["created_at"])
+    assert [row["status"] for row in kept] == ["abandoned", "asking"]
 
     models.default.steps["prepare"] = working().default.steps["prepare"]  # type: ignore[union-attr]
     desk.clock.advance(seconds=1)  # of two Missions of the same instant, none is the first
-    plan = plan_of(carole, message="Les baux", thread_id=thread)
+    plan = plan_of(carole, message="De 2026", thread_id=thread)
     assert plan["questions"] == []
-    first, second = sorted(rows(desk, "missions"), key=lambda row: row["created_at"])
-    assert (first["status"], second["status"], second["asked"]) == ("abandoned", "pending", True)
-    assert second["full_request"] == f"{REQUEST}\n\nLes baux"
+    *_, before, last = sorted(rows(desk, "missions"), key=lambda row: row["created_at"])
+    assert (before["status"], last["status"], last["asked"]) == ("abandoned", "pending", True)
+    assert last["full_request"] == f"{REQUEST}\n\nLes baux\n\nDe 2026"
     assert "agent.plan_decided" not in [e["action"] for e in runs(desk)]  # questions are no plan
 
 

@@ -42,6 +42,8 @@ export interface ComposerProps {
   givenBack?: { text: string } | null
   /** What the field expects, when it is not a message as usual. */
   placeholder?: string
+  /** Over the field, from what is typed (spec 058). */
+  above?: false | ((text: string) => ReactNode)
   /** Another number: the field takes the focus. */
   focusAsked?: number
   /** « Répondre avec un tableau » (spec 027, FR-14): for the agents that take it. */
@@ -81,6 +83,7 @@ export function Composer({
   perMessage = false,
   givenBack = null,
   placeholder = 'Votre message…',
+  above = false,
   focusAsked = 0,
   offersTable = false,
   pickers: { onDrive, onPublicData, onCompanyData } = {},
@@ -256,6 +259,7 @@ export function Composer({
       {found.length > 0 && (
         <AgentMentions id={listId} agents={found} active={activeIndex} onChoose={chooseAgent} />
       )}
+      {above !== false && !isBusy && above(input)}
       <div className="@container rounded-xl border border-edge bg-field has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:-outline-offset-1 has-[textarea:focus-visible]:outline-ink">
         <textarea
           ref={field}

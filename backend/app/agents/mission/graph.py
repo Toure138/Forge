@@ -227,8 +227,10 @@ def build(
 
 
 async def _prepare(model: BaseChatModel, context: Preparing) -> Prepared:
-    """Two calls at most in all, whatever goes wrong with the first."""
+    """Two calls at most in all, whatever goes wrong with the first. Questions asked once more wait
+    for a plan; without one, the person reads them rather than an error (spec 058, FR-3)."""
     failure: CallFailed | None = None
+    asked_again: Prepared | None = None
     problems: Problems = ()
     addresses = written_by_a_person(context.request) if context.web else ()
     tool = PrepareWebMission if context.web else PrepareMission
@@ -245,6 +247,7 @@ async def _prepare(model: BaseChatModel, context: Preparing) -> Prepared:
             addresses=addresses,
             offered=context.offered,
             today=context.today,
+            files=context.files,
         )
         try:
             if failure is not None:
@@ -257,6 +260,9 @@ async def _prepare(model: BaseChatModel, context: Preparing) -> Prepared:
             continue
         failure = None
         bases = [base for base, _ in context.bases]
+        if answer is not None and answer.outcome == "questions" and not context.may_ask:
+            questions = checked(answer, bases, may_ask=True, offered=context.offered)
+            asked_again = questions if isinstance(questions, Prepared) else asked_again
         found = (
             ("unreadable_answer",)
             if answer is None
@@ -272,6 +278,8 @@ async def _prepare(model: BaseChatModel, context: Preparing) -> Prepared:
         if isinstance(found, Prepared):
             return found
         problems = found
+    if asked_again is not None:
+        return asked_again
     if failure is not None:
         raise failure
     raise PlanRejected(problems)

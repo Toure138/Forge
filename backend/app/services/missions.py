@@ -18,7 +18,7 @@ import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any, Final, Literal
 from uuid import UUID, uuid4
@@ -64,7 +64,7 @@ from app.schemas.models import ModelRef
 from app.schemas.outside import KeptOutside, Service, ServiceReason
 from app.schemas.search import Citation
 from app.schemas.web import WebUse
-from app.services import audit, person_runs
+from app.services import audit, person_runs, search
 from app.services.analyses import PreparedBy, plan_not_pending
 from app.services.conversations import (
     append_exchange,
@@ -392,6 +392,20 @@ async def waits(db: RequestDb, conversation_id: UUID, *, now: datetime) -> bool:
         m.c.from_method.is_(None),
     )
     return (await db.connection.execute(statement.limit(1))).first() is not None
+
+
+NAMED_FILES: Final = 30
+
+
+async def files_named(db: RequestDb, knowledge_base_ids: Sequence[UUID]) -> list[tuple[UUID, str]]:
+    """The files of these bases that a preparation may name, each with its base, the last added
+    first (spec 058, FR-1): what was uploaded and that the person can read now. Without a reader of
+    Drive, `search` leaves its files out: their rights are not checked here."""
+    _, user_id = person_runs.owner(db)
+    listed = await search.list_documents(
+        db, user_id, knowledge_base_ids, NAMED_FILES, added_since=datetime.min.replace(tzinfo=UTC)
+    )
+    return [(one.knowledge_base_id, one.name) for one in listed]
 
 
 async def next_preparation(

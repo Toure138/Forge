@@ -194,14 +194,14 @@ describe('KnowledgeBaseView', () => {
 
     await advance(3_000)
     expect(callsTo(spy, LIST)).toHaveLength(3)
-    expect(statusOf('Contrat-A')).toBe('Indexé')
+    expect(statusOf('Contrat-A')).toBe('Prêt')
     expect(statusOf('Contrat-B')).toBe('En cours')
 
     await advance(3_000)
     expect(callsTo(spy, LIST)).toHaveLength(4)
-    expect(statusOf('Contrat-B')).toBe('Indexé')
+    expect(statusOf('Contrat-B')).toBe('Prêt')
     expect(screen.getByRole('status', { name: 'Statuts des documents' })).toHaveTextContent(
-      'Indexé : 2',
+      'Prêt : 2',
     )
 
     // Everything is indexed: no more requests.
@@ -252,7 +252,7 @@ describe('KnowledgeBaseView', () => {
     )
     await advance(3_000)
     expect(callsTo(spy, LIST)).toHaveLength(3)
-    expect(statusOf('Contrat-A')).toBe('Indexé')
+    expect(statusOf('Contrat-A')).toBe('Prêt')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     await advance(30_000)
     expect(callsTo(spy, LIST)).toHaveLength(3)
@@ -274,7 +274,7 @@ describe('KnowledgeBaseView', () => {
       driveActions: false,
     })
     // She still sees the documents, their statuses, the members and the level.
-    expect(statusOf('Contrat-A')).toBe('Indexé')
+    expect(statusOf('Contrat-A')).toBe('Prêt')
     await show('Membres et niveau')
     expect(screen.getByRole('table', { name: 'Membres de la base' })).toHaveTextContent('Eve')
     expect(screen.getByRole('region', { name: 'Niveau' })).toHaveTextContent(

@@ -103,7 +103,7 @@ it('reads a part only when it is asked, and shows reasons and numbers in words (
 
   await part('Documents')
   expect(await within(content()).findByText('Base 1')).toBeInTheDocument()
-  for (const line of ['Indexé : 12', 'En erreur : 3', 'Fichier protégé par mot de passe : 3']) {
+  for (const line of ['Prêt : 12', 'En erreur : 3', 'Fichier protégé par mot de passe : 3']) {
     expect(within(content()).getByText(line)).toBeInTheDocument()
   }
 

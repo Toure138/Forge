@@ -304,6 +304,13 @@ function Conversation({
 }) {
   const chat = useChat(orgId, { kind: 'builtin', name: agent })
   const tools = useToolServerChoices(orgId, agent === 'assistant', initialServer)
+  const memory = useContext(ChatDraftContext)?.memory
+  const { select: selectServer } = tools
+  // The application named in « Forge » (spec 058).
+  useEffect(() => {
+    const asked = memory?.takeServer() ?? null
+    if (asked !== null) selectServer(asked)
+  }, [memory, selectServer])
   const usable = useUsableModels(orgId, { kind: 'builtin', name: agent }, undefined, tools.selected?.id)
 
   if (chat.forbidden) return <NoSharedAgent />
@@ -343,7 +350,7 @@ function Conversation({
         tools.selected === null
           ? []
           : [
-              `Serveur externe : ${tools.selected.name} (${tools.selected.host})`,
+              `Application : ${tools.selected.name} (${tools.selected.host})`,
               'Vos messages peuvent lui être envoyés.',
             ]
       }
@@ -355,9 +362,18 @@ function Conversation({
           disabled={chat.isStreaming}
         />
       }
-      scope={started && tools.selected && <p className="break-all">Serveur externe : {tools.selected.name} ({tools.selected.host})</p>}
+      scope={started && tools.selected && <p className="break-all">Application : {tools.selected.name} ({tools.selected.host})</p>}
       canSend={canSend}
       canDownload={false}
+      otherModels={{
+        target: { kind: 'builtin', name: agent },
+        toolServerId: tools.selected?.id,
+        onChoose: (modelId, question) => {
+          chat.reset()
+          usable.select(modelId)
+          return chat.send(question, { modelId, toolServerId: tools.selected?.id })
+        },
+      }}
       onSend={(text) => chat.send(text, started ? undefined : { modelId: usable.selected ?? undefined, toolServerId: tools.selected?.id })}
       onNew={onNew}
     />
@@ -464,6 +480,20 @@ function RagConversation({
       }
       onDropFiles={canAttach ? files.choose : undefined}
       canDownload // this agent is offered only with `knowledge_bases:use`
+      otherModels={
+        // A file stays in its conversation, whose model is fixed.
+        !files.hasWaiting && (files.list?.attachments.length ?? 0) === 0 && choice.chosen.length > 0
+          ? {
+              target: { kind: 'builtin', name: agent },
+              knowledgeBaseIds: choice.chosen,
+              onChoose: (modelId, question) => {
+                chat.reset()
+                choice.usable.select(modelId)
+                return chat.send(question, { ...choice.start, modelId })
+              },
+            }
+          : null
+      }
       offersTable
       pickers={pickers}
       onSend={(text, { asTable }) => chat.send(text, { ...(started ? {} : choice.start), asTable })}

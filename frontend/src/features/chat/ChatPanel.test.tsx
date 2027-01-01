@@ -299,8 +299,50 @@ describe('ChatPanel', () => {
     await send('Salut')
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Le modèle Gemini 3.5 Flash est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.',
+      'Le modèle Gemini 3.5 Flash est momentanément indisponible. Réessayez, ou choisissez un autre modèle.',
     )
+  })
+
+  const failed = (model: CatalogModel, code = 'model_unavailable', before = '') =>
+    sse(metadata(model) + before + ev('error', { code, message: 'x' }) + DONE)
+
+  it('après une panne, un clic redemande la même chose, au même modèle (spec 058, AC-4)', async () => {
+    const spy = chatBackend({ [MODELS]: json(BOTH), [STREAM]: [failed(OPUS_MODEL), answer('Bonjour')] })
+    render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
+    await screen.findByRole('combobox', { name: 'Modèle' })
+    await send('Salut')
+    await userEvent.click(await screen.findByRole('button', { name: 'Réessayer' }))
+
+    expect(await screen.findByText('Bonjour')).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { name: 'Salut' })).toHaveLength(1)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(callsTo(spy, STREAM)[1].body).toEqual({ message: 'Salut', thread_id: THREAD })
+  })
+
+  it('ou à un autre modèle, dans une nouvelle conversation', async () => {
+    const spy = chatBackend({
+      [MODELS]: json(BOTH),
+      [STREAM]: [failed(OPUS_MODEL), answer('Bonjour', GEMINI_MODEL)],
+    })
+    render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
+    await screen.findByRole('combobox', { name: 'Modèle' })
+    await send('Salut')
+    await userEvent.click(
+      await screen.findByRole('button', { name: `Essayer avec ${GEMINI_MODEL.display_name} · Google` }),
+    )
+    expect(await screen.findByText('Bonjour')).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { name: 'Salut' })).toHaveLength(1)
+    expect(callsTo(spy, STREAM)[1].body).toEqual({ message: 'Salut', model_id: GEMINI_MODEL.id })
+  })
+
+  it('une action peut-être déjà partie n’est jamais proposée une seconde fois', async () => {
+    const action = ev('external_call', { call_id: 'c1', tool: 'create', kind: 'action', status: 'sent', arguments: [] })
+    chatBackend({ [MODELS]: json(BOTH), [STREAM]: failed(OPUS_MODEL, 'agent_error', action) })
+    render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
+    await screen.findByRole('combobox', { name: 'Modèle' })
+    await send('Salut')
+    await screen.findByRole('alert')
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).not.toBeInTheDocument()
   })
 
   it('Nouveau recharge les modèles utilisables', async () => {
@@ -1562,17 +1604,17 @@ it('assistant: selects an external server, reloads models and announces unavaila
   })
   render(<ChatPanel orgId={ORG} permissions={MEMBER} />)
   await openAdd()
-  const picker = await screen.findByLabelText('Serveur externe')
+  const picker = await screen.findByLabelText('Application')
   expect(picker).toHaveValue('')
   await userEvent.selectOptions(picker, server.id)
   await vi.waitFor(() => expect(callsTo(spy, MODELS).at(-1)?.query.get('tool_server_id')).toBe(server.id))
   // Closed, it still says where the messages may go (spec 016, FR-4).
   await userEvent.click(screen.getByRole('button', { name: 'Outils' }))
-  expect(screen.getByText('Serveur externe : Tickets (tools.example.com)')).toBeVisible()
+  expect(screen.getByText('Application : Tickets (tools.example.com)')).toBeVisible()
   expect(screen.getByText('Vos messages peuvent lui être envoyés.')).toBeVisible()
   await send('Search')
   expect(await screen.findByText(/Les outils externes sont indisponibles pour cette conversation/)).toBeVisible()
-  expect(screen.queryByLabelText('Serveur externe')).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('Application')).not.toBeInTheDocument()
   expect(callsTo(spy, STREAM)[0].body).toMatchObject({tool_server_id: server.id, model_id: QWEN_MODEL.id})
 })
 

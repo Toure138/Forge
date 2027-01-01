@@ -93,7 +93,7 @@ export const journeys = [
     async play({ page, click, act, shot, isPhone }) {
       if (isPhone) await click('button', /menu/i)
       await click('button', 'Réglages')
-      await click('tab', 'Serveurs MCP')
+      await click('tab', 'Connecteurs')
       await click('button', 'Chercher dans le registre')
       const dialog = page.getByRole('dialog', { name: 'Registre MCP' })
       const servers = dialog.getByRole('list', { name: 'Serveurs du registre' })

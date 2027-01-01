@@ -13,11 +13,18 @@ const outcomes: Record<ExternalCallOutcome, string> = {
   failed: 'Échec', refused_by_limit: 'Limite atteinte', refused_by_person: 'Refusé',
   withdrawn: 'Appel retiré', expired: 'Demande expirée', awaiting_confirmation: 'En attente de votre accord',
 }
+/** One line: the application and what became of the call. The rest is for who wants it (spec 058);
+ * who is asked to agree sees it all, in `ConfirmationCard`. */
 export function ExternalCall({ call, server }: { call: ExternalCallEvent; server?: ToolServerIdentity | null }) {
-  return <section className="my-3 space-y-2 rounded-lg border border-line p-3 text-sm break-words">
-    <p className="font-semibold">{server?.name} — {call.tool}</p>
-    {server && <p className="text-muted">{server.host}</p>}
-    <ExternalArguments args={call.arguments} />
-    <p role="status">{call.status === 'sent' ? 'Appel envoyé' : outcomes[call.outcome]}</p>
-  </section>
+  return <details className="my-3 rounded-lg border border-line text-sm break-words">
+    <summary className="cursor-pointer px-3 py-2 pointer-coarse:py-3">
+      <span className="font-semibold">{server?.name ?? 'Application'}</span>{' · '}
+      <span role="status">{call.status === 'sent' ? 'Appel envoyé' : outcomes[call.outcome]}</span>
+    </summary>
+    <div className="space-y-2 border-t border-line p-3">
+      <p className="font-semibold">{call.tool}</p>
+      {server && <p className="text-muted">{server.host}</p>}
+      <ExternalArguments args={call.arguments} />
+    </div>
+  </details>
 }

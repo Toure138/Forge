@@ -50,7 +50,7 @@ Une **Mission** construit ce déroulé pour la demande : un modèle propose des 
 
 - **FR-4** : « Mission » DOIT être un agent intégré de la Discussion, pour les Propriétaires, Admins et Membres. Les Invités ne le voient pas et ne peuvent pas l'utiliser. La personne choisit de 1 à 10 bases qu'elle peut lire et un modèle permis, comme pour l'Analyste.
 - **FR-5** : Les Missions DOIVENT être coupées par défaut sur la plateforme, et activées par l'exploitant, jusqu'à la décision de la 034 (Q2).
-- **FR-6** : Avant de proposer un plan, Forge DOIT présenter ce qu'il a compris, en parties séparées : l'objectif, ce qui sera rendu, les contraintes, ce qu'il suppose et ce qui manque. S'il manque une information sans laquelle le plan serait faux, il pose de 1 à 3 questions, **une seule fois**, et attend.
+- **FR-6** : Avant de proposer un plan, Forge DOIT présenter ce qu'il a compris, en parties séparées : l'objectif, ce qui sera rendu, les contraintes, ce qu'il suppose et ce qui manque. S'il manque une information sans laquelle le plan serait faux, il pose de 1 à 3 questions, **une seule fois**, et attend. *(Spec 058 : si le modèle en pose encore après la réponse, un plan lui est redemandé ; à défaut, ces questions sont montrées plutôt qu'une erreur. Les noms des fichiers déposés dans les bases lui sont donnés.)*
 
 ### Le plan
 

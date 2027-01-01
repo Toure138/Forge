@@ -23,6 +23,7 @@ from tests.api.missions import (
     desk_of,
     plan_of,
     working,
+    zone,
 )
 from tests.factories import SeededFile, World
 from tests.fakes.drive import FakeDrive
@@ -124,6 +125,39 @@ def test_mission_of_another_person_looks_missing(kb_world: World) -> None:
     look(shown["offer"]["fingerprint"])
     for person in (world.alice, world.bob, world.gina):
         assert rows(world, "missions", person) == []
+
+
+def test_a_preparation_names_only_what_the_person_can_read(
+    drive_world: World, fake_drive: FakeDrive
+) -> None:
+    """Spec 058, AC-1: the uploaded files that are ready, in the bases chosen that Eve can read now.
+    Of a file of Drive, of one that waits, of a base not chosen or no longer hers: nothing."""
+    world = drive_world
+    allow(world, GEMINI)
+    world.connect_drive(world.eve)
+    other = world.kb("Projets", world.acme, members={world.carole: "owner", world.eve: "reader"})
+    third = world.kb("Autre", world.acme, members={world.eve: "reader"})
+    world.indexed_document(world.contrats, ["un"], name="Lisible.pdf")
+    world.indexed_document(other, ["deux"], name="Perdu.pdf")
+    world.indexed_document(third, ["trois"], name="Ailleurs.pdf")
+    world.document(world.contrats, name="Attend.pdf", status="pending")
+    mount = world.mount(world.contrats, world.drive.shared_folder, world.carole)
+    file = fake_drive.add_file("Drive.pdf", parent=mount.folder_id)
+    fake_drive.share(file.id, user=world.eve.email)
+    world.seed_drive_documents(mount, SeededFile("Drive.pdf", blocks=("quatre",), file=file))
+    models = working()
+    eve = desk_of(world, models, world.eve)
+
+    assert ask(eve, world.contrats, other).status_code == 200
+    named = zone(models.received[0], "files")
+    assert "Lisible.pdf" in named and "Perdu.pdf" in named
+    for hidden in ("Ailleurs", "Attend", "Drive.pdf"):
+        assert hidden not in str(models.received[0])
+
+    thread = data_of(events_of(ask(eve, world.contrats, other)), "metadata")["thread_id"]
+    leave(world, other, world.eve)
+    ask(eve, message="Et en 2026 ?", thread_id=thread)
+    assert "Lisible.pdf" in str(models.received[-1]) and "Perdu" not in str(models.received[-1])
 
 
 @pytest.mark.parametrize("lost", ["base", "drive"])

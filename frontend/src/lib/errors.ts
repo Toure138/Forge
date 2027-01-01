@@ -94,7 +94,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   no_usable_model:
     "Aucun modèle n'est utilisable pour cet assistant dans votre organisation. Contactez un administrateur.",
   model_unavailable:
-    'Le modèle est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.',
+    'Le modèle est momentanément indisponible. Réessayez, ou choisissez un autre modèle.',
   model_not_available:
     "Ce modèle n'est pas disponible : son fournisseur n'est pas configuré ou il a été retiré.",
   // Models screen (422 of spec 003): the rules sent break an invariant the server re-checks.
@@ -457,7 +457,7 @@ export const OUTCOME_MESSAGES: Readonly<
 > = {
   not_found: 'Je ne trouve pas cette information dans les documents.',
   no_source: "Je n'ai pas trouvé de source vérifiable pour répondre à cette question.",
-  no_documents: 'Aucun document indexé dans ces bases.',
+  no_documents: 'Ces bases ne contiennent aucun document prêt à être lu.',
 }
 
 /** Spec 042 (FR-11): above an answer written from a page without any citation. */
@@ -820,7 +820,7 @@ export function messageFor(code: string, context: MessageContext = {}): string {
     return `Cette présentation aurait ${context.slides} diapositives, pour 25 au plus. Demandez un résultat plus court.`
   }
   if (code === 'model_unavailable' && context.model !== undefined) {
-    return `Le modèle ${context.model} est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.`
+    return `Le modèle ${context.model} est momentanément indisponible. Réessayez, ou choisissez un autre modèle.`
   }
   if (
     context.purpose === 'attachment' &&

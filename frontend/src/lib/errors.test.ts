@@ -96,7 +96,7 @@ describe('model error messages', () => {
       "Aucun modèle n'est utilisable pour cet assistant dans votre organisation. Contactez un administrateur.",
     )
     expect(messageFor('model_unavailable')).toBe(
-      'Le modèle est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.',
+      'Le modèle est momentanément indisponible. Réessayez, ou choisissez un autre modèle.',
     )
   })
 
@@ -111,7 +111,7 @@ describe('model error messages', () => {
 
   it('model_unavailable can name the model', () => {
     expect(messageFor('model_unavailable', { model: 'Gemini 3.5 Flash' })).toBe(
-      'Le modèle Gemini 3.5 Flash est momentanément indisponible. Réessayez plus tard ou démarrez une conversation avec un autre modèle.',
+      'Le modèle Gemini 3.5 Flash est momentanément indisponible. Réessayez, ou choisissez un autre modèle.',
     )
     expect(errorMessage({ code: 'model_unavailable' }, { model: 'GPT-5.5' })).toContain(
       'Le modèle GPT-5.5 est',
@@ -255,7 +255,7 @@ describe('message propre à chaque code, raison et issue de la spec 004', () => 
     expect(OUTCOME_MESSAGES.no_source).toBe(
       "Je n'ai pas trouvé de source vérifiable pour répondre à cette question.",
     )
-    expect(OUTCOME_MESSAGES.no_documents).toBe('Aucun document indexé dans ces bases.')
+    expect(OUTCOME_MESSAGES.no_documents).toBe('Ces bases ne contiennent aucun document prêt à être lu.')
     expect(OUTCOME_MESSAGES.not_found).toBe(
       'Je ne trouve pas cette information dans les documents.',
     )

@@ -32,7 +32,7 @@ export const KB_ROLE_LABELS: Readonly<Record<KnowledgeBaseRole, string>> = {
 export const DOCUMENT_STATUS_LABELS: Readonly<Record<DocumentStatus, string>> = {
   pending: 'En attente',
   processing: 'En cours',
-  indexed: 'Indexé',
+  indexed: 'Prêt',
   error: 'En erreur',
 }
 

@@ -86,7 +86,7 @@ describe('DriveFilesList', () => {
     })
 
     expect(rows(await table())).toEqual([
-      ['Fichier 1.pdf', 'Contrats partagés › Archives', 'Indexé'],
+      ['Fichier 1.pdf', 'Contrats partagés › Archives', 'Prêt'],
       ['Fichier 2.pdf', 'Contrats partagés', 'En cours'],
       ['Fichier 3.pdf', 'Contrats partagés', 'En erreurAucun texte exploitable'],
       ['Fichier 4.pdf', 'Contrats partagés', `Ignoré${SKIP_REASON_MESSAGES.file_too_large}`],

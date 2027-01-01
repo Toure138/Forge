@@ -17,8 +17,8 @@ it('« Utiliser » une application ouvre une discussion où elle est déjà choi
     'GET /api/agents/assistant/models': json(USABLE_DEFAULT_ONLY),
   })
   render(<ChatPanel orgId="acme" permissions={['agents:use']} initialAgent="assistant" initialServer="notion" />)
-  expect(await screen.findByText(/Serveur externe : Notion/)).toBeVisible()
+  expect(await screen.findByText(/Application : Notion/)).toBeVisible()
   expect(screen.getByText(/Vos messages peuvent lui être envoyés/)).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'Outils' }))
-  expect(screen.getByLabelText('Serveur externe')).toHaveValue('notion')
+  expect(screen.getByLabelText('Application')).toHaveValue('notion')
 })

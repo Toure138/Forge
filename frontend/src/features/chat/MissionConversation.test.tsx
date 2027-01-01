@@ -203,6 +203,28 @@ describe('Mission : demande et plan', () => {
     expect(screen.queryByText(/Raw server message|attaque/)).toBeNull()
   })
 
+  it('aucun plan possible : un clic redemande, ou demande à un autre modèle avec les réponses (spec 058, AC-4)', async () => {
+    const other = { ...GEMINI, id: 'other', display_name: 'Autre' }
+    const wrong = failing('mission_not_planned', { problems: ['cycle'] })
+    const spy = await open({
+      'GET /api/agents/mission/models': [json(USABLE), json({ ...USABLE, models: [GEMINI, other] })],
+      [PREPARE]: [prepared(ASKING), wrong, wrong, prepared()],
+    })
+    await send()
+    await waitFor(() => expect(screen.getByLabelText('Message')).toBeEnabled())
+    await send('De 2026')
+    await userEvent.click(await screen.findByRole('button', { name: 'Réessayer' }))
+    await waitFor(() => expect(callsTo(spy, PREPARE)).toHaveLength(3))
+    expect(callsTo(spy, PREPARE)[2].body).toEqual({ message: 'De 2026', thread_id: THREAD })
+    await userEvent.click(await screen.findByRole('button', { name: /^Essayer avec Autre/ }))
+    expect(await approveButton()).toBeVisible()
+    expect(callsTo(spy, PREPARE)[3].body).toEqual({
+      message: `${REQUEST}\n\nDe 2026`,
+      model_id: 'other',
+      knowledge_base_ids: [KB_CONTRATS.id],
+    })
+  })
+
   it('les textes du modèle ne sont jamais du HTML', async () => {
     const hostile: MissionView = {
       ...PENDING,

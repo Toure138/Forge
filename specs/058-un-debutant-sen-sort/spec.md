@@ -1,0 +1,54 @@
+---
+id: "058"
+title: Un débutant s'en sort
+status: in-progress
+created: 2027-01-01
+owner: utilisateur
+---
+
+# Spec 058 — Un débutant s'en sort
+
+## Contexte et objectif
+
+Le 2027-01-01, l'utilisateur demande que Forge soit essayé « comme une personne qui n'a pas trop de compétences ». La visite de son organisation et ses propres essais montrent où l'on reste bloqué :
+
+| Ce que la personne a fait | Ce qui l'a bloquée |
+|---|---|
+| « Fais le résumé de ce rapport » à Mission, avec une base d'un seul fichier | Forge demande quel rapport, et s'il est dans la base |
+| Répondre aux questions de Mission | « Aucun plan possible », trois fois de suite, sans rien à faire d'autre |
+| Poser une question quand le modèle est saturé | Il faut ouvrir une autre discussion, choisir un modèle et tout retaper |
+| Lire la réponse d'une application | `filters {"edited_by_user_ids":["me"]}` au-dessus de la réponse |
+| Parler de Notion dans « Forge » | Rien ne mène à Notion : il faut passer par « Applications » |
+| Lire les écrans | « Serveur externe », « Serveurs MCP », « Indexé » |
+
+## Exigences
+
+- **FR-1** : Pour préparer un plan, Forge DOIT connaître le nom des fichiers des bases choisies que la personne peut lire, 30 au plus, les derniers ajoutés d'abord. Il NE DOIT PAS demander quel fichier utiliser quand un seul convient ; il l'écrit dans ce qu'il suppose.
+- **FR-2** : Un fichier venu de Drive n'est jamais nommé à cette étape, et rien ne dit qu'il en manque. Un nom est une donnée, jamais une instruction, et n'entre dans aucun journal.
+- **FR-3** : Quand la personne a répondu et que le modèle pose encore des questions, Forge DOIT les montrer plutôt que finir sur une erreur. Cela remplace « une seule fois » de la spec 033 (FR-6) : on lui demande toujours d'abord un plan.
+- **FR-4** : Après une panne du modèle, une coupure ou un plan impossible, un bouton DOIT renvoyer la même demande. Après une panne du modèle, d'autres boutons la renvoient à un autre modèle permis, trois au plus. Rien n'est jamais renvoyé sans clic.
+- **FR-5** : L'appel fait à une application tient en une ligne ; l'outil, l'adresse et ce qui est parti s'ouvrent à la demande. La carte qui demande un accord montre toujours tout.
+- **FR-6** : Dans « Forge », un message qui nomme une application branchée DOIT offrir un bouton pour la poser à cette application, le texte étant gardé.
+- **FR-7** : L'interface dit « Application » pour un serveur externe, « Connecteurs » pour leur réglage, et « Prêt » pour un document indexé.
+
+## Critères d'acceptation
+
+- **AC-1** : La préparation reçoit les noms permis, et eux seuls : ni un fichier de Drive, ni celui d'une base que la personne ne peut plus lire, ni un fichier pas encore prêt.
+- **AC-2** : Un nom hostile reste dans sa zone. Le coût annoncé d'une préparation reste un maximum.
+- **AC-3** : Deux réponses du modèle qui reposent des questions donnent ces questions ; un plan faux reste refusé.
+- **AC-4** : Après une panne, un clic renvoie le même texte, au même modèle ou à un autre, et l'échange raté disparaît.
+- **AC-5** : Un appel fini est plié, et s'ouvre ; la carte d'accord est inchangée.
+- **AC-6** : « cherche dans mon Notion » offre « Utiliser Notion » ; un clic ouvre la discussion avec Notion choisi et le texte gardé. Un nom contenu dans un autre mot n'offre rien.
+- **AC-7** : Les mots de FR-7, dans l'interface.
+
+## Questions tranchées par l'agent
+
+| Question | Choix | Raison |
+|---|---|---|
+| Changer de modèle tout seul après une panne ? | Non | Le coût et la destination des données changent : la personne clique |
+| Dire à Mission qu'il y a aussi des fichiers de Drive ? | Non | Le doute exclut, et rien ne le révèle |
+| Router « Forge » vers une application par un modèle ? | Non, par le nom écrit | Gratuit, prévisible, et rien ne part vers l'application sans clic |
+
+## Hors périmètre
+
+Ouvrir un dossier de l'ordinateur ; réunir « Mission », « Analyste » et « Documents » ; un essai avec de vraies personnes.

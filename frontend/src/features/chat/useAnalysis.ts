@@ -345,6 +345,11 @@ export function useAnalysis(orgId: string, initial?: { id: string; model: ModelR
     })
   }, [orgId, show, update])
 
+  /** Takes an exchange that failed off the screen: it is asked again (spec 058). */
+  const drop = useCallback((turnId: number) => {
+    if (running.current === null) setTurns((prev) => prev.filter((turn) => turn.id !== turnId))
+  }, [])
+
   const reset = useCallback(() => {
     running.current?.abort.abort()
     running.current = null
@@ -371,6 +376,7 @@ export function useAnalysis(orgId: string, initial?: { id: string; model: ModelR
     approve,
     refuse,
     stop,
+    drop,
     reset,
   }
 }

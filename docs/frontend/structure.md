@@ -8,7 +8,7 @@ src/
 ├── App.tsx                       coquille : AuthProvider → LoginPage | NoOrganizationScreen | zone d'organisation
 │                                 (menu latéral AppFrame, 050 ; MAIN_TABS : Nouvelle discussion · Mes assistants · Mes fichiers ·
 │                                 Applications · Historique ; SETTINGS_TABS, sous « Réglages » replié : Mon Drive · Dépenses · Membres ·
-│                                 Serveurs MCP · Journal · Modèles · Organisation, selon les permissions ; noms dans
+│                                 Connecteurs · Journal · Modèles · Organisation, selon les permissions ; noms dans
 │                                 lib/forge.ts, SCREEN_LABELS),
 │                                 zone remontée avec key={organisation active}
 ├── index.css                     thème : polices locales, couleurs claires et sombres, tailles d'écran (voir regles.md, « Style »)

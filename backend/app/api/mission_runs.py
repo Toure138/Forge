@@ -129,12 +129,13 @@ def preparation(
     *,
     web: bool = False,
     offered: Offered = NOTHING,
+    files: Sequence[tuple[UUID, str]] = (),
 ) -> EventSourceResponse:
     """The stream that ends with a plan to approve, questions, or neither. `bases`: those of the
     conversation that the person can read, with their names. `account` holds the opening of the
     first call: the stream closes it. `web`: the plan may use it (spec 037); `offered`: the services
-    that it may use too (spec 044)."""
-    return response(_Preparation(run, asked, bases, shown, account, web, offered))
+    that it may use too (spec 044). `files`: of these bases, for their names (spec 058)."""
+    return response(_Preparation(run, asked, bases, shown, account, web, offered, files))
 
 
 def execution(
@@ -210,8 +211,10 @@ class _Preparation(PreparationStream):
         account: RunAccount,
         web: bool,
         offered: Offered,
+        files: Sequence[tuple[UUID, str]],
     ) -> None:
         super().__init__(run, account)
+        self._files = files
         self._web, self._offered = web, offered
         self._asked, self._bases, self._shown = asked, bases, shown
 
@@ -227,6 +230,7 @@ class _Preparation(PreparationStream):
             web=self._web,
             offered=self._offered,
             today=self.run.state.clock.now().date(),
+            files=self._files,
         )
 
     def _ending_of(self, exc: Exception) -> Ending:

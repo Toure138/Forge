@@ -56,7 +56,8 @@ class PlanRejected(Exception):
 @dataclass(frozen=True)
 class Preparing:
     """`request`: all that the person wrote for this Mission. `bases`: those they chose and can
-    read, with their names, and nothing else of them. `earlier`: the requests before, without
+    read, with their names. `files`: the names of some uploaded files that they can read there, each
+    with its base (spec 058). `earlier`: the requests before, without
     their results. `previous`: the plan they correct."""
 
     meter: Meter
@@ -68,6 +69,7 @@ class Preparing:
     web: bool = False  # may the plan use it (spec 037)
     offered: Offered = NOTHING  # the services that it may use (spec 044)
     today: date | None = None
+    files: Sequence[tuple[UUID, str]] = field(default=(), repr=False)
 
 
 # Another access of the same person: to these bases only, or to all of the Mission when None.

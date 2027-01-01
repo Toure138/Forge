@@ -127,7 +127,7 @@ L'exploitant renseigne `MCP_ALLOWED_HOSTS` (liste JSON de noms DNS exacts en min
 
 ### Registre MCP (spec 054)
 
-Le worker copie le registre public, sans compte, après une première demande dans « Serveurs MCP ». `MCP_REGISTRY_ENABLED=false` le coupe. Permettre un serveur trouvé là reste le choix de l'exploitant : ajouter son hôte à `MCP_ALLOWED_HOSTS`, puis redémarrer.
+Le worker copie le registre public, sans compte, après une première demande dans « Connecteurs ». `MCP_REGISTRY_ENABLED=false` le coupe. Permettre un serveur trouvé là reste le choix de l'exploitant : ajouter son hôte à `MCP_ALLOWED_HOSTS`, puis redémarrer.
 
 ### Essai MCP public (spec 024)
 

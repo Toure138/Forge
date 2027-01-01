@@ -13,6 +13,7 @@ import { NoSharedAgent } from './ChatFrame'
 import { ConversationFrame, RequestTitle } from './ConversationFrame'
 import { PlanCard } from './PlanCard'
 import { useRefusalMessage } from './refusal'
+import { TryAgain } from './TryAgain'
 import { Ending, Notices } from './TurnParts'
 import { type AnalysisTurn, useAnalysis } from './useAnalysis'
 import { useBasesAndModel } from './useBasesAndModel'
@@ -33,8 +34,41 @@ export function AnalystConversation({ orgId, initial, past, onNewConversation }:
   const follow = useFollowEnd(turns, refusal)
   const [answerId, setAnswerId] = useState<string | null>(null)
   const openedAnswer = useMemo(() => ({ answerId, setAnswerId }), [answerId])
+  const [givenBack, setGivenBack] = useState<{ text: string } | null>(null)
 
   if (analysis.forbidden) return <NoSharedAgent />
+
+  const send = async (text: string, modelId?: string) => {
+    const start = initial ? undefined : { ...choice.start, ...(modelId && { modelId }) }
+    if (!(await analysis.send(text, start))) setGivenBack({ text })
+  }
+  const tryAgain = ({ id, request, state }: AnalysisTurn) =>
+    state.status === 'failed' &&
+    !isBusy && (
+      <TryAgain
+        code={state.code}
+        onAgain={() => {
+          analysis.drop(id)
+          void send(request)
+        }}
+        others={
+          // Its model is fixed: another one starts again, without what was said before.
+          initial || turns.length > 1
+            ? null
+            : {
+                orgId,
+                target: { kind: 'builtin', name: ANALYST_AGENT },
+                knowledgeBaseIds: choice.chosen,
+                failed: model?.id ?? null,
+                onChoose: (modelId) => {
+                  analysis.reset()
+                  choice.usable.select(modelId)
+                  void send(request, modelId)
+                },
+              }
+        }
+      />
+    )
 
   const started = model !== null
 
@@ -69,11 +103,18 @@ export function AnalystConversation({ orgId, initial, past, onNewConversation }:
       isBusy={isBusy}
       model={model}
       follow={follow}
+      givenBack={givenBack}
     >
       <OpenedAnswerContext value={openedAnswer}>
         {past}
         {turns.map((turn) => (
-          <AnalysisExchange key={turn.id} orgId={orgId} turn={turn} analysis={analysis} />
+          <AnalysisExchange
+            key={turn.id}
+            orgId={orgId}
+            turn={turn}
+            analysis={analysis}
+            tryAgain={turn === turns.at(-1) && tryAgain(turn)}
+          />
         ))}
       </OpenedAnswerContext>
       {refusal !== null && (
@@ -85,12 +126,14 @@ export function AnalystConversation({ orgId, initial, past, onNewConversation }:
   )
 }
 
-/** A request and what came of it. `line`: how « Forge » treats it (spec 040). */
-export function AnalysisExchange({ orgId, turn, analysis, line }: {
+/** A request and what came of it. `line`: how « Forge » treats it (spec 040); `tryAgain`: under a
+ * failure. */
+export function AnalysisExchange({ orgId, turn, analysis, line, tryAgain }: {
   orgId: string
   turn: AnalysisTurn
   analysis: ReturnType<typeof useAnalysis>
   line?: ReactNode
+  tryAgain?: ReactNode
 }) {
   return (
     <div data-turn className="mb-9 scroll-mt-6">
@@ -104,6 +147,7 @@ export function AnalysisExchange({ orgId, turn, analysis, line }: {
           model={analysis.model?.display_name}
           analysis={analysis}
         />
+        {tryAgain}
       </div>
     </div>
   )

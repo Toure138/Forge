@@ -24,6 +24,7 @@ export function createDraftMemory() {
   let files: readonly File[] = []
   let arrival: Arrival | null = null
   let picking: Picking | null = null
+  let server: string | null = null
   return {
     text: () => text,
     keepText: (value: string) => {
@@ -44,6 +45,15 @@ export function createDraftMemory() {
     takeArrival: () => {
       const asked = arrival
       arrival = null
+      return asked
+    },
+    /** The next conversation with « Assistant » has this application (spec 058): once. */
+    askServer: (id: string) => {
+      server = id
+    },
+    takeServer: () => {
+      const asked = server
+      server = null
       return asked
     },
     /** The next discussion opens with data to choose (specs 051 and 052): once. */

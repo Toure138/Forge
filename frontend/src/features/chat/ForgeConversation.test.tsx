@@ -243,6 +243,53 @@ describe('un tour par message (AC-1)', () => {
     expect(screen.getByText('Bonjour')).toBeInTheDocument()
   })
 
+  it('après une panne : le même message repart, ou part à un autre modèle, dans la même discussion (spec 058, AC-4)', async () => {
+    const failed = sse(metadata + ev('error', { code: 'model_unavailable', message: 'x' }) + ev('done'))
+    const byHand = { ...WITHOUT_BASES, model: ref(OPUS_MODEL), model_by: 'person', mode_by: 'person' }
+    const { spy } = await open({
+      [CHOOSE]: [json(WITHOUT_BASES), json(byHand)],
+      [DIRECT]: [failed, failed, answered],
+    })
+    await send('Salut')
+    await userEvent.click(await screen.findByRole('button', { name: 'Réessayer' }))
+    await waitFor(() => expect(bodies(spy, DIRECT)).toHaveLength(2))
+    expect(bodies(spy, CHOOSE)).toHaveLength(1)
+    await userEvent.click(await screen.findByRole('button', { name: /^Essayer avec Claude/ }))
+    expect(await screen.findByText('Bonjour')).toBeInTheDocument()
+    expect(screen.getAllByRole('heading', { name: 'Salut' })).toHaveLength(1)
+    expect(bodies(spy, CHOOSE)[1]).toMatchObject({ mode: 'direct', model_id: OPUS_MODEL.id })
+    expect(bodies(spy, DIRECT)[2]).toMatchObject({ message: 'Salut', thread_id: THREAD, model_id: OPUS_MODEL.id })
+  })
+
+  const NOTION = {
+    id: 's-1', name: 'Notion', host: 'mcp.example.test', level: 'standard', connection: 'connected',
+    tools: [{ name: 'search', description: 'Cherche', kind: 'read' }],
+  }
+
+  it('une application nommée : un clic l’ouvre, choisie, avec le texte (spec 058, AC-6)', async () => {
+    const { spy } = await open({
+      'GET /api/tool-servers': json({ available: true, servers: [NOTION, { ...NOTION, id: 's-2', name: 'Été' }] }),
+    })
+    await userEvent.type(field(), 'quelques notions d’ete')
+    expect(await screen.findByRole('button', { name: 'Utiliser Été' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Utiliser Notion' })).not.toBeInTheDocument()
+    await userEvent.clear(field())
+    await userEvent.type(field(), 'Cherche dans mon NOTION.')
+    await userEvent.click(await screen.findByRole('button', { name: 'Utiliser Notion' }))
+
+    expect(await screen.findByText('Application : Notion (mcp.example.test)')).toBeVisible()
+    expect(field()).toHaveValue('Cherche dans mon NOTION.')
+    expect(bodies(spy, CHOOSE)).toHaveLength(0)
+  })
+
+  it('sans compte connecté, rien à utiliser : « Applications » n’est pas offert ici', async () => {
+    await open({
+      'GET /api/tool-servers': json({ available: true, servers: [{ ...NOTION, connection: 'none' }] }),
+    })
+    await userEvent.type(field(), 'Notion')
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Notion/ })).not.toBeInTheDocument())
+  })
+
   it('refus du choix : pourquoi, et le texte revient', async () => {
     const { spy } = await open({ [CHOOSE]: apiError(503, 'model_unavailable') })
     await send()

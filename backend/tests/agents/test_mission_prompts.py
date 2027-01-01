@@ -68,12 +68,23 @@ def test_the_preparation_receives_requests_and_names_only() -> None:
         understanding=Understanding(goal=HOSTILE, deliverable=HOSTILE), tasks=(TASK, TASK)
     )
     messages = prompts.prepare_messages(
-        HOSTILE, [(uuid4(), HOSTILE)], earlier=["avant", HOSTILE], previous=plan
+        HOSTILE,
+        [(uuid4(), "RH"), (base := uuid4(), HOSTILE)],
+        earlier=["avant", HOSTILE],
+        previous=plan,
+        files=[(base, HOSTILE), (uuid4(), "CANARI d'une autre base"), (base, "x" * 500)],
     )
     found = zones(messages, prompts.PREPARE_PROMPT, prompts.PREPARE_REMINDER)
-    assert set(found) == {"knowledge_bases", "earlier_requests", "previous_plan", "request"}
+    zone_names = {"knowledge_bases", "files", "earlier_requests", "previous_plan", "request"}
+    assert set(found) == zone_names
+    named = [(f.get("base"), f.text) for f in found["files"]]  # spec 058: escaped, and cut
+    assert named == [("b2", HOSTILE[:120]), ("b2", "x" * 120)]
+    assert "CANARI" not in str(messages[1].content)
     assert (list(found["request"]), found["request"].text) == ([], f"\n{HOSTILE}\n")
-    assert [(b.get("number"), b.text) for b in found["knowledge_bases"]] == [("b1", HOSTILE)]
+    assert [(b.get("number"), b.text) for b in found["knowledge_bases"]] == [
+        ("b1", "RH"),
+        ("b2", HOSTILE),
+    ]
     assert [e.text for e in found["earlier_requests"]] == ["avant", HOSTILE]
     assert list(found["previous_plan"]) == []
     assert ORDER in (found["previous_plan"].text or "")
@@ -91,7 +102,7 @@ def test_what_a_server_says_of_its_tools_stays_in_its_zone() -> None:
     )
     found = zones(messages, prompts.PREPARE_SERVICES_PROMPT, prompts.PREPARE_REMINDER)
     assert set(found) == {
-        *("knowledge_bases", "earlier_requests", "previous_plan", "request"),
+        *("knowledge_bases", "files", "earlier_requests", "previous_plan", "request"),
         *("today", "services", "tools"),
     }
     assert found["today"].text == "2026-12-30"
@@ -218,9 +229,9 @@ def test_a_revision_and_an_opinion_keep_everything_in_their_zones() -> None:
 
 # A changed text is a new version.
 FINGERPRINTS = {
-    "mission-prepare-v5": "5506ef6a5e4f23ff6d4ba6560efc4bbbfd38c92845b9ec41e6a3d6e502702bc5",
-    "mission-prepare-web-v2": "6bafc90c22d1d2d0b888a28235a2c6d91fd54caa54a4c7a697805600801a0981",
-    "mission-prepare-services-v2": "e4ccd3a1d835ea3bd738736347b356490d41cd05e5ce564bbb4a7daec82ef4c7",  # noqa: E501
+    "mission-prepare-v6": "a5deadf00f91f677f2d04c95eef61897a855501273fb2b13c4a5f91a0c7985ed",
+    "mission-prepare-web-v3": "3028aa7be552c1c8dbb6275cdd835935cc8d33b9f1651f5adb2bb1768e474906",
+    "mission-prepare-services-v3": "dc6c75a5bba9583f931bc8a5f3acf0febb3ba83a6c96b2a67621683e12591a07",  # noqa: E501
     "mission-revise-services-v1": "79b95ead6e1112105254be7c394c3c420011f0a0e134ae705253b56f989a715a",  # noqa: E501
     "mission-write-services-v1": "d6ad92c98d7cdb5fbdab170b24bfb7a5a35c638e83280dd9eaabbd3ff566ed4b",
     "mission-calls-v1": "cfc803a5d9dd9efd9832b1f26fc852fc7a4a83f3347907a55508962f9068ea77",
