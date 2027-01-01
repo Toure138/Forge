@@ -35,6 +35,7 @@ from app.schemas.emails import NoEmails
 from app.schemas.mail import ApprovalEmail
 from app.schemas.models import ModelRef
 from app.schemas.outside import OutsideUse, ServiceReason
+from app.schemas.regular_tasks import Rhythm, Schedule
 from app.schemas.result_exports import ResultExportKind
 from app.schemas.search import CitedSource
 from app.schemas.tool_servers import ExternalArgument, Fingerprint, ToolKind
@@ -229,7 +230,9 @@ class MissionPlan(_Strict):
     a presentation (spec 036); `deposit`: the person wants it in Google Docs or Sheets, which they
     confirm once they have it (spec 044, Q6); `emails`: they want emails, that Forge prepares from
     the result and that they send themselves (spec 041); `closed`: why the plan does without a
-    service that the request needs; `assistant`: the person wants one to be made (spec 060)."""
+    service that the request needs; `assistant`: the person wants one to be made (spec 060);
+    `regular`: they want it done again at regular dates, which Forge reads in their request (spec
+    063)."""
 
     understanding: Understanding
     questions: Annotated[tuple[Sentence, ...], Field(max_length=MAX_QUESTIONS)] = ()
@@ -242,6 +245,7 @@ class MissionPlan(_Strict):
     emails: bool = False
     closed: tuple[ServiceReason, ...] = ()
     assistant: bool = False
+    regular: bool = False
 
     @model_validator(mode="after")
     def _each_task_waits_for_those_before(self) -> Self:
@@ -317,7 +321,10 @@ class MissionView(BaseModel):
     `instructions` and `expected` of its tasks are empty, but for the words of a web search.
     `tasks`: those of the plan; `added`: those of its revisions, in their order. `ending`: of a
     Mission that gave a result. `closed`: why the plan could not use, or can no longer use, a
-    service (spec 044, FR-2). `assistant`: no plan, the person wants one to be made (spec 060)."""
+    service (spec 044, FR-2). `assistant`: no plan, the person wants one to be made (spec 060).
+    `regular`: the rhythm that the request says, when it asks for one; `can_be_regular`: whether
+    the plan may be done again by itself (spec 063, FR-5); `is_regular`: a regular task comes from
+    it, or made it."""
 
     mission_id: UUID
     status: MissionStatus
@@ -338,6 +345,9 @@ class MissionView(BaseModel):
     from_method: MissionOrigin | None = None
     closed: list[ServiceReason] = []
     assistant: bool = False
+    regular: Rhythm | None = None
+    can_be_regular: bool = False
+    is_regular: bool = False
 
 
 class MissionAtWork(BaseModel):
@@ -365,11 +375,13 @@ class MyMissions(BaseModel):
 
 
 class ApproveMission(BaseModel):
-    """Body of the approval: the offer that was shown, and nothing else."""
+    """Body of the approval: the offer that was shown, and nothing else. `regular`: the same plan is
+    then done again at these dates (spec 063)."""
 
     model_config = ConfigDict(extra="forbid")
 
     offer: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    regular: Schedule | None = None
 
 
 class PreparationCost(BaseModel):

@@ -198,6 +198,9 @@ def test_agent_routes_declare_agents_use() -> None:
         # Spec 036: a workbook is a file made from a result.
         expected = "results:download" if name == "download_workbook" else "agents:use"
         assert declared_permissions(route.dependant) == {expected}, name
+    regular = [r for r in agent_routes.values() if r.path.startswith("/api/regular-tasks")]
+    assert len(regular) == 5  # spec 063
+    assert all(declared_permissions(route.dependant) == {"agents:use"} for route in regular)
     citation = agent_routes["open_citation"]
     assert (set(citation.methods), citation.path) == (
         {"GET"},
@@ -1208,6 +1211,10 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/missions/{mission_id}/stop"),
         ("POST", "/api/missions/{mission_id}/seen"),  # spec 059
         ("POST", "/api/missions/{mission_id}/sending"),
+        # spec 063: the same plan again, on the models that were agreed to
+        ("POST", "/api/regular-tasks"),
+        ("PATCH", "/api/regular-tasks/{task_id}"),
+        ("DELETE", "/api/regular-tasks/{task_id}"),
         # spec 041: the emails that it prepared, never a model
         ("PUT", "/api/missions/{mission_id}/emails/messages/{n}"),
         ("DELETE", "/api/missions/{mission_id}/emails/messages/{n}"),

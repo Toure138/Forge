@@ -65,7 +65,7 @@ FILE_CHARACTERS: Final = 120  # of the name of a file, in a preparation
 # files are cut to fit, the rest always does.
 PREPARE_BYTES: Final = 87_500
 
-PREPARE_PROMPT_VERSION: Final = "mission-prepare-v8"
+PREPARE_PROMPT_VERSION: Final = "mission-prepare-v9"
 
 PREPARE_PROMPT: Final = f"""\
 You prepare a mission for a person: you say what you understood of their request, then you propose \
@@ -123,6 +123,11 @@ nor the length, the language or the look of the result: choose, and say it in as
 not_possible.
 When the person wants an assistant or an agent to be made, give impossible with assistant true: \
 Forge makes it in another screen. Never say that it cannot, nor plan a text in its place.
+When the person wants this done again at regular dates, such as « every Monday », set regular to \
+true and plan what is done once, on one of these dates: Forge starts it again by itself. Such a \
+request is never simple. Put the dates and the repetition neither in not_possible, nor in \
+questions, nor in expected_items, nor in the instructions of a task. When the plan needs a period, \
+write it from the day it runs, such as « the last seven days », never with a date.
 8. With a plan, expected_items is what the person will check in the result: 1 to {MAX_ITEMS} \
 short items, each one thing that the result must hold and that the documents can give, such as \
 « the total paid »: never how a number is found or checked, nor what it equals. Its form is \
@@ -182,7 +187,7 @@ def _with(text: str, *changes: tuple[str, str]) -> str:
 
 
 # When the plan may use the web (spec 037): the same rules, and those of what leaves Forge.
-PREPARE_WEB_PROMPT_VERSION: Final = "mission-prepare-web-v5"
+PREPARE_WEB_PROMPT_VERSION: Final = "mission-prepare-web-v6"
 PREPARE_WEB_PROMPT: Final = _with(
     PREPARE_PROMPT,
     ("<previous_plan>, <files>", "<previous_plan>, <addresses>, <files>"),
@@ -229,7 +234,7 @@ WEB_PROBLEMS: Final[dict[MissionProblem, str]] = {
     f"more than {MAX_PAGES} pages",
 }
 # When it may use the services of the person (spec 044): the same rules, with or without the web.
-PREPARE_SERVICES_PROMPT_VERSION: Final = "mission-prepare-services-v5"
+PREPARE_SERVICES_PROMPT_VERSION: Final = "mission-prepare-services-v6"
 
 
 def _with_services(text: str) -> str:

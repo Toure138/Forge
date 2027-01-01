@@ -161,6 +161,8 @@ class Settings(BaseSettings):
     """The preparation of the plan and the writing included."""
     # Spec 033: whether « Mission » exists. Off, it is an unknown agent.
     missions_enabled: bool = False
+    # Spec 063: how often a server looks for a regular task that is due; 0: it starts none.
+    regular_tasks_every_seconds: int = Field(default=30, ge=0, le=3600)
     # Spec 034: how many tasks of a Mission work together, and whether its result is checked
     # against what was expected, and its plan revised.
     missions_parallel: int = Field(default=3, ge=1, le=3)

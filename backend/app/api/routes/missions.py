@@ -43,7 +43,13 @@ from app.api import mission_runs
 from app.api.dependencies import CatalogDep, ClockDep, SettingsDep
 from app.api.following import FollowingResponse, RunsAtWork
 from app.api.plan_runs import PlanRun
-from app.api.routes.agents import AgentsUse, approved_mission, mission_view, pay_mission
+from app.api.routes.agents import (
+    AgentsUse,
+    approved_mission,
+    make_regular,
+    mission_view,
+    pay_mission,
+)
 from app.calculation.process import Answer
 from app.calculation.values import MAX_ROWS
 from app.core.authz import OrgContext, agent_not_found, require
@@ -325,10 +331,12 @@ async def approve_mission(
     request: Request,
 ) -> EventSourceResponse:
     runs: list[PlanRun] = []
+    offers: list[MissionOffer] = []
 
     async def offer_now(mission: Mission) -> tuple[MissionOffer, TaskModels | None]:
         run, offer = await approved_mission(db, ctx, clock, request, mission)
         runs.append(run)
+        offers.append(offer)
         return offer, missions.models_of(mission.plan, run.models)
 
     now = clock.now()
@@ -337,6 +345,8 @@ async def approve_mission(
     )
     account = await pay_mission(db, ctx, clock, request, runs[0], mission)
     rule = await email_rules.for_launch(db, ctx, request.app.state, mission)
+    if body.regular is not None:  # spec 063: what was just agreed to, done again at these dates
+        await make_regular(db, ctx, mission, runs[0], offers[0], body.regular, now=now)
     # The transaction is committed when this function returns (`RequestDbDep`, scope « function »),
     # before the stream is opened; what fails until then takes the approval back.
     return mission_runs.execution(runs[0], mission, now, account, rule)

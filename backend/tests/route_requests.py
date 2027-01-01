@@ -23,6 +23,7 @@ from app.core.config import Settings
 from app.main import create_app
 from app.schemas.copilot import CopilotAsk
 from app.schemas.forge import OpenedAction
+from app.schemas.regular_tasks import RegularTaskChange, RegularTaskCreate
 from app.schemas.workflows import WorkflowInput
 from tests.fakes.models import fake_models
 
@@ -113,6 +114,10 @@ def _valid_sample(annotation: Any) -> Any:
         value["knowledge_base_ids"] = [str(uuid.uuid4())]
     if annotation is OpenedAction:  # spec 040: one that names nothing to launch
         value["kind"] = "make_agent"
+    if annotation is RegularTaskCreate:  # spec 063: a time zone that exists
+        value["schedule"]["timezone"] = "Europe/Paris"
+    if annotation is RegularTaskChange:  # at least one thing to change
+        value["status"] = "paused"
     try:
         adapter.validate_json(json.dumps(value))
     except ValueError as exc:  # pragma: no cover - tells the next phase what to extend

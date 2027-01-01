@@ -12,6 +12,7 @@ from app.agents.capabilities import actions
 from app.agents.capabilities import registry as capabilities
 from app.agents.registry import AgentRegistry
 from app.api.following import RunsAtWork
+from app.api.regular_runs import RegularRuns
 from app.api.routes import (
     agent_guide,
     agents,
@@ -42,6 +43,7 @@ from app.api.routes import (
     photo_readings,
     previews,
     public_data,
+    regular_tasks,
     search,
     spending,
     support,
@@ -230,8 +232,11 @@ def create_app(
                 missions=settings.missions_enabled,
                 summary_tokens=settings.context_summary_tokens,
             )
+            if settings.missions_enabled and settings.regular_tasks_every_seconds > 0:
+                app.state.regular_runs.start(settings.regular_tasks_every_seconds)
             yield
         finally:
+            await app.state.regular_runs.close()  # before the Missions that it starts
             await app.state.runs_at_work.close()  # their end is written: before the engine
             await app.state.immediate_reading.close()
             await drive_http.aclose()
@@ -247,6 +252,7 @@ def create_app(
     )
     app.state.settings = settings
     app.state.runs_at_work = RunsAtWork()  # spec 059
+    app.state.regular_runs = RegularRuns(app)  # spec 063
     app.state.tool_limits = mcp_limits if mcp_limits is not None else ToolLimits()
     app.state.tool_secret_cipher = SecretCipher.from_settings(settings)
     app.state.catalog = catalog
@@ -292,6 +298,7 @@ def create_app(
     app.include_router(forge.router, prefix="/api")
     app.include_router(analyses.router, prefix="/api")
     app.include_router(missions.router, prefix="/api")
+    app.include_router(regular_tasks.router, prefix="/api")
     app.include_router(mission_emails.router, prefix="/api")
     app.include_router(email_rules.router, prefix="/api")
     app.include_router(configured_agents.router, prefix="/api")

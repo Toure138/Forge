@@ -134,6 +134,7 @@ ORG_TABLES: dict[str, str] = {
     # they say, their person's only.
     "email_rules": "organization_id",
     "email_rule_contents": "organization_id",
+    "regular_tasks": "organization_id",  # spec 063 (migration 0052): its person's only
     "agent_guides": "organization_id",  # spec 049 (migration 0043): its person's only
     "agent_favorites": "organization_id",  # spec 050 (migration 0044): its person's only
     # Spec 042 (migration 0025): the sites the organization refuses to the browser copilot.
@@ -654,6 +655,30 @@ def org_row(table: str, org: uuid.UUID, user: uuid.UUID, **overrides: Any) -> di
             "organization_id": org,
             "user_id": user,
             "content": b"gAAAAA-not-a-real-content",
+        },
+        "regular_tasks": {  # spec 063 (migration 0052)
+            "id": uuid.uuid4(),
+            "organization_id": org,
+            "user_id": user,
+            "first_mission_id": uuid.uuid4(),
+            "conversation_id": None,
+            "request": "Chaque lundi, le point des ventes",
+            "plan": Jsonb({}),
+            "model_id": DEFAULT_MODEL_ID,
+            "automatic": False,
+            "terms": "0" * 64,
+            "max_cost_micros": 1_000,
+            "cadence": "weekly",
+            "weekday": 0,
+            "month_day": None,
+            "at_minute": 480,
+            "timezone": "Europe/Paris",
+            "status": "active",
+            "reason": None,
+            "next_at": NOW + timedelta(days=7),
+            "last_at": None,
+            "claimed_until": None,
+            "created_at": NOW,
         },
         # Spec 049 (migration 0043): not over yet, by the clock of the database.
         "agent_guides": {

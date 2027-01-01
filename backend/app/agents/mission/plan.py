@@ -232,6 +232,11 @@ class PrepareMission(_Flat):
         description="plan only: document when the person wants the result in Google Docs, "
         "spreadsheet when they want it in Google Sheets; empty otherwise.",
     )
+    regular: bool | None = Field(
+        default=None,
+        description="true when the person wants Forge to do this again by itself at regular dates, "
+        "such as every Monday; not when they only ask about something regular.",
+    )
     not_possible: list[str] | None = Field(
         default=None,
         description="plan and impossible: what the request asks for that Forge cannot do yet, 0 "
@@ -361,6 +366,7 @@ def checked(
             else None,
             emails=emails and offered.emails,
             closed=closed,
+            regular=bool(answer.regular),
         ),
     )
 

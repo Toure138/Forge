@@ -753,9 +753,9 @@ async def _organization_context(
         raise organization_not_found()
     if due_at is not None and not while_suspended:
         raise OrganizationSuspended(due_at)
-    role = Role(membership.role)
-    permissions = permissions_for(role)
-    if permission not in permissions:
+    operators = bool(request.app.state.settings.support_operators)
+    context = _context_of(principal, organization_id, membership, operators)
+    if permission not in context.permissions:
         await db.record_denial(
             permission_denied(),
             action="permission.denied",
@@ -764,6 +764,14 @@ async def _organization_context(
             target_id=str(organization_id),
             details={"permission": permission},
         )
+    return context
+
+
+def _context_of(
+    principal: Principal, organization_id: UUID, membership: Any, operators: bool
+) -> OrgContext:
+    role = Role(membership.role)
+    permissions = permissions_for(role)
     return OrgContext(
         principal,
         organization_id,
@@ -777,8 +785,20 @@ async def _organization_context(
         membership.copilot_access,
         membership.result_files_enabled,
         membership.public_data,
-        "support:read" in permissions and bool(request.app.state.settings.support_operators),
+        "support:read" in permissions and operators,
     )
+
+
+async def context_without_request(
+    db: RequestDb, principal: Principal, organization_id: UUID
+) -> OrgContext | None:
+    """The context of a person for what starts without them (spec 063): their role and the settings
+    of now, read under their own RLS. None once they left the organization, or once its deletion is
+    asked. Never for an answer to somebody: nothing proves here that they are there."""
+    membership = await _membership(db, organization_id, principal.user_id)
+    if membership is None or membership.deletion_due_at is not None:
+        return None
+    return _context_of(principal, organization_id, membership, operators=False)
 
 
 def _known(permission: OrganizationPermission) -> None:

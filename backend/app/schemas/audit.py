@@ -71,6 +71,11 @@ AuditAction = Literal[
     # spec 012 (FR-24): the plan of an analysis approved, refused or abandoned; numbers and
     # identifiers only, never the request nor a document name
     "agent.plan_decided",
+    # spec 063 (FR-13): a plan to do again at regular dates; the id of the task, its rhythm and a
+    # closed reason, never the request
+    "agent.regular_created",
+    "agent.regular_paused",
+    "agent.regular_ended",
     # spec 038 (FR-15): the mode and the model chosen, by whom and by which rule; closed words and
     # identifiers, never the request
     "agent.mode_chosen",

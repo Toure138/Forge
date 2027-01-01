@@ -126,6 +126,12 @@ def test_an_expected_item_may_be_a_sentence_alone() -> None:
     assert judged(THREE, expected_items=[" "]) == ("wrong_items",)
 
 
+def test_what_is_wanted_at_regular_dates_is_only_said() -> None:
+    """Spec 063, FR-1: by the model, never as a task; the rhythm is read by code."""
+    assert judged(THREE, regular=True).plan.regular
+    assert not judged(THREE).plan.regular
+
+
 async def prepare(bench: Bench, models: FakeModels, **more: Any) -> Prepared:
     context = Preparing(
         meter=bench.meter(None), request="Compare", bases=[(i, "RH") for i in BASES], **more

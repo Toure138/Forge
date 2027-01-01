@@ -313,6 +313,8 @@ CONFIGURED_AGENT_AUDIT_ACTIONS = {
 }
 # Spec 012, plan « Journal d'usage » (FR-24): a plan approved, refused or abandoned.
 ANALYST_AUDIT_ACTIONS = {"agent.plan_decided"}
+# Spec 063 (FR-15): a regular task by its id, never by its request.
+REGULAR_AUDIT_ACTIONS = {"agent.regular_created", "agent.regular_paused", "agent.regular_ended"}
 # Spec 013, plan « Journal » (FR-22): the limits of an organization, or of one of its members.
 SPENDING_AUDIT_ACTIONS = {"spending.limits_updated", "spending.member_limit_updated"}
 # Spec 018, plan « Journal » (FR-35): a workflow by its id, never by its name.
@@ -343,6 +345,7 @@ def test_audit_literals_include_knowledge_base_actions() -> None:
         | DRIVE_AUDIT_ACTIONS
         | CONFIGURED_AGENT_AUDIT_ACTIONS
         | ANALYST_AUDIT_ACTIONS
+        | REGULAR_AUDIT_ACTIONS
         | SPENDING_AUDIT_ACTIONS
         | WORKFLOW_AUDIT_ACTIONS
         | RESULT_EXPORT_AUDIT_ACTIONS

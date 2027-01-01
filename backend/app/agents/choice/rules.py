@@ -15,7 +15,7 @@ from app.schemas.choices import ChoiceRule, Mode
 from app.schemas.forge import ActionKind, Screen
 from app.schemas.models import Strength
 
-RULES_VERSION: Final = "choice-v5"
+RULES_VERSION: Final = "choice-v6"
 
 # What takes the place of a mode that does not exist here: always a cheaper one.
 _CHEAPER: Final[dict[Mode, Mode]] = {
@@ -43,6 +43,9 @@ def choose(
     facts: RecordFacts | None, offered: AbstractSet[Mode], *, can_read: bool = True
 ) -> Chosen:
     """« direct » is always offered. `can_read`: the request comes with a base or a file."""
+    # Only a plan that the person approves is done again (spec 063); it asks for what is missing.
+    if facts is not None and facts.regular and "mission" in offered:
+        return Chosen("mission", "regular")
     if facts is None or facts.contradictory:
         if not can_read and (facts is None or not facts.needs_documents):
             return Chosen("direct", "fallback")
@@ -84,6 +87,8 @@ def action_of(facts: RecordFacts | None) -> Asked | None:
     with several results or steps is a Mission, with one plan and one agreement (FR-16); the steps
     of something to set up are its own, that its form asks for."""
     if facts is None or facts.action == "none":
+        return None
+    if facts.regular and facts.action != "open_screen":  # spec 063: a plan, done again
         return None
     if not facts.clear and facts.action in _RUNS:
         return None

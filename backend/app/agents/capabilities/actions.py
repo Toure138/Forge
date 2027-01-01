@@ -83,6 +83,7 @@ SCREENS: Final[Mapping[Screen, OrganizationPermission]] = MappingProxyType(
         "audit": "audit:read",
         "models": "models:manage",
         "organization": "organization:read",
+        "regular_tasks": "agents:use",  # spec 063
     }
 )
 

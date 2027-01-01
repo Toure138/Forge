@@ -369,6 +369,7 @@ TABLES_ADDED_BY_031 = frozenset({"support_codes", "support_requests"})
 TABLES_ADDED_BY_033 = frozenset({"missions"})
 # Spec 049 (an assistant made in a conversation, migration 0043).
 TABLES_ADDED_BY_049 = frozenset({"agent_guides"})
+TABLES_ADDED_BY_063 = frozenset({"regular_tasks"})
 TABLES_ADDED_BY_050 = frozenset({"agent_favorites"})
 TABLES_ADDED_BY_052 = frozenset({"data_sources", "data_source_people", "data_source_tables"})
 TABLES_ADDED_BY_054 = frozenset({"registry_servers", "registry_state"})
@@ -573,6 +574,16 @@ ROUTES_ADDED_BY_059: frozenset[tuple[str, str]] = frozenset(
 ROUTES_ADDED_BY_062: frozenset[tuple[str, str]] = frozenset(
     {("POST", "/api/tool-servers/discovery")}
 )
+# Spec 063: a plan done again at regular dates.
+ROUTES_ADDED_BY_063: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/regular-tasks"),
+        ("GET", "/api/regular-tasks/offer"),
+        ("POST", "/api/regular-tasks"),
+        ("PATCH", "/api/regular-tasks/{task_id}"),
+        ("DELETE", "/api/regular-tasks/{task_id}"),
+    }
+)
 # Spec 053: a file of one's own Drive, and a source read again.
 ROUTES_ADDED_BY_053: frozenset[tuple[str, str]] = frozenset(
     {
@@ -706,6 +717,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_048
         | ROUTES_ADDED_BY_049
         | ROUTES_ADDED_BY_050
+        | ROUTES_ADDED_BY_063
         | ROUTES_ADDED_BY_051
         | ROUTES_ADDED_BY_052
         | ROUTES_ADDED_BY_053
@@ -732,6 +744,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | TABLES_ADDED_BY_052
         | TABLES_ADDED_BY_054
         | TABLES_ADDED_BY_056
+        | TABLES_ADDED_BY_063
         | TABLES_ADDED_BY_007
         | TABLES_ADDED_BY_009
         | TABLES_ADDED_BY_012

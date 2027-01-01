@@ -4,8 +4,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID, uuid4
 
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
+from app.auth.people import Principal
 from app.auth.provider import VerifiedIdentity
 from app.db import tables
 from app.db.context import RequestDb
@@ -49,3 +51,13 @@ async def upsert_user(db: RequestDb, identity: VerifiedIdentity, *, now: datetim
         name=row.name,
         picture_url=row.picture_url,
     )
+
+
+async def principal_of(db: RequestDb, user_id: UUID) -> Principal | None:
+    """A person, for what starts without them (spec 063). Not a proof that they are there."""
+    u = tables.users
+    statement = select(u.c.email, u.c.email_normalized, u.c.name, u.c.picture_url)
+    row = (await db.connection.execute(statement.where(u.c.id == user_id))).one_or_none()
+    if row is None:
+        return None
+    return Principal(user_id, row.email, row.email_normalized, row.name, row.picture_url)

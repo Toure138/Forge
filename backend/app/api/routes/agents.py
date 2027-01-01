@@ -212,6 +212,7 @@ from app.schemas.configured_agents import ConfiguredRunRequest
 from app.schemas.copilot import CopilotAccess, CopilotAsk, CopilotFinal, CopilotScope
 from app.schemas.missions import MissionOffer, MissionPlan, MissionView
 from app.schemas.models import Strength, UsableModels
+from app.schemas.regular_tasks import Schedule
 from app.schemas.search import CitedSource, SearchQuery
 from app.schemas.spending import SpendingLimit, SpendingRefusal
 from app.schemas.tool_servers import (
@@ -238,6 +239,7 @@ from app.services import (
     missions,
     model_gateway,
     organizations,
+    regular_tasks,
     search,
     shown_sources,
     spending,
@@ -2483,7 +2485,42 @@ async def mission_view(
             models = missions.models_of(mission.plan, crew)
     names = {base.knowledge_base_id: base.name for base in readable}
     closed = () if services is None else services.closed
-    return missions.view(mission, names, now=now, offer=offer, models=models, closed=closed)
+    return missions.view(
+        mission,
+        names,
+        now=now,
+        offer=offer,
+        models=models,
+        closed=closed,
+        is_regular=await regular_tasks.comes_from(db, mission.id),
+    )
+
+
+async def make_regular(
+    db: RequestDb,
+    ctx: OrgContext,
+    mission: Mission,
+    run: PlanRun,
+    offer: MissionOffer,
+    schedule: Schedule,
+    *,
+    now: datetime,
+) -> UUID:
+    """`mission`, whose approval `run` and `offer` stand for, done again at the dates of `schedule`
+    (spec 063). All the bases of its plan are needed: with one less, it would give another result
+    without saying so."""
+    planned = missions.bases_of(mission.plan)
+    readable = await knowledge_bases.readable_now(db, ctx, planned)
+    if len(readable) != len(planned):
+        raise regular_tasks.mission_not_regular()
+    return await regular_tasks.create(
+        db,
+        mission,
+        schedule,
+        terms=regular_tasks.terms_of(readable, run.models),
+        max_cost_micros=regular_tasks.micros_of(offer),
+        now=now,
+    )
 
 
 async def approved_mission(

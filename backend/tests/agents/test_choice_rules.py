@@ -135,8 +135,22 @@ def test_whatever_the_facts_the_choice_is_one_of_those_offered() -> None:
                 assert chosen.mode in offered and chosen.rule in get_args(ChoiceRule)
                 assert chosen.suggested is None or chosen.suggested in offered
                 assert chosen == choose(found, offered)
-                if chosen.mode == "mission":
+                if chosen.rule == "regular":  # spec 063
+                    assert found.regular and chosen.mode == "mission"
+                elif chosen.mode == "mission":
                     assert (found.clear or found.file) and found.several_steps
+
+
+def test_a_work_to_do_again_is_a_mission() -> None:
+    """Spec 063, FR-1: whatever else is found, for only a plan is approved; what they already have
+    is shown (FR-11), and without the Missions the rest of the rule is followed."""
+    for more in ({}, {"needs_documents": False}, COMPARE, {"clear": False}, {"calculation": True}):
+        found = facts(regular=True, **more)
+        assert choose(found, ALL, can_read=False) == Chosen("mission", "regular")
+        assert choose(found, WITHOUT_MISSIONS).rule != "regular"
+    assert action_of(facts(regular=True, action="make_workflow")) is None
+    stop = facts(regular=True, action="open_screen", screen="regular_tasks")
+    assert action_of(stop) == Asked("open_screen", "regular_tasks")
 
 
 def test_facts_name_no_mode_no_model_and_no_text() -> None:

@@ -151,14 +151,26 @@ def execution(
 ) -> EventSourceResponse:
     """The stream of a Mission that is `running`: it starts with this response, and goes on without
     it. `account` holds what its approval set aside; `rule`: the one its emails may leave by."""
+    followed = followed_run(run, mission, approved_at, account, rule)
+    at_work: RunsAtWork = run.state.runs_at_work
+    return FollowingResponse(followed, lambda: at_work.start(mission.id, followed))
+
+
+def followed_run(
+    run: PlanRun,
+    mission: Mission,
+    approved_at: datetime,
+    account: PrepaidAccount,
+    rule: ApprovedRule | None = None,
+) -> FollowedRun:
+    """The same, without a page: a regular task starts it (spec 063)."""
     stream = _Execution(run, mission, approved_at, account, rule)
     stopped = {"code": CODES.stopped, "message": MESSAGES[CODES.stopped]}
     followed = FollowedRun(
         stream.events(), stream.interrupted, (sse("error", stopped), sse("done", {}))
     )
     stream.is_followed = lambda: followed.is_followed
-    at_work: RunsAtWork = run.state.runs_at_work
-    return FollowingResponse(followed, lambda: at_work.start(mission.id, followed))
+    return followed
 
 
 def _tasks(

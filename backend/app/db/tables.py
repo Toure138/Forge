@@ -35,6 +35,7 @@ from sqlalchemy import (
     LargeBinary,
     MetaData,
     PrimaryKeyConstraint,
+    SmallInteger,
     Table,
     Text,
     UniqueConstraint,
@@ -1706,6 +1707,8 @@ missions = Table(
     Column("automatic", Boolean),
     # Spec 059 (migration 0050): it ended while no page of its person followed it.
     Column("unseen", Boolean, nullable=False, server_default=text("false")),
+    # Spec 063 (migration 0052): made by this regular task; null once that one is deleted.
+    Column("regular_task_id", Uuid),
     CheckConstraint("(model_id IS NULL) = (automatic IS NULL)", name="model"),
     _conversation_fk(),
     CheckConstraint(
@@ -1780,6 +1783,18 @@ missions = Table(
         "organization_id",
         "method_id",
         postgresql_where=text("method_id IS NOT NULL"),
+    ),
+    ForeignKeyConstraint(
+        ["organization_id", "regular_task_id"],
+        ["regular_tasks.organization_id", "regular_tasks.id"],
+        ondelete="SET NULL (regular_task_id)",
+        name="fk_missions_regular_task",
+    ),
+    Index(
+        "ix_missions_regular_task",
+        "organization_id",
+        "regular_task_id",
+        postgresql_where=text("regular_task_id IS NOT NULL"),
     ),
     CheckConstraint(f"label IS NULL OR {_in('label', MISSION_LABEL_VALUES)}", name="label"),
     Index(
@@ -1969,6 +1984,68 @@ email_rule_contents = Table(
         ondelete="CASCADE",
     ),
     CheckConstraint("octet_length(content) <= 200000", name="content"),
+)
+
+# Spec 063 (migration 0052): a plan approved once, done again at fixed dates; its person's only.
+# `request`: the whole of it, corrections included; `plan`: `schemas.missions.MissionPlan`.
+# `terms`, `max_cost_micros`: what was agreed to. `claimed_until`: a server looks at it now.
+regular_tasks = Table(
+    "regular_tasks",
+    metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("organization_id", Uuid, nullable=False),
+    Column("user_id", Uuid, nullable=False),
+    Column("first_mission_id", Uuid, nullable=False),
+    Column("conversation_id", Uuid),  # no foreign key: it may be gone
+    Column("request", Text, nullable=False),
+    Column("plan", JSONB, nullable=False),
+    Column("model_id", Text, nullable=False),
+    Column("automatic", Boolean, nullable=False),
+    Column("terms", Text, nullable=False),
+    Column("max_cost_micros", BigInteger, nullable=False),
+    Column("cadence", Text, nullable=False),
+    Column("weekday", SmallInteger),
+    Column("month_day", SmallInteger),
+    Column("at_minute", SmallInteger, nullable=False),
+    Column("timezone", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("reason", Text),
+    _ts("next_at"),
+    _ts("last_at", nullable=True),
+    _ts("claimed_until", nullable=True),
+    _ts("created_at"),
+    UniqueConstraint("organization_id", "id"),
+    UniqueConstraint("organization_id", "first_mission_id"),
+    ForeignKeyConstraint(
+        ["organization_id", "user_id"],
+        ["memberships.organization_id", "memberships.user_id"],
+        ondelete="CASCADE",
+    ),
+    CheckConstraint("char_length(request) BETWEEN 1 AND 8000", name="request"),
+    CheckConstraint(
+        "jsonb_typeof(plan) = 'object' AND pg_column_size(plan) <= 100000", name="plan"
+    ),
+    CheckConstraint("terms ~ '^[0-9a-f]{64}$'", name="terms"),
+    CheckConstraint("max_cost_micros >= 0", name="max_cost_micros"),
+    CheckConstraint(
+        "cadence IN ('daily', 'weekdays', 'weekly', 'monthly') "
+        "AND (weekday IS NOT NULL) = (cadence = 'weekly') "
+        "AND (weekday IS NULL OR weekday BETWEEN 0 AND 6) "
+        "AND (month_day IS NOT NULL) = (cadence = 'monthly') "
+        "AND (month_day IS NULL OR month_day BETWEEN 1 AND 31) "
+        "AND at_minute BETWEEN 0 AND 1439 "
+        "AND char_length(timezone) BETWEEN 1 AND 64",
+        name="rhythm",
+    ),
+    CheckConstraint(
+        "status IN ('active', 'paused') "
+        "AND (reason IS NOT NULL) = (status = 'paused') "
+        "AND (reason IS NULL OR reason IN "
+        "('person', 'unread', 'bases', 'rights', 'model', 'changed'))",
+        name="status",
+    ),
+    Index("ix_regular_tasks_next_at", "next_at", postgresql_where=text("status = 'active'")),
+    Index("ix_regular_tasks_organization_id_user_id", "organization_id", "user_id"),
 )
 
 # Spec 049 (migration 0043): an assistant being made in a conversation, its person's only, until its

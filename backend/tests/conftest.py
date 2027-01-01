@@ -419,6 +419,7 @@ def settings_for_tests(**overrides: Any) -> Settings:
         "environment": "test",
         "rerank_enabled": False,
         "embedding_input_policy": "raw-v1",
+        "regular_tasks_every_seconds": 0,  # spec 063: a test starts them itself
         "database_url": database_url_from_env("TEST_DATABASE_URL"),
         "cookie_secure": True,
         # Google sign-in against the fake Google (`tests/fakes/google.py`).

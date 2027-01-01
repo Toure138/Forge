@@ -125,6 +125,7 @@ EXPECTED_TABLES = {
     # Spec 045 (migration 0040).
     "email_rules",
     "email_rule_contents",
+    "regular_tasks",  # spec 063 (migration 0052)
     "agent_guides",  # spec 049 (migration 0043)
     "agent_favorites",  # spec 050 (migration 0044)
     # Spec 052 (migration 0046).
@@ -172,6 +173,7 @@ TABLES_ADDED_BY_0049 = {
     "tool_server_connections",
     "tool_server_authorizations",
 }
+TABLES_ADDED_BY_0052 = {"regular_tasks"}
 TABLES_ADDED_SINCE_0028 = (
     TABLES_ADDED_BY_0028
     | TABLES_ADDED_BY_0036
@@ -183,6 +185,7 @@ TABLES_ADDED_SINCE_0028 = (
     | TABLES_ADDED_BY_0046
     | TABLES_ADDED_BY_0048
     | TABLES_ADDED_BY_0049
+    | TABLES_ADDED_BY_0052
 )
 TABLES_ADDED_SINCE_0027 = TABLES_ADDED_BY_0027 | TABLES_ADDED_SINCE_0028
 TABLES_ADDED_SINCE_0026 = {"erased_organizations"} | TABLES_ADDED_SINCE_0027
@@ -323,6 +326,7 @@ def base_row(table: str) -> dict[str, Any]:
                 "email_sendings",
                 "email_rules",
                 "email_rule_contents",
+                "regular_tasks",
                 "agent_guides",
                 "agent_favorites",
                 "data_sources",
@@ -625,6 +629,7 @@ MODEL_COLUMNS = {
     ("conversation_messages", "model_id"),
     ("analyses", "model_id"),
     ("missions", "model_id"),
+    ("regular_tasks", "model_id"),  # spec 063 (0052): that of its plan
     ("configured_agent_versions", "default_model_id"),
     ("configured_agent_drafts", "default_model_id"),
     # Spec 018 (0013): the same for a workflow; the model of a run is given at its launch.

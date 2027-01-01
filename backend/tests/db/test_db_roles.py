@@ -62,6 +62,7 @@ from tests.evaluations.test_surface import (
     ROUTES_ADDED_BY_056,
     ROUTES_ADDED_BY_059,
     ROUTES_ADDED_BY_062,
+    ROUTES_ADDED_BY_063,
     ROUTES_AT_END_OF_004,
     route_inventory,
 )
@@ -361,6 +362,7 @@ APP_PRIVILEGES = {
     # Spec 045 (migration 0040): a rule moves on (columns below) and goes with its method.
     "email_rules": {"SELECT", "INSERT"},
     "email_rule_contents": {"SELECT", "INSERT", "DELETE"},
+    "regular_tasks": {"SELECT", "INSERT", "DELETE"},  # spec 063 (UPDATE: columns below)
     "agent_guides": {"SELECT", "INSERT", "DELETE"},  # spec 049 (UPDATE: columns below)
     "agent_favorites": {"SELECT", "INSERT", "DELETE"},  # spec 050
     "tool_servers": {"SELECT", "INSERT", "DELETE"},
@@ -559,6 +561,13 @@ EMAIL_WRITES = {
 }
 # Spec 049: what is answered and proposed, never whose it is, its level nor its end.
 GUIDE_WRITES = {"agent_guides": ("revision", "confidential", "turns", "draft", "agent_id")}
+# Spec 063: when it is done and where its results go, never what was agreed to.
+REGULAR_WRITES = {
+    "regular_tasks": (
+        *("conversation_id", "cadence", "weekday", "month_day", "at_minute", "timezone"),
+        *("status", "reason", "next_at", "last_at", "claimed_until"),
+    )
+}
 # Spec 013: the counter of a person, and the end of a reservation, never its amount nor its month.
 SPENDING_WRITES = {
     "person_spending": ("used_micros",),
@@ -682,6 +691,7 @@ EXPIRY_RUN_READS = (
     "emails_kept",
 )
 EXPIRY_WRITES = {
+    "regular_tasks": ("claimed_until",),  # spec 063
     "workflow_runs": (
         "workflow_id",
         "deleted_workflow_id",
@@ -767,6 +777,7 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
             | SUPPORT_WRITES
             | EMAIL_WRITES
             | GUIDE_WRITES
+            | REGULAR_WRITES
             | {
                 "organizations": ORGANIZATION_WRITES,
                 "configured_agent_drafts": DRAFT_WRITES,
@@ -811,7 +822,11 @@ COLUMN_PRIVILEGES: dict[str, set[tuple[str, str, str]]] = {
         ("email_rules", col, "SELECT")
         for col in ("id", "organization_id", "user_id", "status", "ends_at")
     }
-    | {("email_rule_contents", "rule_id", "SELECT"), ("agent_guides", "expires_at", "SELECT")},
+    | {("email_rule_contents", "rule_id", "SELECT"), ("agent_guides", "expires_at", "SELECT")}
+    | {  # spec 063: which one is due, never what it asks
+        ("regular_tasks", col, "SELECT")
+        for col in ("id", "organization_id", "user_id", "status", "next_at", "claimed_until")
+    },
     "forge_eraser": {
         (table, column, "SELECT")
         for table, key in ERASER_KEYS.items()
@@ -1114,6 +1129,8 @@ SECURITY_DEFINER_WHITELIST = {
     "app_expire_conversations": ("forge_expiry", FROZEN_SEARCH_PATH, "v", False, False, True),
     # Spec 047: by the worker, and by the API before it adds a file.
     "app_expire_attachments": ("forge_expiry", FROZEN_SEARCH_PATH, "v", False, True, True),
+    # Spec 063 (ADR-0048): the regular task that is due, across organizations, by its identifiers.
+    "app_claim_regular_task": ("forge_expiry", FROZEN_SEARCH_PATH, "v", False, True, False),
     # Spec 049: likewise, before a new start.
     "app_expire_agent_guides": ("forge_expiry", FROZEN_SEARCH_PATH, "v", False, True, True),
     "app_delete_member_conversations": (
@@ -1425,6 +1442,7 @@ def test_backfill_state_is_hidden_from_the_api(
         | ROUTES_ADDED_BY_056
         | ROUTES_ADDED_BY_059
         | ROUTES_ADDED_BY_062
+        | ROUTES_ADDED_BY_063
     )
     api_sources = [
         path
@@ -1675,6 +1693,7 @@ def test_expiry_role_reads_no_text(
         " ORDER BY 1"
     ).fetchall()
     assert owned == [
+        ("app_claim_regular_task",),
         ("app_delete_member_conversations",),
         ("app_end_member_workflow_runs",),
         ("app_end_workflow_runs",),
@@ -1705,6 +1724,7 @@ def test_expiry_role_reads_no_text(
         ("email_sendings", 1),
         ("memberships", 1),
         ("person_spending", 1),
+        ("regular_tasks", 1),
         ("spending_reservations", 1),
         ("workflow_runs", 1),
     ]

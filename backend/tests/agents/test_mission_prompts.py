@@ -238,9 +238,9 @@ def test_a_revision_and_an_opinion_keep_everything_in_their_zones() -> None:
 
 # A changed text is a new version.
 FINGERPRINTS = {
-    "mission-prepare-v8": "14950ab006daa3e7ae0b8a5ab05448ad9bc94f5954bfe5ac682858361acb08c0",
-    "mission-prepare-web-v5": "2f60e58188d54f0a8aec7856ed41951c88399a60cc0d46f44029d5da5697c3c4",
-    "mission-prepare-services-v5": "496ba1dab426aa0839d382dff462e612294a6ab3f3b23e685505e84ab259db9e",  # noqa: E501
+    "mission-prepare-v9": "29e11b81253a9f35cbc58b98571b638ba614b188f816fc16c61b9540f9d124ab",
+    "mission-prepare-web-v6": "cd19db95ee2d058ba620ad0f0367248994faef512cfd8c9fc170e2dcab85923b",
+    "mission-prepare-services-v6": "73bde00e4836153d9a0de9e91118b6061dd04e3ef8260f2195d3d4760caf1c33",  # noqa: E501
     "mission-revise-services-v1": "79b95ead6e1112105254be7c394c3c420011f0a0e134ae705253b56f989a715a",  # noqa: E501
     "mission-write-services-v1": "d6ad92c98d7cdb5fbdab170b24bfb7a5a35c638e83280dd9eaabbd3ff566ed4b",
     "mission-calls-v1": "cfc803a5d9dd9efd9832b1f26fc852fc7a4a83f3347907a55508962f9068ea77",

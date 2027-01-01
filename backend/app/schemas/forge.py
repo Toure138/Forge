@@ -42,6 +42,7 @@ Screen = Literal[
     "audit",
     "models",
     "organization",
+    "regular_tasks",  # spec 063
 ]
 FoundKind = Literal["workflow", "method", "agent", "document", "conversation"]
 

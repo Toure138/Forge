@@ -24,6 +24,7 @@ ChoiceRule = Literal[
     "one_answer",
     "several_documents",
     "several_steps",
+    "regular",  # to do again at regular dates (spec 063)
     "unclear",
     "mission_not_offered",  # several steps, and no Mission here
     "mission_waiting",  # the message goes on with the Mission that waits (spec 040)

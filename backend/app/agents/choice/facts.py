@@ -47,6 +47,12 @@ class RecordFacts(BaseModel):
     calculation: bool = Field(description="A sum, an average, a count or another calculation.")
     file: bool = Field(description="A file is to be made: Excel, Word, PowerPoint.")
     web: bool = Field(description="It asks for something from the web, or gives a web address.")
+    regular: bool = Field(
+        default=False,
+        description="Forge must do this work again by itself, at regular dates: « every Monday, "
+        "sum up the sales ». false when the regular dates are in what is asked about (« how much "
+        "rent do we pay each month », « the sales of each week ») and for a thing done once.",
+    )
     clear: bool = Field(
         description="What is expected is clear, even in a few words. false only when a subject is "
         "named without saying what to find or to do. Always true with an action."
@@ -58,9 +64,11 @@ class RecordFacts(BaseModel):
         "as such. make_workflow, make_agent: set one up to use again. find: only to get back to a "
         "discussion, a file, an agent or a workflow itself: « where is the file X ». open_screen: "
         "see or change a setting, a member, a right, a budget, a model, a connection, or delete "
-        "something. none: all the rest, and when in doubt; always for a question whose answer is "
-        "written in files, even in a named one (« what is the total in the file X », « what is the "
-        "rent »), for a search on the web and for a text to write.",
+        "something; also see, change or stop what Forge already does at regular dates "
+        "(regular_tasks): « stop the Monday report ». none: all the rest, and when in doubt; "
+        "always for a question whose answer is written in files, even in a named one (« what is "
+        "the total in the file X », « what is the rent »), for a search on the web and for a text "
+        "to write.",
     )
     screen: Screen | Literal["none"] = Field(default="none", description="For open_screen only.")
 

@@ -28,7 +28,7 @@ from sqlalchemy import and_, func, insert, null, select, update
 
 from app.agents.blocks.limits import Limits
 from app.agents.capabilities.labels import Label, kept_label
-from app.agents.capabilities.registry import WEB_SEARCH
+from app.agents.capabilities.registry import SERVICES, WEB, WEB_SEARCH
 from app.agents.mission.context import DocumentRead
 from app.agents.mission.cost import documents_at_most, maximum_micros
 from app.agents.mission.crew import Crew
@@ -39,6 +39,7 @@ from app.core.errors import ApiError
 from app.core.llm import Catalog, ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
+from app.regular.schedule import read_or_weekly
 from app.schemas.agents import RagOutcome
 from app.schemas.calculations import KeptCalculation, read_calculations
 from app.schemas.missions import (
@@ -118,6 +119,7 @@ class Mission:
     method_id: UUID | None = None  # the method that it comes from, unless it was deleted
     from_method: MissionOrigin | None = None
     automatic: bool = False  # Forge chose its model, and may use the strong one
+    regular_task_id: UUID | None = None  # made by this regular task (spec 063)
 
     @property
     def is_received(self) -> bool:
@@ -137,6 +139,7 @@ class Preparation:
     earlier: tuple[str, ...] = ()
     method_id: UUID | None = None  # launched from this method (spec 039), its plan as it is
     from_method: MissionOrigin | None = None
+    regular_task_id: UUID | None = None  # made by this regular task (spec 063)
 
 
 # The offer of the moment for a waiting plan, or its own `ApiError`: given by the route, since
@@ -218,6 +221,7 @@ def from_row(row: Any) -> Mission:
         executed=None if row.executed is None else MissionPlan.model_validate(row.executed),
         method_id=row.method_id,
         from_method=row.from_method,
+        regular_task_id=row.regular_task_id,
     )
 
 
@@ -583,6 +587,7 @@ async def record(
             finished_at=None if status in _WAITING else now,
             method_id=preparation.method_id,
             from_method=preparation.from_method,
+            regular_task_id=preparation.regular_task_id,
             model_id=None if by is None else by.model_id,
             automatic=None if by is None else by.automatic,
         )
@@ -854,6 +859,18 @@ def models_of(plan: MissionPlan, crew: Crew) -> TaskModels | None:
     return TaskModels(tasks=tuple(None if one is None else model_ref(one) for one in entries))
 
 
+def can_be_regular(mission: Mission) -> bool:
+    """Whether its plan may be done again without its person (spec 063, FR-5): it only reads and
+    writes inside Forge, and its instructions are theirs."""
+    tasks = mission.plan.tasks
+    return (
+        bool(tasks)
+        and not mission.is_received
+        and not mission.plan.emails
+        and all(task.capability not in WEB | SERVICES for task in tasks)
+    )
+
+
 def limits_of(mission: Mission, crew: Crew, settings: Settings) -> Limits:
     """What the run of this plan may use: the most that it can need, within the limits of the
     operator."""
@@ -934,6 +951,7 @@ def view(
     offer: MissionOffer | None = None,
     models: TaskModels | None = None,
     closed: Sequence[ServiceReason] = (),
+    is_regular: bool = False,
 ) -> MissionView:
     """`names`: those of the bases that the person can read now. `models`: those that `offer` would
     give to the tasks; once approved, those that were agreed to. `closed`: why a service of the plan
@@ -994,4 +1012,7 @@ def view(
         offer=offer,
         expires_at=mission.expires_at,
         from_method=mission.from_method,
+        regular=read_or_weekly(mission.full_request) if plan.regular else None,
+        can_be_regular=can_be_regular(mission),
+        is_regular=is_regular or mission.regular_task_id is not None,
     )

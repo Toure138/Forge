@@ -147,6 +147,7 @@ WRITES = {
     ),
     "email_rule_contents": Writes("content = 'hacked'", can_update=False, can_delete=True),
     # Spec 049 (migration 0043).
+    "regular_tasks": Writes("at_minute = 0", can_update=True, can_delete=True, columns_only=True),
     "agent_guides": Writes(
         "revision = gen_random_uuid()", can_update=True, can_delete=True, columns_only=True
     ),
@@ -593,6 +594,10 @@ NEW_TABLE_ACCESS: dict[tuple[str, str], Access] = {
         "sent_total = sent_total + 1", can_insert=True, can_delete=False
     ),
     ("email_rule_contents", "app"): Access(None, can_insert=True, can_delete=True, owner_only=True),
+    # Spec 063 (migration 0052, AC-8): the same.
+    ("regular_tasks", "app"): Access(
+        "at_minute = 1", can_insert=True, can_delete=True, owner_only=True
+    ),
     # Spec 049 (migration 0043, AC-9): a colleague and an administrator see none of it.
     ("agent_guides", "app"): Access(
         "revision = gen_random_uuid()", can_insert=True, can_delete=True, owner_only=True
@@ -900,6 +905,13 @@ ANALYSIS_FIXED_VALUES: tuple[tuple[str, str, object], ...] = (
     # Spec 039: whose method it comes from is not changed either.
     ("missions", "method_id", None),
     ("missions", "from_method", "own"),
+    ("missions", "regular_task_id", None),  # spec 063
+    # What was agreed to never changes (spec 063, FR-4).
+    ("regular_tasks", "plan", "{}"),
+    ("regular_tasks", "terms", "1" * 64),
+    ("regular_tasks", "max_cost_micros", 10**9),
+    ("regular_tasks", "model_id", "other"),
+    ("regular_tasks", "user_id", uuid.uuid4()),
     # Spec 041: nor when a batch expires, nor whose it is.
     ("email_batches", "expires_at", datetime(2030, 1, 1, tzinfo=UTC)),
     ("email_batches", "mission_id", uuid.uuid4()),
