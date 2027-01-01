@@ -1,6 +1,6 @@
 # Revue de la spec 061 : un assistant calcule sur les tableaux de sa base, et se présente
 
-**Verdict : prête, sous réserve du `check.ps1` complet .** Relecture du 2027-01-01.
+**Verdict : terminée : `check.ps1` complet et vert le 2027-01-01.** Relecture du 2027-01-01.
 
 | Critère | Preuve | État |
 | --- | --- | --- |

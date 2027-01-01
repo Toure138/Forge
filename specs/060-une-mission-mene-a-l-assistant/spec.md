@@ -1,7 +1,7 @@
 ---
 id: 060
 title: Une mission mène à la création d'un assistant
-status: in-progress
+status: done
 created: 2027-01-01
 ---
 

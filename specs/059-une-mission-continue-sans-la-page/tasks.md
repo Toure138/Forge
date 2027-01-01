@@ -8,4 +8,4 @@
 - [x] T006 `api.ts` et `useMission` : reprendre, quitter, arrêter — `MissionConversation.test.tsx` (AC-9)
 - [x] T007 Bandeau et « Récentes » — `MissionNotice.test.tsx`, `App.test.tsx` (AC-9)
 - [x] T008 Parcours de la démonstration
-- [ ] T009 Documents, `review.md`, `check.ps1` complet, fusion
+- [x] T009 Documents, `review.md`, `check.ps1` complet, fusion

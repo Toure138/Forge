@@ -1,7 +1,7 @@
 ---
 id: 061
 title: Un assistant calcule sur les tableaux de sa base, et se présente
-status: in-progress
+status: done
 created: 2027-01-01
 ---
 

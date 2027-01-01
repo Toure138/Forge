@@ -1,7 +1,7 @@
 ---
 id: 062
 title: Trouver un outil sur Hugging Face
-status: in-progress
+status: done
 created: 2027-01-01
 ---
 

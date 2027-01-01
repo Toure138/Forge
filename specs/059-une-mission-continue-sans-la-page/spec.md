@@ -1,7 +1,7 @@
 ---
 id: "059"
 title: Une mission continue sans la page
-status: in-progress
+status: done
 created: 2027-01-01
 owner: utilisateur
 ---
