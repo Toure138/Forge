@@ -4,7 +4,7 @@ that a question is about the assistant and only then, and that a request is to m
 
     $env:RUN_LIVE=1; uv run pytest -m live tests/live/test_base_calculation_live.py -s
 
-COST: about fifteen short calls to Claude Haiku 5.5, a few cents. Only with the consent of the user.
+COST: about forty calls to Claude Haiku 5.5, some cents. Only with the consent of the user.
 """
 
 from collections.abc import Iterator
@@ -138,6 +138,7 @@ def test_a_mission_leads_to_an_assistant(
         ("combien j'ai encaissé en tout dans cette base ?", "40780"),
         ("Additionne tous les montants de la base, même les versements annulés", "130780"),
     ],
+    ids=["summary", "cashed", "every row"],
 )
 def test_a_mission_counts_the_rows_that_count(
     desk: tuple[World, TestClient, Agent], request_: str, total: str

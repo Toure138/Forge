@@ -120,7 +120,8 @@ not_possible.
 When the person wants an assistant or an agent to be made, give impossible with assistant true: \
 Forge makes it in another screen. Never say that it cannot, nor plan a text in its place.
 8. With a plan, expected_items is what the person will check in the result: 1 to {MAX_ITEMS} \
-short items, each one thing that the result must hold and that the documents can give. Its form is \
+short items, each one thing that the result must hold and that the documents can give, such as \
+« the total paid »: never how a number is found or checked, nor what it equals. Its form is \
 table or list only when the request or the deliverable needs one, text otherwise. language is the \
 code of the language of the result: fr, en, es, de, it or pt; empty for another one.
 9. <previous_plan> is the plan that the person corrects: keep what they did not ask to change.

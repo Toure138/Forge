@@ -24,7 +24,9 @@ Corrigés au passage : le coût maximal affiché oubliait le calcul d'une second
 
 ## Second essai réel du 2027-01-01
 
-Dans une fenêtre, les conversations étaient justes, mais une mission comptait un versement annulé dans le « total payé » (130 780 au lieu de 40 780), et le disait complet. La consigne qui écarte ces lignes n'existait que pour les conversations : elle vaut aussi pour les missions, sauf si la demande veut toutes les lignes. Six missions rejouées ensuite avec Claude Haiku 5.5 : six totaux justes. Une avait été dite incomplète à tort : un avis peut encore trop douter.
+Dans une fenêtre, les conversations étaient justes, mais une mission comptait un versement annulé dans le « total payé » (130 780 au lieu de 40 780), et le disait complet. La consigne qui écarte ces lignes n'existait que pour les conversations : elle vaut aussi pour les missions, sauf si la demande veut toutes les lignes. Dix-neuf missions rejouées ensuite avec Claude Haiku 5.5 : dix-neuf totaux justes.
+
+Une mission juste se disait parfois incomplète : son plan s'imposait une vérification (« égal à la somme de tous les versements »), ou l'avis doutait d'un nombre déjà contrôlé. Les deux consignes sont corrigées. Après cela, deux résumés sur sept se disaient encore incomplets : l'erreur reste du côté prudent.
 
 ## Limites connues
 
