@@ -299,12 +299,16 @@ function ChosenRow({
         )}
       </div>
       {refusal === null ? (
-        <AttachmentLevel
-          name={file.name}
-          level={level}
-          onChoose={(value) => files.setLevel(key, value)}
-          disabled={status === 'sending'}
-        />
+        <div className="space-y-2">
+          {/* Nothing can be sent before: the grey button alone did not say why. */}
+          {level === null && <p className="text-sm font-medium">Choisissez pour continuer :</p>}
+          <AttachmentLevel
+            name={file.name}
+            level={level}
+            onChoose={(value) => files.setLevel(key, value)}
+            disabled={status === 'sending'}
+          />
+        </div>
       ) : refusal.code === NO_TEXT && level !== null && PHOTO.test(file.name) ? (
         <PhotoReading
           orgId={files.orgId}

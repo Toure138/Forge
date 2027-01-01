@@ -30,7 +30,7 @@ Une mission juste se disait parfois incomplète : son plan s'imposait une vérif
 
 ## Tous les écrans, en vrai, le 2027-01-01
 
-Une fenêtre visible, Claude Haiku 5.5, des données inventées, la vraie lecture des fichiers ; la recherche par le sens était simulée. Huit défauts, corrigés :
+Une fenêtre visible, Claude Haiku 5.5, des données inventées, la vraie lecture des fichiers ; la recherche par le sens était simulée. Les défauts trouvés, corrigés :
 
 - une remarque donnait une fausse raison d'écarter une ligne (« non marquée Payé ») ;
 - 3 955 lignes lisibles d'un fichier public étaient dites illisibles : le zéro de « 0,2447… » comptait parmi les 15 chiffres ;
@@ -39,7 +39,14 @@ Une fenêtre visible, Claude Haiku 5.5, des données inventées, la vraie lectur
 - le journal d'activité nommait des agents internes ;
 - un nombre (« 61 800 ») pouvait être coupé entre deux lignes ;
 - après « Bonjour », Forge reniait ses totaux précédents, pourtant justes ; et il doutait d'un calcul quand la ligne n'était pas dans l'extrait qu'il voyait ;
-- le choix automatique du mode n'aboutissait presque jamais : voir la revue de la spec 038.
+- le choix automatique du mode n'aboutissait presque jamais : voir la revue de la spec 038 ;
+- « 6 mois » était dit faux quand le contrat écrivait « six mois » ;
+- le plan d'une comparaison de deux contrats ajoutait trois étapes inutiles (un tableau et deux calculs) pour une multiplication que la rédaction écrit elle-même : trois tâches au lieu de six ;
+- une mission corrigée par Forge se disait incomplète, sans raison, et ses documents « lus en partie » : les sources du premier texte, redonné pour la correction, effaçaient la lecture entière (`test_a_text_taken_up_does_not_say_how_a_document_was_read`) ;
+- une question qui demande deux choses (« le total, et qui n'a pas payé ? ») ne recevait qu'un des deux calculs. Chaque résultat demandé, trois au plus, a maintenant son calcul, cité et ouvrable (`test_two_things_asked_give_two_results`) ;
+- **une vente annulée était parfois comptée** quand aucune ligne annulée n'apparaissait dans les cinq premières : 45 choix justes sur 84, puis 78 sur 84 après correction de la consigne. Les autres cas demandaient aussi les impayés, et gardaient toutes les lignes dans le total ;
+- un fichier joint attendait « Standard » ou « Confidentiel » sans le dire, et « Envoyer » restait gris. Trois mots le disent ;
+- sur téléphone, « Propriétaire » était coupé dans la liste des membres.
 
 ## Limites connues
 

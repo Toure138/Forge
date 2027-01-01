@@ -146,6 +146,18 @@ async def test_what_is_too_long_keeps_the_numbers_asked_for(bench: Bench) -> Non
     assert "partial" in {one.reading for one in done.readings} and done.incomplete
 
 
+async def test_a_text_taken_up_does_not_say_how_a_document_was_read(bench: Bench) -> None:
+    """A text written again from the notes and from the first one: the document stays read whole,
+    and the result is complete."""
+    world = bench.world
+    world.indexed_document(world.contrats, ["préavis de trois mois"], name="Contrat.pdf")
+    shape = [("search", ()), ("read", (0,)), ("write", (1,)), ("write", (1, 2))]
+    plan = approved(*shape, bases=[world.contrats])
+    done, _ = await run(FakeModels(default=writer), executing(bench, plan, verifying=False))
+    assert done.states == ("done",) * 4
+    assert [one.reading for one in done.readings] == ["full"] and not done.incomplete
+
+
 def test_the_useful_part_of_a_text() -> None:
     table = ["| Contrat | Pénalité |", "| --- | --- |"]
     rows = [f"| Contrat {n} | rien |" for n in range(40)]

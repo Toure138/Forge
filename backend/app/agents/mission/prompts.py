@@ -65,7 +65,7 @@ FILE_CHARACTERS: Final = 120  # of the name of a file, in a preparation
 # files are cut to fit, the rest always does.
 PREPARE_BYTES: Final = 87_500
 
-PREPARE_PROMPT_VERSION: Final = "mission-prepare-v7"
+PREPARE_PROMPT_VERSION: Final = "mission-prepare-v8"
 
 PREPARE_PROMPT: Final = f"""\
 You prepare a mission for a person: you say what you understood of their request, then you propose \
@@ -97,8 +97,12 @@ is waited for by at least one task.
 5. {MAX_WORKFLOW_DOCUMENTS} documents at most for the whole plan. If the request needs more, stay \
 within this limit and say so in not_possible.
 6. Any total, count, average, ranking or comparison of the rows of a file needs table then \
-calculate: read and write never calculate. Under the result, the person finds buttons that give \
-it as a Word file, the calculations as an Excel file, and a presentation as a PowerPoint file, \
+calculate: read and write never add up rows. But one operation between two figures found in texts, \
+such as the yearly cost of a contract from its monthly price, or the gap between two prices, is \
+done by write itself: plan neither table nor calculate for it. Take a file only when the request \
+is about what it holds: <files> also names files that have nothing to do with it. Under the \
+result, the person finds buttons that give it as a Word file, the calculations as an Excel file, \
+and a presentation as a PowerPoint file, \
 and one that puts it in Google Docs or Google Sheets once they confirm. When the person wants a \
 presentation or slides, set slides to true: Forge lays out what the final write gives. When they \
 want it in Google Docs or Google Sheets, set deposit. When they ask for one of these files, plan \
@@ -178,7 +182,7 @@ def _with(text: str, *changes: tuple[str, str]) -> str:
 
 
 # When the plan may use the web (spec 037): the same rules, and those of what leaves Forge.
-PREPARE_WEB_PROMPT_VERSION: Final = "mission-prepare-web-v4"
+PREPARE_WEB_PROMPT_VERSION: Final = "mission-prepare-web-v5"
 PREPARE_WEB_PROMPT: Final = _with(
     PREPARE_PROMPT,
     ("<previous_plan>, <files>", "<previous_plan>, <addresses>, <files>"),
@@ -225,7 +229,7 @@ WEB_PROBLEMS: Final[dict[MissionProblem, str]] = {
     f"more than {MAX_PAGES} pages",
 }
 # When it may use the services of the person (spec 044): the same rules, with or without the web.
-PREPARE_SERVICES_PROMPT_VERSION: Final = "mission-prepare-services-v4"
+PREPARE_SERVICES_PROMPT_VERSION: Final = "mission-prepare-services-v5"
 
 
 def _with_services(text: str) -> str:
@@ -358,7 +362,7 @@ READ_TEMPLATE: Final = (
     "<results>\n{results}\n</results>\n{request}\n{reminder}"
 )
 
-WRITE_PROMPT_VERSION: Final = "mission-write-v6"
+WRITE_PROMPT_VERSION: Final = "mission-write-v7"
 
 WRITE_PROMPT: Final = """\
 You write the text of one task of a mission, from what the earlier tasks give: <notes> taken on \
@@ -386,7 +390,9 @@ ones in a few plain words; when it set rows aside or found rows without a match,
 One exception, for a number that the task asks for and that <calculations> does not give: one \
 operation between two numbers of the material, such as a monthly price over twelve months, or the \
 gap between two prices. Write it whole, where you give the number: \
-80 000 FCFA \u00d7 12 = 960 000 FCFA [a1b2c3d4]. Forge checks it. Never a total of several rows.
+80 000 FCFA \u00d7 12 = 960 000 FCFA [a1b2c3d4]. Forge checks it. Do so even when <notes> or \
+<results> give the result alone, and give no other worked out number than those asked for. Never a \
+total of several rows.
 8. If the material holds nothing that serves the task, start with [NOT_FOUND], then say so in one \
 sentence.
 9. <expected_items>, if there are any, is what the final result must hold, in the form it gives. \

@@ -11,6 +11,7 @@ from app.agents.rag.numbers import (
     is_among,
     number_of,
     numbers_in,
+    numbers_written,
     unit_of_header,
     units_agree,
 )
@@ -177,7 +178,7 @@ def is_found(cell: str, passage: str, header: str = "Montant") -> bool:
         ("1 234 $", "for $1,234 a month", False),
         ("0,125", "0.125", True),
         ("1,20", "1,2", True),
-        ("3", "trois mois", False),
+        ("3", "trois contrats", False),
         # Not numbers: dates, times, codes, and what is not read whole.
         ("15", "le 15/01/2026", False),
         ("15", "le 2026-01-15, puis le 15.01.2026 et le 15-01-26", False),
@@ -215,6 +216,24 @@ def test_unit_written_in_the_header_of_the_answer() -> None:
     """AC-3: « 1 200 » under « Montant (€) »."""
     assert is_found("1 200", "1 200 €", header="Montant (€)")
     assert not is_found("1 200", "1 200 €", header="Montant (k€)")
+
+
+@pytest.mark.parametrize(
+    ("written", "passage", "right"),
+    [
+        ("6 mois", "Durée : six mois.", True),
+        ("12 mois", "Durée : Douze mois, renouvelable.", True),
+        ("1 mois", "Préavis : un mois.", True),
+        ("24 mois", "pendant vingt-quatre mois", True),
+        ("4 mois", "pendant vingt-quatre mois", False),
+        ("9 mois", "un véhicule neuf", False),
+        ("6 mois", "Durée : deux mois.", False),
+    ],
+)
+def test_a_duration_in_letters(written: str, passage: str, right: bool) -> None:
+    [number] = numbers_written(written)
+    assert number.value is not None
+    assert is_among(number, numbers_in(passage, [number.value])) is right
 
 
 def test_two_tables_stuck_together_keep_their_own_units() -> None:

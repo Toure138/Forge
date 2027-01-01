@@ -4,7 +4,7 @@ that a question is about the assistant and only then, and that a request is to m
 
     $env:RUN_LIVE=1; uv run pytest -m live tests/live/test_base_calculation_live.py -s
 
-COST: about forty calls to Claude Haiku 5.5, some cents. Only with the consent of the user.
+COST: about sixty calls to Claude Haiku 5.5, some cents. Only with the consent of the user.
 """
 
 from collections.abc import Iterator
@@ -153,3 +153,62 @@ def test_a_mission_counts_the_rows_that_count(
     digits = "".join(c for c in final["text"] if c.isdigit())
     assert total in digits
     assert total == "130780" or "130780" not in digits
+
+
+ALPHA = (
+    "Contrat de nettoyage Alpha\nLe prestataire Alpha nettoie les bureaux deux fois par semaine.\n"
+    "Prix : 80 000 FCFA par mois, payable le 5.\nDurée : douze mois, renouvelable.\n"
+    "Préavis : un mois.\nPénalité de retard : 2 % par semaine."
+)
+BETA = (
+    "Contrat de nettoyage Beta\nLe prestataire Beta nettoie les bureaux trois fois par semaine.\n"
+    "Prix : 95 000 FCFA par mois, payable le 10.\nDurée : six mois.\nPréavis : deux mois.\n"
+    "Aucune pénalité de retard n'est prévue."
+)
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        "Fais-moi un document Word qui compare le coût sur un an des contrats Alpha et Beta, avec "
+        "une recommandation",
+        "Tableau des prix des contrats Alpha et Beta avec le coût annuel, et une lettre à mon "
+        "associé pour recommander l'un des deux",
+    ],
+    ids=["word", "letter"],
+)
+def test_a_price_over_a_year_is_not_doubted(
+    desk: tuple[World, TestClient, Agent], request_: str
+) -> None:
+    """Seen live on 2027-01-01: right amounts, said « incomplet » four times."""
+    world, client, _ = desk
+    world.indexed_document(world.contrats, [ALPHA], name="Contrat Alpha.docx")
+    world.indexed_document(world.contrats, [BETA], name="Contrat Beta.docx")
+    body = {"message": request_, "knowledge_base_ids": [str(world.contrats.id)]}
+    events = dict(sse_events(client.post("/api/agents/mission/stream", json=body).text))
+    final = dict(sse_events(approve(client, events["mission"]).text))["final"]
+    print(f"\n> {request_}\n{final['text']}\n{final.get('findings')} {final.get('ending')}")
+    digits = "".join(c for c in final["text"] if c.isdigit())
+    assert "960000" in digits and "1140000" in digits
+    assert not [one for one in final["findings"] if one["cause"] == "wrong_number"], final
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Quel est le total des versements et qui a annulé ?",
+        "Combien de versements, et quel est le plus gros ?",
+    ],
+    ids=["list", "largest"],
+)
+def test_two_things_asked_are_both_answered(
+    desk: tuple[World, TestClient, Agent], question: str
+) -> None:
+    """Seen live on 2027-01-01: only one of the two was calculated."""
+    _, client, agent = desk
+    final = events_of(ask(client, agent, question))["final"]
+    print(f"\n> {question}\n{final['text']}\n{[c['title'] for c in final['calculations']]}")
+    digits = "".join(c for c in final["text"] if c.isdigit())
+    wanted = (str(TOTAL), "Moussa") if "annulé" in question else ("40", "1039")
+    assert wanted[0] in digits
+    assert wanted[1] in digits or wanted[1] in final["text"]

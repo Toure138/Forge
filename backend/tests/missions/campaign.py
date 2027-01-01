@@ -434,11 +434,12 @@ def free_reply(messages: list[BaseMessage]) -> Reply:
 
 
 def _facts(asked: str) -> dict[str, Any]:
-    """A calculation takes several steps, and the others one answer."""
+    """A calculation is asked with a file, so it takes several steps; the others, one answer."""
     yes_or_no = dict.fromkeys(
         (name for name, f in RecordFacts.model_fields.items() if f.annotation is bool), False
     )
-    given = {"clear": True, "needs_documents": True, "calculation": CALCULATED in asked}
+    counted = CALCULATED in asked
+    given = {"clear": True, "needs_documents": True, "calculation": counted, "file": counted}
     return yes_or_no | given | {"deliverables": 1}
 
 

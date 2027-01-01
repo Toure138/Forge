@@ -124,8 +124,8 @@ def test_a_mission_calculates_from_the_files(kb_world: World, tmp_path: Path) ->
 
 
 def test_forge_chooses_how_and_the_models_differ(kb_world: World, tmp_path: Path) -> None:
-    """Spec 038, FR-11, FR-12: a calculation goes to the Missions, the other to « Question »; one
-    rank for everything, or each its own."""
+    """Spec 038, FR-11, FR-12: a calculation to put in a file goes to the Missions, the
+    other to « Question »; one rank for everything, or each its own."""
     models = campaign.free_models()
     used: dict[tuple[str, str], list[str]] = {}
     fast, balanced, strong = (RANKS[s].id for s in ("fast", "balanced", "strong"))

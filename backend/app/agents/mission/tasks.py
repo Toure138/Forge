@@ -504,12 +504,14 @@ async def _write(work: Work) -> Outcome:
         truncated=result.truncated,
         left_out=draft.left_out,
         claims={item: ids - lost for item, ids in claims.items()},
-        cut=frozenset(
-            d.document_id
-            for d in draft.documents
-            if d.document_id in whole and d.reading == "partial"
-        ),
+        cut=frozenset(one for one in whole if _given(draft, one) == "partial"),
     )
+
+
+def _given(draft: Draft, document_id: UUID) -> str | None:
+    """How much of the notes of a document was given. The first of its entries tells it: those of
+    the texts taken up come after, and say nothing of how it was read (`write_from`)."""
+    return next((d.reading for d in draft.documents if d.document_id == document_id), None)
 
 
 async def _origins(

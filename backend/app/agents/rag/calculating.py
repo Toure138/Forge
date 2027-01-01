@@ -38,8 +38,8 @@ from app.agents.rag.prompts import (
     CALCULATION_RULE,
     escape_text,
 )
-from app.calculation.recipe import Recipe, RecipeProblem, RecipeRefused, check
-from app.calculation.values import MAX_TABLES
+from app.calculation.recipe import JoinStep, Recipe, RecipeProblem, RecipeRefused, check
+from app.calculation.values import MAX_TABLES, Column
 from app.core.llm import input_bytes, output_problem
 from app.schemas.calculations import CalculationFailure, KeptCalculation
 from app.services.calculations import (
@@ -57,7 +57,8 @@ logger = logging.getLogger("forge.agents")
 ATTEMPTS: Final = 2
 FORM_BYTES: Final = 20_000  # of what is sent to choose the operations
 TITLE_LENGTH: Final = 80
-PROMPT_VERSION: Final = "question-recipe-v2"
+MAX_ANSWERS: Final = 3  # the results of one question, each in its own table
+PROMPT_VERSION: Final = "question-recipe-v3"
 
 PROMPT: Final = """\
 You say which operations to make on the tables below, to answer the question of a person. \
@@ -74,9 +75,15 @@ as an example: there are many others. Never write a result, nor a list of values
 example unless the question names them.
 4. Give 1 to 15 operations, in order, and no more than needed. Each one works on a table or on the \
 result of an earlier operation, R1 for the first one, R2 for the second one. The last one gives \
-the answer: only the rows and the columns that are asked for.
+the answer: only the rows and the columns that are asked for. When the question asks for several \
+things that one result cannot hold, such as a total and the rows that meet a condition, give the \
+operations of each one, from its table: every result that no later operation uses is an answer. 3 \
+answers at most, and none that is not asked for.
 5. When a column says that a row does not count, such as a sale that is cancelled, refunded or not \
-confirmed, keep only the rows that count for what is asked, with a filter.
+confirmed, keep only the rows that count for what is asked, with a filter. A column of states may \
+hold such rows even if the example shows none: then every total, count, average or ranking has \
+this filter, even if the question says nothing of it. Keep them all only when the question itself \
+asks for them.
 6. Use the exact names of the columns. Add up, average, multiply or compare only numbers of the \
 same unit; to match two tables, choose the column that identifies the same thing in both.
 7. <today> is the date of today. Write the dates that the question needs in full, like 2026-03-31. \
@@ -95,36 +102,36 @@ _CAUSES: Final[dict[CalculationFailure, str]] = {
 
 @dataclass(frozen=True)
 class Made:
-    """The result, as `[C1]`. `kept` and `doubtful` are read once the answer is settled."""
+    """The results, as `[C1]`, `[C2]`… `kept` and `doubtful` are read once the answer is settled."""
 
-    one: NamedCalculation = field(repr=False)
+    all: Sequence[NamedCalculation] = field(repr=False)
     rule: str = CALCULATION_RULE
     kept: list[KeptCalculation] = field(default_factory=list, repr=False)
     asked: bool = True
 
     @property
     def zone(self) -> str:
-        return calculation_elements([self.one], room=CALCULATED_BYTES)
+        return calculation_elements(self.all, room=CALCULATED_BYTES)
 
     @property
     def sources(self) -> Sequence[Passage]:
-        return self.one.made.sources
+        return [source for one in self.all for source in one.made.sources]
 
     def sourced(self, draft: str) -> str:
         """A draft that forgets the mark gets it at its end: the numbers are checked anyway."""
-        known = by_id([self.one])
+        known = by_id(self.all)
         written = with_sources(draft, known)
         if written.lstrip()[:11].upper() == "[NOT_FOUND]" or not written.strip():
             return written
         if not any(f"[{name}]" in written for name in known):
-            mark = f"[{self.one.id}]"
+            mark = "".join(f"[{name}]" for name in known)
             last = written.rstrip().rsplit("\n", 1)[-1].lstrip()
             alone = last.startswith(("|", "```", "$$"))
             written = with_sources(f"{written.rstrip()}{'\n\n' if alone else ' '}{mark}", known)
         return written
 
     def settled(self, answer: VerifiedAnswer) -> VerifiedAnswer:
-        counted = numbered(answer, [self.one])
+        counted = numbered(answer, self.all)
         passages = {n: (one.id, as_passage(one)) for n, one in counted.calculations.items()}
         shown = answer.outcome == "answered"
         doubtful = shown and has_doubtful_numbers(counted.answer, passages)
@@ -201,10 +208,14 @@ class QuestionCalculator:
             tables = await self._tables(files, found, question)
             if not self.able:
                 return Failed("not_calculable")
-            recipe, asked = await self._recipe(question, tables, ask)
-            if recipe is None:
+            recipes, asked = await self._recipes(question, tables, ask)
+            if recipes is None:
                 return Failed("not_calculable", asked=True) if asked else None
-            made = await self.calculations.calculate(files, recipe, [t.source for t in tables])
+            sources = [table.source for table in tables]
+            made = [
+                NamedCalculation(place, await self.calculations.calculate(files, one, sources))
+                for place, one in enumerate(recipes)
+            ]
         except ENDS_THE_RUN:
             raise
         except NotCalculable as failure:
@@ -215,7 +226,7 @@ class QuestionCalculator:
             # The class only: an error may quote the question or a cell.
             logger.warning("question_calculation_failed error_class=%s", type(error).__name__)
             return Failed("not_calculable", asked=asked)
-        return Made(NamedCalculation(0, made))
+        return Made(made)
 
     async def _tables(
         self, files: AnswerFiles, found: Sequence[FoundDocument], question: str
@@ -238,11 +249,11 @@ class QuestionCalculator:
             raise NotCalculable("table_too_large")
         return tables
 
-    async def _recipe(
+    async def _recipes(
         self, question: str, tables: Sequence[OpenedTable], ask: AskForm
-    ) -> tuple[Recipe | None, bool]:
-        """The operations, once they are right, and whether the question asks for a calculation. The
-        second time, with our words for what was refused."""
+    ) -> tuple[list[Recipe] | None, bool]:
+        """The operations of each answer, once they are right, and whether the question asks for a
+        calculation. The second time, with our words for what was refused."""
         shown = [RecipeInput(table.view.name, table.view.sample) for table in tables]
         columns = [one.columns for one in shown]
         problem: RecipeProblem | None = None
@@ -271,8 +282,41 @@ class QuestionCalculator:
                 continue
             title = "".join(c if c.isprintable() else " " for c in " ".join(recipe.title.split()))
             named = title[:TITLE_LENGTH].strip() or shown[0].name[:TITLE_LENGTH]
-            return recipe.model_copy(update={"title": named}), True
+            return answers(recipe.model_copy(update={"title": named}), columns), True
         return None, True
+
+
+def answers(recipe: Recipe, tables: Sequence[Sequence[Column]]) -> list[Recipe]:
+    """One recipe for each result of `recipe`, already checked on `tables`, that no later operation
+    uses, `MAX_ANSWERS` at most, the last ones: with the operations it comes from, and no other."""
+    first = len(tables)
+    steps = check(recipe, tables)
+    needs = [
+        {step.source, *([step.work.other] if isinstance(step.work, JoinStep) else [])}
+        for step in steps
+    ]
+    used = set[int]().union(*needs)
+    last = [place for place in range(len(needs)) if first + place not in used]
+    if len(last) == 1:
+        return [recipe]
+    made = []
+    for place in last[-MAX_ANSWERS:]:
+        kept, left = set[int](), [place]
+        while left:
+            one = left.pop()
+            kept.add(one)
+            left += [need - first for need in needs[one] if need >= first]
+        name = {n: f"T{n + 1}" for n in range(first)}
+        name |= {first + one: f"R{n + 1}" for n, one in enumerate(sorted(kept))}
+        operations = []
+        for one in sorted(kept):
+            operation, step = recipe.operations[one], steps[one]
+            again = {"table": name[step.source]}
+            if isinstance(step.work, JoinStep):
+                again["with_table"] = name[step.work.other]
+            operations.append(operation.model_copy(update=again))
+        made.append(recipe.model_copy(update={"operations": tuple(operations)}))
+    return made
 
 
 def _filled(answer: AIMessage) -> Recipe | None:

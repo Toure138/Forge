@@ -3174,8 +3174,9 @@ def _calculation_failed(state: Any) -> CalculationFailed | None:
 def _calculation_usage(state: Any) -> CalculationUsage | None:
     made = state.get("calculation")
     if isinstance(made, Made):
-        result = made.one.made.result
-        return CalculationUsage("done", result.operations, result.rows_read)
+        results = [one.made.result for one in made.all]
+        operations = tuple(name for one in results for name in one.operations)
+        return CalculationUsage("done", operations, max(one.rows_read for one in results))
     return CalculationUsage(made.cause) if isinstance(made, Failed) else None
 
 

@@ -136,6 +136,15 @@ afterEach(() => {
 })
 
 describe('créer son assistant (spec 049)', () => {
+  it('la base de la dernière discussion ne s’affiche pas pendant la création', async () => {
+    const last = { id: KB_CONTRATS.id, name: KB_CONTRATS.name }
+    await open({ 'GET /api/forge': json({ knowledge_bases: [last] }) })
+    expect(await screen.findByText('Bases : Contrats')).toBeInTheDocument()
+    await press('Créer mon assistant')
+    await screen.findByRole('heading', { name: FIRST })
+    expect(screen.queryByText('Bases : Contrats')).not.toBeInTheDocument()
+  })
+
   it('une question à la fois, un exemple, un essai, puis un seul assistant (AC-1, AC-5, AC-6)', async () => {
     const { spy, goTo } = await open({
       [`POST ${GUIDE}/answers`]: [json(WHERE), json(PHOTO), json(CARD)],

@@ -117,6 +117,41 @@ _OPERATION: Final = re.compile(
     rf"(?P<result>{_DIGITS.replace('by', 'by3')})(?![0-9])"
 )
 _TIMES: Final = 366  # days, months, people: how many times
+# « Durée : six mois. »: a contract writes its durations in letters, an answer in digits.
+_IN_LETTERS: Final = {
+    word: str(value)
+    for value, words in {
+        1: "un une one",
+        2: "deux two",
+        3: "trois three",
+        4: "quatre four",
+        5: "cinq five",
+        6: "six",
+        7: "sept seven",
+        8: "huit eight",
+        9: "neuf nine",
+        10: "dix ten",
+        11: "onze eleven",
+        12: "douze twelve",
+        14: "quatorze fourteen",
+        15: "quinze fifteen",
+        18: "dix-huit eighteen",
+        20: "vingt twenty",
+        24: "vingt-quatre twenty-four",
+        30: "trente thirty",
+        36: "trente-six thirty-six",
+        48: "quarante-huit forty-eight",
+        60: "soixante sixty",
+        90: "quatre-vingt-dix ninety",
+    }.items()
+    for word in words.split()
+}
+_DURATION: Final = re.compile(
+    rf"(?<![\w-])(?P<count>{'|'.join(sorted(_IN_LETTERS, key=len, reverse=True))})(?P<unit> "
+    r"(?:mois|ans?|ann\u00e9es?|trimestres?|semestres?|semaines?|jours?|heures?|minutes?"
+    r"|months?|years?|quarters?|weeks?|days?|hours?)\b)",
+    re.IGNORECASE,
+)
 _ONLY_DIGITS: Final = str.maketrans("", "", " .,-")
 _ONLY_SEPARATORS: Final = str.maketrans("", "", "0123456789")
 _AMBIGUOUS: Final = re.compile(r"[1-9][0-9]{0,2}[.,][0-9]{3}")
@@ -357,8 +392,11 @@ def is_among(number: Number, numbers: Numbers) -> bool:
 def numbers_in(text: str, wanted: Collection[Decimal]) -> Numbers:
     """The numbers of a passage that have, but for their sign, one of the `wanted` values: the
     others are not read further. Dates, times and codes are not numbers. In a table, a number
-    without unit takes the one of its header, or of the name of its row."""
-    text = text.translate(_BLANKS)
+    without unit takes the one of its header, or of the name of its row. A duration may be written
+    in letters."""
+    text = _DURATION.sub(
+        lambda found: _IN_LETTERS[found["count"].lower()] + found["unit"], text.translate(_BLANKS)
+    )
     left = {_key(f"{value:f}"): MAX_TIMES for value in wanted}
     numbers: dict[Decimal, set[Unit]] = {}
     at = 0

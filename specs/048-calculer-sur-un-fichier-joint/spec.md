@@ -26,7 +26,7 @@ Ici, une simple question sur un tableau joint donne un total **calculé par Forg
 
 ### Calculer
 
-- **FR-1** : Quand une discussion a un tableau joint (Excel, CSV) et que la question demande un calcul, Forge DOIT faire ce calcul avec le moteur de la 035 : opérations fermées, choisies par un modèle, contrôlées, exécutées sans lui. Une question qui ne demande aucun calcul garde la réponse de la 047.
+- **FR-1** : Quand une discussion a un tableau joint (Excel, CSV) et que la question demande un calcul, Forge DOIT faire ce calcul avec le moteur de la 035 : opérations fermées, choisies par un modèle, contrôlées, exécutées sans lui. Une question qui ne demande aucun calcul garde la réponse de la 047. Une question qui demande plusieurs choses reçoit un calcul pour chacune, trois au plus (2027-01-01).
 - **FR-2** : Le modèle qui choisit les opérations NE DOIT recevoir que les colonnes et 5 lignes d'exemple.
 - **FR-3** : La réponse DOIT porter un renvoi « Calcul » qui ouvre le résultat, les opérations en mots simples, les lignes écartées et leur raison.
 - **FR-4** : Pour chaque ligne du résultat, la personne DOIT pouvoir voir les lignes du fichier qui le composent, avec leur numéro ; et, pour tout le calcul, celles qui **ne sont pas comptées**.

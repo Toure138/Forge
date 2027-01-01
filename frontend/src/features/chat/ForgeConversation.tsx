@@ -546,7 +546,8 @@ export function ForgeConversation({
         onDropFiles={canAttach && readsBases && !over ? files.choose : undefined}
         needsChoice={missing !== null && !hasFiles}
         chosen={[
-          ...(bases.names.length === 0 ? [] : [`Bases : ${bases.names.join(', ')}`]),
+          // The assistant being made has its own sources, told on its card.
+          ...(bases.names.length === 0 || making !== null ? [] : [`Bases : ${bases.names.join(', ')}`]),
           ...(wanted.mode === null ? [] : [`Mode : ${MODE_LABELS[wanted.mode]}`]),
           ...(readsConfidential ? ['Discussion confidentielle'] : []),
         ]}

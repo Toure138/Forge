@@ -55,6 +55,14 @@ afterEach(() => {
 })
 
 describe('Attachments (spec 017)', () => {
+  it('dit quoi choisir tant que le niveau attend', async () => {
+    show({ [ADD]: () => new Promise(() => {}) })
+    await choose(pdf('Offre.pdf'))
+    expect(await screen.findByText('Choisissez pour continuer :')).toBeVisible()
+    await level('Offre.pdf', 'Standard')
+    await waitFor(() => expect(screen.queryByText('Choisissez pour continuer :')).not.toBeInTheDocument())
+  })
+
   it('nom en texte, taille, niveau, état, volume et limite (FR-12)', async () => {
     show({
       [LIST]: json(

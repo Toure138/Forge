@@ -238,15 +238,15 @@ def test_a_revision_and_an_opinion_keep_everything_in_their_zones() -> None:
 
 # A changed text is a new version.
 FINGERPRINTS = {
-    "mission-prepare-v7": "dd20654b1802b7601729f32a2f7756f9fbae02e843004a4dc8c09dc69497e999",
-    "mission-prepare-web-v4": "56813c21b5ab16dba9773f6eda894577d9775c4edfcf376a072048d964f6b7ae",
-    "mission-prepare-services-v4": "c16ecfbbef8300a8f9a3254b92b0f9f7f499af03ed519f414976c57ed7b6ec28",  # noqa: E501
+    "mission-prepare-v8": "14950ab006daa3e7ae0b8a5ab05448ad9bc94f5954bfe5ac682858361acb08c0",
+    "mission-prepare-web-v5": "2f60e58188d54f0a8aec7856ed41951c88399a60cc0d46f44029d5da5697c3c4",
+    "mission-prepare-services-v5": "496ba1dab426aa0839d382dff462e612294a6ab3f3b23e685505e84ab259db9e",  # noqa: E501
     "mission-revise-services-v1": "79b95ead6e1112105254be7c394c3c420011f0a0e134ae705253b56f989a715a",  # noqa: E501
     "mission-write-services-v1": "d6ad92c98d7cdb5fbdab170b24bfb7a5a35c638e83280dd9eaabbd3ff566ed4b",
     "mission-calls-v1": "cfc803a5d9dd9efd9832b1f26fc852fc7a4a83f3347907a55508962f9068ea77",
     "mission-emails-v1": "08f8dae23308982e013322aba3af61b52afcced782a2963063a0bf6af6b8649f",
     "mission-read-v2": "62964e4f73374586c5c76df00ddf2d58ff445aa10bd2f3dc47580c1d5785ca4b",
-    "mission-write-v6": "637f0a155b5701540c6340dd9f3e763fa4c626db05383ff54f6aaad3a4515095",
+    "mission-write-v7": "b38b6b7d3eb87754d71bcce36923994f83b6053706583ed917e9fb92e417ac74",
     "mission-recipe-v2": "c7cc2cfa0cb146860196e7e8bd4df6847b8ab3074309af060a3b758328a6a581",
     "mission-revise-v2": "e4a562b2c51ad02435f5562fb47e9a865d2f97d8504c7628e2e6ebc59187a222",
     "mission-opinion-v2": "8e581c90fbba68f9422f7052f3ddad7d4231171c5e69222cd60af9a2b6650ad9",

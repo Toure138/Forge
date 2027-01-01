@@ -237,16 +237,16 @@ function Choices({
 }) {
   const all = offersUnknown ? [...choices, UNKNOWN] : choices
   return (
-    <ul className="flex flex-wrap gap-2">
+    <ul className="grid w-fit max-w-full gap-2">
       {all.map((choice) => (
-        <li key={choice} className="max-w-full">
+        <li key={choice}>
           <button
             type="button"
             aria-disabled={busy}
             onClick={() => {
               if (!busy) onChoose(choice)
             }}
-            className={`${BUTTON} max-w-full text-left whitespace-normal wrap-anywhere`}
+            className={`${BUTTON} w-full justify-start text-left whitespace-normal wrap-anywhere`}
           >
             {choice}
           </button>

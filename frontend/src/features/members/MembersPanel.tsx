@@ -160,7 +160,7 @@ function MemberRow({
               value={role}
               disabled={busy}
               onChange={(e) => isRole(e.target.value) && setRole(e.target.value)}
-              className={`${SMALL_FIELD} max-split:w-28`}
+              className={`${SMALL_FIELD} max-split:w-32`}
             >
               {choices.map((r) => (
                 <option key={r} value={r}>
