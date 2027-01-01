@@ -49,7 +49,7 @@ Forge choisit donc, **avec des règles lisibles**, dit son choix, et laisse la p
 - **FR-2** : Un modèle rapide PEUT relever les faits (nombre de livrables, documents, calcul, fichier), mais NE DOIT pas choisir : la règle décide. S'il échoue ou se contredit, « Question sur documents » est choisi (Q1). *(Spec 058, FR-8 : sans base ni fichier, et si rien ne dit qu'il en faut, la réponse est directe.)*
 - **FR-3** : Le choix DOIT être affiché avant la dépense principale, en une ligne : mode, modèle, coût maximal. Une réponse directe ou une question part aussitôt, comme aujourd'hui. Une analyse ou une Mission garde son accord.
 - **FR-4** : La personne DOIT pouvoir changer le mode ou le modèle en un geste, avant ou après, et retrouver « Automatique ». Un choix fait par elle l'emporte toujours.
-- **FR-5** : Le choix DOIT coûter moins de 0,002 $ et ajouter moins de 2 secondes.
+- **FR-5** : Le choix DOIT coûter moins de 0,002 $ et ajouter moins de 4 secondes, 2 d'habitude (2 au plus à l'origine : mesuré en vrai le 2027-01-01, le modèle n'y répondait presque jamais, et chaque demande attendait pour rien).
 
 ### Le modèle
 
@@ -94,7 +94,7 @@ Forge choisit donc, **avec des règles lisibles**, dit son choix, et laisse la p
 
 - **AC-1** (US-1, FR-1, FR-2) : **Pour chaque** ligne du tableau, avec les faits donnés par un modèle factice, le mode est celui de la règle. Un modèle factice absent, faux ou contradictoire donne « Question sur documents ».
 - **AC-2** (US-2, FR-3, FR-4) : Le choix, sa raison et son coût maximal s'affichent. Un changement fait par Carole l'emporte, et « Automatique » revient d'un geste.
-- **AC-3** (FR-5) : Le relevé des faits tient dans sa limite de longueur, donc de coût, et une réponse lente est abandonnée à 2 secondes au profit de la règle de repli.
+- **AC-3** (FR-5) : Le relevé des faits tient dans sa limite de longueur, donc de coût, et une réponse lente est abandonnée à 4 secondes au profit de la règle de repli.
 - **AC-4** (US-3, FR-6, FR-7) : Bob range trois modèles ; chaque tâche reçoit la force prévue, visible dans le plan. Sans rangement, un seul modèle sert.
 - **AC-5** (FR-8, FR-10) : Une tâche en échec est refaite une fois plus haut seulement si le coût était prévu ; la dépense ne dépasse jamais le maximum.
 - **AC-6** (US-4, FR-9) : **Pour chaque** cas (modèle retiré, non permis pour le confidentiel, en panne, incapable), aucun autre modèle n'est utilisé en silence.

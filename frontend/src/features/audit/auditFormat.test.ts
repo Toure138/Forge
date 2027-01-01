@@ -341,7 +341,7 @@ describe('actions agent.*', () => {
     })
 
     expect(targetLabel(event(AGENT_ID))).toBe('Assistant 0a1b2c3d')
-    expect(targetLabel(event('assistant'))).toBe('Assistant assistant')
+    expect(targetLabel(event('assistant'))).toBe('Assistant')
     // Spec 018: a workflow by the start of its id, never by its name.
     expect(targetLabel({ ...event(AGENT_ID), target_type: 'workflow' })).toBe('Workflow 0a1b2c3d')
   })

@@ -78,7 +78,7 @@ def get_chat_model(entry: ModelEntry, settings: Settings) -> BaseChatModel:
                 api_key=_key(settings.anthropic_api_key),
                 max_tokens=max_tokens,
                 thinking={"type": "adaptive"},
-                output_config={"effort": settings.llm_effort},
+                output_config={"effort": entry.reasoning or settings.llm_effort},
                 streaming=True,
                 **_optional(base_url=settings.anthropic_base_url, max_retries=entry.max_retries),
             )

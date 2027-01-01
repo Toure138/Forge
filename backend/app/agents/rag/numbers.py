@@ -108,6 +108,15 @@ _DIGITS: Final = (
     r"[0-9]{1,3}(?P<by>[ .,])[0-9]{3}(?:(?P=by)[0-9]{3})*(?![0-9])(?:(?!(?P=by))[.,][0-9]+)?"
     r"|[0-9]+(?:[.,][0-9]+)?"
 )
+_BETWEEN: Final = r"[^0-9=\u00d7*+\u2212|]{0,30}?"
+_OPERATION: Final = re.compile(
+    # Of two numbers: not the end of a longer one.
+    r"(?<![\u00d7x+\u2212])(?<![\u00d7x+\u2212] )(?<![\w.,])"
+    rf"(?P<one>{_DIGITS.replace('by', 'by1')}){_BETWEEN} ?(?P<sign>[\u00d7x*+\u2212\u2013-])"
+    rf" ?(?P<other>{_DIGITS.replace('by', 'by2')}){_BETWEEN} ?= ?"
+    rf"(?P<result>{_DIGITS.replace('by', 'by3')})(?![0-9])"
+)
+_TIMES: Final = 366  # days, months, people: how many times
 _ONLY_DIGITS: Final = str.maketrans("", "", " .,-")
 _ONLY_SEPARATORS: Final = str.maketrans("", "", "0123456789")
 _AMBIGUOUS: Final = re.compile(r"[1-9][0-9]{0,2}[.,][0-9]{3}")
@@ -136,16 +145,32 @@ def number_of(text: str) -> Number | None:
 def _value_of(digits: str) -> tuple[bool, Decimal | None]:
     """Whether `digits` is a number, and its value if there is only one reading."""
     separators = digits.translate(_ONLY_SEPARATORS)
-    if len(digits) - len(separators) > MAX_DIGITS:
-        return False, None
     if _AMBIGUOUS.fullmatch(digits):
         return True, None
     is_decimal = separators[-1:] in (".", ",") and separators.count(separators[-1]) == 1
     whole, _, rest = digits.rpartition(separators[-1]) if is_decimal else (digits, "", "")
     whole = whole.translate(_ONLY_DIGITS)
+    # A longer one is a code, not an amount. The decimals say nothing of it: a rate may have many.
+    if len(whole) > MAX_DIGITS:
+        return False, None
     if len(whole) > 1 and whole.startswith("0"):
         return False, None
     return True, Decimal(f"{whole}.{rest}" if rest else whole)
+
+
+def worked_out(text: str) -> Iterator[Decimal]:
+    """The results of the operations written whole in a line, `80 000 FCFA * 12 = 960 000 FCFA`,
+    when they are right; with the small whole number of a product, which no source writes."""
+    for found in _OPERATION.finditer(text.translate(_BLANKS)):
+        one, other, result = (_value_of(found[name])[1] for name in ("one", "other", "result"))
+        if one is None or other is None or result is None:
+            continue
+        is_product = found["sign"] in "\u00d7x*"
+        right = one * other if is_product else one + (other if found["sign"] == "+" else -other)
+        if right == result:
+            yield result
+            if is_product and other <= _TIMES and other == other.to_integral_value():
+                yield other
 
 
 def _unit_of_cell(before: str, after: str) -> Unit | None:

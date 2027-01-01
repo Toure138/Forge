@@ -1062,6 +1062,15 @@ function subjectName(
 
 const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
+/** The agents of Forge, as the other screens name them. An unknown one keeps its key. */
+const BUILT_IN: Readonly<Record<string, string>> = {
+  rag: 'Documents',
+  analyst: 'Analyste',
+  mission: 'Mission',
+  photo: 'Photo en tableau',
+  forge: 'Forge',
+}
+
 /**
  * "Membre 1a2b3c4d": the type, and the start of the id (the full id is in the title); a member
  * named by `subject` shows their name instead (T087).
@@ -1076,7 +1085,8 @@ export function targetLabel(event: AuditEvent): string {
   }
   // A built-in agent is named (`assistant`); a configured one has an id (spec 009).
   if (event.target_type === 'agent' && !UUID_PATTERN.test(event.target_id)) {
-    return `${type} ${event.target_id}`
+    if (event.target_id === 'assistant') return type
+    return `${type} ${BUILT_IN[event.target_id] ?? event.target_id}`
   }
   return `${type} ${event.target_id.slice(0, 8)}`
 }

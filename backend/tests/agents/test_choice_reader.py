@@ -68,8 +68,8 @@ async def test_a_slow_answer_is_given_up(monkeypatch: pytest.MonkeyPatch) -> Non
     assert reader.MAX_SECONDS == 0.05
 
 
-def test_two_seconds_at_most() -> None:
-    assert SECONDS == 2
+def test_four_seconds_at_most() -> None:
+    assert SECONDS == 4
 
 
 @pytest.mark.parametrize("request_text", ["Compare", "é" * 100_000, '"' * 100_000])
@@ -84,7 +84,7 @@ def test_the_most_a_call_can_cost_is_under_the_limit(request_text: str) -> None:
         size = input_bytes(prompts.choice_messages(request_text), [RecordFacts])
         assert reserved_micros(capped, size) <= reader.MAX_MICROS == 3_000
         assert reader.LEAST_OUTPUT <= capped.max_output_tokens <= reader.MOST_OUTPUT
-        assert capped.reasoning in ("low", None)
+        assert capped.reasoning == "low"
     assert "anthropic:claude-haiku-5-5" in asked
     assert "google_genai:gemini-4-carbon" not in asked
     if request_text == "Compare":

@@ -286,11 +286,12 @@ def test_rephrase_receives_the_question_alone() -> None:
 # the version changes with it (plan, « Note après T052 »).
 # `rag-v3` (spec 008): the two requests that write the text of a search; the answer's texts and
 # messages are those of `rag-v2`.
-PROMPT_FINGERPRINT = "1241642436cd24f00c2d775641c9d54cd3c20e5fe2998ec44d3b52eb5c805dd0"
+# `rag-v4` (spec 061): a question clear on its own is searched as it is written.
+PROMPT_FINGERPRINT = "eac2015958a789f28dc69bdb3bd5dd9ac0331d60cdaacca8dfed99df665636ce"
 
 
-def test_prompt_version_is_rag_v3() -> None:
-    assert RAG_PROMPT_VERSION == "rag-v3"
+def test_prompt_version_is_rag_v4() -> None:
+    assert RAG_PROMPT_VERSION == "rag-v4"
     texts = "\0".join(
         (
             RAG_PROMPT_VERSION,
@@ -318,7 +319,7 @@ def test_the_rules_of_spec_061_are_pinned() -> None:
         name: hashlib.sha256(text.encode()).hexdigest()[:16] for name, text in texts.items()
     } == {
         "about-rule-v1": "2d48ff3faf1383bc",
-        "calculation-rule-v2": "3f9cd9d7773bf4a9",
+        "calculation-rule-v3": "d01f5364565cacfe",
     }
     assert prompts.ABOUT_RULE in str(_messages(about=True)[0].content)
     assert prompts.ABOUT_RULE not in str(_messages()[0].content)

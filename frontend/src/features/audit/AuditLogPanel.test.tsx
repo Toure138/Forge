@@ -194,7 +194,7 @@ describe('AuditLogPanel', () => {
       name: /Exécution d'assistant/,
     })
     expect(completed).toHaveTextContent('Carole')
-    expect(completed).toHaveTextContent('Assistant assistant')
+    expect(completed).not.toHaveTextContent('Assistant assistant')
     expect(completed).toHaveTextContent('Réussi')
     expect(completed).toHaveTextContent('Modèle : google_genai:gemini-3.5-flash (Google)')
     expect(completed).toHaveTextContent('Mode : en flux')
@@ -958,7 +958,7 @@ describe('AuditLogPanel (spec 004)', () => {
     await screen.findByRole('table', { name: "Journal d'audit" })
 
     const [run, search] = within(table()).getAllByRole('row').slice(1)
-    expect(run).toHaveTextContent('Assistant rag')
+    expect(run).toHaveTextContent('Assistant Documents')
     expect(run).toHaveTextContent('Eve')
     for (const line of [
       'Modèle : ollama:qwen3:1.7b (Local (Ollama))',

@@ -29,6 +29,10 @@ Chemins : `G` = `backend/tests/agents/`, `A` = `backend/tests/api/`, `M` = `back
 - **Aucun vrai modèle.** Ni la justesse des faits relevés, ni l'économie réelle. FR-11, FR-12 et FR-13 attendent trois campagnes payantes, chacune avec l'accord de l'utilisateur.
 - « Automatique » n'est donc **pas** l'agent par défaut, et les trois réglages du contexte restent éteints.
 
+## Essai réel du 2027-01-01
+
+Le relevé des faits ne servait presque jamais : Claude Haiku 5.5 répond en 2,2 à 4,1 secondes, et il était abandonné à 2. Chaque demande attendait donc 2 secondes pour rien. L'appel demande maintenant le moins de raisonnement possible (2,1 secondes d'habitude, 2,9 au plus sur 12 appels) et la limite passe à 4 secondes. Les faux modèles des tests, immédiats, ne pouvaient pas le montrer.
+
 ## Écarts acceptés
 
 - « Automatique » ne prend ni fichier joint ni serveur externe : ces demandes passent par « Documents » ou « Assistant ». La 040 les réunit.

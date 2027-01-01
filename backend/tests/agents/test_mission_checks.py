@@ -66,6 +66,12 @@ GOOD_TABLE = f"| Contrat | Prix |\n| --- | --- |\n| Acme | 1 200 € [{A}] |"
          [(0, "wrong_number")]),
         (f"Signé [{B}].\n\nLe prix est de 1 300 € [{A}].\n@1 {B}", PRICE,
          [(None, "wrong_number")]),
+        # One operation written whole, and right: its result is no number of the source.
+        (f"Sur 2 ans : 1 200 € \u00d7 2 = 2 400 € [{A}]. Soit 2 400 € [{A}].\n@1 {A}", PRICE, []),
+        (f"{GOOD_TABLE}\n| Écart | 1 200 € \u2212 350 = 850 € [{A}][{B}] |\n@1 {A}", TABLE, []),
+        (f"Sur deux ans : 1 200 € \u00d7 2 = 2 500 € [{A}].\n@1 {A}", PRICE, [(0, "wrong_number")]),
+        (f"Sur deux ans : 1 300 € \u00d7 2 = 2 600 € [{A}].\n@1 {A}", PRICE, [(0, "wrong_number")]),
+        (f"1 200 € \u00d7 2 \u00d7 3 = 7 200 € [{A}].\n@1 {A}", PRICE, [(0, "wrong_number")]),
         # The form that was asked.
         (f"Le prix est de 1 200 € [{A}].\n@1 {A}", TABLE, [(0, "form")]),
         (f"{GOOD_TABLE}\n\nSigné [{B}].\n@1 {B}", TABLE, [(0, "form")]),

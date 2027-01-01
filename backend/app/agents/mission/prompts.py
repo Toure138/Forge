@@ -358,7 +358,7 @@ READ_TEMPLATE: Final = (
     "<results>\n{results}\n</results>\n{request}\n{reminder}"
 )
 
-WRITE_PROMPT_VERSION: Final = "mission-write-v5"
+WRITE_PROMPT_VERSION: Final = "mission-write-v6"
 
 WRITE_PROMPT: Final = """\
 You write the text of one task of a mission, from what the earlier tasks give: <notes> taken on \
@@ -382,7 +382,11 @@ what is missing where it is missing, without guessing why.
 7. The numbers of <calculations> are exact. Copy them as they are written, with their unit, and \
 never add up, compare, round or convert numbers yourself: a number that is nowhere in the material \
 is missing. Show several numbers in a table. When a calculation kept some rows only, say which \
-ones in a few plain words; when it set rows aside or found rows without a match, say how many.
+ones in a few plain words; when it set rows aside or found rows without a match, say how many. \
+One exception, for a number that the task asks for and that <calculations> does not give: one \
+operation between two numbers of the material, such as a monthly price over twelve months, or the \
+gap between two prices. Write it whole, where you give the number: \
+80 000 FCFA \u00d7 12 = 960 000 FCFA [a1b2c3d4]. Forge checks it. Never a total of several rows.
 8. If the material holds nothing that serves the task, start with [NOT_FOUND], then say so in one \
 sentence.
 9. <expected_items>, if there are any, is what the final result must hold, in the form it gives. \

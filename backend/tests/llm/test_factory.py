@@ -125,6 +125,13 @@ def test_fixed_settings_applied_claude() -> None:
     assert model.streaming is True
 
 
+def test_a_short_call_to_claude_asks_for_less_reasoning() -> None:
+    entry = dataclasses.replace(_entry("anthropic"), reasoning="low")
+    model = get_chat_model(entry, _settings(llm_effort="high"))
+    assert isinstance(model, ChatAnthropic)
+    assert model.output_config == {"effort": "low"}
+
+
 def test_fixed_settings_applied_gemini() -> None:
     model = get_chat_model(_entry("google_genai"), _settings())
     assert isinstance(model, ChatGoogleGenerativeAI)

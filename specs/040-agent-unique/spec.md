@@ -120,7 +120,7 @@ L'utilisateur veut **un seul agent, capable de piloter tout le système**. La pe
 
 ## Exigences non fonctionnelles
 
-- **Rapidité** : une question simple n'est pas ralentie de plus de 2 secondes par rapport à l'agent Documents.
+- **Rapidité** : une question simple n'est pas ralentie de plus de 4 secondes, 2 d'habitude, par rapport à l'agent Documents.
 - **Qualité** : avant de devenir l'écran d'accueil pour tous, l'agent est mesuré sur les 40 demandes de la 038, complétées par 20 demandes d'action. Aucune action fausse n'est tolérée ; une action non trouvée l'est.
 - **Taille** : 30 tâches au plus. Sinon, « Préparer un agent » et « Retrouver » passent dans une autre spec.
 

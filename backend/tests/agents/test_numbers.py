@@ -48,6 +48,9 @@ def read(text: str) -> Number:
         ("12 contrats", "12"),
         ("1 200 € HT / mois", "1200"),
         ("123456789012345", "123456789012345"),
+        # A rate of a public file: its decimals do not make it a code.
+        ("0.24474425601779834", "0.24474425601779834"),
+        ("609.699566455219123", "609.699566455219123"),
     ],
 )
 def test_number_of_a_cell(text: str, value: str) -> None:

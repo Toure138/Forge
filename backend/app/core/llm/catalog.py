@@ -69,7 +69,8 @@ class ModelEntry:
     cost: ModelCost | None  # set for "per_token" only: never a figure that is not confirmed
     data_destination: DataDestination
     refused_settings: frozenset[GenerationSetting]
-    # Provider-specific reasoning level fixed by the platform. Not for Claude (`LLM_EFFORT`).
+    # Provider-specific reasoning level fixed by the platform. None for Claude: `LLM_EFFORT`,
+    # unless a short call asks for less (the facts of a request).
     reasoning: str | bool | None
     retired: bool = False
     # SDK retries on the SAME model; None = the SDK's default. At Google it counts TOTAL attempts.

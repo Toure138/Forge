@@ -8,10 +8,11 @@ import { OpenedSource } from './openedSource'
 import { type Inline, plainText } from './readAnswer'
 import { withOpenedSentence } from './sentence'
 import type { Views } from './views'
+import { wholeNumbers } from './wholeNumbers'
 
 /** One component for each kind of text in a line (see `Views`). */
 const INLINES: Views<Inline> = {
-  text: ({ node }) => node.text,
+  text: ({ node }) => wholeNumbers(node.text),
   strong: ({ node }) => (
     <strong>
       <Inlines nodes={node.children} />

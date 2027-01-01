@@ -11,6 +11,9 @@ said: a small number without a unit, a year, a date and the row of a total are n
 
 A text written from a calculation has no such doubt (spec 035, plan P7): Forge has every number, so
 the row of a total, the small numbers of a table and a number without a source are checked too.
+
+A writer may make one operation between two numbers, if it is written whole: its result is right
+when the operation is, and its two numbers are looked for like the others.
 """
 
 import re
@@ -29,6 +32,7 @@ from app.agents.rag.numbers import (
     numbers_in,
     numbers_written,
     unit_of_header,
+    worked_out,
 )
 from app.agents.rag.tables import Table, read_tables
 from app.schemas.missions import (
@@ -98,7 +102,7 @@ def check(
     of a calculation and all that its numbers may come from."""
     numbers = {short_id(citation.chunk_id): citation.n for citation in answer.citations}
     numbers |= {id.lower(): n for n, (id, _) in calculated.items()}
-    text = _Text(answer.answer, answer.citations, calculated)
+    text = _Text(answer.answer, answer.citations, calculated, operations=True)
     wrong = text.wrong_numbers()
     findings: list[Finding] = []
     blamed: set[int] = set()
@@ -174,12 +178,16 @@ class _Text:
         text: str,
         citations: Sequence[Citation],
         calculated: Mapping[int, tuple[str, str]] = _NONE,
+        *,
+        operations: bool = False,
     ) -> None:
         self._passages = {citation.n: citation.text for citation in citations}
         self._passages |= {n: passage for n, (_, passage) in calculated.items()}
         self._calculated = frozenset(calculated)
         self._tables = read_tables(text, self._passages)
         self._lines = list(_outside(text, self._tables))
+        lines = _SOURCE.sub(" ", text).split("\n") if operations else []
+        self._worked_out = {value for line in lines for value in worked_out(line)}
 
     def has(self, form: str, sources: Iterable[int]) -> bool:
         """Whether one of `sources` is cited in this form."""
@@ -224,7 +232,9 @@ class _Text:
         read = {n: numbers_in(self._passages[n], values) for n, values in wanted.items()}
         for found in numbers:
             sources = found.sources or everything
-            yield found, any(is_among(found.number, read.get(n, {})) for n in sources)
+            value = found.number.value
+            worked = value is not None and abs(value) in self._worked_out
+            yield found, worked or any(is_among(found.number, read.get(n, {})) for n in sources)
 
     def _cited(self, line: str) -> frozenset[int]:
         return frozenset(int(n) for n in _SOURCE.findall(line) if int(n) in self._passages)

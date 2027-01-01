@@ -316,7 +316,7 @@ describe('TableBlock', () => {
     await user.click(screen.getByRole('button', { name: 'Voir en indicateurs, tableau 1' }))
     expect(screen.getAllByRole('term').map((one) => one.textContent)).toEqual(['Sud', 'Est', '=Nord'])
     await user.click(screen.getByRole('button', { name: 'Voir le tableau 1' }))
-    expect(rowsOf(1).map((row) => row.textContent)).toEqual(['Sud950 € [2]', 'Est1 000 € [2]', '=Nord1 200 € [1]'])
+    expect(rowsOf(1).map((row) => row.textContent)).toEqual(['Sud950 € [2]', 'Est1\u00a0000 € [2]', '=Nord1\u00a0200 € [1]'])
     expect(screen.getByText('Trié par Loyer, ordre croissant')).toBeVisible()
   })
 

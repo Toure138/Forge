@@ -39,7 +39,7 @@ from tests.services.test_hybrid_search import sense_only_ranks
 from tests.services.test_search import unit
 
 SEARCH = "/api/knowledge-bases/search"
-PROMPT_VERSION = "rag-v3"  # FR-9: the search never changes the prompt (v3: spec 008)
+PROMPT_VERSION = "rag-v4"  # FR-9: the search never changes the prompt (v4: spec 061)
 
 
 def near(rank: int) -> list[float]:

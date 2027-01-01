@@ -28,6 +28,18 @@ Dans une fenêtre, les conversations étaient justes, mais une mission comptait 
 
 Une mission juste se disait parfois incomplète : son plan s'imposait une vérification (« égal à la somme de tous les versements »), ou l'avis doutait d'un nombre déjà contrôlé. Les deux consignes sont corrigées. Après cela, deux résumés sur sept se disaient encore incomplets : l'erreur reste du côté prudent.
 
+## Tous les écrans, en vrai, le 2027-01-01
+
+Une fenêtre visible, Claude Haiku 5.5, des données inventées, la vraie lecture des fichiers ; la recherche par le sens était simulée. Sept défauts, corrigés :
+
+- une remarque donnait une fausse raison d'écarter une ligne (« non marquée Payé ») ;
+- 3 955 lignes lisibles d'un fichier public étaient dites illisibles : le zéro de « 0,2447… » comptait parmi les 15 chiffres ;
+- une mission juste se disait incomplète quand elle écrivait un petit calcul (« 80 000 × 12 = 960 000 »). Une opération juste, écrite en entier, entre deux nombres des documents, est maintenant admise ;
+- une question claire seule était parfois rattachée au sujet d'avant, et rendait 0. Après correction de la consigne : 100 reformulations justes sur 100 ;
+- le journal d'activité nommait des agents internes ;
+- un nombre (« 61 800 ») pouvait être coupé entre deux lignes ;
+- le choix automatique du mode n'aboutissait presque jamais : voir la revue de la spec 038.
+
 ## Limites connues
 
 - Reconnaître un calcul ou une question sur l'assistant dépend du modèle.

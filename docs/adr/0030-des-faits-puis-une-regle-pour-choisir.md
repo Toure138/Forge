@@ -12,7 +12,7 @@ La personne doit choisir l'agent et le modèle avant d'écrire. Se tromper coût
 ## Décision
 
 1. **Le modèle relève, la règle choisit.** Un appel court rend sept faits fermés (documents nécessaires, nombre de documents, livrables, étapes, calcul, fichier, web, clarté). Il ne connaît ni les modes, ni les modèles. Une fonction pure, versionnée, choisit le mode. Faits absents, illisibles ou contradictoires : « Question sur documents ».
-2. **L'appel n'a lieu que si son maximum tient sous 0,002 $**, et dure 2 secondes au plus.
+2. **L'appel n'a lieu que si son maximum tient sous 0,002 $**, et dure 4 secondes au plus (2 à l'origine ; mesure du 2027-01-01 : Claude Haiku 5.5 répond en 2,1 secondes, 2,9 au plus, avec l'effort le plus bas).
 3. **Trois rangs, fixés par l'organisation** : rapide, équilibré, fort. Un rang est un identifiant de modèle permis. Vide, il vaut le modèle par défaut. Un rang n'ouvre aucun droit : il passe par `decide()`, comme un modèle demandé par la personne, avec les refus d'aujourd'hui.
 4. **Le modèle suit la tâche, dans les Missions.** Une règle pure donne le rang de chaque tâche. Le plan montre le modèle de chacune, l'empreinte de l'accord les contient, et le coût maximal est calculé avec eux.
 5. **Le prix suit le modèle appelé.** `MeteredModel` connaît son entrée ; `Meter` s'en sert pour réserver et compter. Aucun autre endroit ne choisit un prix.

@@ -36,7 +36,8 @@ REQUIRED_CAPABILITIES: Final[frozenset[Capability]] = frozenset({"tools"})
 # What is set aside for the call, which counts a token for each byte: about four times what is
 # written. What it really costs stays under the 0.002 $ of FR-5.
 MAX_MICROS: Final = 3_000
-MAX_SECONDS: Final = 2.0
+# Measured on 2027-01-01 with Claude Haiku 5.5 at its lowest effort: 2.1 s, 2.9 s at most of twelve.
+MAX_SECONDS: Final = 4.0
 MOST_OUTPUT: Final = 1_000  # tokens, the reasoning included
 LEAST_OUTPUT: Final = 100  # below, the facts would not fit
 
@@ -62,8 +63,9 @@ def _capped(
     left = int((MAX_MICROS - given) / Decimal(str(entry.cost.output_usd_per_mtok)))
     if left < LEAST_OUTPUT:
         return None
-    # Google and OpenAI fix the reasoning in the catalog: the least of it here.
-    light = dataclasses.replace(entry, reasoning="low" if entry.reasoning else entry.reasoning)
+    # The least reasoning: these facts are short, and the person waits for them.
+    reasons = entry.provider == "anthropic" or entry.reasoning
+    light = dataclasses.replace(entry, reasoning="low" if reasons else entry.reasoning)
     return bounded(light, min(left, MOST_OUTPUT))
 
 
