@@ -1296,6 +1296,7 @@ UNSAFE_ROUTES_REVIEWED: frozenset[tuple[str, str]] = frozenset(
         # Spec 024: organization tool servers and a personal confirmation, never the model catalog.
         ("POST", "/api/tool-servers"),
         ("POST", "/api/tool-servers/registry/update"),  # spec 054
+        ("POST", "/api/tool-servers/discovery"),  # spec 062
         ("PATCH", "/api/tool-servers/{server_id}"),
         ("DELETE", "/api/tool-servers/{server_id}"),
         ("PUT", "/api/tool-servers/{server_id}/secret"),
@@ -1546,6 +1547,7 @@ def test_tool_server_admin_routes_declare_expected_permissions() -> None:
     expected = of_everyone.keys() | {
         ("GET", "/api/tool-servers/registry"),
         ("POST", "/api/tool-servers/registry/update"),
+        ("POST", "/api/tool-servers/discovery"),
         ("GET", "/api/tool-servers/manage"),
         ("POST", "/api/tool-servers"),
         ("PATCH", "/api/tool-servers/{server_id}"),

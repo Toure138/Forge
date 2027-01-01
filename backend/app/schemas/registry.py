@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.tool_servers import ToolServerState
 
@@ -50,3 +50,28 @@ class RegistryServers(BaseModel):
     total: int
     page: int
     has_more: bool
+
+
+class DiscoverySearch(BaseModel):
+    """What an administrator looks for, in their own words, sent to Hugging Face (spec 062)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    words: str = Field(min_length=2, max_length=200)
+
+
+class DiscoveredServer(BaseModel):
+    """A tool published at Hugging Face. Its texts come from whoever published it."""
+
+    name: str
+    title: str
+    description: str
+    url: str
+    host: str
+    state: RegistryServerState
+    # Mine, once added.
+    server_id: UUID | None
+
+
+class DiscoveredServers(BaseModel):
+    servers: list[DiscoveredServer]

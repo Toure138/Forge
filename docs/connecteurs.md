@@ -20,7 +20,7 @@ La liste de ce que Forge peut utiliser, et de ce qu'il ne peut pas encore. Les n
 | `postgresql` | PostgreSQL, base de l'organisation | Adaptateur Forge, rôle en lecture seule | Lire les tables ouvertes ; l'adresse de la personne est transmise à la base | Aperçu, filtres, résumé, prendre des lignes | Oui | Le 2026-12-31, sur un PostgreSQL 18 jetable avec TLS | Adresse permise par `DATA_SOURCE_HOSTS` ; [guide](bases-de-donnees.md) ; 20 000 lignes |
 | `supabase` | Supabase, base de l'organisation | Idem, sur sa base Postgres ; aucune clé d'API | Idem | Idem | Oui | Non : il faut un projet | Idem, et le certificat du projet |
 | `browser` | Votre navigateur, Forge | Extension Forge | Lire la page ouverte, au geste | Questionner une page, agir dessus | Oui | Non | Extension à installer ; permis par l'organisation |
-| `tool_server` | Serveurs de l'organisation | Serveurs MCP tiers, trouvés dans le registre officiel ou par leur adresse | Ceux ouverts par l'administrateur | Outils ouverts un par un ; ressources et consignes comptées, jamais lues | Oui | Registre : voir la [revue 054](../specs/054-registre-mcp/review.md). Serveur : non | Hôte permis par `MCP_ALLOWED_HOSTS` |
+| `tool_server` | Serveurs de l'organisation | Serveurs MCP tiers, trouvés dans le registre officiel, sur Hugging Face (062) ou par leur adresse | Ceux ouverts par l'administrateur | Outils ouverts un par un ; ressources et consignes comptées, jamais lues | Oui | Registre : voir la [revue 054](../specs/054-registre-mcp/review.md). Serveur : non | Hôte permis par `MCP_ALLOWED_HOSTS` |
 
 ## À brancher (specs 055 et 056)
 

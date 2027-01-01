@@ -217,6 +217,7 @@ def _application(world: World, clock: FakeClock, origin: str) -> Any:
         cookie_secure=False,
         app_base_url=origin,
         cors_origins=[origin],
+        mcp_discovery_enabled=False,  # it is asked live: nothing leaves this computer
         mcp_allowed_hosts=[HOST, NOTION, LINEAR],
         drive_token_encryption_key=Fernet.generate_key().decode(),
     )

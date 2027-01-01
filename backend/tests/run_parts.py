@@ -83,6 +83,7 @@ SECURITY: Final = (
     "api/test_attachment_calculations.py",  # spec 048
     "api/test_base_calculation_rights.py",  # spec 061
     "api/test_about_agent.py",  # spec 061
+    "api/test_tool_discovery.py",  # spec 062
     "api/test_photo_readings.py",
     "api/test_agent_favorites.py",  # spec 050
     "public_data",  # spec 051

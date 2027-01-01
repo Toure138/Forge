@@ -569,6 +569,10 @@ ROUTES_ADDED_BY_059: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/missions/{mission_id}/seen"),
     }
 )
+# Spec 062: a tool searched at Hugging Face.
+ROUTES_ADDED_BY_062: frozenset[tuple[str, str]] = frozenset(
+    {("POST", "/api/tool-servers/discovery")}
+)
 # Spec 053: a file of one's own Drive, and a source read again.
 ROUTES_ADDED_BY_053: frozenset[tuple[str, str]] = frozenset(
     {
@@ -708,6 +712,7 @@ def test_evaluation_stays_out_of_the_platform() -> None:
         | ROUTES_ADDED_BY_054
         | ROUTES_ADDED_BY_056
         | ROUTES_ADDED_BY_059
+        | ROUTES_ADDED_BY_062
         | ROUTES_ADDED_BY_043
         | ROUTES_ADDED_BY_040
     )

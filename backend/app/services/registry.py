@@ -14,7 +14,15 @@ from sqlalchemy.dialects.postgresql import insert
 from app.core.config import Settings
 from app.db import tables
 from app.db.context import RequestDb
-from app.schemas.registry import RegistryServer, RegistryServers, RegistryUpdate
+from app.registry.discovery import Found
+from app.schemas.registry import (
+    DiscoveredServer,
+    DiscoveredServers,
+    RegistryServer,
+    RegistryServers,
+    RegistryServerState,
+    RegistryUpdate,
+)
 from app.tool_servers.state import state_of
 
 SERVERS = tables.registry_servers
@@ -64,6 +72,40 @@ def _found(words: str) -> list[ColumnElement[bool]]:
     ]
 
 
+async def _mine(db: RequestDb, urls: Sequence[str]) -> dict[str, Any]:
+    """By address, the servers that this organization has added."""
+    mine = select(MINE).where(MINE.c.organization_id == db.organization_id, MINE.c.url.in_(urls))
+    return {row["url"]: row for row in (await db.connection.execute(mine)).mappings()}
+
+
+def _state(own: Any, host: str, allowed: Sequence[str], now: datetime) -> RegistryServerState:
+    if own is not None:
+        return state_of(own, allowed, now)
+    return "verified" if host in allowed else "discovered"
+
+
+async def found_online(
+    db: RequestDb, settings: Settings, found: Sequence[Found], now: datetime
+) -> DiscoveredServers:
+    """The tools that Hugging Face gave (spec 062), and what each one is here."""
+    mine, allowed = await _mine(db, [one.url for one in found]), settings.mcp_allowed_hosts
+    return DiscoveredServers(
+        servers=[
+            DiscoveredServer(
+                name=one.name,
+                title=one.title,
+                description=one.description,
+                url=one.url,
+                host=one.host,
+                state=_state(own, one.host, allowed, now),
+                server_id=None if own is None else own["id"],
+            )
+            for one in found
+            for own in [mine.get(one.url)]
+        ]
+    )
+
+
 async def search(
     db: RequestDb, settings: Settings, words: str, page: int, now: datetime
 ) -> RegistryServers:
@@ -92,26 +134,11 @@ async def search(
         .order_by(SERVERS.c.name)
     ):
         same.setdefault(url, []).append(name)
-    mine: dict[str, Any] = {
-        row["url"]: row
-        for row in (
-            await db.connection.execute(
-                select(MINE).where(
-                    MINE.c.organization_id == db.organization_id, MINE.c.url.in_(urls)
-                )
-            )
-        ).mappings()
-    }
+    mine = await _mine(db, urls)
     servers = []
     for row in rows:
         own = mine.get(row["url"])
-        state = (
-            state_of(own, allowed, now)
-            if own is not None
-            else "verified"
-            if row["host"] in allowed
-            else "discovered"
-        )
+        state = _state(own, row["host"], allowed, now)
         servers.append(
             RegistryServer(
                 name=row["name"],

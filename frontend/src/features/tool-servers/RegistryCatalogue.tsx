@@ -10,7 +10,7 @@ import { formatDate, formatDateTime } from '../../lib/format'
 import { BADGE, FIELD, MAIN_BUTTON, QUIET_BUTTON, SMALL_BUTTON } from '../agents/styles'
 import { type Asked, PickDialog, Shown, StepTitle } from '../applications/PickDialog'
 import { Icon } from '../layout/Icon'
-import { count, STATE_COLORS, STATE_LABELS } from './serverWords'
+import { count, nextStep, STATE_COLORS, STATE_LABELS } from './serverWords'
 
 const PROBLEMS = {
   unreachable: 'Le registre ne répond pas.',
@@ -185,22 +185,11 @@ export function RegistryCatalogue({
   )
 }
 
-function nextStep({ state, host }: RegistryServer): string {
-  switch (state) {
-    case 'discovered':
-      return `L'exploitant de Forge doit d'abord permettre ${host}.`
-    case 'verified':
-      return 'Tous ses outils arrivent fermés.'
-    default:
-      return 'Déjà dans votre organisation.'
-  }
-}
-
 export function State({ state }: { state: RegistryServer['state'] }) {
   return <span className={`${BADGE} ${STATE_COLORS[state]}`}>{STATE_LABELS[state]}</span>
 }
 
-function Fact({ name, value }: { name: string; value: string }) {
+export function Fact({ name, value }: { name: string; value: string }) {
   return (
     <>
       <dt className="text-muted">{name}</dt>

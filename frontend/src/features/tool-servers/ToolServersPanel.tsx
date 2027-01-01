@@ -10,6 +10,7 @@ import {
 } from '../agents/styles'
 import { AuthorizeAt } from '../applications/Authorize'
 import { Icon } from '../layout/Icon'
+import { DiscoveryCatalogue } from './DiscoveryCatalogue'
 import { FirstTools } from './FirstTools'
 import { RegistryCatalogue, State } from './RegistryCatalogue'
 import { count } from './serverWords'
@@ -147,7 +148,7 @@ export function ToolServersPanel({ orgId, plug }: { orgId: string; plug?: Plugga
   const [adding, setAdding] = useState<{ start: ServerStart | null } | null>(
     plug === undefined ? null : { start: plug },
   )
-  const [isSearching, setIsSearching] = useState(false)
+  const [searching, setSearching] = useState<'registry' | 'hugging-face' | null>(null)
   const isFull = data !== null && data.servers.length >= data.max_servers
   return <div className="space-y-4">
       {error && <p role="alert" className="text-danger">{error}</p>}
@@ -158,11 +159,14 @@ export function ToolServersPanel({ orgId, plug }: { orgId: string; plug?: Plugga
         {adding === null && <div className="flex flex-wrap gap-2">
           {data.available && <button type="button" className={MAIN_BUTTON} disabled={busy || isFull}
             onClick={() => setAdding({ start: null })}><Icon name="add" />Ajouter</button>}
-          <button type="button" className={BUTTON} onClick={() => setIsSearching(true)}>Chercher dans le registre</button>
+          <button type="button" className={BUTTON} onClick={() => setSearching('registry')}>Chercher dans le registre</button>
+          <button type="button" className={BUTTON} onClick={() => setSearching('hugging-face')}>Chercher sur Hugging Face</button>
         </div>}
-        {isSearching && <RegistryCatalogue orgId={orgId} onClose={() => setIsSearching(false)}
-          onAdd={({ title, url, name }) => { setIsSearching(false); setAdding({ start: { name: title, url, registryName: name } }) }} />}
-        {adding !== null && data.available && <ToolServerForm key={adding.start?.registryName ?? adding.start?.name} start={adding.start ?? undefined}
+        {searching === 'registry' && <RegistryCatalogue orgId={orgId} onClose={() => setSearching(null)}
+          onAdd={({ title, url, name }) => { setSearching(null); setAdding({ start: { name: title, url, registryName: name } }) }} />}
+        {searching === 'hugging-face' && <DiscoveryCatalogue orgId={orgId} onClose={() => setSearching(null)}
+          onAdd={({ title, url }) => { setSearching(null); setAdding({ start: { name: title, url } }) }} />}
+        {adding !== null && data.available && <ToolServerForm key={adding.start?.registryName ?? adding.start?.url ?? adding.start?.name} start={adding.start ?? undefined}
           busy={busy} redirectUri={data.redirect_uri} appNeeded={code === 'tool_server_app_needed'} onCancel={() => setAdding(null)}
           onSave={async (value) => {
             const ok = await run(() => createToolServer(orgId, value))

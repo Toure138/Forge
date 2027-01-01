@@ -257,6 +257,8 @@ const MESSAGES: Readonly<Record<string, string>> = {
   tool_server_limit_reached: 'Le nombre maximal de connecteurs est atteint.',
   tool_server_url_invalid: 'Saisissez une adresse HTTPS valide.',
   tool_server_host_not_allowed: 'Cet hôte n’est pas autorisé.',
+  discovery_unavailable: 'Hugging Face ne répond pas. Réessayez plus tard.',
+  discovery_disabled: "Cette recherche est coupée dans la configuration de l'installation.",
   tool_server_unreachable: 'Forge n’a pas pu joindre ce serveur.',
   tool_server_incompatible: 'Le serveur n’utilise pas une version MCP compatible.',
   tool_server_unauthorized: 'Le serveur refuse l’autorisation. Vérifiez le secret.',

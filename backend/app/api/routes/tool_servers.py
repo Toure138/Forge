@@ -21,8 +21,11 @@ from app.auth.people import SessionPrincipal
 from app.core.authz import OrgContext, require, require_authenticated
 from app.core.config import Settings
 from app.core.errors import ApiError
-from app.db.context import RequestDbDep
-from app.schemas.registry import RegistryServers
+from app.db.context import RequestDbDep, organization_transaction
+from app.registry.client import real_transport
+from app.registry.discovery import Discovery
+from app.registry.reading import RegistryError
+from app.schemas.registry import DiscoveredServers, DiscoverySearch, RegistryServers
 from app.schemas.tool_servers import (
     ToolConnectionResult,
     ToolServerAdmin,
@@ -161,6 +164,29 @@ async def update_registry(
     now = service.clock.now()
     await registry.ask_update(db, now)
     return await registry.search(db, service.settings, "", 1, now)
+
+
+@router.post("/tool-servers/discovery", response_model=DiscoveredServers)
+async def discover_tool_servers(
+    body: DiscoverySearch,
+    ctx: AdminContext,
+    db: RequestDbDep,
+    service: ToolServersDep,
+) -> DiscoveredServers:
+    """The words go to Hugging Face, and nothing else (spec 062). A POST: they are in no address,
+    so in no access log. Nothing is kept."""
+    if not service.settings.mcp_discovery_enabled:
+        raise ApiError(409, "discovery_disabled", "This search is not used here.")
+    await db.release()  # the answer may take a while
+    discovery = Discovery(
+        resolver=service.resolver, transport=service.transport_factory or real_transport
+    )
+    try:
+        found = await discovery.search(body.words)
+    except RegistryError:
+        raise ApiError(503, "discovery_unavailable", "The search is not available.") from None
+    async with organization_transaction(service.engine, ctx.principal, ctx.organization_id) as tx:
+        return await registry.found_online(tx, service.settings, found, service.clock.now())
 
 
 @router.post("/tool-servers", status_code=201, response_model=ToolServerAdmin)
