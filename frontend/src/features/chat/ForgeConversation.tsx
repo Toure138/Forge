@@ -173,8 +173,8 @@ export function ForgeConversation({
   const isGuideRead = guide.isRead
   useEffect(() => {
     if (!isGuideRead) return
-    const request = memory?.takeMaking() ?? null
-    if (request !== null) void startGuide.current({ request })
+    const asked = memory?.takeMaking() ?? null
+    if (asked !== null) void startGuide.current(asked)
   }, [memory, isGuideRead])
   const [tried, setTried] = useState<string | null>(null)
   const [writing, setWriting] = useState(0)
@@ -631,8 +631,8 @@ export function ForgeConversation({
                     }}
                     onMake={
                       canMake
-                        ? (request) => {
-                            if (!isBusy) void guide.start({ request, ...placeOf(discussion.id) })
+                        ? (asked) => {
+                            if (!isBusy) void guide.start({ ...asked, ...placeOf(discussion.id) })
                           }
                         : null
                     }

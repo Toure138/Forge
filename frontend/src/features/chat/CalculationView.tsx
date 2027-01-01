@@ -47,7 +47,8 @@ const keyOf = ({ of, n }: Place) => `${'missionId' in of ? of.missionId : of.mes
 /** People write FCFA; the unit is not said again when the name of the column says it. */
 function titleOf({ name, unit }: CalculatedRows['columns'][number]): string {
   const shown = unit === 'XOF' ? 'FCFA' : unit
-  return shown === null || name.includes(shown) ? name : `${name} (${shown})`
+  const isSaid = [unit, shown].some((one) => one !== null && name.includes(one))
+  return isSaid || shown === null ? name : `${name} (${shown})`
 }
 
 /**

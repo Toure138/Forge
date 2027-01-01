@@ -120,13 +120,15 @@ class GuideState(BaseModel):
 
 class GuideStart(BaseModel):
     """Nothing: the first question, without any model. `message_id`: an answer of the discussion,
-    of which the request alone is used (FR-10)."""
+    of which the request alone is used (FR-10). `mission_id`: the Mission that asked for an
+    assistant, whose bases are kept for it (spec 060, FR-5)."""
 
     model_config = ConfigDict(extra="forbid")
 
     request: Answer | None = None
     conversation_id: UUID | None = None
     message_id: UUID | None = None
+    mission_id: UUID | None = None
     replace: bool = False  # false: 409 `guide_exists` when one is not over
     model_id: ModelId | None = None  # chosen after a failure; omitted, that of the organization
 

@@ -21,17 +21,19 @@ Constaté par l'utilisateur le 2027-01-01. À « Je veux créer un assistant d'a
 - **FR-2** : À cette demande, l'écran DOIT proposer « Créer l'assistant ». Ce bouton ouvre la création guidée (spec 049) avec la demande déjà donnée, depuis « Mission », « Forge » et l'historique.
 - **FR-3** : Sans la permission de créer un assistant, l'écran DOIT le dire, sans bouton.
 - **FR-4** : Rien n'est créé sans l'accord de la spec 049. Une création commencée n'est jamais perdue sans choix.
+- **FR-5** : Les bases cochées dans la mission DOIVENT être reprises sur la fiche de l'assistant, avec les droits du moment. Le modèle sait seulement qu'il y en a.
 
 ## Critères d'acceptation
 
 - **AC-1** : Le modèle relève la demande d'un assistant : aucun plan, aucune tâche, aucun coût à approuver.
 - **AC-2** : Le bouton ouvre la première question, la demande étant transmise telle quelle.
 - **AC-3** : Sans permission : une phrase, aucun bouton.
+- **AC-4** : La fiche porte les bases de la mission ; une base que la personne ne lit plus en est absente ; la mission d'une autre personne répond comme une mission inexistante.
 
 ## Hors périmètre
 
 - Une demande mêlant un assistant et un autre travail : l'assistant d'abord, le reste se redemande.
-- La base cochée d'avance : elle se choisit sur la fiche, avec les droits du moment.
+- Les fichiers joints à la mission : ils se joignent de nouveau.
 
 ## Questions tranchées par l'agent
 
@@ -39,3 +41,4 @@ Constaté par l'utilisateur le 2027-01-01. À « Je veux créer un assistant d'a
 | --- | --- | --- |
 | Qui reconnaît la demande ? | Le modèle, dans un champ oui/non de la préparation | Une liste de mots prendrait « un rapport sur notre assistant » pour une création |
 | Un nouvel état de mission ? | Non : « impossible », avec un indicateur dans le plan | Aucune migration |
+| Reprendre les bases ? | Oui, ajouté après l'essai réel du 2027-01-01 | Après « pour cette base », la création redemandait un fichier |

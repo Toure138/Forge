@@ -15,6 +15,7 @@ to a log.
 """
 
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Annotated
 from uuid import UUID
 
@@ -52,7 +53,13 @@ from app.schemas.agent_guides import (
     GuideTurn,
 )
 from app.schemas.audit import AuditDetailValue
-from app.services import agent_guides, conversations, model_gateway
+from app.services import (
+    agent_guides,
+    conversations,
+    knowledge_bases,
+    missions,
+    model_gateway,
+)
 from app.services.model_gateway import ModelRefusal, RunResult
 from app.services.spending import SpendingRefused
 
@@ -82,6 +89,12 @@ async def start_agent_guide(
         )
         return guide.view
     facts, confidential = await _discussion(db, ctx, clock, request, body.conversation_id)
+    chosen: list[UUID] = []
+    if body.mission_id is not None:
+        mission = await missions.find(db, body.mission_id)
+        chosen = await conversations.knowledge_bases_of(db, mission.conversation_id)
+    bases, facts, of_bases = await _readable(db, ctx, chosen, facts)
+    confidential = confidential or of_bases
     turns = (GuideTurn(question=None, answer=asked),)
     found_next = await _next(
         db, ctx, clock, request, turns, facts, confidential, model_id=body.model_id
@@ -91,7 +104,11 @@ async def start_agent_guide(
     ) as tx:
         await agent_guides.require_free(tx, replace=body.replace)
         guide = await agent_guides.start(
-            tx, *agent_guides.after(turns, found_next), confidential=confidential, now=clock.now()
+            tx,
+            *agent_guides.after(turns, found_next, bases),
+            confidential=confidential,
+            now=clock.now(),
+            knowledge_base_ids=bases,
         )
     return guide.view
 
@@ -103,13 +120,14 @@ async def answer_agent_guide(
     before = await agent_guides.shown(db, body.revision)
     turns = before.answered(body.answer)
     facts, confidential = await _discussion(db, ctx, clock, request, body.conversation_id)
-    confidential = confidential or before.confidential
+    bases, facts, of_bases = await _readable(db, ctx, before.knowledge_base_ids, facts)
+    confidential = confidential or before.confidential or of_bases
     found = await _next(db, ctx, clock, request, turns, facts, confidential, model_id=body.model_id)
     async with organization_transaction(
         request.app.state.engine, ctx.principal, ctx.organization_id
     ) as tx:
         guide = await agent_guides.write(
-            tx, before, *agent_guides.after(turns, found), confidential=confidential
+            tx, before, *agent_guides.after(turns, found, bases), confidential=confidential
         )
     return guide.view
 
@@ -162,6 +180,18 @@ async def _discussion(
     scope = await forge_scope(db, ctx, clock, request, conversation_id, None)
     files = scope.files
     return Facts(has_table=files.tables > 0, has_file=files.total > 0), scope.confidential
+
+
+async def _readable(
+    db: RequestDb, ctx: OrgContext, chosen: Sequence[UUID], facts: Facts
+) -> tuple[list[UUID], Facts, bool]:
+    """Of the bases chosen with the request, those that the person can read now, and whether one
+    of them is confidential (spec 060, FR-5). The model is told only that there are some."""
+    if not chosen:
+        return [], facts, False
+    found = await knowledge_bases.readable_now(db, ctx, chosen)
+    ids = [base.knowledge_base_id for base in found]
+    return ids, replace(facts, has_bases=bool(ids)), knowledge_bases.confidential_scope(found)
 
 
 async def _next(

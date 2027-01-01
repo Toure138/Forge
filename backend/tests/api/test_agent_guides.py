@@ -13,9 +13,12 @@ from fastapi.testclient import TestClient
 from langchain_core.exceptions import ModelRateLimitError
 from langchain_core.messages import AIMessage, BaseMessage
 
-from tests.agents.missions import called
+from tests.agents.missions import answer as answered
+from tests.agents.missions import called, prepared
 from tests.agents.test_guide import CARD
-from tests.api.analyst import GEMINI
+from tests.api.analyst import GEMINI, allow, data_of, events_of, leave
+from tests.api.missions import ask as mission_of
+from tests.api.missions import desk_of
 from tests.api.test_attachment_calculations import NOTHING, SALES
 from tests.api.test_attachment_checks import headers
 from tests.api.test_attachment_new_conversation import set_rules
@@ -278,3 +281,36 @@ def test_nothing_of_it_in_a_log(world: World, caplog: pytest.LogCaptureFixture) 
     assert [run["details"]["result"] for run in runs] == ["completed", "agent_error"]
     assert secret not in str(world.audit(world.acme))
     assert secret not in logged_by_the_platform(caplog)
+
+
+def test_the_bases_of_a_mission_are_kept_for_its_assistant(kb_world: World) -> None:
+    """Spec 060, AC-4: the card has them, the model is only told that there are some; a base that
+    the person can no longer read is left out, and the Mission of somebody else gives none."""
+    world = kb_world
+    allow(world, GEMINI)
+    wanted = prepared(answered("impossible", assistant=True))
+    desk = desk_of(world, scripted(wanted))
+    asked = "Je veux un assistant pour cette base"
+    response = mission_of(desk, world.contrats, message=asked)
+    mission = data_of(events_of(response), "mission")
+    assert mission["assistant"] is True
+    start = {"request": asked, "mission_id": mission["mission_id"]}
+
+    models = scripted(WHERE, PROPOSED)
+    desk = desk_of(world, models)
+    guide = ok(desk.post(GUIDE, json=start))
+    sent = str(models.received[-1][-1].content)
+    assert "already chosen" in sent and "Contrats" not in sent
+    desk = desk_of(world, scripted(PROPOSED))
+    card = ok(answer(desk, guide, "Dans la base"))["draft"]
+    assert card["source"] == "knowledge_bases"
+    assert card["knowledge_base_ids"] == [str(world.contrats.id)]
+
+    other = desk_of(world, scripted(PROPOSED), world.alice)
+    assert code(other.post(GUIDE, json=start)) == (404, "conversation_not_found")
+
+    world.add_kb_member(world.contrats, world.bob, "owner")
+    leave(world, world.contrats, world.carole)
+    again = desk_of(world, scripted(PROPOSED))
+    card = ok(again.post(GUIDE, json=start | {"replace": True}))["draft"]
+    assert card["knowledge_base_ids"] == []

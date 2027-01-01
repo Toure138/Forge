@@ -48,6 +48,7 @@ class Guide:
     turns: tuple[GuideTurn, ...]
     draft: GuideDraft | None
     agent_id: UUID | None
+    knowledge_base_ids: tuple[UUID, ...] = ()  # chosen with the request (spec 060)
 
     @property
     def view(self) -> AgentGuide:
@@ -83,7 +84,13 @@ def _mine(db: RequestDb) -> tuple[Any, Any]:
 async def find(db: RequestDb, *, lock: bool = False) -> Guide | None:
     g = tables.agent_guides
     statement = select(
-        g.c.id, g.c.revision, g.c.confidential, g.c.turns, g.c.draft, g.c.agent_id
+        g.c.id,
+        g.c.revision,
+        g.c.confidential,
+        g.c.turns,
+        g.c.draft,
+        g.c.agent_id,
+        g.c.knowledge_base_ids,
     ).where(*_mine(db))
     if lock:
         statement = statement.with_for_update()
@@ -97,6 +104,7 @@ async def find(db: RequestDb, *, lock: bool = False) -> Guide | None:
         tuple(GuideTurn.model_validate(turn) for turn in row.turns),
         None if row.draft is None else GuideDraft.model_validate(row.draft),
         row.agent_id,
+        tuple(row.knowledge_base_ids),
     )
 
 
@@ -121,9 +129,13 @@ def first() -> tuple[GuideTurn, ...]:
 
 
 def after(
-    turns: Sequence[GuideTurn], found: GuideQuestion | GuideDraft
+    turns: Sequence[GuideTurn], found: GuideQuestion | GuideDraft, bases: Sequence[UUID] = ()
 ) -> tuple[tuple[GuideTurn, ...], GuideDraft | None]:
+    """`bases`: those that the person chose and can read now; the card then has them."""
     if isinstance(found, GuideDraft):
+        if bases:
+            chosen = {"source": "knowledge_bases", "knowledge_base_ids": list(bases)}
+            found = found.model_copy(update=chosen)
         return tuple(turns), found
     return (*turns, GuideTurn(question=found, answer=None)), None
 
@@ -135,12 +147,14 @@ async def start(
     *,
     confidential: bool,
     now: datetime,
+    knowledge_base_ids: Sequence[UUID] = (),
 ) -> Guide:
     """In the place of the one before, if any: `require_free` was asked first."""
     g = tables.agent_guides
     await db.connection.execute(select(func.app_expire_agent_guides()))  # hidden, but there
     await db.connection.execute(delete(g).where(*_mine(db)))
-    guide = Guide(uuid4(), uuid4(), confidential, tuple(turns), draft, None)
+    bases = tuple(knowledge_base_ids)
+    guide = Guide(uuid4(), uuid4(), confidential, tuple(turns), draft, None, bases)
     await db.connection.execute(
         insert(g).values(
             organization_id=db.organization_id,
@@ -148,6 +162,7 @@ async def start(
             id=guide.id,
             created_at=now,
             expires_at=now + KEPT_FOR,
+            knowledge_base_ids=list(bases),
             **_written(guide),
         )
     )
@@ -174,7 +189,7 @@ async def write(
     """409 `guide_changed` if it is no longer `before`: a call to the model stands between."""
     g = tables.agent_guides
     level = before.confidential if confidential is None else confidential
-    guide = Guide(before.id, uuid4(), level, tuple(turns), draft, None)
+    guide = Guide(before.id, uuid4(), level, tuple(turns), draft, None, before.knowledge_base_ids)
     written = await db.connection.execute(
         update(g)
         .where(*_mine(db))

@@ -6346,6 +6346,19 @@ export function searchRegistry(
 export function updateRegistry(orgId: string): Promise<RegistryServers> {
   return requestJson('/tool-servers/registry/update', { method: 'POST', orgId })
 }
+/** A tool published at Hugging Face (spec 062). Its texts come from whoever published it. */
+export type DiscoveredServer = Pick<
+  RegistryServer,
+  'name' | 'title' | 'description' | 'url' | 'host' | 'state' | 'server_id'
+>
+/** The words go to Hugging Face, and nothing else. */
+export function discoverToolServers(
+  orgId: string,
+  words: string,
+  signal?: AbortSignal,
+): Promise<{ servers: DiscoveredServer[] }> {
+  return requestJson('/tool-servers/discovery', { method: 'POST', orgId, body: { words }, signal })
+}
 export interface ToolServersAdmin {
   available: boolean
   allowed_hosts: string[]
@@ -7004,6 +7017,8 @@ export interface GuideStart {
   request?: string
   conversation_id?: string
   message_id?: string
+  /** The Mission that asked for an assistant: its bases are kept for it (spec 060). */
+  mission_id?: string
   /** Absent: 409 `guide_exists` when another one is not over. */
   replace?: boolean
   /** Chosen after a failure; absent: that of the organization. */

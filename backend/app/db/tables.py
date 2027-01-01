@@ -1983,6 +1983,9 @@ agent_guides = Table(
     Column("confidential", Boolean, nullable=False),
     Column("turns", JSONB, nullable=False),
     Column("draft", JSONB(none_as_null=True)),
+    Column(
+        "knowledge_base_ids", ARRAY(Uuid), nullable=False, server_default="{}"
+    ),  # migration 0051
     Column("agent_id", Uuid),
     _ts("created_at"),
     _ts("expires_at"),

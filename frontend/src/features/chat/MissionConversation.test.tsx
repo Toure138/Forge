@@ -553,7 +553,7 @@ describe('Mission : un assistant demandé (spec 060)', () => {
     await userEvent.click(await screen.findByRole('button', { name: "Créer l'assistant" }))
     await waitFor(() =>
       expect(callsTo(spy, 'POST /api/agent-guide').map((call) => call.body)).toEqual([
-        { request: 'Je veux créer un assistant' },
+        { request: 'Je veux créer un assistant', mission_id: WANTED.mission_id },
       ]),
     )
     expect(screen.getByRole('combobox', { name: 'Assistant' })).toHaveDisplayValue('Forge')

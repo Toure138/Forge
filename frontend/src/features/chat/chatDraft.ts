@@ -1,4 +1,5 @@
 import { createContext } from 'react'
+import type { GuideStart } from '../../lib/api'
 import type { Picking } from './useAttachments'
 
 /** An agent of the list, for « @ »: its name is untrusted, React text only. */
@@ -14,6 +15,9 @@ export interface AgentChoice {
 /** Where the focus goes once another agent is shown: the message field, or « Outils ». */
 export type Arrival = 'field' | 'add'
 
+/** An assistant asked for in a Mission (spec 060), which knows the bases that were chosen. */
+export type Making = Required<Pick<GuideStart, 'request' | 'mission_id'>>
+
 /**
  * What stays when the agent changes (spec 016, FR-7, FR-9), since each agent has its own
  * conversation: what is typed, and the files chosen from the assistant, which takes none. Never
@@ -25,7 +29,7 @@ export function createDraftMemory() {
   let arrival: Arrival | null = null
   let picking: Picking | null = null
   let server: string | null = null
-  let making: string | null = null
+  let making: Making | null = null
   return {
     text: () => text,
     keepText: (value: string) => {
@@ -58,7 +62,7 @@ export function createDraftMemory() {
       return asked
     },
     /** « Forge » opens on the making of the assistant that this asks for (spec 060): once. */
-    askMaking: (request: string) => {
+    askMaking: (request: Making) => {
       making = request
     },
     takeMaking: () => {

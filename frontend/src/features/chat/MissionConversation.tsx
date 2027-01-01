@@ -13,7 +13,7 @@ import { useForgeNavigation } from '../../lib/forgeNavigation'
 import { BUTTON } from '../agents/styles'
 import { AnalysisResult } from './AnalysisResult'
 import { BasesChoice, ModelChoice } from './BasesAndModel'
-import { ChatDraftContext, DraftMemoryContext } from './chatDraft'
+import { ChatDraftContext, DraftMemoryContext, type Making } from './chatDraft'
 import { NoSharedAgent } from './ChatFrame'
 import { ConversationFrame, RequestTitle } from './ConversationFrame'
 import { Missing, MissionPlanCard, NotPossible, Understood } from './MissionPlanCard'
@@ -146,7 +146,7 @@ function isQuestion({ state }: MissionTurn): boolean {
   return state.status === 'answered' && state.mission.status === 'asking'
 }
 
-type OnMake = ((request: string) => void) | null
+type OnMake = ((asked: Making) => void) | null
 
 /** A request and what came of it. `tryAgain`: under a failure. `line`, `onQuestion`, `onMake`: of a discussion with « Forge »
  * (spec 040), how it is treated, the question asked there when a plan is not needed, and the assistant
@@ -238,7 +238,7 @@ function Turn({ orgId, turn: { request, state }, model, actions, onQuestion, onM
       )
     case 'answered':
       return state.mission.assistant ? (
-        <ToMake request={request} onMake={onMake} />
+        <ToMake asked={{ request, mission_id: state.mission.mission_id }} onMake={onMake} />
       ) : (
         <WithoutPlan request={request} mission={state.mission} onQuestion={onQuestion} />
       )
@@ -294,8 +294,8 @@ function Turn({ orgId, turn: { request, state }, model, actions, onQuestion, onM
   }
 }
 
-/** An assistant is made with « Forge » (spec 060), with the request as it was written. */
-function ToMake({ request, onMake }: { request: string; onMake?: OnMake }) {
+/** An assistant is made with « Forge » (spec 060), with the request as it was written and the bases that were chosen. */
+function ToMake({ asked, onMake }: { asked: Making; onMake?: OnMake }) {
   const zone = useArrival<HTMLDivElement>()
   const draft = useContext(ChatDraftContext)
   const shared = useContext(DraftMemoryContext)
@@ -305,7 +305,7 @@ function ToMake({ request, onMake }: { request: string; onMake?: OnMake }) {
   const elsewhere =
     memory !== null && navigation?.offers('agents') === true
       ? () => {
-          memory.askMaking(request)
+          memory.askMaking(asked)
           if (draft !== null && isHere) draft.choose(FORGE_AGENT, 'field')
           else navigation.open({ to: 'assistant', id: FORGE_AGENT })
         }
@@ -315,7 +315,7 @@ function ToMake({ request, onMake }: { request: string; onMake?: OnMake }) {
     <div ref={zone} tabIndex={-1} className="scroll-my-6 space-y-4 outline-none">
       <p>{make === null ? CANNOT_MAKE_ASSISTANT : MAKES_ASSISTANT}</p>
       {make !== null && (
-        <button type="button" onClick={() => make(request)} className={BUTTON}>
+        <button type="button" onClick={() => make(asked)} className={BUTTON}>
           Créer l'assistant
         </button>
       )}

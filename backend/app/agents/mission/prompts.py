@@ -357,7 +357,7 @@ READ_TEMPLATE: Final = (
     "<results>\n{results}\n</results>\n{request}\n{reminder}"
 )
 
-WRITE_PROMPT_VERSION: Final = "mission-write-v4"
+WRITE_PROMPT_VERSION: Final = "mission-write-v5"
 
 WRITE_PROMPT: Final = """\
 You write the text of one task of a mission, from what the earlier tasks give: <notes> taken on \
@@ -448,8 +448,10 @@ ORGANIZATION_ORIGIN: Final = ' origin="organization"'
 ADDED_ON: Final = ' added="{added}"'
 CALCULATION_TEMPLATE: Final = (
     '<calculation id="{id}" title="{title}">\n<operations>\n{operations}\n</operations>\n'
-    "<rows_set_aside>{aside}</rows_set_aside>\n{rows}\n</calculation>"
+    "{aside}{rows}\n</calculation>"
 )
+# Only when there are some: told « 0 », a model writes that no row was left out, even by a filter.
+SET_ASIDE: Final = "<rows_set_aside>{rows}</rows_set_aside>\n"
 FEWER_ROWS: Final = "(the first {shown} rows out of {total})"
 USED_BY: Final = "(table used by the calculation {ids}: cite the calculation)"
 RESULT_TEMPLATE: Final = '<result task="{task}">\n{text}\n</result>'
@@ -1018,7 +1020,10 @@ def calculation_elements(
 
 def _calculation(one: NamedCalculation, most: int) -> str:
     result = one.made.result
-    said = [" ; ".join([step.sentence, *step.notes]) for step in result.steps]
+    said = [
+        " ; ".join([step.sentence, f"{step.rows} ligne{'s' * (step.rows > 1)}", *step.notes])
+        for step in result.steps
+    ]
     rows = escape_text(markdown(result.result, most))
     if result.result.total > most:
         rows += "\n" + FEWER_ROWS.format(shown=most, total=result.result.total)
@@ -1026,7 +1031,7 @@ def _calculation(one: NamedCalculation, most: int) -> str:
         id=one.id,
         title=escape_attribute(result.title),
         operations=escape_text("\n".join(said)),
-        aside=result.aside_total,
+        aside=SET_ASIDE.format(rows=result.aside_total) if result.aside_total else "",
         rows=rows,
     )
 

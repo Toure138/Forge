@@ -318,7 +318,7 @@ def test_the_rules_of_spec_061_are_pinned() -> None:
         name: hashlib.sha256(text.encode()).hexdigest()[:16] for name, text in texts.items()
     } == {
         "about-rule-v1": "2d48ff3faf1383bc",
-        "calculation-rule-v2": "dc5c7b03ca04d6b3",
+        "calculation-rule-v2": "3f9cd9d7773bf4a9",
     }
     assert prompts.ABOUT_RULE in str(_messages(about=True)[0].content)
     assert prompts.ABOUT_RULE not in str(_messages()[0].content)

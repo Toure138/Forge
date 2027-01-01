@@ -90,6 +90,7 @@ class Facts:
 
     has_table: bool = False
     has_file: bool = False
+    has_bases: bool = False  # shared documents, chosen with the request (spec 060)
 
 
 class GuideUnreadableError(Exception):
@@ -106,7 +107,16 @@ def messages_of(turns: Sequence[GuideTurn], facts: Facts) -> list[BaseMessage]:
         if turn.question is not None:
             lines.append(f"<asked>{escape_text(turn.question.text)}</asked>")
         lines.append(f"<person>{escape_text(turn.answer or '')}</person>")
-    given = "a table" if facts.has_table else "a file" if facts.has_file else "nothing"
+    chosen = 'shared documents of their organization, already chosen (source "documents")'
+    given = (
+        chosen
+        if facts.has_bases
+        else "a table"
+        if facts.has_table
+        else "a file"
+        if facts.has_file
+        else "nothing"
+    )
     left = MAX_QUESTIONS - questions_of(turns)
     said = "\n".join(lines)
     return [

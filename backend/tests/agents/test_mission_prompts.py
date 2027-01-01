@@ -165,8 +165,9 @@ def test_a_writing_keeps_everything_in_its_zone() -> None:
     }
     (one,) = found["calculations"]
     assert (one.get("id"), one.get("title")) == ("C3", HOSTILE)
-    assert [child.tag for child in one] == ["operations", "rows_set_aside"]
-    assert (one[0].text or "").strip() == HOSTILE and ORDER in (one[1].tail or "")
+    assert [child.tag for child in one] == ["operations"]  # no row set aside: not a word of it
+    assert (one[0].text or "").strip() == f"{HOSTILE} ; 1 ligne"
+    assert ORDER in (one[0].tail or "")
     (note,) = found["notes"]
     assert (note.get("name"), (note.text or "").strip()) == (HOSTILE, HOSTILE)
     assert [e.text for e in found["passages"].iter("passage")] == [f"\n{HOSTILE}\n"]
@@ -179,6 +180,14 @@ def test_a_writing_keeps_everything_in_its_zone() -> None:
         ("table", "Un tableau"),
     ]
     assert ORDER not in str(messages[0].content)
+
+
+def test_the_rows_set_aside_are_told_when_there_are_some() -> None:
+    one = calculated(1, make_passage("x"))
+    made = one.made.result.model_copy(update={"aside_total": 2})
+    some = dataclasses.replace(one, made=dataclasses.replace(one.made, result=made))
+    assert "rows_set_aside" not in prompts.calculation_elements([one])
+    assert "<rows_set_aside>2</rows_set_aside>" in prompts.calculation_elements([some])
 
 
 def test_a_recipe_receives_columns_and_a_few_rows_only() -> None:
@@ -237,7 +246,7 @@ FINGERPRINTS = {
     "mission-calls-v1": "cfc803a5d9dd9efd9832b1f26fc852fc7a4a83f3347907a55508962f9068ea77",
     "mission-emails-v1": "08f8dae23308982e013322aba3af61b52afcced782a2963063a0bf6af6b8649f",
     "mission-read-v2": "62964e4f73374586c5c76df00ddf2d58ff445aa10bd2f3dc47580c1d5785ca4b",
-    "mission-write-v4": "9ec32698958169947c3c53f9bd0d542dde813438ca2bc266f3a04f8947d5e5af",
+    "mission-write-v5": "893f90333ca07dc6a0b2525b2ce05cc0e0398fa63a419f6f79ef9045639f0d84",
     "mission-recipe-v1": "c4958f513b97474d88de8d8262ed48450723a6244dd62fbdb92ce75613120203",
     "mission-revise-v2": "e4a562b2c51ad02435f5562fb47e9a865d2f97d8504c7628e2e6ebc59187a222",
     "mission-opinion-v1": "62dbf7f054d48eb80dd050bb8779fd8d627100e86b93d655c7c959bc720f1d84",
@@ -273,6 +282,7 @@ FINGERPRINTS = {
                 prompts.TASK_TEMPLATE,
                 prompts.ITEM_TEMPLATE,
                 prompts.CALCULATION_TEMPLATE,
+                prompts.SET_ASIDE,
                 prompts.FEWER_ROWS,
                 prompts.USED_BY,
                 prompts.SLIDES_RULE,

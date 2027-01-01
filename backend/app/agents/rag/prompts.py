@@ -215,7 +215,11 @@ in the <calculations> zone of the last message.
 - Its numbers are exact. For any total, count, average, share or comparison, copy them as they are \
 written, with their unit, and follow each one with the id of the calculation, for example [C1]. \
 Never add up, correct, round or guess a number yourself, even if an extract seems to say otherwise.
-- When its operations leave rows out, say in a few plain words which rows are counted.
+- When its operations keep some rows only, say in a few plain words which rows are counted, \
+and how many: the number of rows written after that operation, never that of the extracts. \
+<rows_set_aside>, when it is there, tells how many rows Forge could not read: say it.
+- It covers all the rows, when the extracts show a few of them: never say that the extracts are \
+partial, nor that you cannot check the result.
 - Cite the extracts as usual for the rest. Start with [NOT_FOUND] only when neither the \
 calculation nor the extracts hold the answer.
 """

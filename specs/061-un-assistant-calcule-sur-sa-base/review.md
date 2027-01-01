@@ -1,6 +1,6 @@
 # Revue de la spec 061 : un assistant calcule sur les tableaux de sa base, et se présente
 
-**Verdict : prête, sous réserve du `check.ps1` complet et d'un essai réel.** Relecture du 2027-01-01.
+**Verdict : prête, sous réserve du `check.ps1` complet .** Relecture du 2027-01-01.
 
 | Critère | Preuve | État |
 | --- | --- | --- |
@@ -10,9 +10,15 @@
 | AC-4 | `test_base_calculation_rights.py` : base perdue, fichier changé, collègue, autre organisation, autre base, fichier Drive caché | Prouvé |
 | AC-5, AC-6 | `test_about_agent.py` | Prouvé avec un faux modèle |
 
+## Essai réel du 2027-01-01
+
+Claude Haiku 5.5, données inventées, 41 lignes dont une annulée : total exact (40 780 pour 40 versements, 40 clients), calcul ouvert, présentation sans révéler ses consignes, « préavis d'un agent commercial » toujours compris (`tests/live/test_base_calculation_live.py`).
+
+Trois phrases fausses, corrigées : « aucune ligne n'a été écartée », alors que la question écartait la ligne annulée ; « je ne peux pas vérifier ce total » ; « sur les 5 lignes », celles de l'extrait, pour un calcul sur 40. Le modèle reçoit maintenant le nombre de lignes de chaque opération, et les lignes illisibles seulement s'il y en a. Une consigne seule n'avait pas suffi.
+
 ## Limites connues
 
-- Reconnaître un calcul ou une question sur l'assistant dépend du modèle. Non essayé avec un vrai modèle : un essai payant demande l'accord de l'utilisateur.
+- Reconnaître un calcul ou une question sur l'assistant dépend du modèle.
 - Un Google Sheets d'une base n'a pas de test propre ici : son ouverture est celle des Missions (`DocumentAccess`), déjà testée.
 - Une question sans calcul, posée à une base qui contient un tableau trouvé, coûte un petit appel de plus.
 - La présentation vaut pour les assistants configurés, pas pour « Documents » ni « Forge ». Relue dans l'historique, elle porte la mention « Sans source ».

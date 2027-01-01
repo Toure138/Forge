@@ -33,10 +33,15 @@ def acme(kb_world: World) -> World:
     return kb_world
 
 
-def sheet(world: World, name: str = "versements.csv", content: str = PAYMENTS) -> IndexedDocument:
+def sheet(
+    world: World,
+    name: str = "versements.csv",
+    content: str = PAYMENTS,
+    found: tuple[str, ...] = ("Client0 1000 Payé", "Client1 1000 Payé"),
+) -> IndexedDocument:
     document = world.indexed_document(
         world.contrats,
-        ["Client0 1000 Payé", "Client1 1000 Payé"],
+        list(found),
         name=name,
         content=content.encode(),
     )
@@ -121,8 +126,9 @@ def test_a_question_without_calculation_is_answered_as_before(acme: World) -> No
 
 def test_six_sheets_are_not_added_up_in_part(acme: World) -> None:
     """Too many sheets found: nothing is calculated, unless the question names the ones it wants."""
-    for n in range(6):
-        sheet(acme, f"caisse{n}.csv", f"{PAYMENTS}\nClient{n};{n};Annulé")
+    for n in range(6):  # one extract each: a search gives them all
+        content = f"{PAYMENTS}\nClient{n};{n};Annulé"
+        sheet(acme, f"caisse{n}.csv", content, ("Client0 1000 Payé",))
     found, models = ask(acme, "Le calcul exact n'a pas pu être fait.")
     assert found["final"]["calculations"] == []
     assert "the tables are too large" in str(models.received[-1][0].content)
