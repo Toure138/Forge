@@ -47,6 +47,7 @@ function show(agent: ConfiguredAgentDetail, routes: Record<string, Handler | Han
     ...routes,
   })
   const onClose = vi.fn()
+  const onChat = vi.fn()
   render(
     <AgentForm
       orgId="org-acme"
@@ -55,9 +56,10 @@ function show(agent: ConfiguredAgentDetail, routes: Record<string, Handler | Han
       permissions={MEMBER_PERMISSIONS}
       onChanged={vi.fn()}
       onClose={onClose}
+      onChat={onChat}
     />,
   )
-  return { fetch, onClose }
+  return { fetch, onClose, onChat }
 }
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
@@ -71,12 +73,14 @@ afterEach(() => vi.restoreAllMocks())
 
 describe('brouillon', () => {
   it('enregistrer garde un brouillon, publier le donne à tous (AC-1, AC-3)', async () => {
-    const { fetch } = show(JURIDIQUE_DETAIL, {
+    const { fetch, onChat } = show(JURIDIQUE_DETAIL, {
       [SAVE]: json(withDraft({ name: 'Juridique 2' })),
       [PUBLISH]: json({ ...PUBLISHED, name: 'Juridique 2' }),
     })
-    expect(button('Enregistrer')).toBeDisabled()
-    expect(button('Publier')).toBeDisabled()
+    // Nothing to save: it is there to be used.
+    expect(screen.queryByRole('button', { name: 'Publier' })).not.toBeInTheDocument()
+    await userEvent.click(button('Discuter'))
+    expect(onChat).toHaveBeenCalledWith(JURIDIQUE_DETAIL.id)
 
     await userEvent.type(name(), ' 2')
     await userEvent.click(button('Enregistrer'))
@@ -184,7 +188,7 @@ describe('brouillon', () => {
     expect(screen.getByRole('textbox', { name: /^Instructions/ })).toHaveValue(
       JURIDIQUE_DETAIL.instructions,
     )
-    expect(button('Publier')).toBeDisabled()
+    expect(button('Discuter')).toBeInTheDocument()
   })
 })
 

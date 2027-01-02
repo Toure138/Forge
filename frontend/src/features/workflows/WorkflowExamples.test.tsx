@@ -51,7 +51,7 @@ describe('écran de choix (spec 019)', () => {
     show()
     const buttons = screen.getAllByRole('button')
     const names = [
-      'Retour aux agents',
+      'Retour aux assistants',
       'Décrire votre besoin',
       'Partir de zéro',
       'Utiliser cet exemple : Comparer des contrats',

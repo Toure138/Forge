@@ -52,6 +52,7 @@ interface Props {
   permissions: readonly string[]
   onChanged: () => void
   onClose: (message?: string) => void
+  onChat: (agentId: string) => void
 }
 
 type Step = 'presentation' | 'bases' | 'instructions' | 'sharing'
@@ -99,6 +100,7 @@ export function AgentForm({
   permissions,
   onChanged,
   onClose,
+  onChat,
 }: Props) {
   const [saved, setSaved] = useState(agent)
   const [draft, setDraft] = useState<AgentDraft>(
@@ -386,7 +388,7 @@ export function AgentForm({
       <PageHeader className={`mr-(--source,0px) gap-y-1.5 max-split:flex-wrap ${coveredBy(previewOpen)}`}>
         <button
           type="button"
-          aria-label="Retour aux agents"
+          aria-label="Retour aux assistants"
           onClick={() => (dirty ? setAsking('leave') : onClose())}
           className={ROUND_BUTTON}
         >
@@ -413,24 +415,27 @@ export function AgentForm({
           </button>
         ) : (
           <div className="flex items-center gap-2 max-split:basis-full">
-            <button
-              type="button"
-              disabled={!dirty}
-              aria-disabled={busy}
-              onClick={() => saveThen(async () => 'Brouillon enregistré.')}
-              className={BUTTON}
-            >
-              Enregistrer
-            </button>
-            <button
-              type="button"
-              disabled={!dirty && !hasDraft}
-              aria-disabled={busy}
-              onClick={onPublish}
-              className={MAIN_BUTTON}
-            >
-              Publier
-            </button>
+            {dirty || hasDraft ? (
+              <>
+                <button
+                  type="button"
+                  disabled={!dirty}
+                  aria-disabled={busy}
+                  onClick={() => saveThen(async () => 'Brouillon enregistré.')}
+                  className={BUTTON}
+                >
+                  Enregistrer
+                </button>
+                <button type="button" aria-disabled={busy} onClick={onPublish} className={MAIN_BUTTON}>
+                  Publier
+                </button>
+              </>
+            ) : (
+              // Nothing to save: what comes next is to use it.
+              <button type="button" onClick={() => onChat(saved.id)} className={MAIN_BUTTON}>
+                Discuter
+              </button>
+            )}
             {menu}
           </div>
         )}

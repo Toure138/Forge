@@ -162,6 +162,7 @@ export function AgentsPanel({
       ownerName={currentUser.name}
       permissions={organization.permissions}
       onChanged={reload}
+      onChat={onChat}
       onClose={(message) => {
         setNotice(message ?? null)
         setView({ kind: 'catalogue', returned: true })

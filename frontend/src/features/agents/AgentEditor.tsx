@@ -25,6 +25,7 @@ interface Props {
   onChanged: () => void
   /** Back to the lists, with what was just done if it is worth telling. */
   onClose: (message?: string) => void
+  onChat: (agentId: string) => void
 }
 
 /** The form of a new agent, or of one of mine once its configuration is read (its owner only). */
@@ -36,6 +37,7 @@ export function AgentEditor({
   permissions,
   onChanged,
   onClose,
+  onChat,
 }: Props) {
   const [loaded, setLoaded] = useState<Loaded>(
     agentId === null ? { status: 'ready', agent: null } : { status: 'loading' },
@@ -63,6 +65,7 @@ export function AgentEditor({
         permissions={permissions}
         onChanged={onChanged}
         onClose={onClose}
+        onChat={onChat}
       />
     )
   }
@@ -71,7 +74,7 @@ export function AgentEditor({
       <PageHeader>
         <button
           type="button"
-          aria-label="Retour aux agents"
+          aria-label="Retour aux assistants"
           onClick={() => onClose()}
           className={ROUND_BUTTON}
         >

@@ -30,7 +30,7 @@ export function WorkflowFrame({
   action,
   takesFocus = false,
   onBack,
-  backLabel = 'Retour aux agents',
+  backLabel = 'Retour aux assistants',
   withSources = false,
   children,
 }: Props) {

@@ -292,14 +292,14 @@ describe('quitter (FR-15, H4)', () => {
     const { fetch, onClose, unmount } = await launched()
     await waitFor(() => expect(closingIsWarned()).toBe(true))
 
-    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Retour aux assistants'))
     const dialog = screen.getByRole('alertdialog', { name: "Quitter et arrêter l'exécution ?" })
     expect(dialog).toHaveAccessibleDescription(/L'exécution sera arrêtée/)
     expect(within(dialog).getByRole('button', { name: 'Rester' })).toHaveFocus()
     await userEvent.keyboard('{Escape}')
     expect(onClose).not.toHaveBeenCalled()
 
-    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Retour aux assistants'))
     await userEvent.click(button('Arrêter et quitter'))
     expect(onClose).toHaveBeenCalled()
     unmount()
@@ -308,13 +308,13 @@ describe('quitter (FR-15, H4)', () => {
 
   it('en attente : la question tombe, et rien ne retient plus la personne', async () => {
     const { onClose, stream } = await launched()
-    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Retour aux assistants'))
     act(() => stream.push(approvalEvent()))
 
     expect(await screen.findByRole('heading', { name: 'Documents à approuver' })).toHaveFocus()
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     await waitFor(() => expect(closingIsWarned()).toBe(false))
-    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Retour aux assistants'))
     expect(onClose).toHaveBeenCalled()
   })
 })

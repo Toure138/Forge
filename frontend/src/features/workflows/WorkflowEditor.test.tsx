@@ -247,7 +247,7 @@ describe('depuis un exemple (spec 019)', () => {
         },
       ])
       expect(screen.queryByText(TO_DO)).not.toBeInTheDocument()
-      expect(button('Retour aux agents')).toBeInTheDocument()
+      expect(button('Retour aux assistants')).toBeInTheDocument()
     },
   )
 
@@ -703,11 +703,11 @@ describe('bases, essai et départ', () => {
     expect(await screen.findByText(/N'écrivez rien de secret ici/)).toBeInTheDocument()
     await userEvent.type(await nameField(), ' bis')
 
-    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Retour aux assistants'))
     expect(screen.getByRole('alertdialog', { name: 'Quitter sans enregistrer ?' })).toBeVisible()
     await userEvent.keyboard('{Escape}')
     expect(onClose).not.toHaveBeenCalled()
-    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Retour aux assistants'))
     await userEvent.click(button('Quitter'))
     expect(onClose).toHaveBeenCalled()
   })

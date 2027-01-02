@@ -316,13 +316,13 @@ describe('création', () => {
     await createAgent()
     await userEvent.type(screen.getByRole('textbox', { name: /^Nom/ }), 'Accueil')
 
-    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Retour aux assistants'))
     expect(screen.getByRole('alertdialog', { name: 'Quitter sans enregistrer ?' })).toBeVisible()
     await userEvent.keyboard('{Escape}')
-    expect(button('Retour aux agents')).toHaveFocus()
+    expect(button('Retour aux assistants')).toHaveFocus()
     expect(screen.getByRole('textbox', { name: /^Nom/ })).toHaveValue('Accueil')
 
-    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Retour aux assistants'))
     await userEvent.click(button('Quitter'))
     expect(screen.getByRole('heading', { name: 'Mes assistants' })).toHaveFocus()
     expect(await screen.findByRole('button', { name: /^Juridique/ })).toBeInTheDocument()
@@ -448,7 +448,7 @@ describe('modification', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent("Cet assistant n'est plus disponible.")
-    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Retour aux assistants'))
     expect(await screen.findByRole('button', { name: /^Juridique/ })).toBeInTheDocument()
   })
 
@@ -563,7 +563,7 @@ describe('workflows (spec 018)', () => {
       expect(await screen.findByRole('checkbox', { name: /Contrats/ })).toBeInTheDocument()
       await userEvent.click(button('Retour aux exemples'))
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-      await userEvent.click(button('Retour aux agents'))
+      await userEvent.click(button('Retour aux assistants'))
       expect(heading('Mes assistants')).toHaveFocus()
 
       await createWorkflow()
@@ -687,7 +687,7 @@ describe('workflows (spec 018)', () => {
     expect(await screen.findByRole('heading', { name: 'Documents à approuver' })).toHaveFocus()
 
     // Back: the list is read again, and nothing was asked.
-    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Retour aux assistants'))
     expect(screen.getByRole('heading', { name: 'Mes assistants' })).toHaveFocus()
     expect(await screen.findByRole('button', { name: /^Comparer/ })).toBeInTheDocument()
     expect(callsTo(fetch, WORKFLOWS)).toHaveLength(2)
@@ -707,7 +707,7 @@ describe('workflows (spec 018)', () => {
     })
     await screen.findByRole('button', { name: /^Comparer des contrats Workflow/ })
     return async () => {
-      await userEvent.click(button('Retour aux agents'))
+      await userEvent.click(button('Retour aux assistants'))
       await screen.findByRole('button', { name: /^Comparer des contrats Workflow/ })
       await waitFor(() => expect(callsTo(fetch, WORKFLOWS)).toHaveLength(2))
     }
@@ -725,7 +725,7 @@ describe('workflows (spec 018)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Approuver' }))
     stream.push(RUN_STARTED + reading(1, 2))
     await screen.findByText('1 document lu sur 2')
-    await userEvent.click(button('Retour aux agents'))
+    await userEvent.click(button('Retour aux assistants'))
     await userEvent.click(button('Arrêter et quitter'))
     expect(screen.getByRole('heading', { name: 'Mes assistants' })).toHaveFocus()
   })
