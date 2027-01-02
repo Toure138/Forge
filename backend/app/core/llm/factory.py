@@ -57,6 +57,15 @@ class _Gemini(ChatGoogleGenerativeAI):
         return formatted
 
 
+_EFFORTS: Final = ("low", "medium", "high", "xhigh", "max")
+
+
+def _effort(entry: ModelEntry, settings: Settings) -> str:
+    """`LLM_EFFORT`, or less for a call that asks for less: never more."""
+    asked = entry.reasoning if isinstance(entry.reasoning, str) else settings.llm_effort
+    return min(asked, settings.llm_effort, key=_EFFORTS.index)
+
+
 def get_chat_model(entry: ModelEntry, settings: Settings) -> BaseChatModel:
     """Build the chat model of `entry`. Refuses an entry that is not available (FR-4)."""
     status = model_status(entry, settings)
@@ -78,7 +87,7 @@ def get_chat_model(entry: ModelEntry, settings: Settings) -> BaseChatModel:
                 api_key=_key(settings.anthropic_api_key),
                 max_tokens=max_tokens,
                 thinking={"type": "adaptive"},
-                output_config={"effort": entry.reasoning or settings.llm_effort},
+                output_config={"effort": _effort(entry, settings)},
                 streaming=True,
                 **_optional(base_url=settings.anthropic_base_url, max_retries=entry.max_retries),
             )

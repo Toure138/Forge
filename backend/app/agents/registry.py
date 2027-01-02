@@ -22,7 +22,7 @@ no one, is kept from one run to the next. `max_output_tokens` caps the output of
 """
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 from langchain_core.language_models import BaseChatModel
@@ -260,6 +260,10 @@ class AgentRegistry:
         paid by `account`; without any checkpointer. KeyError: unknown agent. ValueError: a paid
         model without an account."""
         spec = self._agents[name]
+        if name == assistant.NAME and external is None and entry.provider == "anthropic":
+            # Measured on 2027-01-02 with Claude Haiku 5.5: with more effort, a short text can wait
+            # 13 s before its first word, 0.6 s at most with this one, for the same length.
+            entry = replace(entry, reasoning="medium")
         model = self.model(name, entry, account)
         if external is not None and name != assistant.NAME:
             raise ValueError("External tools are only available for the assistant.")

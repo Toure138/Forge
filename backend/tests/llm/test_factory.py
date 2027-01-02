@@ -12,8 +12,10 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
 from langchain_openai import ChatOpenAI
 
+from app.agents.registry import AgentRegistry
 from app.core.config import Settings
 from app.core.llm import PLATFORM_CATALOG, ModelEntry, get_chat_model
+from tests.fakes.spending import FakeAccount
 
 KEYS = {
     "anthropic_api_key": "canary-anthropic-factory-key",
@@ -130,6 +132,25 @@ def test_a_short_call_to_claude_asks_for_less_reasoning() -> None:
     model = get_chat_model(entry, _settings(llm_effort="high"))
     assert isinstance(model, ChatAnthropic)
     assert model.output_config == {"effort": "low"}
+
+
+@pytest.mark.parametrize(("setting", "asked"), [("high", "medium"), ("low", "low")])
+def test_a_direct_answer_of_claude_does_not_wait(setting: str, asked: str) -> None:
+    """Less effort than the setting, never more; the other agents keep the setting."""
+    settings = _settings(llm_effort=setting)
+    efforts = list[dict[str, str]]()
+
+    def built(entry: ModelEntry) -> BaseChatModel:
+        model = get_chat_model(entry, settings)
+        assert isinstance(model, ChatAnthropic)
+        efforts.append(model.output_config or {})
+        return model
+
+    agents = AgentRegistry(built)
+    account = FakeAccount()
+    agents.get("assistant", _entry("anthropic"), account)
+    agents.get("rag", _entry("anthropic"), account)
+    assert efforts == [{"effort": asked}, {"effort": setting}]
 
 
 def test_fixed_settings_applied_gemini() -> None:
