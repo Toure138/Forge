@@ -45,7 +45,11 @@ class RecordFacts(BaseModel):
         "found."
     )
     calculation: bool = Field(description="A sum, an average, a count or another calculation.")
-    file: bool = Field(description="A file is to be made: Excel, Word, PowerPoint.")
+    file: bool = Field(
+        description="A file to keep is asked for, by its name: Excel, Word, PowerPoint, PDF, or « a "
+        "file to download ». false for what an answer shows by itself: a chart, a diagram, a "
+        "table, a schedule, a poster, a letter."
+    )
     web: bool = Field(description="It asks for something from the web, or gives a web address.")
     regular: bool = Field(
         default=False,
@@ -74,8 +78,10 @@ class RecordFacts(BaseModel):
 
     @property
     def several_steps(self) -> bool:
-        """Not a calculation alone: a question makes it too, on all the rows (spec 061)."""
-        return self.deliverables > 1 or self.dependent_steps or self.file or self.web
+        """Not a calculation alone: a question makes it too, on all the rows (spec 061). Nor several
+        texts to write from nothing: one answer holds a letter and a message, or two translations."""
+        in_steps = self.deliverables > 1 or self.dependent_steps
+        return self.file or self.web or (self.needs_documents and in_steps)
 
     @property
     def contradictory(self) -> bool:

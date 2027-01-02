@@ -1,5 +1,6 @@
 import { type ReactNode, type RefObject, useId } from 'react'
 import { Icon } from '../layout/Icon'
+import { passageParts } from './passageParts'
 
 interface Props {
   n: number
@@ -77,9 +78,50 @@ export function PassageFrame({
 export function PassagePaper({ text }: { text: string }) {
   return (
     <div className="mx-auto max-w-150 bg-paper px-6 py-8 font-serif text-base leading-[1.75] text-paper-ink shadow-md split:min-h-120 split:px-14 split:py-13">
-      <p className="break-words whitespace-pre-wrap">
-        <span className="highlighter motion-safe:animate-mark">{text}</span>
-      </p>
+      {passageParts(text).map((part, n) =>
+        'text' in part ? (
+          <p key={n} className="break-words whitespace-pre-wrap not-first:mt-4">
+            <span className="highlighter motion-safe:animate-mark">{part.text}</span>
+          </p>
+        ) : (
+          <SheetRows key={n} {...part} />
+        ),
+      )}
+    </div>
+  )
+}
+
+function SheetRows({ header, rows }: { header: readonly string[]; rows: readonly string[][] }) {
+  return (
+    // Out of the margins of the page: a sheet is wide.
+    <div
+      tabIndex={0}
+      role="region"
+      aria-label="Lignes du passage"
+      className="-mx-4 overflow-x-auto font-sans text-sm leading-snug not-first:mt-4 split:-mx-10"
+    >
+      <table className="w-full border-collapse text-left">
+        <thead>
+          <tr className="border-b border-current">
+            {header.map((cell, n) => (
+              <th key={n} scope="col" className="px-2 py-2 font-semibold">
+                {cell}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, n) => (
+            <tr key={n} className="border-b border-current/20">
+              {row.map((cell, m) => (
+                <td key={m} className="px-2 py-2 align-top">
+                  <span className="highlighter">{cell}</span>
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   )
 }

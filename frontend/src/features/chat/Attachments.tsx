@@ -59,6 +59,7 @@ export function Attachments({
   onTaken,
 }: Props) {
   const { chosen, list, isSending } = files
+  const undecided = chosen.filter((f) => f.status === 'waiting' && f.level === null)
   const zone = useRef<HTMLDivElement>(null)
   const hasFocus = useRef(false)
   const [isOpen, setIsOpen] = useState(true)
@@ -178,6 +179,17 @@ export function Attachments({
       )}
       {chosen.length > 0 && (
         <div className="space-y-3 rounded-lg border border-line p-3">
+          {undecided.length > 1 && (
+            <div className="space-y-2 border-b border-line pb-3">
+              <p className="text-sm font-medium">Pour les {undecided.length} fichiers :</p>
+              <AttachmentLevel
+                name={`les ${undecided.length} fichiers`}
+                level={null}
+                onChoose={(value) => undecided.forEach(({ key }) => files.setLevel(key, value))}
+                disabled={false}
+              />
+            </div>
+          )}
           <ul aria-label="Fichiers à joindre" className="space-y-3">
             {chosen.map((file) => (
               <ChosenRow

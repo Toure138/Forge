@@ -9,7 +9,7 @@ export const CONFIDENTIAL_HINT =
 const LEVELS: readonly Level[] = ['standard', 'confidential']
 
 interface Props {
-  /** Of whom: its name (untrusted, plain text). */
+  /** Of whom: its name (untrusted, plain text), or « les 3 fichiers ». */
   name: string
   level: Level | null
   onChoose: (level: Level) => void

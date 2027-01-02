@@ -57,6 +57,9 @@ COMPARE = {"many_documents": True, "synthesis": True}
         (facts(calculation=True), Chosen("question", "one_answer")),
         (facts(needs_documents=False, calculation=True), Chosen("direct", "no_document")),
         (facts(needs_documents=False, file=True), Chosen("mission", "several_steps")),
+        # « Écris un courrier et un SMS », « traduis en anglais, puis en espagnol »
+        (facts(needs_documents=False, deliverables=2), Chosen("direct", "no_document")),
+        (facts(needs_documents=False, dependent_steps=True), Chosen("direct", "no_document")),
         # « Parle-moi des contrats »
         (facts(clear=False), Chosen("question", "unclear", suggested="analysis")),
         (

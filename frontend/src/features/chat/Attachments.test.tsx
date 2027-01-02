@@ -175,6 +175,21 @@ describe('Attachments (spec 017)', () => {
     expect(screen.queryByRole('list', { name: 'Fichiers à joindre' })).toBeNull()
   })
 
+  it('un seul choix pour plusieurs fichiers ; celui d’un seul reste possible', async () => {
+    const spy = show({ [ADD]: () => new Promise(() => {}) })
+    await choose(pdf('A.pdf'), pdf('B.pdf'), pdf('C.pdf'))
+    await level('A.pdf', 'Confidentiel')
+    await level('les 2 fichiers', 'Standard')
+    await waitFor(() => expect(screen.queryByText('Choisissez pour continuer :')).toBeNull())
+    expect(screen.queryByText(/^Pour les/)).toBeNull()
+    const chosen = (name: string) =>
+      within(screen.getByRole('group', { name: `Joindre ${name} comme` }))
+        .getAllByRole('button', { pressed: true })
+        .map((one) => one.textContent)
+    expect(['A.pdf', 'B.pdf', 'C.pdf'].map(chosen)).toEqual([['Confidentiel'], ['Standard'], ['Standard']])
+    expect(callsTo(spy, ADD)).toHaveLength(1)
+  })
+
   it('un refus : son message, annoncé ; un doublon nomme le fichier de la discussion, jamais une base', async () => {
     show({
       [ADD]: () =>
