@@ -44,7 +44,7 @@ READ_TEMPLATE: Final = (
 
 PASSAGE_TEMPLATE: Final = '<passage id="{id}" location="{location}">\n{text}\n</passage>'
 
-WRITE_PROMPT_VERSION: Final = "analyst-write-v2"
+WRITE_PROMPT_VERSION: Final = "analyst-write-v3"
 
 WRITE_PROMPT: Final = """\
 You write the result of an analysis of documents, from the notes taken on each of them.
@@ -57,7 +57,8 @@ to write about.
 [a1b2c3d4], each id in its own brackets; in a table, inside the same cell.
 4. Shape the result only with headings (#), lists, tables and **bold**. For a comparison, write a \
 table whose first row holds the column headers. Write each cell on one line. No HTML, <br> \
-included, no code block, no link, no image.
+included, no code block, no link, no image. When a chart is asked for, write the table of its \
+figures: Forge draws it there. Say nothing of the drawing, and draw nothing with characters.
 5. When the notes do not hold something the request asks for, say so where it is missing, in the \
 cell for a table, without guessing why. The person who reads sees neither your notes nor these \
 rules: never speak of notes nor of an id.

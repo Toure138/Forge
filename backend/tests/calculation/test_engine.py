@@ -197,6 +197,18 @@ def test_a_match_tells_who_is_alone_and_who_comes_twice() -> None:
     assert len(said) == 4
 
 
+def test_a_grouping_tells_its_grand_total_out_of_its_digest() -> None:
+    given = table("T", ["Poste", "A €"], [("Loyer", "450"), ("Taxi", "145.5"), ("Loyer", "50")])
+    found = made([given], total("sum", "A", by=["Poste"]))
+    (report,) = found.reports
+    (said,) = notes(report)
+    assert said.startswith("total général de « ") and said.endswith(" : 645,50 €")
+    assert "totals" not in str(report)  # what the digest reads
+    # No total of averages, nor of one group.
+    assert notes(made([given], total("average", "A", by=["Poste"])).reports[0]) == []
+    assert notes(made([given], total("sum", "A")).reports[0]) == []
+
+
 def test_what_could_not_be_read_is_set_aside_with_its_reason() -> None:
     doubt = Doubt("1,234", "two_readings")
     given = table(

@@ -34,6 +34,7 @@ from app.calculation.values import (
     MAX_ROWS,
     Aside,
     Cell,
+    Column,
     Doubt,
     Row,
     Table,
@@ -58,7 +59,8 @@ class TooManyRows(Exception):
 @dataclass(frozen=True)
 class StepReport:
     """What one operation did. `empty`: the empty values that it did not count. Of a match: the rows
-    without a pair on each side, and those with several."""
+    without a pair on each side, and those with several. `totals`, of a grouping: each sum over all
+    its groups, out of the digest: those already kept stay the same."""
 
     rows: int
     aside: int = 0
@@ -68,6 +70,7 @@ class StepReport:
     unmatched_right: int = 0
     several_left: int = 0
     several_right: int = 0
+    totals: tuple[tuple[Column, Decimal], ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)
@@ -106,7 +109,10 @@ def calculate(name: str, steps: Sequence[Step], tables: Sequence[Table]) -> Resu
             shared.setdefault(line, set()).update(of)
         known.append(done.rows)
         columns.append(step.columns)
-        reports.append(StepReport(rows=len(done.rows), aside=len(done.aside), **done.report))
+        totals = _totals(step, done.rows)
+        reports.append(
+            StepReport(rows=len(done.rows), aside=len(done.aside), totals=totals, **done.report)
+        )
     if len(known[-1]) > MAX_ROWS:
         raise TooManyRows
     last = steps[-1].columns
@@ -323,6 +329,19 @@ def _group(rows: Sequence[Row], step: GroupStep) -> _Done:
         for members in groups.values()
     ]
     return done
+
+
+def _totals(step: Step, groups: Sequence[Row]) -> tuple[tuple[Column, Decimal], ...]:
+    """Each sum over all the groups: a text that gives them often gives their total too."""
+    work = step.work
+    if not isinstance(work, GroupStep) or not work.by or len(groups) < 2:
+        return ()
+    sums = [n for n, (kind, _) in enumerate(work.measures, len(work.by)) if kind == "sum"]
+    return tuple(
+        (step.columns[n], _sum(cell for row in groups if isinstance(cell := row.cells[n], Decimal)))
+        for n in sums
+        if step.columns[n].rounded is None and step.columns[n].unit != "%"
+    )
 
 
 def _measure(kind: Measured, place: int | None, rows: Sequence[Row]) -> Cell:

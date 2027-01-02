@@ -174,7 +174,7 @@ def _measure(kind: Measured, place: int | None, given: Sequence[Column]) -> str:
 
 
 def notes(report: StepReport) -> list[str]:
-    """What an operation left out, or what could inflate a total."""
+    """What an operation left out, what could inflate a total, and the total of all the groups."""
     told = [
         (report.aside, "ligne écartée", "lignes écartées"),
         (report.empty, "valeur vide, non comptée", "valeurs vides, non comptées"),
@@ -196,7 +196,13 @@ def notes(report: StepReport) -> list[str]:
             "lignes de l'autre tableau servent plusieurs fois",
         ),
     ]
-    return [f"{written(Decimal(n))} {one if n == 1 else many}" for n, one, many in told if n]
+    return [
+        *(f"{written(Decimal(n))} {one if n == 1 else many}" for n, one, many in told if n),
+        *(
+            f"total général de {quoted(column.name)} : {written(total, column.unit)}"
+            for column, total in report.totals
+        ),
+    ]
 
 
 def about(sheet: Sheet) -> list[str]:

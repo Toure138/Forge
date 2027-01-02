@@ -98,7 +98,7 @@ def test_document_texts_stay_in_their_zone(
 # A changed text is a new version.
 FINGERPRINTS = {
     "analyst-read-v1": "9b2fcd53d8b681875dfdb1f1e9a05fba24671eac0d4dc2a1d601cad652b95794",
-    "analyst-write-v2": "03fba95bcd40b84f7c2399aab716fa8415fbd1e27bc63ac3dc6c4664d06fbdda",
+    "analyst-write-v3": "2bd02dff473d4c02c1f94b47e1df4ed82259856d9af2bf71b78951d9b192ac3c",
 }
 
 
