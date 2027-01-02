@@ -42,7 +42,12 @@ export function MembersPanel({ organization, currentUserId, onOwnRoleChanged }: 
         </p>
       )}
       {permissions.includes('members:manage') && (
-        <InviteForm orgId={organization.id} permissions={permissions} onInvited={addInvitation} />
+        <InviteForm
+          orgId={organization.id}
+          permissions={permissions}
+          pending={state.status === 'ready' ? state.invitations : undefined}
+          onInvited={addInvitation}
+        />
       )}
       <section>
         {state.status === 'loading' && (

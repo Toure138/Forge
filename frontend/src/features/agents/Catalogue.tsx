@@ -162,11 +162,11 @@ export function PartFailure({
   )
 }
 
-export function ListEmpty({ title, children }: { title: string; children: ReactNode }) {
+export function ListEmpty({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="px-3.5 py-10">
       <h2 className="text-2xl leading-tight font-bold">{title}</h2>
-      <p className="mt-2 max-w-[46ch] text-pretty text-muted">{children}</p>
+      {children !== undefined && <p className="mt-2 max-w-[46ch] text-pretty text-muted">{children}</p>}
     </div>
   )
 }

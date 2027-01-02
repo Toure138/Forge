@@ -11,11 +11,13 @@ const EMAIL_MAX = 320
 interface Props {
   orgId: string
   permissions: readonly Permission[]
+  /** Those still waiting, once they are read: what is said of one goes with it. */
+  pending?: readonly Invitation[]
   onInvited: (invitation: Invitation) => void
 }
 
 /** Invite by email, with a role the user may give (FR-18; the server re-checks it). */
-export function InviteForm({ orgId, permissions, onInvited }: Props) {
+export function InviteForm({ orgId, permissions, pending, onInvited }: Props) {
   const roles = manageableRoles(permissions)
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<Role>(roles.includes('member') ? 'member' : (roles[0] ?? 'guest'))
@@ -98,7 +100,7 @@ export function InviteForm({ orgId, permissions, onInvited }: Props) {
           {error}
         </p>
       )}
-      {invited !== null && (
+      {invited !== null && (pending?.some(({ email }) => email === invited) ?? true) && (
         <p role="status" className="text-sm text-ok">
           Invitation créée pour {invited}. Prévenez cette personne vous-même : Forge n'envoie aucun
           email. Elle verra l'invitation en se connectant avec cette adresse.

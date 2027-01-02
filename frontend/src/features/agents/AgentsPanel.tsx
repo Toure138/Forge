@@ -437,12 +437,7 @@ function MyAgents({
         {items.length > 0 ? (
           <NothingFound />
         ) : mine ? (
-          <ListEmpty title="Vous n'avez pas encore d'assistant">
-            Un assistant réunit des bases et des instructions. Créez-en un, puis partagez-le si vous le
-            souhaitez.
-            {onWorkflow !== null &&
-              ' Pour une tâche qui revient souvent, créez un workflow : il enchaîne plusieurs étapes.'}
-          </ListEmpty>
+          <ListEmpty title="Vous n'avez pas encore d'assistant" />
         ) : (
           <ListEmpty title="Aucun assistant partagé avec vous">
             Demandez à un collègue de partager le sien.

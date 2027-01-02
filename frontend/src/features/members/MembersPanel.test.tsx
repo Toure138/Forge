@@ -153,6 +153,25 @@ describe('MembersPanel', () => {
     expect(callsTo(spy, 'DELETE /api/organization/invitations/inv-erin')).toHaveLength(1)
   })
 
+  it('says no more that an invitation is made once it is revoked', async () => {
+    const made = { ...INVITATION, id: 'inv-new', email: 'new@example.test' }
+    routes(
+      {
+        'POST /api/organization/invitations': json(made, 201),
+        'DELETE /api/organization/invitations/inv-new': noContent(),
+      },
+      [],
+    )
+    render(<MembersPanel organization={AS_ADMIN} currentUserId={BOB.user_id} />)
+    await screen.findByText('Aucune invitation en attente.')
+    await userEvent.type(screen.getByLabelText('Adresse email'), made.email)
+    await userEvent.click(screen.getByRole('button', { name: 'Inviter' }))
+    expect(await screen.findByText(/Invitation créée pour new@example.test/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Révoquer l'invitation de new/ }))
+    await screen.findByText('Aucune invitation en attente.')
+    expect(screen.queryByText(/Invitation créée/)).not.toBeInTheDocument()
+  })
+
   it('offers no management to a reader without members:manage', async () => {
     routes()
     const reader = { ...AS_ADMIN, permissions: AS_ADMIN.permissions.filter((p) => p !== 'members:manage') }
