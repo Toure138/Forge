@@ -77,3 +77,5 @@ Relire la même table en un geste (053) ; un assistant qui interroge seul la bas
 - **Q3 Connexion non chiffrée ?** Non, sauf sur la machine elle-même.
 - **Q4 Limite de lignes** : 20 000 pour un détail. Au-delà, le résumé dans la base est plus sûr et plus lisible.
 - **Q5 Les copies après un retrait** : gardées jusqu'à leur échéance de 7 jours.
+
+> **Note du 2027-01-02** : l'adresse complète de la base se colle d'un coup dans le formulaire ; dans une discussion, Forge propose les tables branchées quand une question en a besoin. Le mot de passe ne se demande toujours jamais dans la discussion.

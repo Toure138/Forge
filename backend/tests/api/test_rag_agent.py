@@ -46,7 +46,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.exceptions import ModelConnectionError
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, BaseMessage
 from psycopg.rows import dict_row
 
 from app.agents.assistant.tools import TOOLS
@@ -320,10 +320,14 @@ def test_rag_question_longer_than_2000_characters_is_422(kb_world: World) -> Non
     longer message still runs."""
     world = kb_world
     world.indexed_document(world.contrats, [PASSAGE])
-    models = FakeModels(by_model={CLAUDE: ["[NOT_FOUND] Rien.", "", "Long", "Assistant"]})
+    too_long = "a" * 2001
+
+    def answer(messages: list[BaseMessage]) -> str:
+        return "Long" if too_long in str(messages) else "[NOT_FOUND] Rien."
+
+    models = FakeModels(by_model={CLAUDE: answer})
     embedder = SpyEmbedder()
     eve = world.client_as(world.eve, world.acme, models=models, embedder=embedder)
-    too_long = "a" * 2001
 
     refused = [rag_run(eve, [world.contrats], too_long, mode=mode) for mode in MODES]
     blank = rag_run(eve, [world.contrats], "   \n ")

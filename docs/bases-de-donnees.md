@@ -48,7 +48,7 @@ Une vue applique les droits de son propriétaire, sauf avec `WITH (security_invo
 
 ## 3. L'administrateur de l'organisation branche la base
 
-« Réglages », « Bases de données », « Ajouter une base ». Forge s'y connecte avant d'enregistrer. Ensuite, choisir les tables, leurs colonnes, et à qui elles sont ouvertes.
+« Réglages », « Bases de données », « Ajouter une base ». L'adresse donnée par le fournisseur (`postgresql://…`) se colle telle quelle dans le premier champ : Forge en remplit l'hôte, le port, la base, l'utilisateur et le mot de passe. Forge s'y connecte avant d'enregistrer. Ensuite, choisir les tables, leurs colonnes, et à qui elles sont ouvertes.
 
 ## Ce que Forge refuse
 

@@ -135,3 +135,5 @@ Ici, le modèle **choisit** les opérations ; Forge les **calcule**. Chaque nomb
 | Q3 | Valeurs seulement, sans formule | Aucun risque à l'ouverture ; la recette est dans le fichier | Formules Excel vivantes |
 | Q4 | Cinq lignes d'exemple au modèle | Assez pour choisir ; peu de données envoyées | Tout le tableau ; seulement les en-têtes |
 | Q5 (2026-12-30) | Refaire le fichier à chaque demande, par un bouton | Un calcul est gratuit et toujours identique ; les droits sont relus par construction ; rien de plus à effacer | Une tâche du plan et un fichier conservé, compté dans le volume personnel |
+
+> **Note du 2027-01-02** : un regroupement additionné dit aussi son total général ([spec 065](../065-graphiques-demandes/spec.md)).

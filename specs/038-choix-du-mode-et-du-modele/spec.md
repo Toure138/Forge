@@ -124,3 +124,5 @@ Forge choisit donc, **avec des règles lisibles**, dit son choix, et laisse la p
 | Q2 | Trois rangs fixés par l'organisation | Facile à comprendre ; un changement de modèle ne casse aucune règle | Classement automatique des modèles |
 | Q3 | Ni score, ni apprentissage | Aucune donnée ne justifie encore des poids | Formule de score de la vision d'origine |
 | Q4 | Ambigu : le moins cher d'abord | Une erreur coûte peu et se corrige en un geste | Le plus complet d'abord |
+
+> **Note du 2027-01-02** : ce que chacun peut savoir (un pays, une population, un prix habituel) n'a besoin ni des documents, ni du web : `choice-v7`.

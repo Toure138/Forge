@@ -606,3 +606,5 @@ Recommandations acceptées par anticipation par l'utilisateur le 2026-11-26, san
 | Q5 | Texte des réponses passées qui reprennent le contenu d'un document supprimé | Conservé tel quel dans la conversation de son propriétaire ; citations neutralisées (« document supprimé ») ; passages plus jamais fournis au modèle ; purge renvoyée à une future politique de conservation des conversations | FR-63, AC-44, Hors périmètre |
 
 Il ne reste aucun marqueur de clarification dans cette spec.
+
+> **Note du 2027-01-02** : dans la liste d'une base, le nom d'un document prêt donne son fichier d'origine (`kb:read`, route existante).

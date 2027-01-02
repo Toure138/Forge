@@ -298,3 +298,5 @@ Les précisions 9 à 11 ont été acceptées pendant l'implémentation, le même
 ## Questions ouvertes
 
 Aucune.
+
+> **Note du 2027-01-02** : la [spec 065](../065-graphiques-demandes/spec.md) lève D4 (une réponse directe peut être dessinée, avec l'origine de ses chiffres) et assouplit D2 et FR-18 (le graphique d'abord, seulement quand la question le demande).
