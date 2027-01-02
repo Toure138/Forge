@@ -105,7 +105,7 @@ export function ConversationActions({ orgId, entry, count, onDone }: Props) {
         </h2>
         {action === 'rename' ? <>
           <label htmlFor="history-title">Nouveau titre</label>
-          <input id="history-title" value={title} onChange={(event) => setTitle(event.target.value)}
+          <input id="history-title" autoFocus onFocus={(event) => event.target.select()} value={title} onChange={(event) => setTitle(event.target.value)}
             maxLength={100} className={FIELD} />
         </> : <p id="history-action-text">
           {action === 'all'
@@ -116,7 +116,7 @@ export function ConversationActions({ orgId, entry, count, onDone }: Props) {
         </p>}
         {error && <p role="alert" className="text-danger">{error}</p>}
         <div className="flex flex-wrap justify-end gap-3">
-          <button type="button" autoFocus onClick={() => close()} className={BUTTON}>Annuler</button>
+          <button type="button" autoFocus={action !== 'rename'} onClick={() => close()} className={BUTTON}>Annuler</button>
           <button type="submit" aria-disabled={busy}
             disabled={action === 'rename' && (title.trim().length === 0 || title.trim().length > 100)}
             className={MAIN_BUTTON}>

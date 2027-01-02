@@ -12,7 +12,10 @@ const confirmation: ConfirmationEvent = {
 it('shows full literal arguments, focuses the request and accepts just one decision', async () => {
   const decide = vi.fn()
   const {container} = render(<ConfirmationCard confirmation={confirmation} onDecide={decide} disabled={false} />)
-  expect(screen.getByText('tools.example.com')).toBeVisible()
+  expect(screen.getByText('tools.example.com · create')).toBeVisible()
+  expect(screen.getByText('Créer un ticket')).not.toBeVisible()
+  await userEvent.click(screen.getByText('Ce que dit le service'))
+  expect(screen.getByText('Créer un ticket')).toBeVisible()
   expect(screen.getByText(confirmation.arguments[0].value)).toBeVisible()
   expect(container.querySelector('img, a')).toBeNull()
   expect(screen.getByText(/Ce qu'il fera ensuite ne dépend plus de Forge/)).toBeVisible()

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ConfirmationDecision, ConfirmationEvent } from '../../lib/api'
+import { MoreAbout } from '../layout/MoreAbout'
 import { ExternalArguments } from './ExternalCall'
 
 export function ConfirmationCard({ confirmation, onDecide, disabled }: {
@@ -23,11 +24,15 @@ export function ConfirmationCard({ confirmation, onDecide, disabled }: {
   }
   return <section className="my-3 space-y-3 rounded-xl border border-edge p-4 text-sm break-words">
     <h3 ref={title} tabIndex={-1} role="heading" className="font-semibold" aria-live="polite">Confirmation requise</h3>
-    <p className="font-semibold">{confirmation.server.name}</p>
-    <p>{confirmation.server.host}</p>
-    <p className="font-semibold">{confirmation.tool}</p>
-    <p className="whitespace-pre-wrap">{confirmation.description}</p>
+    <div>
+      <p className="font-semibold">{confirmation.server.name}</p>
+      <p className="text-muted">{confirmation.server.host} · {confirmation.tool}</p>
+    </div>
+    {/* What leaves, whole and first; then the words of the service itself, often long and technical. */}
     <ExternalArguments args={confirmation.arguments} />
+    {confirmation.description.trim() !== '' && <MoreAbout about={`l'outil ${confirmation.tool}`} label="Ce que dit le service">
+      <p className="whitespace-pre-wrap">{confirmation.description}</p>
+    </MoreAbout>}
     <p>Ces informations seront envoyées à {confirmation.server.name}. Ce qu'il fera ensuite ne dépend plus de Forge.</p>
     {expired ? <p role="status">Demande expirée. Rien n'est parti.</p> :
       <div className="flex flex-wrap gap-2">
