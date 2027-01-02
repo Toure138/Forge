@@ -36,7 +36,7 @@ const COUNT_ORDER: readonly DocumentStatus[] = ['indexed', 'processing', 'pendin
  * link nor an image. Deletion (`kb:write`) asks for a confirmation.
  */
 export function DocumentList({ orgId, kbId, permissions, refreshToken = 0 }: Props) {
-  const { state, busy, actionError, older, newer, remove } = useDocuments(
+  const { state, busy, actionError, older, newer, remove, download } = useDocuments(
     orgId,
     kbId,
     refreshToken,
@@ -95,6 +95,7 @@ export function DocumentList({ orgId, kbId, permissions, refreshToken = 0 }: Pro
                       canDelete={canDelete}
                       busy={busy}
                       onDelete={() => void remove(document.id)}
+                      onDownload={() => void download(document)}
                     />
                   ))}
                 </tbody>
@@ -158,11 +159,13 @@ function DocumentRow({
   canDelete,
   busy,
   onDelete,
+  onDownload,
 }: {
   document: Document
   canDelete: boolean
   busy: boolean
   onDelete: () => void
+  onDownload: () => void
 }) {
   const [confirming, setConfirming] = useState(false)
   const { name } = document
@@ -171,7 +174,21 @@ function DocumentRow({
     <>
     <tr className={confirming ? '' : 'border-b border-line'}>
       {/* Untrusted (FR-19): plain React text, never a path nor markup. */}
-      <td className={`${cell} min-w-40 font-medium break-words`}>{name}</td>
+      <td className={`${cell} min-w-40 font-medium break-words`}>
+        {document.status === 'indexed' ? (
+          <button
+            type="button"
+            onClick={onDownload}
+            aria-label={`Télécharger ${name}`}
+            title="Télécharger"
+            className="min-h-9 cursor-pointer text-left underline-offset-4 wrap-anywhere hover:underline"
+          >
+            {name}
+          </button>
+        ) : (
+          name
+        )}
+      </td>
       <td className={`${wideCell} text-muted`}>{MEDIA_TYPE_LABELS[document.media_type]}</td>
       <td className={`${wideCell} whitespace-nowrap text-muted`}>{formatBytes(document.size_bytes)}</td>
       <td className={cell}>

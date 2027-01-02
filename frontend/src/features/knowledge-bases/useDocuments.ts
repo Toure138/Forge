@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ApiError, type DocumentPage, deleteDocument, listDocuments } from '../../lib/api'
+import { ApiError, type Document, type DocumentPage, deleteDocument, downloadOriginal, listDocuments } from '../../lib/api'
+import { saveBlob } from '../chat/useCitationViewer'
 
 /** FR-69, AC-83: statuses are read again this often while a document waits or is being read. */
 export const REFRESH_INTERVAL_MS = 3_000
@@ -151,5 +152,18 @@ export function useDocuments(orgId: string, kbId: string, refreshToken = 0) {
     [orgId, kbId, ready, show],
   )
 
-  return { state, busy, actionError, older, newer, refresh, remove }
+  /** The file as it was given, saved on the computer of the person. */
+  const download = useCallback(
+    async ({ id, name }: Document) => {
+      setActionError(null)
+      try {
+        saveBlob(await downloadOriginal(orgId, kbId, id), name)
+      } catch (error) {
+        if (mounted.current) setActionError(codeOf(error))
+      }
+    },
+    [orgId, kbId],
+  )
+
+  return { state, busy, actionError, older, newer, refresh, remove, download }
 }

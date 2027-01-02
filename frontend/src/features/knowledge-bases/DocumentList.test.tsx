@@ -124,6 +124,23 @@ describe('DocumentList', () => {
     expect(counts).toHaveTextContent('4 documents · Prêt : 1 · En attente : 1 · En erreur : 2')
   })
 
+  it('le nom d’un document prêt donne son fichier d’origine', async () => {
+    const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x')
+    const original = `${LIST}/doc-1/original`
+    const spy = mockFetch({
+      [LIST]: json(page([doc('doc-1', 'Bail.pdf'), doc('doc-2', 'Lu.pdf', { status: 'processing' })])),
+      [original]: [() => new Response('pdf'), apiError(404, 'document_not_found')],
+    })
+    renderList(READER)
+    await userEvent.click(await screen.findByRole('button', { name: 'Télécharger Bail.pdf' }))
+    await vi.waitFor(() => expect(url).toHaveBeenCalledOnce())
+    expect(callsTo(spy, original)).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Télécharger Lu.pdf' })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Télécharger Bail.pdf' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(messageFor('document_not_found'))
+  })
+
   it('pagination', async () => {
     const newest = [doc('doc-3', 'Trois.pdf'), doc('doc-2', 'Deux.pdf')]
     const oldest = [doc('doc-1', 'Un.pdf')]
