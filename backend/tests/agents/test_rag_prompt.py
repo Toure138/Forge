@@ -408,7 +408,7 @@ def reminded(messages: list[BaseMessage]) -> list[BaseMessage]:
 def test_table_rule_is_fixed() -> None:
     """AC-9, AC-10 (FR-15): fixed texts, at the end of the system message and of the request, and
     nothing else changes. Without the button, the messages are those of before."""
-    assert TABLE_RULE_VERSION == "table-rule-v3"
+    assert TABLE_RULE_VERSION == "table-rule-v4"
     assert "never say that you cannot make a chart" in TABLE_RULE  # spec 065, AC-2
     texts = f"{TABLE_RULE_VERSION}\0{TABLE_RULE}\0{TABLE_REMINDER}"
     assert hashlib.sha256(texts.encode()).hexdigest() == TABLE_RULE_FINGERPRINT
