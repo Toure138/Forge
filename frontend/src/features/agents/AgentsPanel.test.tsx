@@ -784,7 +784,8 @@ describe('workflows (spec 018)', () => {
     expect(
       await screen.findByRole('heading', { name: "Vous n'avez pas encore d'assistant" }),
     ).toBeInTheDocument()
-    expect(screen.getByText(/créez un workflow/)).toBeInTheDocument()
+    await userEvent.click(button('Créer'))
+    expect(button(/^Workflow Il refait la même tâche/)).toBeInTheDocument()
   })
 
   it('une erreur des workflows ne cache pas les assistants, et se réessaie', async () => {

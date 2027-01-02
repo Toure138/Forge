@@ -399,7 +399,7 @@ function SearchSettings({ step, steps, failure, onChange, personal = [] }: Setti
             })
           }
           options={RECENT_DAYS.map((days) => [String(days), `${days} jours`])}
-          hint="Exemple : 30 jours pour un résumé chaque mois. C'est la date d'ajout à la base qui compte : après avoir branché ou reconnecté un dossier Drive, tous ses documents paraissent récents."
+          hint="Selon la date d'ajout à la base : après avoir branché ou reconnecté un dossier Drive, tous ses documents paraissent récents."
         />
       )}
       {step.mode === 'mail' && (
@@ -434,7 +434,6 @@ function SearchSettings({ step, steps, failure, onChange, personal = [] }: Setti
         value={String(step.max_documents)}
         onChange={(count) => onChange({ ...step, max_documents: Number(count) })}
         options={DOCUMENTS.map((count) => [String(count), String(count)])}
-        hint="Exemple : 12 pour comparer une douzaine de contrats."
       />
     </div>
   )

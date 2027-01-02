@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import { formatCounter } from '../../lib/format'
 import { FIELD, FIELD_HINT, FIELD_LABEL } from '../agents/styles'
 
@@ -30,11 +30,14 @@ export function TextField({
   onChange,
   rows,
   optional = false,
-  hint,
+  hint: given,
   error = null,
   autoFocus = false,
 }: Props) {
   const id = useId()
+  // A field that comes filled needs no example; one that is being filled keeps it, and does not move.
+  const [cameFilled] = useState(value !== '')
+  const hint = cameFilled && given?.startsWith('Exemple : ') ? undefined : given
   const described = [hint !== undefined && `${id}-hint`, error !== null && `${id}-error`]
   const field = {
     id,
