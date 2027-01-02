@@ -107,7 +107,7 @@ export function chartOf(table: TableBlock, block: AnswerBlock): ChartOf {
           sources,
           values: new Map(
             cells.flatMap(({ row, text, value }): [number, Value][] =>
-              text === null ? [] : [[row, { text: shownText(text), value: Number(value) }]],
+              text === null ? [] : [[row, { text: spacedOut(shownText(text)), value: Number(value) }]],
             ),
           ),
         })),
@@ -126,6 +126,10 @@ const shownText = (text: string) =>
   hiddenMadeVisible(text)
     .map((piece) => piece.text)
     .join('')
+
+/** « 1030000 » is read « 1 030 000 »: the same number, in groups of three. */
+const spacedOut = (text: string) =>
+  /^\d{5,}$/.test(text) ? text.replace(/\B(?=(\d{3})+$)/g, '\u202f') : text
 
 /** The rows but those of a total. */
 const drawnRows = ({ rows, left_out }: ChartBlock) =>

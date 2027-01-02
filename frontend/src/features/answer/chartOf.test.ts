@@ -157,4 +157,11 @@ describe('chartOf', () => {
     expect(drawing.charts[0].series[0].name).toBe('aU+202Eb')
     expect(drawing.charts[0].series[0].values.get(0)?.text).toBe('5U+200B €')
   })
+
+  it('un long nombre se lit par groupes de trois chiffres', () => {
+    const table = tableOf('| Ville | Habitants |\n|---|---|\n| Dakar | 1030000 [1] |\n| Saly | 2026 [1] |')
+    const { drawing } = read(chartOf(table, blockFor(table, { charts: [{ views: ['bars'], columns: [1] }] })))
+    const [{ values }] = drawing.charts[0].series
+    expect([...values.values()].map(({ text }) => text)).toEqual(['1\u202f030\u202f000', '2026'])
+  })
 })
