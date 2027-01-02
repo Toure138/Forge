@@ -193,7 +193,7 @@ class _Draft:
             and (column.makes_a_chart or self._makes_indicators)
         ]
         self.too_large = bool(columns) and (is_large or self._has_long_name(columns))
-        self.columns = [] if self.too_large else columns
+        self.columns = [] if self.too_large else _without_totals(columns)
 
     @property
     def _makes_indicators(self) -> bool:
@@ -339,6 +339,17 @@ class _Draft:
                 rows = zip(self._rows, texts, days, strict=True)
                 return [ChartDay(row=row, text=text, day=day) for row, text, day in rows]
         return None
+
+
+def _without_totals(columns: list[_Column]) -> list[_Column]:
+    """Without a grand total that is written again on each row, beside the parts it adds up."""
+    read = [[v.number.value if v.number else None for v in column.values] for column in columns]
+    sums = {sum(one) for one in read if len(one) > 1 and None not in one}  # type: ignore[arg-type]
+    return [
+        column
+        for column, values in zip(columns, read, strict=True)
+        if not (len(values) > 1 and len(set(values)) == 1 and values[0] and values[0] in sums)
+    ]
 
 
 def _shown(cell: Cell) -> str:

@@ -530,3 +530,15 @@ def test_direct_answer_says_where_its_numbers_come_from(question: str, origin: s
     assert ([one.value for one in column.cells], column.sources) == (["120000", "95000"], [])
     assert direct_blocks(DIRECT, question, True) == []  # cut: rows may be missing
     assert blocks_of(DIRECT, [], "unsourced", False) == []
+
+
+def test_a_grand_total_on_each_row_is_not_drawn() -> None:
+    def drawn(last: str) -> list[int]:
+        rows = (
+            f"| Poste | Montant | Total |\n| - | - | - |\n| A | 40 | {last} |\n| B | 20 | {last} |"
+        )
+        (block,) = direct_blocks(rows, "", False)
+        return [column.column for chart in block.charts for column in chart.columns]
+
+    assert drawn("60") == [1]
+    assert drawn("50") == [1, 2]  # the same amount each time, and no total
