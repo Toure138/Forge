@@ -6,11 +6,12 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from langchain_core.messages import AIMessage, BaseMessage
 
 from app.agents.blocks import limits
 from app.schemas.methods import MethodDetail, MethodDraft
 from app.services.workflows import MAX_WORKFLOWS
-from tests.agents.missions import answer, called, prepared, task, writer
+from tests.agents.missions import THREE, answer, called, prepared, task, writer
 from tests.api.analyst import GEMINI, allow, rows, runs
 from tests.api.methods import (
     METHODS,
@@ -54,6 +55,22 @@ def test_private_details_are_taken_out_and_the_rest_is_shown(desk: World) -> Non
     assert shown["tasks"][0]["knowledge_bases"] == [base]
     assert (shown["variables"], shown["help"]["model"]["id"]) == ([], GEMINI)
     assert rows(desk, "workflows") == []
+
+
+@pytest.mark.parametrize(
+    ("searched", "left"), [("Bail Zorglub.pdf", None), ("loyers Bail Zorglub mars", "loyers mars")]
+)
+def test_a_search_still_finds_something_without_the_name_of_a_document(
+    desk: World, searched: str, left: str | None
+) -> None:
+    """Seen on a real use: the method of a good Mission looked for « […] », and found nothing."""
+
+    def naming(_: list[BaseMessage]) -> AIMessage:
+        return prepared(answer(tasks=[THREE[0] | {"instructions": searched}, *THREE[1:]]))
+
+    carole, mission = a_mission(desk, prepare=naming)
+    shown = draft(carole, mission)
+    assert shown["tasks"][0]["instructions"] == (left or shown["goal"])
 
 
 def test_a_method_is_what_was_read_and_confirmed(desk: World) -> None:

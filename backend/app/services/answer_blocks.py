@@ -63,6 +63,10 @@ _TOTALS: Final = frozenset(
         *("overall", "all"),
     )
 )
+# « Total des trois postes », and not « Total Énergies », which is a name.
+_TOTAL_OF: Final = re.compile(
+    r"(?:total|sous-total|somme|moyenne|sum|average)(?: général)? (?:des?|du|d['\u2019]|of)\b"
+)
 # What a name may hold beside its words: its form and its sources.
 _AROUND: Final = re.compile(r"\[[0-9]{1,3}\]|[*_~`:]")
 _YEAR: Final = re.compile(r"(?:19|20)[0-9]{2}")
@@ -309,7 +313,10 @@ def is_total(row: Sequence[Cell]) -> bool:
 
 
 def is_total_name(name: str) -> bool:
-    return len(name) <= MAX_NAME_LENGTH and _plain(_AROUND.sub("", name)) in _TOTALS
+    if len(name) > MAX_NAME_LENGTH:
+        return False
+    words = _plain(_AROUND.sub("", name))
+    return words in _TOTALS or _TOTAL_OF.match(words) is not None
 
 
 def _may_hold_a_number(cell: Cell) -> bool:

@@ -38,7 +38,7 @@ from app.schemas.methods import (
     MethodTexts,
     MethodTool,
 )
-from app.schemas.missions import MissionCapability, MissionPlan
+from app.schemas.missions import MissionCapability, MissionPlan, MissionTask
 from app.schemas.workflows import MAX_KNOWLEDGE_BASES
 from app.services import (
     conversations,
@@ -62,7 +62,7 @@ from app.services.method_plans import (
     rewritten,
     with_calls,
 )
-from app.services.method_texts import Cleaner
+from app.services.method_texts import REMOVED, Cleaner, without_holes
 from app.services.mission_services import Now
 from app.services.missions import FinishedMission, Mission, Preparation
 
@@ -128,11 +128,20 @@ async def draft_of(source: FinishedMission, access: DocumentAccess) -> Draft:
 
 def _cleaned(plan: MissionPlan, cleaner: Cleaner) -> MissionPlan:
     clean, understanding = cleaner.clean, plan.understanding
+    goal = clean(understanding.goal)
+
+    def instructions(task: MissionTask) -> str:
+        """The words of a search: a hole finds nothing, hence the rest of them, or else the goal."""
+        text = clean(task.instructions)
+        if task.capability not in ("search", "web_search") or REMOVED not in text:
+            return text
+        return without_holes(text) or without_holes(goal) or text
+
     return plan.model_copy(
         update={
             "understanding": understanding.model_copy(
                 update={
-                    "goal": clean(understanding.goal),
+                    "goal": goal,
                     "deliverable": clean(understanding.deliverable),
                     "constraints": tuple(map(clean, understanding.constraints)),
                 }
@@ -141,7 +150,7 @@ def _cleaned(plan: MissionPlan, cleaner: Cleaner) -> MissionPlan:
                 task.model_copy(
                     update={
                         "name": clean(task.name),
-                        "instructions": clean(task.instructions),
+                        "instructions": instructions(task),
                         "expected": clean(task.expected),
                         "words": None if task.words is None else clean(task.words),
                         "tool": with_calls(task, (on_call(one, clean) for one in calls_of(task))),

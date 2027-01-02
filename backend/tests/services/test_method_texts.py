@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.services.method_texts import Cleaner, fill, variables_in
+from app.services.method_texts import Cleaner, fill, variables_in, without_holes
 
 PASSAGE = "Le locataire peut donner congé à tout moment avec un préavis de trois mois au bailleur."
 
@@ -55,3 +55,11 @@ def test_a_value_is_put_in_its_place_once() -> None:
     assert variables_in(text) == ["mois", "classe", "autre"]
     filled = fill(text, {"mois": "{{classe}}", "classe": "3B"})
     assert filled == "Impayés de {{classe}}, classe 3B et {{autre}}"
+
+
+@pytest.mark.parametrize(
+    ("text", "left"),
+    [("[…]", ""), ("Le […] de la", ""), ("loyers […] de mars", "loyers de mars")],
+)
+def test_what_a_search_keeps_without_its_holes(text: str, left: str) -> None:
+    assert without_holes(text) == left

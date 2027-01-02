@@ -347,6 +347,20 @@ def test_absent_values_dates_and_totals() -> None:
 
 
 @pytest.mark.parametrize(
+    ("name", "total"),
+    [
+        ("Total des trois postes", True),
+        ("Somme de l'année", True),
+        ("Total général du mois", True),
+        ("Total Énergies", False),
+        ("Destination", False),
+    ],
+)
+def test_a_total_told_with_its_words(name: str, total: bool) -> None:
+    assert answer_blocks.is_total_name(name) is total
+
+
+@pytest.mark.parametrize(
     ("dates", "days"),
     [
         (["2024-01-15", "2024-03-01"], ["2024-01-15", "2024-03-01"]),

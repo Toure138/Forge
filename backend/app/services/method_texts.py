@@ -85,6 +85,12 @@ class Cleaner:
         return text
 
 
+def without_holes(text: str) -> str:
+    """What `text` says beside what was taken out; empty when nothing but small words is left."""
+    left = " ".join(text.replace(REMOVED, " ").split())
+    return left if any(len(word) > 3 for word in _WORD.findall(left)) else ""
+
+
 def _digits(number: str) -> str:
     return re.sub(r"\D", "", number)
 
