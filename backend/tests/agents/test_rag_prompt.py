@@ -396,7 +396,7 @@ def test_agent_instructions_version_is_pinned() -> None:
 
 # --- Spec 027: « Répondre avec un tableau » -------------------------------------------------------
 
-TABLE_RULE_FINGERPRINT = "65472c7426f2e800e43b9cbdfb87473cacafd7b57e5095a3d268e67ba4c42e33"
+TABLE_RULE_FINGERPRINT = "ce93e19d402c7d00489aef602f23e21b6abec5c8a80757481fa5182f44fc1ee2"
 
 
 def reminded(messages: list[BaseMessage]) -> list[BaseMessage]:
