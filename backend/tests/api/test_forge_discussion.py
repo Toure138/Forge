@@ -215,6 +215,12 @@ def test_a_direct_answer_has_its_chart_at_once_and_read_again(desk: World) -> No
     (turn,) = view_of(carole, thread)["exchanges"]
     assert turn["answer"]["blocks"] == [block]
 
+    # The numbers of an earlier message are still the person's.
+    _, events = said(carole, "direct", "Montre-le en courbe", bases=[], thread=thread)
+    (again,) = data_of(events, "blocks")["blocks"]
+    assert again["origin"] == "message"
+    assert view_of(carole, thread)["exchanges"][1]["answer"]["blocks"] == [again]
+
 
 def test_deleting_a_discussion_takes_everything(desk: World) -> None:
     """AC-2, FR-21."""

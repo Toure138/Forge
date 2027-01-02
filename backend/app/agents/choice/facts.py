@@ -21,15 +21,17 @@ class RecordFacts(BaseModel):
     needs_documents: bool = Field(
         description="Answering needs the documents of the organization: a contract, a policy, a "
         "report, or what only its files can tell: its sales, expenses, payments, clients, rent... "
-        "false for a general question, a greeting, a rewording, a translation, a text to write or "
-        "figures given in the request."
+        "false for a general question, a greeting, a rewording, a translation, a text to write, "
+        "figures given in the request, or what anyone could know without these files: a country, a "
+        "town, its population, a definition, history."
     )
     many_documents: bool = Field(
         description="More than three documents must be read, or all those of a kind. false when "
         "one fact of one document is enough."
     )
     synthesis: bool = Field(
-        description="It asks to compare or to summarize several documents together."
+        description="It asks to compare or to summarize several documents together. false for a "
+        "total or a chart of figures: sales by month, expenses by town."
     )
     several_criteria: bool = Field(
         description="It compares on two criteria or more, named in the request."
@@ -51,7 +53,11 @@ class RecordFacts(BaseModel):
         "« a file to download ». false for what an answer shows by itself: a chart, a diagram, a "
         "table, a schedule, a poster, a letter."
     )
-    web: bool = Field(description="It asks for something from the web, or gives a web address.")
+    web: bool = Field(
+        description="It says to search the web or a site, gives a web address, or asks for news or "
+        "for today's state of something. false for what is generally known: a country, a "
+        "population, a usual price, history."
+    )
     regular: bool = Field(
         default=False,
         description="Forge must do this work again by itself, at regular dates: « every Monday, "

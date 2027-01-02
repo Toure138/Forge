@@ -40,3 +40,19 @@ def test_assistant_turns_keeps_only_user_and_visible_text() -> None:
     rendered = str([turn.model_dump() for turn in turns])
     for marker in ("ARG_MARKER", "TOOL_MARKER", "THINK_MARKER", "SUMMARY_MARKER", "Partial"):
         assert marker not in rendered
+
+
+def test_a_chart_may_use_the_numbers_of_an_earlier_message() -> None:
+    """Spec 065, AC-3."""
+    drawn = "| Mois | Ventes |\n| - | - |\n| Janvier | 120 |\n| Février | 95 |"
+    turns = assistant_turns(
+        [
+            HumanMessage(content="Voici : janvier 120, février 95"),
+            AIMessage(content="Merci."),
+            HumanMessage(content="Fais un graphique"),
+            AIMessage(content=drawn),
+        ]
+    )
+    answer = turns[1].answer
+    assert answer.status == "shown"
+    assert [block.origin for block in answer.blocks] == ["message"]

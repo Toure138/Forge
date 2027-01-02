@@ -9,7 +9,7 @@ from app.agents.assistant.prompts import (
 )
 
 FINGERPRINTS = {
-    "assistant-v4-external-v1": "cd09bfec8af6f8e4062805ac9a0fe212bffd3491d46418fa3325667e1ddb922d"
+    "assistant-v4-external-v1": "338c181ab18ba7b615c9e5d027461db4367043e3094e56ea66941fbc8c6f51af"
 }
 
 
@@ -22,3 +22,4 @@ def test_a_chart_is_a_table_that_forge_draws() -> None:
     """Spec 065, AC-2."""
     assert "never say that you cannot make a chart" in SYSTEM_PROMPT
     assert "Never draw with characters" in SYSTEM_PROMPT
+    assert "without any unit or currency that the person did not give" in SYSTEM_PROMPT

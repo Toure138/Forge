@@ -3583,8 +3583,8 @@ def _assistant_response(
             # Spec 065. After an agreement, the text goes on from an earlier run: its lines are not
             # those of this one.
             if pending is None and isinstance(graph_input, dict):
-                asked = str(graph_input["messages"][-1].text)
-                if charts := direct_blocks("".join(said), asked, cut):
+                asked = [m.text for m in graph_input["messages"] if isinstance(m, HumanMessage)]
+                if charts := direct_blocks("".join(said), "\n".join(asked), cut):
                     yield sse("blocks", {"blocks": [one.model_dump(mode="json") for one in charts]})
         except SpendingRefused as refused:
             # Between two calls, a sub-agent's included: what is shown stays (FR-12).

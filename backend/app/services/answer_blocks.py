@@ -95,9 +95,9 @@ def blocks_of(
         return []
 
 
-def direct_blocks(text: str, question: str, truncated: bool) -> list[AnswerBlock]:
+def direct_blocks(text: str, asked: str, truncated: bool) -> list[AnswerBlock]:
     """Those of a direct answer (spec 065, FR-3): it has no source, so each block says whether its
-    numbers are all in `question`, or only in the answer."""
+    numbers are all in `asked`, what the person wrote until then, or only in the answer."""
     if "|" not in text or len(text) > MAX_ANSWER_LENGTH:
         return []
     try:
@@ -107,7 +107,7 @@ def direct_blocks(text: str, question: str, truncated: bool) -> list[AnswerBlock
         drafts = [_Draft(table) for table in tables if table.is_whole][:MAX_BLOCKS]
         sizes = {value.size for one in drafts for column in one.columns for value in column.values}
         # « janvier 120000 » is a month and its number here, not a date.
-        said = numbers_in(_MONTH.sub(" : ", question[:MAX_PASSAGES_LENGTH]), sizes)
+        said = numbers_in(_MONTH.sub(" : ", asked[-MAX_PASSAGES_LENGTH:]), sizes)
         return [block for draft in drafts if (block := draft.direct_block(said)) is not None]
     except Exception as error:
         logger.warning("answer_blocks_not_made exception=%s", type(error).__name__)

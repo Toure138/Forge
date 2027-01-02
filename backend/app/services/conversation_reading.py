@@ -54,17 +54,18 @@ from app.services.model_gateway import ModelChooser
 
 
 def _assistant_exchange(
-    position: int, question: HumanMessage, replies: list[BaseMessage]
+    position: int, question: HumanMessage, replies: list[BaseMessage], before: Sequence[Exchange]
 ) -> Exchange:
     last = replies[-1] if replies else None
     if isinstance(last, AIMessage) and not last.tool_calls and not last.invalid_tool_calls:
         text = "".join(str(message.text) for message in replies if isinstance(message, AIMessage))
+        asked = "\n".join([*(one.question or "" for one in before), str(question.text)])
         answer = ShownPastAnswer(
             text=text,
             outcome=None,
             citations=[],
             message_id=None,
-            blocks=[*direct_blocks(text, str(question.text), stopped_by_maximum(last))],
+            blocks=[*direct_blocks(text, asked, stopped_by_maximum(last))],
             limits=[],
         )
         return Exchange(position=position, question=str(question.text), answer=answer)
@@ -85,13 +86,13 @@ def assistant_turns(messages: Sequence[BaseMessage]) -> list[Exchange]:
             continue
         if isinstance(message, HumanMessage):
             if question is not None:
-                exchanges.append(_assistant_exchange(len(exchanges), question, replies))
+                exchanges.append(_assistant_exchange(len(exchanges), question, replies, exchanges))
             question = message
             replies = []
         elif question is not None:
             replies.append(message)
     if question is not None:
-        exchanges.append(_assistant_exchange(len(exchanges), question, replies))
+        exchanges.append(_assistant_exchange(len(exchanges), question, replies, exchanges))
     return exchanges
 
 
@@ -612,7 +613,7 @@ async def _checked_page(
                         _extracts(turn),
                     ),
                     *(
-                        direct_blocks(turn.answer.content, turn.question or "", False)
+                        direct_blocks(turn.answer.content, _asked(subset, turn), False)
                         if turn.given is not None and turn.given.mode == "direct"
                         else []
                     ),
@@ -634,6 +635,11 @@ async def _checked_page(
             )
         )
     return ExchangePage(exchanges=list(reversed(result)), has_older=len(stored) > PAGE_SIZE)
+
+
+def _asked(turns: Sequence[StoredExchange], turn: StoredExchange) -> str:
+    """What the person wrote until then, in the page that is read."""
+    return "\n".join(one.question or "" for one in turns if one.position <= turn.position)
 
 
 def _extracts(turn: StoredExchange) -> dict[int, str]:
