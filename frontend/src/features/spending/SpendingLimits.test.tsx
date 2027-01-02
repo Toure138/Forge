@@ -46,7 +46,7 @@ describe("limites de l'organisation", () => {
     const limits = { organization_limit_usd: 50, member_limit_usd: 12.5, guest_limit_usd: 0 }
     const spy = await open({ [SAVE]: json({ ...SPENDING, limits }) })
     expect(plain(section())).toContain('100,00 $, le plafond fixé par la plateforme')
-    expect(field('Chaque Membre')).toHaveAccessibleDescription(/Propriétaires et aux Admins/)
+    expect(plain(section())).toContain('Propriétaires et les Admins')
 
     await type('Chaque Membre', '12,50')
     await type('Chaque Invité', '0')

@@ -1,5 +1,6 @@
 import { type FormEvent, useId, useState } from 'react'
 import { deleteKnowledgeBase, renameKnowledgeBase } from '../../lib/api'
+import { intoView } from '../layout/intoView'
 import { errorMessage } from '../../lib/errors'
 import { KNOWLEDGE_BASE_NAME_MAX } from '../../lib/knowledgeBases'
 import { CONFIRM_DANGER, QUIET_DANGER, SMALL_BUTTON, SMALL_FIELD } from '../agents/styles'
@@ -81,6 +82,7 @@ export function BaseSettings({ orgId, kbId, name, onRenamed, onDeleted }: Props)
       )}
       {confirming ? (
         <div
+          ref={intoView}
           role="alertdialog"
           aria-label={`Supprimer la base ${name}`}
           className="space-y-3 rounded-lg border border-danger bg-page p-4 text-sm"

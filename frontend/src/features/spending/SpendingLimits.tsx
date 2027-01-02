@@ -3,28 +3,17 @@ import type { SpendingLimits as Limits } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { formatSpending } from '../../lib/models'
 import { MAIN_BUTTON } from '../agents/styles'
+import { MoreAbout } from '../layout/MoreAbout'
 import { AMOUNT_EXPECTED, amountField, parseAmount } from './amount'
 import { AmountField } from './AmountField'
 import type { Outcome } from './useSpending'
 
 type Key = keyof Limits
 
-const FIELDS: readonly { key: Key; label: string; hint: string }[] = [
-  {
-    key: 'organization_limit_usd',
-    label: "Toute l'organisation",
-    hint: 'La somme des dépenses de tout le monde.',
-  },
-  {
-    key: 'member_limit_usd',
-    label: 'Chaque Membre',
-    hint: "S'applique aussi aux Propriétaires et aux Admins.",
-  },
-  {
-    key: 'guest_limit_usd',
-    label: 'Chaque Invité',
-    hint: 'Pour les assistants partagés avec cette personne.',
-  },
+const FIELDS: readonly { key: Key; label: string }[] = [
+  { key: 'organization_limit_usd', label: "Toute l'organisation" },
+  { key: 'member_limit_usd', label: 'Chaque Membre' },
+  { key: 'guest_limit_usd', label: 'Chaque Invité' },
 ]
 
 interface Props {
@@ -98,17 +87,12 @@ export function SpendingLimits({ limits, capUsd, onSave }: Props) {
       <h2 id={titleId} className="text-xl leading-snug font-bold">
         Limites de l'organisation
       </h2>
-      <p className="mt-1.5 max-w-[68ch] text-pretty text-muted">
-        Aucune ne peut dépasser {formatSpending(capUsd)}, le plafond fixé par la plateforme. 0 ne
-        laisse que les modèles gratuits. Un changement s'applique dès le prochain message.
-      </p>
-      <form ref={form} noValidate onSubmit={(e) => void onSubmit(e)} className="mt-5">
+      <form ref={form} noValidate onSubmit={(e) => void onSubmit(e)} className="mt-4">
         <div className="grid gap-x-7 gap-y-6 split:grid-cols-3">
-          {fields.map(({ key, label, hint, text, error }) => (
+          {fields.map(({ key, label, text, error }) => (
             <AmountField
               key={key}
               label={label}
-              hint={hint}
               error={error}
               value={text}
               onChange={(value) => {
@@ -134,6 +118,18 @@ export function SpendingLimits({ limits, capUsd, onSave }: Props) {
           </p>
         </div>
       </form>
+      <div className="mt-3">
+        <MoreAbout about="les limites de l'organisation">
+          <p>
+            Aucune ne peut dépasser {formatSpending(capUsd)}, le plafond fixé par la plateforme. 0 ne
+            laisse que les modèles gratuits.
+          </p>
+          <p>
+            « Chaque Membre » vaut aussi pour les Propriétaires et les Admins, « Chaque Invité » pour
+            les assistants partagés avec cette personne.
+          </p>
+        </MoreAbout>
+      </div>
     </section>
   )
 }

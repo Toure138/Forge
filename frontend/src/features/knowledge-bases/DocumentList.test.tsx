@@ -166,6 +166,8 @@ describe('DocumentList', () => {
     renderList()
     await screen.findByRole('table', { name: 'Documents' })
 
+    const shown = vi.fn()
+    Element.prototype.scrollIntoView = shown
     await userEvent.click(
       within(row('../../config.pdf')).getByRole('button', { name: 'Supprimer ../../config.pdf' }),
     )
@@ -173,6 +175,8 @@ describe('DocumentList', () => {
     expect(confirm).toHaveTextContent(
       'Le document « ../../config.pdf », son original et ses passages seront supprimés définitivement.',
     )
+    // It may open under the edge of the screen, below the last row.
+    expect(shown.mock.contexts).toEqual([confirm])
     await userEvent.click(within(confirm).getByRole('button', { name: 'Annuler' }))
     expect(callsTo(spy, 'DELETE /api/knowledge-bases/kb-contrats/documents/doc-config')).toHaveLength(
       0,

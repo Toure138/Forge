@@ -6,6 +6,7 @@ import type {
   KnowledgeBaseRole,
 } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
+import { intoView } from '../layout/intoView'
 import { formatDate } from '../../lib/format'
 import { KB_ROLE_LABELS, LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { MoreAbout } from '../layout/MoreAbout'
@@ -225,6 +226,7 @@ function LevelSection({
       )}
       {canManage && confirming && (
         <div
+          ref={intoView}
           role="alertdialog"
           aria-label="Changer le niveau de la base"
           className="space-y-3 rounded-lg border border-warn bg-page p-4 text-sm"
@@ -342,6 +344,7 @@ function MemberRow({
       <tr className="border-b border-line">
         <td colSpan={3} className="p-3">
             <div
+              ref={intoView}
               role="alertdialog"
               aria-label={leaving === null ? `Retirer ${name} de la base` : `Quitter la base ${leaving}`}
               className="space-y-3 rounded-lg border border-danger bg-page p-4 text-sm"

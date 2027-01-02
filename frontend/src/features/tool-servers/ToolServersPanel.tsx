@@ -5,6 +5,7 @@ import {
   type PluggableApplication, type ToolServerAdmin,
 } from '../../lib/api'
 import { formatDateTime } from '../../lib/format'
+import { intoView } from '../layout/intoView'
 import {
   BUTTON, CONFIRM_DANGER, MAIN_BUTTON, QUIET_DANGER, SMALL_BUTTON, SMALL_FIELD,
 } from '../agents/styles'
@@ -109,7 +110,7 @@ function ServerCard({ orgId, server, busy, available, run }: {
         if (ok) setEdit(false)
         return ok
       }} />}
-    {deleting && <div role="group" aria-label="Confirmer la suppression" className="space-y-2">
+    {deleting && <div ref={intoView} role="group" aria-label="Confirmer la suppression" className="space-y-2">
       <p>{byPerson ? 'Supprimer ce serveur et la connexion de chacun ?' : 'Supprimer ce serveur et son secret ?'}</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={CONFIRM_DANGER} disabled={busy} onClick={() => void run(() => deleteToolServer(orgId, id))}>Confirmer la suppression</button>

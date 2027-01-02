@@ -8,6 +8,7 @@ import type {
   KnowledgeBaseRole,
 } from '../../lib/api'
 import { MOUNT_STATUS_LABELS } from '../../lib/drive'
+import { intoView } from '../layout/intoView'
 import { messageFor } from '../../lib/errors'
 import { formatBytes, formatDate } from '../../lib/format'
 import { KB_ROLE_LABELS, LEVEL_LABELS } from '../../lib/knowledgeBases'
@@ -265,6 +266,7 @@ function AdminBase({
       )}
       {pending.kind === 'delete' && (
         <div
+          ref={intoView}
           role="alertdialog"
           aria-label={`Supprimer la base ${name}`}
           className="space-y-3 rounded-lg border border-danger bg-page p-4 text-sm"
@@ -312,6 +314,7 @@ function SelfAdditionConfirm({
   const warningId = useId()
   return (
     <div
+      ref={intoView}
       role="alertdialog"
       aria-label={roleFixed ? `Me désigner Propriétaire de base de ${name}` : `M'ajouter à la base ${name}`}
       aria-describedby={warningId}

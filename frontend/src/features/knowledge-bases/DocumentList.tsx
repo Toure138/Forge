@@ -6,6 +6,7 @@ import type {
   KnowledgeBasePermission,
 } from '../../lib/api'
 import { PROCESSING_ERROR_MESSAGES, messageFor } from '../../lib/errors'
+import { intoView } from '../layout/intoView'
 import { formatBytes, formatDateTime } from '../../lib/format'
 import { DOCUMENT_STATUS_LABELS, MEDIA_TYPE_LABELS } from '../../lib/knowledgeBases'
 import { Icon } from '../layout/Icon'
@@ -205,6 +206,7 @@ function DocumentRow({
       <tr className="border-b border-line">
         <td colSpan={6} className="p-3">
           <div
+            ref={intoView}
             role="alertdialog"
             aria-label={`Supprimer ${name}`}
             className="space-y-3 rounded-lg border border-danger p-4"
