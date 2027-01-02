@@ -4,7 +4,7 @@ import { BUTTON } from '../agents/styles'
 import { CopyButton } from '../chat/CopyButton'
 import { saveBlob } from '../chat/useCitationViewer'
 import { Icon } from '../layout/Icon'
-import { AnswerBlocks } from './answerBlocks'
+import { AnswerBlocks, ChartAsked } from './answerBlocks'
 import { BlockActions } from './BlockActions'
 import { BlockBoundary } from './BlockBoundary'
 import { QuotedNames } from './QuotedNames'
@@ -64,14 +64,16 @@ function nextSort(sort: Sort | null, column: number): Sort | null {
 export function TableBlock({ table }: { table: Table }) {
   const [expanded, setExpanded] = useState(false)
   const [sort, setSort] = useState<Sort | null>(null)
-  /** The table first, always (D2). */
-  const [view, setView] = useState<ChartKind | 'table'>('table')
+  /** What the person chose; until then the table (D2), or the chart that the question asked for. */
+  const [chosen, setView] = useState<ChartKind | 'table'>()
   const [hasFailed, setHasFailed] = useState(false)
   const [Chart, setChart] = useState(chartOnDemand)
   const inProgress = use(InProgress)
   const given = use(AnswerBlocks).find(({ line }) => line === table.line)
   const read = useMemo(() => (given === undefined ? undefined : chartOf(table, given)), [table, given])
   const drawing = read?.state === 'read' ? read.drawing : undefined
+  const isAsked = use(ChartAsked) && chartsOf(drawing?.charts ?? [], 'graph').length > 0
+  const view = chosen ?? (isAsked ? 'graph' : 'table')
   const { number, align, header, rows } = table
   const name = `tableau ${number}`
   const long = rows.length > ROWS_SHOWN

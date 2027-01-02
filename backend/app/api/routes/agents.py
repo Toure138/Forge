@@ -248,7 +248,7 @@ from app.services import (
 )
 from app.services import forge as forge_bases
 from app.services.analyses import Analysis
-from app.services.answer_blocks import blocks_of
+from app.services.answer_blocks import blocks_of, direct_blocks
 from app.services.attached_tables import AnswerOriginals
 from app.services.calculations import refs_of
 from app.services.configured_agents import RunConfiguration
@@ -3580,6 +3580,12 @@ def _assistant_response(
                 yield sse("confirmation", pending.model_dump(mode="json"))
             elif cut:
                 yield sse("notice", {"code": "answer_truncated"})
+            # Spec 065. After an agreement, the text goes on from an earlier run: its lines are not
+            # those of this one.
+            if pending is None and isinstance(graph_input, dict):
+                asked = str(graph_input["messages"][-1].text)
+                if charts := direct_blocks("".join(said), asked, cut):
+                    yield sse("blocks", {"blocks": [one.model_dump(mode="json") for one in charts]})
         except SpendingRefused as refused:
             # Between two calls, a sub-agent's included: what is shown stays (FR-12).
             over = await _run_over(ctx, request, run.thread_id, refused)

@@ -6,6 +6,8 @@ import {
   messageFor,
 } from '../../lib/errors'
 import { AnalysisProgress } from './AnalysisProgress'
+import { ChartAsked } from '../answer/answerBlocks'
+import { asksForChart } from '../answer/asksForChart'
 import { AnalysisResult } from './AnalysisResult'
 import { MoreAbout } from '../layout/MoreAbout'
 import { BasesChoice, ModelChoice } from './BasesAndModel'
@@ -155,7 +157,7 @@ export function AnalysisExchange({ orgId, turn, analysis, line, tryAgain }: {
 
 function Turn({
   orgId,
-  turn: { state },
+  turn: { request, state },
   model,
   analysis,
 }: {
@@ -191,12 +193,14 @@ function Turn({
       return state.final.outcome === 'no_documents' ? (
         <NothingToRead final={state.final} />
       ) : (
-        <AnalysisResult
-          orgId={orgId}
-          conversationId={state.conversationId}
-          documents={state.documents}
-          final={state.final}
-        />
+        <ChartAsked value={asksForChart(request)}>
+          <AnalysisResult
+            orgId={orgId}
+            conversationId={state.conversationId}
+            documents={state.documents}
+            final={state.final}
+          />
+        </ChartAsked>
       )
     case 'refused':
       return <Ending key="refused">Plan refusé. Aucun document n'a été lu en entier.</Ending>

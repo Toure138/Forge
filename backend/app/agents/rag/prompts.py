@@ -132,7 +132,7 @@ INSTRUCTIONS_TEMPLATE: Final = (
 )
 
 # Spec 027: the fixed text added when the user asks for a table. A changed text is a new version.
-TABLE_RULE_VERSION: Final = "table-rule-v2"
+TABLE_RULE_VERSION: Final = "table-rule-v3"
 
 TABLE_RULE: Final = """\
 
@@ -146,6 +146,8 @@ the same cell, right after the information. Never calculate, round, convert or g
 leave the cell empty if the extracts do not give it.
 - Write no table in two cases only: the whole answer is one single piece of information, or the \
 extracts do not hold it.
+- If the question asks for a chart, the table is all you have to give: Forge draws it under your \
+answer. Never draw with characters, and never say that you cannot make a chart.
 - This only changes the form of the answer, and takes precedence over any other form asked for by \
 <agent_instructions>. Rules 1 to 6 stay unchanged, including the ids to cite and [NOT_FOUND].
 """

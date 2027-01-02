@@ -34,9 +34,16 @@ export function Answer({
   onCite: whenFinished,
 }: Props) {
   const onCite = inProgress ? undefined : whenFinished
-  // A chart opens its sources (FR-8): without that, as in a draft, there is none.
+  // A chart opens its sources (FR-8): without that, as in a draft, there is none. A direct answer
+  // has no source to open (spec 065).
   const canOpen = onCite !== undefined
-  const drawn = useMemo(() => (canOpen ? given.filter(isOfATable) : NO_BLOCKS), [canOpen, given])
+  const drawn = useMemo(
+    () =>
+      inProgress
+        ? NO_BLOCKS
+        : given.filter(isOfATable).filter((block) => canOpen || (block.state !== 'invalid' && block.origin !== 'sources')),
+    [canOpen, given, inProgress],
+  )
   const opened = useMemo(() => ({ openNumber, onCite }), [openNumber, onCite])
   // It only remembers what it has read: the same text always gives the same blocks.
   const [readGrowing] = useState(growingAnswer)

@@ -18,6 +18,8 @@ import { MESSAGE_MODE_LABELS } from '../../lib/forge'
 import { type Destination, useForgeNavigation } from '../../lib/forgeNavigation'
 import { ConfirmBox } from '../agents/ConfirmBox'
 import { BUTTON, SMALL_BUTTON } from '../agents/styles'
+import { ChartAsked } from '../answer/answerBlocks'
+import { asksForChart } from '../answer/asksForChart'
 import { ActionCard } from './ActionCard'
 import { AnalysisExchange } from './AnalystConversation'
 import { AssistantGuide } from './AssistantGuide'
@@ -672,12 +674,14 @@ export function ForgeConversation({
                     <RequestTitle text={question.content} />
                     {lineOf(entry.id, question.content)}
                     {given !== undefined && (
-                      <Message
-                        orgId={orgId}
-                        message={given}
-                        pending={chat.isStreaming && given === chat.messages.at(-1)}
-                        canDownload={readsBases}
-                      />
+                      <ChartAsked value={asksForChart(question.content)}>
+                        <Message
+                          orgId={orgId}
+                          message={given}
+                          pending={chat.isStreaming && given === chat.messages.at(-1)}
+                          canDownload={readsBases}
+                        />
+                      </ChartAsked>
                     )}
                     {elsewhere !== undefined &&
                       bases.canAdd &&

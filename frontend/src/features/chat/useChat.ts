@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  type GivenBlock,
   type ConfirmationDecision,
   type ConfirmationEvent,
   type ExternalCallEvent,
@@ -68,6 +69,8 @@ export type ChatMessage =
       kind: 'assistant'
       id: number
       content: string
+      /** What can be drawn from its tables (spec 065). */
+      blocks?: readonly GivenBlock[]
       /** The tools it used, in the order received. */
       steps: Step[]
       notice: AnswerNotice | null
@@ -214,6 +217,8 @@ function applyAssistantEvent(m: AssistantMessage, ev: StreamEvent): AssistantMes
   switch (ev.type) {
     case 'token':
       return { ...m, content: m.content + ev.text }
+    case 'blocks':
+      return { ...m, blocks: ev.blocks }
     case 'tool':
       return { ...m, steps: withTool(m.steps, ev) }
     case 'metadata':

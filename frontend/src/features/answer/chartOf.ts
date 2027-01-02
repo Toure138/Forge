@@ -42,6 +42,8 @@ export interface DrawnRow {
 export interface Drawing {
   /** The header of the names; empty if it has no words. */
   label: string
+  /** Where its numbers were found. */
+  origin: ChartBlock['origin']
   /** By row of the table, in its order. */
   rows: ReadonlyMap<number, DrawnRow>
   /** The names of the rows of a total, which are not drawn (FR-12). */
@@ -93,6 +95,7 @@ export function chartOf(table: TableBlock, block: AnswerBlock): ChartOf {
   return {
     state: 'read',
     drawing: {
+      origin: block.origin,
       label: shownText(cellText(table.header[0])),
       rows: new Map(drawnRows(block).map((row) => [row, { name: rowName(row), day: dayOf.get(row) }])),
       leftOut: left_out.map(rowName),
@@ -133,6 +136,7 @@ function isCoherent(block: ChartBlock): boolean {
   const { charts, days, left_out, not_found } = block
   if (block.id !== `table-${block.line}`) return false
   if ((block.state === 'ready') !== charts.length > 0) return false
+  if (block.origin !== 'sources' && not_found.length > 0) return false
   if (charts.length === 0 && not_found.length === 0 && !block.too_large) return false
   if (!areWithin(left_out, 0, block.rows) || !areWithin(not_found, 1, block.columns)) return false
 
@@ -146,7 +150,7 @@ function isCoherent(block: ChartBlock): boolean {
     if (series.length === 0 || !isAscending(series.map(({ column }) => column))) return false
   }
   for (const { sources, cells } of columns) {
-    if (sources.length === 0 || !isAscending(sources)) return false
+    if (sources.length > 0 !== (block.origin === 'sources') || !isAscending(sources)) return false
     if (!areSame(cells.map(({ row }) => row), rows)) return false
     if (cells.every(({ value }) => value === null)) return false
   }

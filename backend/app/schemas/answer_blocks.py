@@ -51,8 +51,8 @@ class ChartCell(_Strict):
 
 class ChartColumn(_Strict):
     column: int = Field(ge=1)  # the first one holds the names
-    # Those where a number of this column was found.
-    sources: list[Annotated[int, Field(ge=1)]] = Field(min_length=1)
+    # Those where a number of this column was found; none in a direct answer (`origin`).
+    sources: list[Annotated[int, Field(ge=1)]]
     cells: list[ChartCell] = Field(min_length=1, max_length=MAX_ROWS)
 
     @model_validator(mode="after")
@@ -92,6 +92,9 @@ class AnswerBlock(_Strict):
     id: str
     kind: Literal["chart"] = "chart"
     state: Literal["ready", "impossible"]
+    # Spec 065 (FR-3): where its numbers were found. `message`: every one in the question of the
+    # person; `answer`: only in the answer itself, which has no source to check.
+    origin: Literal["sources", "message", "answer"] = "sources"
     line: int = Field(ge=1)  # of the header of the table, in the text of the answer
     rows: int = Field(ge=0)
     columns: int = Field(ge=2)
@@ -107,6 +110,8 @@ class AnswerBlock(_Strict):
             raise ValueError("the id is the one of the line")
         if (self.state == "ready") != bool(self.charts):
             raise ValueError("a block is ready when it has something to draw, and only then")
+        if self.not_found and self.origin != "sources":
+            raise ValueError("nothing was looked for in a source")
         if not self.charts and not self.not_found and not self.too_large:
             raise ValueError("a block says something")
         if not _within(self.left_out, 0, self.rows) or not _within(self.not_found, 1, self.columns):
@@ -121,6 +126,8 @@ class AnswerBlock(_Strict):
         if self.columns > MAX_COLUMNS or self.rows > MAX_ROWS + len(self.left_out):
             raise ValueError("a table this large is not drawn")
         drawn = [column for chart in self.charts for column in chart.columns]
+        if any(bool(column.sources) != (self.origin == "sources") for column in drawn):
+            raise ValueError("a number has its sources, or the origin says that it has none")
         places = [column.column for column in drawn]
         if not _within(sorted(places), 1, self.columns) or set(places) & set(self.not_found):
             raise ValueError("a column is drawn once, and never if it was refused")

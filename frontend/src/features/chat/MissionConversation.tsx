@@ -11,6 +11,8 @@ import { CANNOT_MAKE_ASSISTANT, ENDING_TITLES, MAKES_ASSISTANT, SIMPLE_REQUEST, 
 import { formatSpending } from '../../lib/models'
 import { useForgeNavigation } from '../../lib/forgeNavigation'
 import { BUTTON } from '../agents/styles'
+import { ChartAsked } from '../answer/answerBlocks'
+import { asksForChart } from '../answer/asksForChart'
 import { AnalysisResult } from './AnalysisResult'
 import { BasesChoice, ModelChoice } from './BasesAndModel'
 import { ChatDraftContext, DraftMemoryContext, type Making } from './chatDraft'
@@ -253,28 +255,30 @@ function Turn({ orgId, turn: { request, state }, model, actions, onQuestion, onM
     case 'finished': {
       const { mission, revisions, redone, final } = state
       return (
-        <AnalysisResult
-          orgId={orgId}
-          conversationId={state.conversationId}
-          documents={final.readings}
-          documentsLabel="Documents de la mission"
-          final={final}
-          heading={ENDING_TITLES[final.ending]}
-          missionId={mission.mission_id}
-          slides={mission.slides}
-          deposit={mission.deposit}
-          emails={mission.emails ? (final.no_emails ?? 'prepared') : null}
-        >
-          <Missing findings={final.findings} expected={mission.expected_items} />
-          <Revisions revisions={revisions} expected={mission.expected_items} />
-          <FoldedTasks
-            tasks={allTasks(mission.tasks, revisions)}
-            states={final.states}
-            redone={redone}
-            open={final.states.some((state) => state === 'failed' || state === 'skipped')}
-          />
-          {final.ending === 'complete' && <AfterResult orgId={orgId} mission={mission} />}
-        </AnalysisResult>
+        <ChartAsked value={asksForChart(request)}>
+          <AnalysisResult
+            orgId={orgId}
+            conversationId={state.conversationId}
+            documents={final.readings}
+            documentsLabel="Documents de la mission"
+            final={final}
+            heading={ENDING_TITLES[final.ending]}
+            missionId={mission.mission_id}
+            slides={mission.slides}
+            deposit={mission.deposit}
+            emails={mission.emails ? (final.no_emails ?? 'prepared') : null}
+          >
+            <Missing findings={final.findings} expected={mission.expected_items} />
+            <Revisions revisions={revisions} expected={mission.expected_items} />
+            <FoldedTasks
+              tasks={allTasks(mission.tasks, revisions)}
+              states={final.states}
+              redone={redone}
+              open={final.states.some((state) => state === 'failed' || state === 'skipped')}
+            />
+            {final.ending === 'complete' && <AfterResult orgId={orgId} mission={mission} />}
+          </AnalysisResult>
+        </ChartAsked>
       )
     }
     case 'refused':

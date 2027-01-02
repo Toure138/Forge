@@ -14,6 +14,7 @@ from app.agents.rag.citations import strip_citation_markers
 from app.agents.registry import AgentRegistry
 from app.core.authz import OrgContext
 from app.core.config import Settings
+from app.core.llm import stopped_by_maximum
 from app.core.llm.catalog import Catalog, ModelEntry
 from app.db import tables
 from app.db.context import RequestDb
@@ -46,7 +47,7 @@ from app.services import (
     regular_tasks,
 )
 from app.services.answer_access import AnswerReferences, CitationRef, SourceKey, check_answers
-from app.services.answer_blocks import blocks_of
+from app.services.answer_blocks import blocks_of, direct_blocks
 from app.services.calculations import refs_of
 from app.services.drive_access import CheckBounds, CheckBudget, FileAccess
 from app.services.model_gateway import ModelChooser
@@ -57,14 +58,13 @@ def _assistant_exchange(
 ) -> Exchange:
     last = replies[-1] if replies else None
     if isinstance(last, AIMessage) and not last.tool_calls and not last.invalid_tool_calls:
+        text = "".join(str(message.text) for message in replies if isinstance(message, AIMessage))
         answer = ShownPastAnswer(
-            text="".join(
-                str(message.text) for message in replies if isinstance(message, AIMessage)
-            ),
+            text=text,
             outcome=None,
             citations=[],
             message_id=None,
-            blocks=[],
+            blocks=[*direct_blocks(text, str(question.text), stopped_by_maximum(last))],
             limits=[],
         )
         return Exchange(position=position, question=str(question.text), answer=answer)
@@ -610,6 +610,11 @@ async def _checked_page(
                         False,
                         {one.n: one.right for one in turn.calculations},
                         _extracts(turn),
+                    ),
+                    *(
+                        direct_blocks(turn.answer.content, turn.question or "", False)
+                        if turn.given is not None and turn.given.mode == "direct"
+                        else []
                     ),
                     *gallery,
                 ],

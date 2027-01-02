@@ -89,10 +89,14 @@ export function Chart({ drawing, kind, order }: Props) {
         </figcaption>
         <View chart={chart} rows={rows} />
         <div className="space-y-1 text-sm text-muted">
-          <p>
-            Chiffres retrouvés dans les sources{' '}
-            <Line nodes={sources.map((n) => ({ type: 'source', n }))} />
-          </p>
+          {drawing.origin === 'sources' ? (
+            <p>
+              Chiffres retrouvés dans les sources{' '}
+              <Line nodes={sources.map((n) => ({ type: 'source', n }))} />
+            </p>
+          ) : (
+            <p>{drawing.origin === 'message' ? 'Chiffres de votre message' : 'Chiffres de la réponse, non vérifiés'}</p>
+          )}
           {leftOut.length > 0 && (
             <p className="wrap-anywhere">
               {leftOut.length > 1 ? 'Lignes' : 'Ligne'} <QuotedNames names={leftOut} />{' '}

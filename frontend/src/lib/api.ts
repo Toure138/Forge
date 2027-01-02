@@ -628,6 +628,8 @@ export interface ChartBlock {
   id: string
   kind: 'chart'
   state: 'ready' | 'impossible'
+  /** Spec 065: `message` and `answer` for a direct answer, which has no source. */
+  origin: 'sources' | 'message' | 'answer'
   line: number
   rows: number
   columns: number
@@ -1423,6 +1425,8 @@ export type StreamEvent =
   | ({ type: 'confirmation' } & ConfirmationEvent)
   | { type: 'notice'; code: 'external_tools_unavailable'; reason: 'removed' | 'not_allowed' | 'unreachable' | 'not_connected' }
   | { type: 'token'; text: string }
+  /** Of a direct answer, once it is whole (spec 065). */
+  | { type: 'blocks'; blocks: GivenBlock[] }
   /** `skipped` (spec 026): it answered with an error, and the assistant goes on. */
   | { type: 'tool'; name: string; status: 'start' | 'end' | 'skipped' }
   /** RAG agent only (spec 004): a step of its fixed run (FR-50). */
@@ -3602,6 +3606,8 @@ function toChartBlock(value: Record<string, unknown>, line: number): ChartBlock 
   const { version, id: blockId, kind, state, rows, columns, too_large } = value
   if (version !== 1 || kind !== 'chart' || typeof blockId !== 'string') return null
   if (state !== 'ready' && state !== 'impossible') return null
+  const origin = value.origin ?? 'sources'
+  if (origin !== 'sources' && origin !== 'message' && origin !== 'answer') return null
   if (!isCount(rows) || !isCount(columns, 1) || typeof too_large !== 'boolean') return null
   const charts = toList(value.charts, toChart)
   const days = value.days === null ? null : toList(value.days, toChartDay)
@@ -3614,6 +3620,7 @@ function toChartBlock(value: Record<string, unknown>, line: number): ChartBlock 
     id: blockId,
     kind,
     state,
+    origin,
     line,
     rows,
     columns,
@@ -3775,6 +3782,8 @@ export function toStreamEvent(event: string, data: string): StreamEvent | null {
       return toConfirmation(payload)
     case 'token':
       return typeof payload.text === 'string' ? { type: 'token', text: payload.text } : null
+    case 'blocks':
+      return { type: 'blocks', blocks: toAnswerBlocks(payload.blocks) }
     case 'tool': {
       const { name, status } = payload
       return typeof name === 'string' &&

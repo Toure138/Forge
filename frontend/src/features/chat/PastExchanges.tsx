@@ -4,6 +4,8 @@ import {
   checkResultFile, downloadResultFile, exportMission,
 } from '../../lib/api'
 import { Answer } from '../answer/Answer'
+import { ChartAsked } from '../answer/answerBlocks'
+import { asksForChart } from '../answer/asksForChart'
 import { Gallery } from '../answer/Gallery'
 import { AnswerCopy } from '../answer/AnswerCopy'
 import { MakeAssistantButton } from './MakeAssistantButton'
@@ -77,7 +79,7 @@ export function PastExchanges({
         {olderLoading ? 'Chargement...' : 'Messages plus anciens'}
       </button>}
       {olderError && <p role="alert">Impossible de charger les messages plus anciens. Réessayez.</p>}
-      {exchanges.map((exchange, index) => <section key={exchange.position} className="space-y-3">
+      {exchanges.map((exchange, index) => <ChartAsked key={exchange.position} value={asksForChart(exchange.question)}><section className="space-y-3">
         <h2 ref={index === 0 ? firstHeading : undefined} tabIndex={-1} className="break-words font-semibold">{exchange.question}</h2>
         {exchange.mode != null && <p className="wrap-anywhere text-sm text-muted">{treatedAs(exchange)}</p>}
         {exchange.page_site !== null && <p className="break-all text-sm text-muted">Page : {exchange.page_site}</p>}
@@ -87,7 +89,7 @@ export function PastExchanges({
             slides={exchange.mission?.slides} deposit={exchange.mission?.deposit} emails={exchange.mission?.emails} canDownload={canDownload}
             givesResults={givesResults || exchange.mode === 'analysis' || exchange.mode === 'mission'}
             promisesSources={exchange.mode !== 'direct'} makesAssistant={exchange.mode === 'question'} />}
-      </section>)}
+      </section></ChartAsked>)}
     </div>
   </div>
 }

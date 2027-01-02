@@ -10,6 +10,8 @@ import {
   stoppedMessage,
 } from '../../lib/errors'
 import { Answer } from '../answer/Answer'
+import { ChartAsked } from '../answer/answerBlocks'
+import { asksForChart } from '../answer/asksForChart'
 import { CalculatedNumbers } from '../answer/calculated'
 import { Gallery } from '../answer/Gallery'
 import { AnswerCopy } from '../answer/AnswerCopy'
@@ -88,14 +90,15 @@ export function ConversationLayout({
       <OpenedAnswerContext value={openedAnswer}>
         {past}
         {messages.map((m, i) => (
-          <Message
-            key={m.id}
-            orgId={orgId}
-            message={m}
-            pending={isStreaming && i === messages.length - 1}
-            describePartialAccess={describePartialAccess}
-            canDownload={canDownload}
-          />
+          <ChartAsked key={m.id} value={asked(messages[i - 1])}>
+            <Message
+              orgId={orgId}
+              message={m}
+              pending={isStreaming && i === messages.length - 1}
+              describePartialAccess={describePartialAccess}
+              canDownload={canDownload}
+            />
+          </ChartAsked>
         ))}
         {chat.confirmation && <ConfirmationCard key={chat.confirmation.event.confirmation_id} confirmation={chat.confirmation.event} onDecide={chat.decide} disabled={isStreaming} />}
       </OpenedAnswerContext>
@@ -126,6 +129,10 @@ function lastQuestion(messages: readonly ChatMessage[]): string | null {
   const last = messages.findLast((m) => m.kind === 'user')
   return last?.kind === 'user' ? last.content : null
 }
+
+/** Whether the message before an answer, its question, asked for a chart. */
+const asked = (before: ChatMessage | undefined) =>
+  before?.kind === 'user' && asksForChart(before.content)
 
 const RAG_PROGRESS = {
   streaming: 'running',
@@ -174,7 +181,7 @@ export const Message = memo(function Message({
             ? 'Vous n’êtes plus connecté à cette application. Reconnectez-vous depuis « Applications ».'
             : 'Les outils externes sont indisponibles pour cette conversation.'}</p>}
           {message.content !== '' ? (
-            <Answer text={message.content} inProgress={pending} />
+            <Answer text={message.content} blocks={message.blocks} inProgress={pending} />
           ) : (
             pending && <p>…</p>
           )}

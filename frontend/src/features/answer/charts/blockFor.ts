@@ -36,6 +36,7 @@ export function blockFor(
     id: `table-${table.line}`,
     kind: 'chart',
     state: charts.length > 0 ? 'ready' : 'impossible',
+    origin: 'sources',
     line: table.line,
     rows: table.rows.length,
     columns: table.header.length,

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Answer } from './Answer'
 import { AnswerCopy } from './AnswerCopy'
+import { ChartAsked } from './answerBlocks'
 import { blockFor, tableOf } from './charts/blockFor'
 
 const { createObjectURL: savedCreate, revokeObjectURL: savedRevoke } = URL
@@ -401,5 +402,38 @@ describe('TableBlock', () => {
       vi.doUnmock('./charts/Chart')
       vi.resetModules()
     }
+  })
+})
+
+describe('graphique demandé, réponse directe (spec 065, AC-3, AC-5)', () => {
+  const SALES = table('| Mois | Ventes |', '|---|---|', '| Janvier | 120 |', '| Février | 95 |')
+  const drawn = (origin: 'sources' | 'message' | 'answer', sources: number[] = []) => ({
+    ...blockFor(tableOf(SALES), { charts: [{ views: ['bars'], columns: [1], sources }] }),
+    origin,
+  })
+
+  it.each([
+    ['message', 'Chiffres de votre message'],
+    ['answer', 'Chiffres de la réponse, non vérifiés'],
+  ] as const)('%s : le graphique d\'abord, et d\'où viennent ses chiffres', async (origin, said) => {
+    render(
+      <ChartAsked value>
+        <Answer text={SALES} blocks={[drawn(origin)]} />
+      </ChartAsked>,
+    )
+    const figure = await screen.findByRole('figure', { name: 'Ventes par Mois' })
+    expect(figure).toHaveTextContent(said)
+    await userEvent.click(screen.getByRole('button', { name: /^Voir le tableau/ }))
+    expect(screen.getByRole('table')).toBeInTheDocument()
+  })
+
+  it('sans demande, le tableau d\'abord ; une origine et des sources qui se contredisent : rien', () => {
+    const { rerender } = render(<Answer text={SALES} blocks={[drawn('answer')]} />)
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Voir en graphique/ })).toBeInTheDocument()
+    rerender(<Answer text={SALES} blocks={[drawn('answer', [1])]} />)
+    expect(screen.queryByRole('button', { name: /^Voir en graphique/ })).not.toBeInTheDocument()
+    rerender(<Answer text={SALES} blocks={[drawn('sources')]} citationNumbers={[1]} onCite={() => {}} />)
+    expect(screen.queryByRole('button', { name: /^Voir en graphique/ })).not.toBeInTheDocument()
   })
 })

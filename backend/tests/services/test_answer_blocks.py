@@ -15,7 +15,7 @@ from app.schemas.answer_blocks import AnswerBlock
 from app.schemas.search import Citation, PassageAddress
 from app.schemas.workflows import WorkflowApproval, WorkflowFinal
 from app.services import answer_blocks
-from app.services.answer_blocks import blocks_of
+from app.services.answer_blocks import blocks_of, direct_blocks
 
 
 def cell(row: int, text: str | None = "12 €", value: str | None = "12") -> dict[str, Any]:
@@ -33,6 +33,7 @@ def sent(**changes: Any) -> dict[str, Any]:
         "id": "table-3",
         "kind": "chart",
         "state": "ready",
+        "origin": "sources",
         "line": 3,
         "rows": 3,
         "columns": 4,
@@ -64,6 +65,7 @@ DAYS = [
         {"columns": 2, "not_found": [], "charts": [chart(series(), views=("bars", "indicators"))]},
         {"state": "impossible", "charts": []},
         {"state": "impossible", "charts": [], "not_found": [], "too_large": True, "rows": 900},
+        {"origin": "message", "not_found": [], "charts": [chart(series(sources=[]))]},
     ],
 )
 def test_schema_accepts_what_is_coherent(changes: dict[str, Any]) -> None:
@@ -78,6 +80,9 @@ def test_schema_accepts_what_is_coherent(changes: dict[str, Any]) -> None:
         *({"version": 2}, {"kind": "diagram"}, {"state": "late"}, {"title": "Loyers"}),
         *({"charts": [{**chart(series()), "url": "https://exemple.example"}]}, {"id": "table-4"}),
         {"charts": [chart(series(name="Montant"))]},
+        # A number has its sources, or its origin says that it has none (spec 065, AC-5).
+        *({"origin": "answer"}, {"origin": "web"}, {"charts": [chart(series(sources=[]))]}),
+        {"origin": "answer", "charts": [chart(series(sources=[]))]},  # one was « not found »
         {"charts": [chart(series(), views=("pie",))]},
         # The state, and a block with nothing to say.
         *({"state": "impossible"}, {"charts": []}),
@@ -195,6 +200,7 @@ def test_a_block_holds_the_numbers_and_nothing_else() -> None:
         "id": "table-3",
         "kind": "chart",
         "state": "ready",
+        "origin": "sources",
         "line": 3,
         "rows": 4,
         "columns": 4,
@@ -501,3 +507,26 @@ def test_failed_blocks_keep_the_answer(
     ]
     assert caplog.records[0].exc_info is None
     assert "Zorglub" not in caplog.text
+
+
+DIRECT = (
+    "Voici :\n\n| Mois | Ventes |\n| --- | --- |\n| Janvier | 120 000 |\n| Février | 95 000 |\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("question", "origin"),
+    [
+        ("Un graphique : janvier 120000, février 95 000", "message"),
+        ("Un graphique : janvier 120000", "answer"),
+        ("Un graphique de mes ventes", "answer"),
+    ],
+)
+def test_direct_answer_says_where_its_numbers_come_from(question: str, origin: str) -> None:
+    """Spec 065, AC-3."""
+    (block,) = direct_blocks(DIRECT, question, False)
+    assert (block.state, block.origin) == ("ready", origin)
+    (column,) = block.charts[0].columns
+    assert ([one.value for one in column.cells], column.sources) == (["120000", "95000"], [])
+    assert direct_blocks(DIRECT, question, True) == []  # cut: rows may be missing
+    assert blocks_of(DIRECT, [], "unsourced", False) == []

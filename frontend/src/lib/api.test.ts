@@ -1104,6 +1104,7 @@ describe('api client: knowledge bases (spec 004)', () => {
       id: 'table-3',
       kind: 'chart',
       state: 'ready',
+      origin: 'sources',
       line: 3,
       rows: 3,
       columns: 3,

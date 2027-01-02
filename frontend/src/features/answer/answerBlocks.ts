@@ -8,3 +8,6 @@ export const AnswerBlocks = createContext<readonly AnswerBlock[]>([])
 export const isOfATable = (block: GivenBlock): block is AnswerBlock => 'state' in block
 
 export const isTheGallery = (block: GivenBlock): block is GalleryBlock => 'items' in block
+
+/** Whether the question asked for a chart: it is then seen first (spec 065). */
+export const ChartAsked = createContext(false)

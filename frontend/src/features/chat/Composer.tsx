@@ -12,6 +12,7 @@ import type { ModelRef } from '../../lib/api'
 import { useForgeNavigation } from '../../lib/forgeNavigation'
 import { modelRefLabel } from '../../lib/models'
 import { BAR_BUTTON, BAR_ICON, BUTTON, DARK_BUTTON, ROUND_BUTTON } from '../agents/styles'
+import { asksForChart } from '../answer/asksForChart'
 import { Icon } from '../layout/Icon'
 import { AgentMentions } from './AgentMentions'
 import { SuggestedQuestions } from './SuggestedQuestions'
@@ -179,7 +180,8 @@ export function Composer({
     if (perMessage) setToggled(null)
     // « Envoyer » leaves its place: on « Arrêter », a second press would stop at once.
     if (onStop !== undefined) field.current?.focus()
-    if (await onSend(text, { asTable })) return
+    // A chart is drawn from a table: asking for one asks for the other (spec 065).
+    if (await onSend(text, { asTable: asTable || (offersTable && asksForChart(text)) })) return
     // Something else may have been typed meanwhile.
     setInput((typed) => (typed.trim() === '' ? text : `${text} ${typed}`))
     if (asTable) setAsTable(true)

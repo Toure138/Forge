@@ -1,4 +1,4 @@
-"""The charts of a verified answer (spec 027, plan P1, P4 and P5).
+"""The charts of a verified answer (spec 027, plan P1, P4 and P5), and of a direct one (spec 065).
 
 `blocks_of` is pure: the text, the sources that it cites, and nothing else. It has neither the
 person, the database, the network nor a model, so a block reveals nothing that the answer does not
@@ -19,7 +19,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Final
+from typing import Final, Literal
 
 from app.agents.rag.numbers import (
     MONTHS,
@@ -69,6 +69,7 @@ _TOTAL_OF: Final = re.compile(
 )
 # What a name may hold beside its words: its form and its sources.
 _AROUND: Final = re.compile(r"\[[0-9]{1,3}\]|[*_~`:]")
+_MONTH: Final = re.compile(rf"\b(?:{'|'.join(' '.join(MONTHS).split())})\b", re.IGNORECASE)
 _YEAR: Final = re.compile(r"(?:19|20)[0-9]{2}")
 
 
@@ -89,6 +90,25 @@ def blocks_of(
     try:
         passages = {citation.n: citation.text for citation in citations} | dict(web or {})
         return _blocks(text, passages, truncated, calculated or {})
+    except Exception as error:
+        logger.warning("answer_blocks_not_made exception=%s", type(error).__name__)
+        return []
+
+
+def direct_blocks(text: str, question: str, truncated: bool) -> list[AnswerBlock]:
+    """Those of a direct answer (spec 065, FR-3): it has no source, so each block says whether its
+    numbers are all in `question`, or only in the answer."""
+    if "|" not in text or len(text) > MAX_ANSWER_LENGTH:
+        return []
+    try:
+        tables = read_tables(text)
+        if truncated:
+            tables = tables[:-1]
+        drafts = [_Draft(table) for table in tables if table.is_whole][:MAX_BLOCKS]
+        sizes = {value.size for one in drafts for column in one.columns for value in column.values}
+        # « janvier 120000 » is a month and its number here, not a date.
+        said = numbers_in(_MONTH.sub(" : ", question[:MAX_PASSAGES_LENGTH]), sizes)
+        return [block for draft in drafts if (block := draft.direct_block(said)) is not None]
     except Exception as error:
         logger.warning("answer_blocks_not_made exception=%s", type(error).__name__)
         return []
@@ -230,7 +250,27 @@ class _Draft:
                 columns.append((column, sorted({n for found in sources for n in found})))
             else:
                 not_found.append(column.place)
+        return self._made(columns, not_found, "sources")
 
+    def direct_block(self, said: Numbers) -> AnswerBlock | None:
+        columns = [
+            (column, list[int]())
+            for column in self.columns
+            if all(value.number and value.number.value is not None for value in column.values)
+        ]
+        are_said = all(
+            value.number is not None and is_among(value.number, said)
+            for column, _ in columns
+            for value in column.values
+        )
+        return self._made(columns, [], "message" if are_said else "answer")
+
+    def _made(
+        self,
+        columns: list[tuple[_Column, list[int]]],
+        not_found: list[int],
+        origin: Literal["sources", "message", "answer"],
+    ) -> AnswerBlock | None:
         groups: list[list[tuple[_Column, list[int]]]] = []
         by_unit: dict[Unit, list[tuple[_Column, list[int]]]] = {}
         for column, found in columns:
@@ -251,6 +291,7 @@ class _Draft:
         return AnswerBlock(
             id=f"table-{line}",
             state="ready" if drawn else "impossible",
+            origin=origin,
             line=line,
             rows=len(self._table.rows),
             columns=len(self._table.header),

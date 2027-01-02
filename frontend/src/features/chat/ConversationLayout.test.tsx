@@ -218,6 +218,13 @@ describe('graphiques (spec 027, AC-13)', () => {
 })
 
 describe('« Répondre avec un tableau » (spec 027, AC-8)', () => {
+  it('« fais un graphique » demande le tableau, sans le bouton (spec 065, AC-1)', async () => {
+    const bodies = open('rag', [sse(metadata + FINAL + DONE)])
+    await userEvent.type(field(), 'Fais un graphique des loyers{Enter}')
+    await screen.findByText(/Trois mois/)
+    expect(bodies()).toEqual([{ message: 'Fais un graphique des loyers', as_table: true }])
+  })
+
   it('activé pour une question, puis désactivé ; gardé après un refus de dépense', async () => {
     const answer = sse(metadata + FINAL + DONE)
     const bodies = open('rag', [answer, answer, refusedByLimit(), answer, refusedByLimit()])

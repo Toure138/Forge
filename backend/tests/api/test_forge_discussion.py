@@ -203,6 +203,19 @@ def test_a_direct_answer_is_not_kept_when_it_fails(desk: World) -> None:
     assert carole.get(f"/api/conversations/{thread}").status_code == 404
 
 
+def test_a_direct_answer_has_its_chart_at_once_and_read_again(desk: World) -> None:
+    """Spec 065, AC-3: said to come from the message, and never kept."""
+    drawn = "Voici.\n\n| Mois | Ventes |\n| - | - |\n| Janvier | 120 000 |\n| Février | 95 000 |"
+    carole = desk_of(desk, ForgeWorker(direct=lambda messages: drawn))
+    asked = "Fais un graphique : janvier 120000, février 95000"
+    thread, events = said(carole, "direct", asked, bases=[])
+    (block,) = data_of(events, "blocks")["blocks"]
+    assert (block["line"], block["state"], block["origin"]) == (3, "ready", "message")
+    assert [name for name, _ in events][-2:] == ["blocks", "done"]
+    (turn,) = view_of(carole, thread)["exchanges"]
+    assert turn["answer"]["blocks"] == [block]
+
+
 def test_deleting_a_discussion_takes_everything(desk: World) -> None:
     """AC-2, FR-21."""
     carole = desk_of(desk, ForgeWorker())

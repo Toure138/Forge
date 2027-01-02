@@ -39,6 +39,7 @@ export const CHARTED_BLOCKS: AnswerBlock[] = [
     id: 'table-1',
     kind: 'chart',
     state: 'ready',
+    origin: 'sources',
     line: 1,
     rows: 2,
     columns: 2,

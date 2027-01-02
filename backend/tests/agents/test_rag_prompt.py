@@ -396,7 +396,7 @@ def test_agent_instructions_version_is_pinned() -> None:
 
 # --- Spec 027: « Répondre avec un tableau » -------------------------------------------------------
 
-TABLE_RULE_FINGERPRINT = "cce9337e71147dee6f6826e3803f622a82c35d86167f43dc9e6c3eccadbc1dca"
+TABLE_RULE_FINGERPRINT = "65472c7426f2e800e43b9cbdfb87473cacafd7b57e5095a3d268e67ba4c42e33"
 
 
 def reminded(messages: list[BaseMessage]) -> list[BaseMessage]:
@@ -408,7 +408,8 @@ def reminded(messages: list[BaseMessage]) -> list[BaseMessage]:
 def test_table_rule_is_fixed() -> None:
     """AC-9, AC-10 (FR-15): fixed texts, at the end of the system message and of the request, and
     nothing else changes. Without the button, the messages are those of before."""
-    assert TABLE_RULE_VERSION == "table-rule-v2"
+    assert TABLE_RULE_VERSION == "table-rule-v3"
+    assert "never say that you cannot make a chart" in TABLE_RULE  # spec 065, AC-2
     texts = f"{TABLE_RULE_VERSION}\0{TABLE_RULE}\0{TABLE_REMINDER}"
     assert hashlib.sha256(texts.encode()).hexdigest() == TABLE_RULE_FINGERPRINT
 
