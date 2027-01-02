@@ -214,7 +214,7 @@ def test_every_answer_on_documents_has_its_blocks(desk: Desk, place: str) -> Non
 
 @pytest.mark.parametrize("mode", ["invoke", "stream"])
 def test_assistant_has_none(desk: Desk, mode: str) -> None:
-    """AC-1: the same text, from the assistant: a mark of a source that it cannot have draws nothing."""
+    """AC-1: the same text, from the assistant: a source that it cannot have draws nothing."""
     text = RENTS + desk.rents
     client = desk.world.client_as(desk.world.eve, desk.world.acme, models=writing(text))
     response = rag_run(client, None, mode=mode, agent="assistant")

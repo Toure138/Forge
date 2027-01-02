@@ -322,8 +322,10 @@ def test_rag_question_longer_than_2000_characters_is_422(kb_world: World) -> Non
     world.indexed_document(world.contrats, [PASSAGE])
     too_long = "a" * 2001
 
+    of_rag = iter(["[NOT_FOUND] Rien.", ""])  # and no other search
+
     def answer(messages: list[BaseMessage]) -> str:
-        return "Long" if too_long in str(messages) else "[NOT_FOUND] Rien."
+        return "Long" if too_long in str(messages) else next(of_rag)
 
     models = FakeModels(by_model={CLAUDE: answer})
     embedder = SpyEmbedder()
