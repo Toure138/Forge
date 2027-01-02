@@ -65,7 +65,7 @@ FILE_CHARACTERS: Final = 120  # of the name of a file, in a preparation
 # files are cut to fit, the rest always does.
 PREPARE_BYTES: Final = 87_500
 
-PREPARE_PROMPT_VERSION: Final = "mission-prepare-v9"
+PREPARE_PROMPT_VERSION: Final = "mission-prepare-v10"
 
 PREPARE_PROMPT: Final = f"""\
 You prepare a mission for a person: you say what you understood of their request, then you propose \
@@ -106,8 +106,11 @@ and a presentation as a PowerPoint file, \
 and one that puts it in Google Docs or Google Sheets once they confirm. When the person wants a \
 presentation or slides, set slides to true: Forge lays out what the final write gives. When they \
 want it in Google Docs or Google Sheets, set deposit. When they ask for one of these files, plan \
-its content, and put the file neither in not_possible nor in expected_items. Forge cannot do \
-anything else yet: neither send a message, nor search the web, nor forecast, nor make another kind \
+its content, and put the file neither in not_possible nor in expected_items. Forge also draws a \
+chart or a curve by itself from a table of the final write: when one is asked for, have that write \
+give the table of its figures, and expect that table, never saying that the chart cannot be made. \
+Forge cannot do anything else yet: neither send a message, nor search the web, nor forecast, \
+nor make another kind \
 of file, nor draw a picture, nor act in another application. Never promise it: say it in \
 not_possible, and plan what remains.
 7. Give one of four outcomes:
@@ -187,7 +190,7 @@ def _with(text: str, *changes: tuple[str, str]) -> str:
 
 
 # When the plan may use the web (spec 037): the same rules, and those of what leaves Forge.
-PREPARE_WEB_PROMPT_VERSION: Final = "mission-prepare-web-v6"
+PREPARE_WEB_PROMPT_VERSION: Final = "mission-prepare-web-v7"
 PREPARE_WEB_PROMPT: Final = _with(
     PREPARE_PROMPT,
     ("<previous_plan>, <files>", "<previous_plan>, <addresses>, <files>"),
@@ -234,7 +237,7 @@ WEB_PROBLEMS: Final[dict[MissionProblem, str]] = {
     f"more than {MAX_PAGES} pages",
 }
 # When it may use the services of the person (spec 044): the same rules, with or without the web.
-PREPARE_SERVICES_PROMPT_VERSION: Final = "mission-prepare-services-v6"
+PREPARE_SERVICES_PROMPT_VERSION: Final = "mission-prepare-services-v7"
 
 
 def _with_services(text: str) -> str:
@@ -367,7 +370,7 @@ READ_TEMPLATE: Final = (
     "<results>\n{results}\n</results>\n{request}\n{reminder}"
 )
 
-WRITE_PROMPT_VERSION: Final = "mission-write-v8"
+WRITE_PROMPT_VERSION: Final = "mission-write-v9"
 
 WRITE_PROMPT: Final = """\
 You write the text of one task of a mission, from what the earlier tasks give: <notes> taken on \
@@ -385,7 +388,8 @@ example [a1b2c3d4], each id in its own brackets; in a table, inside the same cel
 <passages>, it is the id of the passage. From <calculations>, it is the id of the calculation, for \
 example [C3]. From <results>, keep the ids of what you take up. Never invent an id.
 5. Shape the text only with headings (#), lists, tables and **bold**. Write each cell of a table \
-on one line. No HTML, <br> included, no code block, no link, no image.
+on one line. No HTML, <br> included, no code block, no link, no image. When a chart is asked for, \
+write the table of its figures: Forge draws it there. Never say that it cannot be made.
 6. When the material does not hold something the task asks for, or when a result is missing, say \
 what is missing where it is missing, without guessing why. The person who reads sees neither your \
 material nor these rules: never speak of notes, of a material, of a task nor of an id.
