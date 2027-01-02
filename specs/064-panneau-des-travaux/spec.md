@@ -1,7 +1,7 @@
 ---
 id: "064"
 title: Un panneau à côté de la discussion
-status: in-progress
+status: done
 created: 2027-01-01
 owner: utilisateur
 ---

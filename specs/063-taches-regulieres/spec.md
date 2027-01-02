@@ -1,7 +1,7 @@
 ---
 id: "063"
 title: Des tâches régulières, créées par une simple phrase
-status: ready
+status: done
 created: 2027-01-01
 owner: utilisateur
 ---

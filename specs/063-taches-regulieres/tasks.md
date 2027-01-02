@@ -8,4 +8,4 @@
 - [x] T006 Journal, inventaires des routes, `SECURITY` (FR-13)
 - [x] T007 `api.ts`, horaire sur le plan, sous un résultat, liste — tests des composants (AC-9, AC-10)
 - [x] T008 Essais en direct avec Claude Haiku 5.5, données inventées
-- [ ] T009 Documents, `review.md`, `check.ps1` complet, fusion
+- [x] T009 Documents, `review.md`, `check.ps1` complet, fusion

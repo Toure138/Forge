@@ -1,6 +1,6 @@
 # Revue de la spec 063 : des tâches régulières
 
-**Verdict : en attente de `check.ps1`.** Relecture du 2027-01-02.
+**Verdict : terminée : `check.ps1` complet et vert le 2027-01-02.** Relecture du 2027-01-02.
 
 | Critère | Preuve | État |
 | --- | --- | --- |
