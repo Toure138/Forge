@@ -110,8 +110,12 @@ def _written(pages: Sequence[Page], names: Sequence[str], now: datetime) -> byte
 
 def _title(column: Column) -> str:
     """The unit is told once, unless its name already does."""
-    unit = None if column.unit is None else SHOWN_UNITS.get(column.unit, column.unit)
-    return column.name if unit is None or unit in column.name else f"{column.name} ({unit})"
+    if column.unit is None:
+        return column.name
+    unit = SHOWN_UNITS.get(column.unit, column.unit)
+    # Either way of writing it: « Montant (XOF) » is said once too.
+    is_told = column.unit in column.name or unit in column.name
+    return column.name if is_told else f"{column.name} ({unit})"
 
 
 def _widths(table: Table) -> list[int]:

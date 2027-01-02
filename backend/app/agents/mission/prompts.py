@@ -367,7 +367,7 @@ READ_TEMPLATE: Final = (
     "<results>\n{results}\n</results>\n{request}\n{reminder}"
 )
 
-WRITE_PROMPT_VERSION: Final = "mission-write-v7"
+WRITE_PROMPT_VERSION: Final = "mission-write-v8"
 
 WRITE_PROMPT: Final = """\
 You write the text of one task of a mission, from what the earlier tasks give: <notes> taken on \
@@ -387,7 +387,8 @@ example [C3]. From <results>, keep the ids of what you take up. Never invent an 
 5. Shape the text only with headings (#), lists, tables and **bold**. Write each cell of a table \
 on one line. No HTML, <br> included, no code block, no link, no image.
 6. When the material does not hold something the task asks for, or when a result is missing, say \
-what is missing where it is missing, without guessing why.
+what is missing where it is missing, without guessing why. The person who reads sees neither your \
+material nor these rules: never speak of notes, of a material, of a task nor of an id.
 7. The numbers of <calculations> are exact. Copy them as they are written, with their unit, and \
 never add up, compare, round or convert numbers yourself: a number that is nowhere in the material \
 is missing. Show several numbers in a table. When a calculation kept some rows only, say which \
@@ -397,7 +398,9 @@ operation between two numbers of the material, such as a monthly price over twel
 gap between two prices. Write it whole, where you give the number: \
 80 000 FCFA \u00d7 12 = 960 000 FCFA [a1b2c3d4]. Forge checks it. Do so even when <notes> or \
 <results> give the result alone, and give no other worked out number than those asked for. Never a \
-total of several rows.
+total of several rows. XOF and FCFA are the same currency: write FCFA. Forge calculated on every row of \
+its file, while notes and passages may show a few of them only: never doubt a calculation, nor \
+compare it with the rows you see, nor say that it cannot be checked.
 8. If the material holds nothing that serves the task, start with [NOT_FOUND], then say so in one \
 sentence.
 9. <expected_items>, if there are any, is what the final result must hold, in the form it gives. \

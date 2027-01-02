@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import {
   type MissionView,
   type RegularOffer,
@@ -10,6 +10,7 @@ import { messageFor } from '../../lib/errors'
 import { formatSpending, modelRefLabel } from '../../lib/models'
 import { here } from '../../lib/regularTasks'
 import { BUTTON, DARK_BUTTON } from '../agents/styles'
+import { ConversationChangedContext } from '../chat/chatDraft'
 import { refusalOf } from '../chat/refusal'
 import { RegularTaskList } from './RegularTaskList'
 import { ScheduleFields } from './ScheduleFields'
@@ -29,6 +30,8 @@ type State =
 export function RepeatMission({ orgId, mission }: { orgId: string; mission: MissionView }) {
   const [state, setState] = useState<State>({ status: 'closed' })
   const [error, setError] = useState<string | null>(null)
+  // The panel « Activité » shows it at once (spec 064).
+  const onChanged = useContext(ConversationChangedContext)
   if (!mission.can_be_regular && !mission.is_regular) return null
 
   const say = (failure: unknown) => setError(refusalOf(failure, 'network_error').code)
@@ -53,6 +56,7 @@ export function RepeatMission({ orgId, mission }: { orgId: string; mission: Miss
     try {
       await createRegularTask(orgId, mission.mission_id, asked.offer.terms, here(asked.rhythm))
       setState({ status: 'listed' })
+      onChanged()
     } catch (failure) {
       say(failure)
       // Another offer is to be read, or nothing can be done here.

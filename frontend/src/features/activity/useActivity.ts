@@ -34,7 +34,8 @@ export function useActivity(orgId: string, enabled: boolean, moment: unknown, is
   useEffect(() => {
     read()
     return () => reading.current?.abort()
-  }, [read, moment])
+    // Opening the panel reads it again: what it kept may be a minute old.
+  }, [read, moment, isShown])
   useEffect(() => {
     const timer = window.setInterval(
       () => {

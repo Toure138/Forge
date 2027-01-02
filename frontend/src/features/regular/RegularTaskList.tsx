@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useContext, useEffect, useRef, useState } from 'react'
 import {
   type RegularTask,
   type Rhythm,
@@ -10,6 +10,7 @@ import { messageFor } from '../../lib/errors'
 import { formatSpending } from '../../lib/models'
 import { here, rhythmSentence, stateSentence } from '../../lib/regularTasks'
 import { CONFIRM_BUTTON, QUIET_DANGER, SMALL_BUTTON } from '../agents/styles'
+import { ConversationChangedContext } from '../chat/chatDraft'
 import { refusalOf } from '../chat/refusal'
 import { ScheduleFields } from './ScheduleFields'
 
@@ -18,6 +19,7 @@ export function RegularTaskList({ orgId }: { orgId: string }) {
   const [tasks, setTasks] = useState<readonly RegularTask[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
+  const onElsewhere = useContext(ConversationChangedContext)
 
   useEffect(() => {
     const abort = new AbortController()
@@ -43,7 +45,14 @@ export function RegularTaskList({ orgId }: { orgId: string }) {
     )
   }
   return (
-    <RegularTasks orgId={orgId} tasks={tasks} onChanged={() => setVersion((now) => now + 1)}>
+    <RegularTasks
+      orgId={orgId}
+      tasks={tasks}
+      onChanged={() => {
+        setVersion((now) => now + 1)
+        onElsewhere()
+      }}
+    >
       <p>Aucune tâche régulière.</p>
     </RegularTasks>
   )

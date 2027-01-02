@@ -25,12 +25,13 @@ const NONE: Activity = { ...REST, running: null, unseen: [] }
 
 const onOpen = vi.fn()
 
-function Shell({ enabled = true, openedId = null, moment = 0 }: {
+function Shell({ enabled = true, openedId = null, moment = 0, isShown = false }: {
   enabled?: boolean
   openedId?: string | null
   moment?: number
+  isShown?: boolean
 }) {
-  const { activity, see } = useActivity('org-acme', enabled, moment)
+  const { activity, see } = useActivity('org-acme', enabled, moment, isShown)
   return <MissionNotice activity={activity} openedId={openedId} onOpen={onOpen} onSeen={see} />
 }
 
@@ -92,6 +93,14 @@ describe('mes missions hors de leur conversation (spec 059, AC-5, AC-9)', () => 
     await wait(50_000)
     expect(callsTo(spy, MINE)).toHaveLength(3)
     vi.useRealTimers()
+  })
+
+  it('relue dès que le panneau s’ouvre (spec 064)', async () => {
+    const spy = show(json(NONE))
+    const { rerender } = render(<Shell />)
+    await waitFor(() => expect(callsTo(spy, MINE)).toHaveLength(1))
+    rerender(<Shell isShown />)
+    await waitFor(() => expect(callsTo(spy, MINE)).toHaveLength(2))
   })
 
   it('sans la permission, rien n’est demandé', () => {
