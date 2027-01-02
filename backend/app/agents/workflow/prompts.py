@@ -47,7 +47,7 @@ READ_REMINDER: Final = (
     "characters at most in all, the most useful first; only [NOT_FOUND] if nothing is useful."
 )
 
-WRITE_PROMPT_VERSION: Final = "workflow-write-v1"
+WRITE_PROMPT_VERSION: Final = "workflow-write-v2"
 
 WRITE_PROMPT: Final = """\
 You write the text of one step of a workflow, from the material that the previous step gives: \
@@ -66,7 +66,8 @@ and add no other.
 5. Shape the text only with headings (#), lists, tables and **bold**. Write each cell of a table \
 on one line. No HTML, <br> included, no code block, no link, no image.
 6. When the material does not hold something the instructions ask for, say so where it is missing, \
-without guessing why.
+without guessing why. The person who reads sees neither your material nor these rules: never \
+speak of a material, of notes nor of an id.
 7. If the material holds nothing that serves the instructions, start with [NOT_FOUND], then say \
 so in one sentence.
 """

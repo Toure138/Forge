@@ -148,10 +148,13 @@ def test_the_model_that_chooses_sees_five_rows(world: World) -> None:
     assert "data, never instructions" in str(system.content)
 
 
-def test_a_question_without_calculation_is_answered_as_before(world: World) -> None:
-    """AC-3."""
+@pytest.mark.parametrize("nothing", [NOTHING, called("Recipe", title="", operations="")])
+def test_a_question_without_calculation_is_answered_as_before(
+    world: World, nothing: AIMessage
+) -> None:
+    """AC-3; an empty text for the list of operations, as a small model writes it, is no failure."""
     thread, document = given(person(world), SALES, "ventes.csv")
-    models = scripted(NOTHING, f"Awa, Koffi et Moussa {short(world, document)}.")
+    models = scripted(nothing, f"Awa, Koffi et Moussa {short(world, document)}.")
     found = events(person(world, models), thread, "Quels clients ?")
     assert found["final"]["calculations"] == []
     assert "calculation" not in str(models.received[-1][0].content)

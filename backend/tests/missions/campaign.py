@@ -410,7 +410,7 @@ def free_reply(messages: list[BaseMessage]) -> Reply:
             ],
         )
     if system == RECIPE_PROMPT:  # how many rows for each value of the first column
-        column = asked.partition("<columns>\n")[2].partition(" (")[0]
+        column = asked.partition("<columns>\n")[2].partition("\n")[0].partition(": ")[2]
         measures = [{"measure": "count", "name": "Lignes"}]
         group = {"op": "group", "by": [column], "measures": measures}
         return _calls("Recipe", title="Lignes", operations=[group])

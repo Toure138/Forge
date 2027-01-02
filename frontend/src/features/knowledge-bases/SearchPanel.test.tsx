@@ -133,6 +133,23 @@ describe('SearchPanel', () => {
     expect(spy).toHaveBeenCalledTimes(1)
   })
 
+  it('les lignes d’une feuille se lisent en tableau, sans ses barres', async () => {
+    mockFetch({
+      [SEARCH]: json({
+        drive_notice: null,
+        hits: [hit(1, { text: '| Client | Montant |\n| --- | --- |\n| Awa | <b>12 500</b> |' })],
+      }),
+    })
+    renderPanel()
+
+    await search('Awa')
+
+    const sheet = within(await screen.findByRole('table'))
+    expect(sheet.getByRole('columnheader', { name: 'Montant' })).toBeInTheDocument()
+    expect(sheet.getByRole('cell', { name: '<b>12 500</b>' })).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('---')
+  })
+
   it('contenu piégé affiché en texte brut, aucune requête', async () => {
     // AC-75: a script tag and a remote Markdown image in the passage, the document name and a
     // heading; the guard of `src/test/setup.ts` fails the test on any other request.

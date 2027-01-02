@@ -128,7 +128,7 @@ def test_every_text_stays_in_its_zone(
 # A changed text is a new version.
 FINGERPRINTS = {
     "workflow-read-v1": "45c9ba538174e9714ea8a86a80a671fc130d978ea663291c8c478037d4b73ee1",
-    "workflow-write-v1": "ac09a0e3888e209b7e34ec8da9d015b0c825e818b65f88543b9b1cbe3391c81d",
+    "workflow-write-v2": "9032cacf1df7a404fb0678c4ab935faa8b09c3d4e4fca3c1b1ae6358d7ef9c1e",
 }
 
 

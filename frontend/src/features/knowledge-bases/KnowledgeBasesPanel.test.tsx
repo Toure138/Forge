@@ -102,6 +102,10 @@ describe('KnowledgeBasesPanel', () => {
     const spy = mockFetch({
       'GET /api/knowledge-bases': json([CONTRATS]),
       'POST /api/knowledge-bases': json(CREATED, 201),
+      'GET /api/knowledge-bases/kb-fournisseurs': json(CREATED),
+      'GET /api/knowledge-bases/kb-fournisseurs/documents': json([]),
+      'GET /api/knowledge-bases/kb-fournisseurs/members': json([]),
+      'GET /api/knowledge-bases/kb-fournisseurs/drive-mounts': json([]),
     })
     renderPanel()
     await screen.findByRole('table', { name: 'Mes bases' })
@@ -133,34 +137,36 @@ describe('KnowledgeBasesPanel', () => {
     await userEvent.click(confidential)
     await userEvent.click(screen.getByRole('button', { name: 'Créer la base' }))
 
-    expect(await screen.findByRole('row', { name: /Fournisseurs/ })).toBeInTheDocument()
+    // Its own screen at once: a new base needs documents.
+    expect(await screen.findByRole('button', { name: 'Retour à mes bases' })).toBeInTheDocument()
     const [create] = callsTo(spy, 'POST /api/knowledge-bases')
     expect(create.body).toEqual({ name: 'Fournisseurs', level: 'confidential' })
     expect(create.headers.get('X-CSRF-Token')).toBe('csrf-carole')
     expect(create.headers.get('X-Organization-Id')).toBe('org-acme')
-    expect(within(row('Fournisseurs')).getAllByRole('cell').map((c) => c.textContent)).toEqual([
-      'Fournisseurs',
-      'Propriétaire de base',
-      'Confidentiel',
-      '0',
-    ])
-    expect(screen.getByRole('status')).toHaveTextContent('Base « Fournisseurs » créée.')
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    // The form is closed, then empty again: the next base gets no level by default either.
+    expect(callsTo(spy, 'GET /api/knowledge-bases/kb-fournisseurs')).not.toHaveLength(0)
+  })
+
+  it('renoncer à créer : le formulaire se ferme, et revient sans niveau choisi', async () => {
+    mockFetch({ 'GET /api/knowledge-bases': json([CONTRATS]) })
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Créer une base' }))
+    await userEvent.click(screen.getByRole('radio', { name: /Standard/ }))
+    await userEvent.keyboard('{Escape}')
     expect(screen.queryByLabelText('Nom de la base')).not.toBeInTheDocument()
     const again = screen.getByRole('button', { name: 'Créer une base' })
     await waitFor(() => expect(again).toHaveFocus())
     await userEvent.click(again)
-    expect(screen.getByLabelText('Nom de la base')).toHaveValue('')
     for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked()
-    await userEvent.keyboard('{Escape}')
-    expect(screen.queryByLabelText('Nom de la base')).not.toBeInTheDocument()
   })
 
   it('niveau choisi au clavier', async () => {
     const spy = mockFetch({
       'GET /api/knowledge-bases': json([]),
       'POST /api/knowledge-bases': json({ ...CREATED, level: 'standard' }, 201),
+      'GET /api/knowledge-bases/kb-fournisseurs': json({ ...CREATED, level: 'standard' }),
+      'GET /api/knowledge-bases/kb-fournisseurs/documents': json([]),
+      'GET /api/knowledge-bases/kb-fournisseurs/members': json([]),
+      'GET /api/knowledge-bases/kb-fournisseurs/drive-mounts': json([]),
     })
     renderPanel()
     await screen.findByText("Aucune base pour l'instant.")
@@ -176,7 +182,7 @@ describe('KnowledgeBasesPanel', () => {
     expect(standard).toBeChecked()
     await userEvent.keyboard('{Enter}')
 
-    expect(await screen.findByRole('row', { name: /Fournisseurs/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Retour à mes bases' })).toBeInTheDocument()
     expect(callsTo(spy, 'POST /api/knowledge-bases')[0].body).toEqual({
       name: 'Fournisseurs',
       level: 'standard',

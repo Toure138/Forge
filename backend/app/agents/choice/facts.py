@@ -37,8 +37,9 @@ class RecordFacts(BaseModel):
     deliverables: int = Field(
         ge=0,
         le=MAX_DELIVERABLES,
-        description="How many separate results are asked for: a table and a letter are 2, one "
-        "answer is 1.",
+        description="How many separate texts or files are to be written: a table and a letter are "
+        "2. An answer is 1, even to several questions asked together: « what is the rent, and "
+        "what is the total of March ».",
     )
     dependent_steps: bool = Field(
         description="A later part needs the result of an earlier one: find, then write to those "
@@ -46,8 +47,8 @@ class RecordFacts(BaseModel):
     )
     calculation: bool = Field(description="A sum, an average, a count or another calculation.")
     file: bool = Field(
-        description="A file to keep is asked for, by its name: Excel, Word, PowerPoint, PDF, or « a "
-        "file to download ». false for what an answer shows by itself: a chart, a diagram, a "
+        description="A file to keep is asked for, by its name: Excel, Word, PowerPoint, PDF, or "
+        "« a file to download ». false for what an answer shows by itself: a chart, a diagram, a "
         "table, a schedule, a poster, a letter."
     )
     web: bool = Field(description="It asks for something from the web, or gives a web address.")
@@ -79,7 +80,7 @@ class RecordFacts(BaseModel):
     @property
     def several_steps(self) -> bool:
         """Not a calculation alone: a question makes it too, on all the rows (spec 061). Nor several
-        texts to write from nothing: one answer holds a letter and a message, or two translations."""
+        texts to write from nothing: one answer holds a letter and a message, or translations."""
         in_steps = self.deliverables > 1 or self.dependent_steps
         return self.file or self.web or (self.needs_documents and in_steps)
 

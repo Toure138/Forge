@@ -350,15 +350,22 @@ function WorkflowForm({
       onBack={() => (toLose ? setLeaving(true) : leave())}
       backLabel={toStart && (proposal ? 'Retour à votre besoin' : 'Retour aux exemples')}
       action={
-        // Never `disabled`: once everything is saved, it would lose the focus.
-        <button
-          type="button"
-          aria-disabled={busy || unchanged}
-          onClick={onSave}
-          className={`${MAIN_BUTTON} aria-disabled:bg-control aria-disabled:text-muted`}
-        >
-          {saved === null ? 'Créer' : 'Enregistrer'}
-        </button>
+        <div className="flex gap-2">
+          {/* Never `disabled`: once everything is saved, it would lose the focus. */}
+          <button
+            type="button"
+            aria-disabled={busy || unchanged}
+            onClick={onSave}
+            className={`${MAIN_BUTTON} aria-disabled:bg-control aria-disabled:text-muted`}
+          >
+            {saved === null ? 'Créer' : 'Enregistrer'}
+          </button>
+          {saved !== null && unchanged && !busy && (
+            <button type="button" onClick={() => onLaunch(saved.id)} className={MAIN_BUTTON}>
+              Lancer
+            </button>
+          )}
+        </div>
       }
     >
       <div ref={root}>

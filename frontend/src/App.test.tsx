@@ -963,6 +963,17 @@ describe('App', () => {
     expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain('ventes')
   })
 
+  it('la même entrée du menu encore une fois : retour à son premier écran', async () => {
+    backend([ACME])
+    render(<App />)
+    await userEvent.click(await screen.findByRole('tab', { name: 'Mes fichiers' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Créer une base' }))
+    expect(screen.getByLabelText('Nom de la base')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: 'Mes fichiers' }))
+    await waitFor(() => expect(screen.queryByLabelText('Nom de la base')).not.toBeInTheDocument())
+    expect(await screen.findByRole('table', { name: 'Mes bases' })).toBeInTheDocument()
+  })
+
   it('le menu se replie sur ordinateur et revient avec son bouton (spec 050, FR-4)', async () => {
     backend([ACME])
     render(<App />)

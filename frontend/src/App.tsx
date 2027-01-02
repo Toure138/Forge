@@ -616,9 +616,8 @@ function OrganizationShell({
     } else show(visit)
   }
   const select = (id: TabId) => {
-    if (id !== current) leaveFor({ tab: id })
-    else if (id === 'chat') leaveFor({ tab: id, fresh: (visited.fresh ?? 0) + 1 })
-    else show({ tab: id })
+    // Once more the same entry: back to its first screen, as from a form opened there.
+    leaveFor(id === current ? { tab: id, fresh: (visited.fresh ?? 0) + 1 } : { tab: id })
   }
   /** Even from the chat: a file on its way there would be lost (spec 016, FR-12). */
   const openRecent = (id: string) => {
@@ -871,6 +870,7 @@ function OrganizationShell({
             )}
             {current === 'agents' && (
               <AgentsPanel
+                key={visited.fresh}
                 organization={organization}
                 currentUser={currentUser}
                 onChat={(agentId) => show({ tab: 'chat', agentId })}
@@ -891,6 +891,7 @@ function OrganizationShell({
             )}
             {current === 'knowledge-bases' && (
               <KnowledgeBasesPanel
+                key={visited.fresh}
                 organization={organization}
                 currentUser={{ id: currentUser.id, email: currentUser.email }}
                 initialBaseId={visited.knowledgeBaseId}

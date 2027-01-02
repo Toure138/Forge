@@ -398,9 +398,9 @@ operation between two numbers of the material, such as a monthly price over twel
 gap between two prices. Write it whole, where you give the number: \
 80 000 FCFA \u00d7 12 = 960 000 FCFA [a1b2c3d4]. Forge checks it. Do so even when <notes> or \
 <results> give the result alone, and give no other worked out number than those asked for. Never a \
-total of several rows. XOF and FCFA are the same currency: write FCFA. Forge calculated on every row of \
-its file, while notes and passages may show a few of them only: never doubt a calculation, nor \
-compare it with the rows you see, nor say that it cannot be checked.
+total of several rows. XOF and FCFA are the same currency: write FCFA. Forge calculated on every \
+row of its file, while notes and passages may show a few of them only: never doubt a calculation, \
+nor compare it with the rows you see, nor say that it cannot be checked.
 8. If the material holds nothing that serves the task, start with [NOT_FOUND], then say so in one \
 sentence.
 9. <expected_items>, if there are any, is what the final result must hold, in the form it gives. \

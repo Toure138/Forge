@@ -124,7 +124,7 @@ async def test_a_calculation_is_proposed_checked_made_and_cited(tables: Tables) 
     done, steps = await run(model, tables.context())
 
     (question,) = asked(model)
-    assert "Classe (text)" in question and "Montant (number, €)" in question
+    assert "text: Classe\n" in question and "number in €: Montant\n" in question
     example = question.split("<example>\n")[1].split("\n</example>")[0].split("\n")
     assert len(example) == 5 and TRAP in example[1]
     assert "TÉMOIN-9" not in "".join(map(sent, model.received))

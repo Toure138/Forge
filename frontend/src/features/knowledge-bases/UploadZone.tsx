@@ -22,7 +22,7 @@ interface Props {
 const STATUS_TEXT: Readonly<Record<Exclude<UploadStatus, 'refused'>, string>> = {
   queued: "en attente d'envoi.",
   sending: 'envoi en cours…',
-  uploaded: 'déposé, en attente de lecture.',
+  uploaded: 'déposé.',
 }
 
 /**

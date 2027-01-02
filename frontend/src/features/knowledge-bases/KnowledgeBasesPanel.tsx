@@ -51,8 +51,6 @@ export function KnowledgeBasesPanel({ organization, currentUser, initialBaseId }
   const [deletedName, setDeletedName] = useState<string | null>(null)
   const [view, setView] = useState<View>('mine')
   const [creating, setCreating] = useState(false)
-  /** The name of the base just created. */
-  const [created, setCreated] = useState<string | null>(null)
   const createRef = useRef<HTMLButtonElement>(null)
   // FR-10 to FR-12: for whoever may administer the bases (Owner, Admin), never by role.
   const canAdminister = organization.permissions.includes('knowledge_bases:administer')
@@ -79,7 +77,6 @@ export function KnowledgeBasesPanel({ organization, currentUser, initialBaseId }
   }) => {
     setReturnTo(code === null && left === null && deleted === null ? openId : null)
     setDeletedName(deleted)
-    setCreated(null)
     setGoneCode(code)
     setLeftName(left)
     setOpenId(null)
@@ -120,10 +117,7 @@ export function KnowledgeBasesPanel({ organization, currentUser, initialBaseId }
               <button
                 ref={createRef}
                 type="button"
-                onClick={() => {
-                  setCreated(null)
-                  setCreating(true)
-                }}
+                onClick={() => setCreating(true)}
                 className={`${MAIN_BUTTON} ml-auto`}
               >
                 Créer une base
@@ -146,18 +140,14 @@ export function KnowledgeBasesPanel({ organization, currentUser, initialBaseId }
               {`Base « ${deletedName} » supprimée.`}
             </p>
           )}
-          {created !== null && (
-            <p role="status" className="text-sm text-ok">
-              Base « {created} » créée.
-            </p>
-          )}
           {isEmpty && <p className="text-sm text-muted">Aucune base pour l'instant.</p>}
           {(creating || isEmpty) && (
             <CreateKnowledgeBaseForm
               onCreate={create}
-              onCreated={(name) => {
-                setCreated(name)
-                closeForm()
+              // Its screen, where the documents are added.
+              onCreated={(id) => {
+                setCreating(false)
+                setOpenId(id)
               }}
               onCancel={isEmpty ? null : closeForm}
             />
@@ -249,7 +239,7 @@ function CreateKnowledgeBaseForm({
   onCancel,
 }: {
   onCreate: (name: string, level: KnowledgeBaseLevel) => Promise<CreateResult>
-  onCreated: (name: string) => void
+  onCreated: (id: string) => void
   /** Null when there is nothing to go back to. */
   onCancel: (() => void) | null
 }) {
@@ -285,7 +275,7 @@ function CreateKnowledgeBaseForm({
       setError(errorMessage(result.error))
       return
     }
-    onCreated(result.base.name)
+    onCreated(result.base.id)
   }
 
   return (

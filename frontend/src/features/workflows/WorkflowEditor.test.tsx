@@ -690,6 +690,14 @@ describe('bases, essai et départ', () => {
     expect(callsTo(fetch, UPDATE)).toHaveLength(2)
   })
 
+  it('« Lancer » dès que tout est enregistré, jamais avec une saisie en attente', async () => {
+    const { onLaunch } = show()
+    await userEvent.click(await screen.findByRole('button', { name: 'Lancer' }))
+    expect(onLaunch).toHaveBeenCalledWith(ID)
+    await userEvent.type(await nameField(), ' bis')
+    expect(screen.queryByRole('button', { name: 'Lancer' })).toBeNull()
+  })
+
   it('avertit pour un secret, et demande avant de quitter une saisie non enregistrée', async () => {
     const { onClose } = show()
     expect(await screen.findByText(/N'écrivez rien de secret ici/)).toBeInTheDocument()

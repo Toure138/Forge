@@ -1,6 +1,7 @@
 import { type ReactNode, type RefObject, useId } from 'react'
 import { Icon } from '../layout/Icon'
 import { passageParts } from './passageParts'
+import { SheetRows } from './SheetRows'
 
 interface Props {
   n: number
@@ -84,44 +85,10 @@ export function PassagePaper({ text }: { text: string }) {
             <span className="highlighter motion-safe:animate-mark">{part.text}</span>
           </p>
         ) : (
-          <SheetRows key={n} {...part} />
+          // Out of the margins of the page: a sheet is wide.
+          <SheetRows key={n} {...part} className="-mx-4 font-sans not-first:mt-4 split:-mx-10" />
         ),
       )}
-    </div>
-  )
-}
-
-function SheetRows({ header, rows }: { header: readonly string[]; rows: readonly string[][] }) {
-  return (
-    // Out of the margins of the page: a sheet is wide.
-    <div
-      tabIndex={0}
-      role="region"
-      aria-label="Lignes du passage"
-      className="-mx-4 overflow-x-auto font-sans text-sm leading-snug not-first:mt-4 split:-mx-10"
-    >
-      <table className="w-full border-collapse text-left">
-        <thead>
-          <tr className="border-b border-current">
-            {header.map((cell, n) => (
-              <th key={n} scope="col" className="px-2 py-2 font-semibold">
-                {cell}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, n) => (
-            <tr key={n} className="border-b border-current/20">
-              {row.map((cell, m) => (
-                <td key={m} className="px-2 py-2 align-top">
-                  <span className="highlighter">{cell}</span>
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
     </div>
   )
 }

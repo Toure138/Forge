@@ -63,8 +63,9 @@ def inputs_of(given: Iterable[Handed]) -> tuple[list[RecipeInput], list[TableSou
 
 
 def column_line(column: ColumnView) -> str:
-    unit = f", {column.unit}" if column.unit else ""
-    return f"{column.name} ({column.kind}{unit})"
+    """Its name last and alone: a model takes what follows a name for a part of it."""
+    unit = f" in {column.unit}" if column.unit else ""
+    return f"{column.kind}{unit}: {column.name}"
 
 
 def sample_lines(sample: RowsView, rows: int) -> list[str]:

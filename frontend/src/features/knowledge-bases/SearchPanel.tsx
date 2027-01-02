@@ -2,6 +2,8 @@ import { type FormEvent, useId, useState } from 'react'
 import type { SearchHit } from '../../lib/api'
 import { formatPassageSource } from '../../lib/drive'
 import { messageFor } from '../../lib/errors'
+import { passageParts } from '../chat/passageParts'
+import { SheetRows } from '../chat/SheetRows'
 import { DriveNoticeBanner } from '../drive/DriveNoticeBanner'
 import { type SearchState, useSearch } from './useSearch'
 import { MAIN_BUTTON } from '../agents/styles'
@@ -129,7 +131,15 @@ function Hit({ hit }: { hit: SearchHit }) {
       </p>
       {address !== '' && <p className="text-xs break-words text-muted">{address}</p>}
       <p className="text-xs text-muted">{`Proximité de sens : ${SCORE.format(hit.score)}`}</p>
-      <p className="whitespace-pre-wrap text-sm">{hit.text}</p>
+      {passageParts(hit.text).map((part, n) =>
+        'text' in part ? (
+          <p key={n} className="text-sm whitespace-pre-wrap">
+            {part.text}
+          </p>
+        ) : (
+          <SheetRows key={n} {...part} className="-mx-1" />
+        ),
+      )}
     </li>
   )
 }

@@ -246,7 +246,7 @@ FINGERPRINTS = {
     "mission-calls-v1": "cfc803a5d9dd9efd9832b1f26fc852fc7a4a83f3347907a55508962f9068ea77",
     "mission-emails-v1": "08f8dae23308982e013322aba3af61b52afcced782a2963063a0bf6af6b8649f",
     "mission-read-v2": "62964e4f73374586c5c76df00ddf2d58ff445aa10bd2f3dc47580c1d5785ca4b",
-    "mission-write-v7": "b38b6b7d3eb87754d71bcce36923994f83b6053706583ed917e9fb92e417ac74",
+    "mission-write-v8": "eff0630224af282e937bf17b32a8df8f39cd3cda8c16df88aa24d9310afd8418",
     "mission-recipe-v2": "c7cc2cfa0cb146860196e7e8bd4df6847b8ab3074309af060a3b758328a6a581",
     "mission-revise-v2": "e4a562b2c51ad02435f5562fb47e9a865d2f97d8504c7628e2e6ebc59187a222",
     "mission-opinion-v2": "8e581c90fbba68f9422f7052f3ddad7d4231171c5e69222cd60af9a2b6650ad9",

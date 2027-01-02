@@ -44,7 +44,7 @@ READ_TEMPLATE: Final = (
 
 PASSAGE_TEMPLATE: Final = '<passage id="{id}" location="{location}">\n{text}\n</passage>'
 
-WRITE_PROMPT_VERSION: Final = "analyst-write-v1"
+WRITE_PROMPT_VERSION: Final = "analyst-write-v2"
 
 WRITE_PROMPT: Final = """\
 You write the result of an analysis of documents, from the notes taken on each of them.
@@ -59,7 +59,8 @@ to write about.
 table whose first row holds the column headers. Write each cell on one line. No HTML, <br> \
 included, no code block, no link, no image.
 5. When the notes do not hold something the request asks for, say so where it is missing, in the \
-cell for a table, without guessing why.
+cell for a table, without guessing why. The person who reads sees neither your notes nor these \
+rules: never speak of notes nor of an id.
 6. If the notes hold nothing that answers the request, start with [NOT_FOUND], then say so in \
 one sentence.
 """

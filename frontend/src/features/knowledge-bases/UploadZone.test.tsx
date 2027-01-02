@@ -155,8 +155,8 @@ describe('UploadZone', () => {
     expect(resultTexts()).toContain(
       `Contrats/2026/facture.pdf : refusé. ${messageFor('file_type_mismatch')}`,
     )
-    expect(resultTexts()).toContain('Contrats/2026/contrat-1.pdf : déposé, en attente de lecture.')
-    expect(resultTexts().filter((t) => t?.endsWith('déposé, en attente de lecture.'))).toHaveLength(
+    expect(resultTexts()).toContain('Contrats/2026/contrat-1.pdf : déposé.')
+    expect(resultTexts().filter((t) => t?.endsWith('déposé.'))).toHaveLength(
       19,
     )
     expect(screen.queryByText('Raw server message.')).not.toBeInTheDocument()
@@ -192,12 +192,12 @@ describe('UploadZone', () => {
       '6 fichiers déposés.',
     )
     expect(resultTexts()).toEqual([
-      'Contrats/cadre.pdf : déposé, en attente de lecture.',
-      'Contrats/Annexes/annexe-1.pdf : déposé, en attente de lecture.',
-      'Contrats/Annexes/annexe-2.docx : déposé, en attente de lecture.',
-      'Contrats/Annexes/annexe-3.xlsx : déposé, en attente de lecture.',
-      'Contrats/avenant.pdf : déposé, en attente de lecture.',
-      'note.txt : déposé, en attente de lecture.',
+      'Contrats/cadre.pdf : déposé.',
+      'Contrats/Annexes/annexe-1.pdf : déposé.',
+      'Contrats/Annexes/annexe-2.docx : déposé.',
+      'Contrats/Annexes/annexe-3.xlsx : déposé.',
+      'Contrats/avenant.pdf : déposé.',
+      'note.txt : déposé.',
     ])
     expect(callsTo(spy, UPLOAD).map((c) => c.headers.get('X-Upload-Batch-Size'))).toEqual(
       Array(6).fill('6'),
@@ -211,8 +211,8 @@ describe('UploadZone', () => {
 
     await vi.waitFor(() =>
       expect(resultTexts()).toEqual([
-        'devis.pdf : déposé, en attente de lecture.',
-        'lettre.md : déposé, en attente de lecture.',
+        'devis.pdf : déposé.',
+        'lettre.md : déposé.',
       ]),
     )
     const second = callsTo(spy, UPLOAD).slice(6)
@@ -250,7 +250,7 @@ describe('UploadZone', () => {
     )
     expect(resultTexts()).toEqual([
       `archive.zip : refusé. ${messageFor('unsupported_format')}`,
-      'contrat.PDF : déposé, en attente de lecture.',
+      'contrat.PDF : déposé.',
     ])
     expect(callsTo(spy, UPLOAD).map(sentName)).toEqual(['contrat.PDF'])
     // The size of the whole upload, as the user made it.
@@ -420,7 +420,7 @@ describe('UploadZone', () => {
 
     expect(leaveIsWarned()).toBe(true)
     pending.shift()?.()
-    await vi.waitFor(() => expect(resultTexts()[0]).toBe('a.pdf : déposé, en attente de lecture.'))
+    await vi.waitFor(() => expect(resultTexts()[0]).toBe('a.pdf : déposé.'))
     // One file is still on its way: the warning stays.
     expect(leaveIsWarned()).toBe(true)
     pending.shift()?.()
