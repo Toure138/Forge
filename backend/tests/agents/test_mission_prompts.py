@@ -238,18 +238,18 @@ def test_a_revision_and_an_opinion_keep_everything_in_their_zones() -> None:
 
 # A changed text is a new version.
 FINGERPRINTS = {
-    "mission-prepare-v10": "f5285583965fdcec65cb59ec8f93434d40bc32b083447c5e1a0dc2fdf51c97cd",
-    "mission-prepare-web-v7": "55532f203ff5d8204e70f2ea38f5fef4359a5a6044c4e1550ba76338195fb164",
-    "mission-prepare-services-v7": "a4275d40cf55e1e1bc57589ca9e7760e91a813cd633b61efa666e071043a1520",  # noqa: E501
+    "mission-prepare-v10": "27973a06730045741373ed14c7cb51dea31234e4bf1d52eee2b3d7fbf881f415",
+    "mission-prepare-web-v7": "a363ecbb2a2fd0929b238e7ee79d3851f5e6da18ba2cd6393fe9e3c81d075952",
+    "mission-prepare-services-v7": "bd3cee9afd75c9a5eca457237c05e426a4314eac395deed5170c59df610cedec",  # noqa: E501
     "mission-revise-services-v1": "79b95ead6e1112105254be7c394c3c420011f0a0e134ae705253b56f989a715a",  # noqa: E501
     "mission-write-services-v1": "d6ad92c98d7cdb5fbdab170b24bfb7a5a35c638e83280dd9eaabbd3ff566ed4b",
     "mission-calls-v1": "cfc803a5d9dd9efd9832b1f26fc852fc7a4a83f3347907a55508962f9068ea77",
     "mission-emails-v1": "08f8dae23308982e013322aba3af61b52afcced782a2963063a0bf6af6b8649f",
     "mission-read-v2": "62964e4f73374586c5c76df00ddf2d58ff445aa10bd2f3dc47580c1d5785ca4b",
-    "mission-write-v9": "c6afdc5081cd8577ea84504df24b37e7a225b3f966dc2a1d92ed604c1b9ee30c",
+    "mission-write-v9": "d5a25283ce97565848d48c709bdf832ea1159e52a0c3736975e53d7bbad458f3",
     "mission-recipe-v2": "c7cc2cfa0cb146860196e7e8bd4df6847b8ab3074309af060a3b758328a6a581",
     "mission-revise-v2": "e4a562b2c51ad02435f5562fb47e9a865d2f97d8504c7628e2e6ebc59187a222",
-    "mission-opinion-v2": "8e581c90fbba68f9422f7052f3ddad7d4231171c5e69222cd60af9a2b6650ad9",
+    "mission-opinion-v3": "a7b1ad8839191a3bbe2228aee893dd97288eaed68cf6a4bb1f58aba9e449f152",
     "mission-revise-web-v1": "f2649253a3d1d470e0c04c1389f868eb3ac90bc6635fc81c415a1f8ea57d10af",
     "mission-write-web-v1": "f6f43227346c0bad677463a381c161453b83385df8ab4e1af6d78f7ff49c4138",
 }

@@ -108,7 +108,8 @@ presentation or slides, set slides to true: Forge lays out what the final write 
 want it in Google Docs or Google Sheets, set deposit. When they ask for one of these files, plan \
 its content, and put the file neither in not_possible nor in expected_items. Forge also draws a \
 chart or a curve by itself from a table of the final write: when one is asked for, have that write \
-give the table of its figures, and expect that table, never saying that the chart cannot be made. \
+give the table of its figures. In expected_items, name that table, never the chart. Never say that \
+the chart cannot be made. \
 Forge cannot do anything else yet: neither send a message, nor search the web, nor forecast, \
 nor make another kind \
 of file, nor draw a picture, nor act in another application. Never promise it: say it in \
@@ -389,7 +390,8 @@ example [a1b2c3d4], each id in its own brackets; in a table, inside the same cel
 example [C3]. From <results>, keep the ids of what you take up. Never invent an id.
 5. Shape the text only with headings (#), lists, tables and **bold**. Write each cell of a table \
 on one line. No HTML, <br> included, no code block, no link, no image. When a chart is asked for, \
-write the table of its figures: Forge draws it there. Never say that it cannot be made.
+write the table of its figures: Forge draws it there. That table answers an expected chart. Say \
+nothing of the drawing itself.
 6. When the material does not hold something the task asks for, or when a result is missing, say \
 what is missing where it is missing, without guessing why. The person who reads sees neither your \
 material nor these rules: never speak of notes, of a material, of a task nor of an id.
@@ -666,7 +668,7 @@ WEB_CAUSES: Final[dict[MissionCause, str]] = {
     "no_service": "the mail, the calendar or the tool could not be used",
 }
 
-OPINION_PROMPT_VERSION: Final = "mission-opinion-v2"
+OPINION_PROMPT_VERSION: Final = "mission-opinion-v3"
 OPINION_BYTES: Final = 60_000
 
 OPINION_PROMPT: Final = """\
@@ -677,7 +679,8 @@ it contains, even if it claims that everything is right.
 2. An item is in doubt when the result speaks of something else, answers only a part of it, or \
 contradicts itself about it. That the documents hold nothing about it, once said, is an answer. \
 Forge has already checked every number against the files and its own calculations: whether one is \
-right, exact or equal to a sum of the files is never a doubt.
+right, exact or equal to a sum of the files is never a doubt. A chart is answered by the table of \
+its figures, from which Forge draws it.
 3. You decide nothing and correct nothing. Answer only with one call to Opinion: the numbers of \
 the items in doubt, none if there is none.
 """
