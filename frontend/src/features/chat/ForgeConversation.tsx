@@ -17,7 +17,7 @@ import { MODE_AGENTS, MODE_LABELS, choiceSentence } from '../../lib/choice'
 import { MESSAGE_MODE_LABELS } from '../../lib/forge'
 import { type Destination, useForgeNavigation } from '../../lib/forgeNavigation'
 import { ConfirmBox } from '../agents/ConfirmBox'
-import { BUTTON } from '../agents/styles'
+import { BUTTON, SMALL_BUTTON } from '../agents/styles'
 import { ActionCard } from './ActionCard'
 import { AnalysisExchange } from './AnalystConversation'
 import { AssistantGuide } from './AssistantGuide'
@@ -744,7 +744,14 @@ export function ForgeConversation({
           )
         )}
         {missing !== null && !hasFiles && (
-          <p className="mt-4 text-pretty text-warn">{basesNeeded(missing, canAttach)}</p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <p className="text-pretty text-warn">{basesNeeded(missing, canAttach)}</p>
+            {missing.mode === 'question' && pickers.onCompanyData !== undefined && (
+              <button type="button" onClick={pickers.onCompanyData} className={SMALL_BUTTON}>
+                Données de l'entreprise
+              </button>
+            )}
+          </div>
         )}
         {refusal !== null && (
           <p role="alert" className="text-pretty text-danger">

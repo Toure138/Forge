@@ -13,6 +13,7 @@ import { errorMessage } from '../../lib/errors'
 import { LEVEL_LABELS } from '../../lib/knowledgeBases'
 import { BUTTON, FIELD, MAIN_BUTTON } from '../agents/styles'
 import { SOURCE_NAMES } from '../applications/originWords'
+import { connectionAddressOf } from './connectionAddress'
 import { AUDIENCE_LABELS } from './sourceWords'
 
 const LABEL = 'mb-1.5 block font-semibold'
@@ -26,12 +27,15 @@ interface Props {
   parts: readonly ('connection' | 'settings')[]
   hosts: readonly string[]
   submit: string
-  onCancel: () => void
+  /** False when it opens by itself: the focus stays where it was. */
+  takesFocus?: boolean
+  /** Null when there is nothing to go back to. */
+  onCancel: (() => void) | null
   /** Throws what the server refuses; only the parts asked for are filled in. */
   onSave: (given: { connection: DataConnection; settings: DataSourceUpdate }) => Promise<void>
 }
 
-export function SourceForm({ orgId, source, parts, hosts, submit, onCancel, onSave }: Props) {
+export function SourceForm({ orgId, source, parts, hosts, submit, takesFocus = true, onCancel, onSave }: Props) {
   const [kind, setKind] = useState<DataSourceKind>(source?.kind ?? 'postgresql')
   const known = source === undefined ? '' : `${source.host}:${source.port}`
   const [host, setHost] = useState(hosts.includes(known) ? known : hosts.length === 1 ? hosts[0] : '')
@@ -43,6 +47,8 @@ export function SourceForm({ orgId, source, parts, hosts, submit, onCancel, onSa
   const [level, setLevel] = useState<AttachmentLevel | null>(source?.level ?? null)
   const [audience, setAudience] = useState<DataAudience>(source?.audience ?? 'admins')
   const [people, setPeople] = useState<readonly string[]>(source?.people ?? [])
+  const [pasted, setPasted] = useState('')
+  const [pasteError, setPasteError] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const isThere = useRef(true)
@@ -53,6 +59,30 @@ export function SourceForm({ orgId, source, parts, hosts, submit, onCancel, onSa
       isThere.current = false
     }
   }, [])
+
+  /** All at once. The text has the password: it leaves the screen as soon as it is read. */
+  const paste = (text: string) => {
+    const found = connectionAddressOf(text)
+    if (found === null) {
+      setPasted(text)
+      setPasteError(
+        text.trim() === '' ? null : 'Elle commence par postgresql:// et contient utilisateur, mot de passe et base.',
+      )
+      return
+    }
+    const isAllowed = hosts.includes(found.host)
+    setPasted('')
+    setPasteError(
+      isAllowed ? null : `${found.host} n'est pas permise : l'exploitant l'ajoute dans DATA_SOURCE_HOSTS.`,
+    )
+    setKind(found.kind)
+    setHost(isAllowed ? found.host : '')
+    setDatabase(found.database)
+    setUsername(found.username)
+    setPassword(found.password)
+    // A name that the person typed stays.
+    if (name === '' || name === database) setName(found.database.slice(0, 80))
+  }
 
   const save = async (e: FormEvent) => {
     e.preventDefault()
@@ -93,13 +123,37 @@ export function SourceForm({ orgId, source, parts, hosts, submit, onCancel, onSa
     >
       {parts.includes('connection') && (
         <>
+          <div>
+            <label htmlFor={`${id}-paste`} className={LABEL}>
+              Coller l'adresse de connexion <span className="font-normal text-muted">(facultatif)</span>
+            </label>
+            <input
+              id={`${id}-paste`}
+              type="text"
+              autoFocus={takesFocus}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="postgresql://utilisateur:motdepasse@adresse:5432/base"
+              value={pasted}
+              onChange={(e) => paste(e.target.value)}
+              aria-describedby={pasteError === null ? undefined : `${id}-paste-error`}
+              className={FIELD}
+            />
+            <p
+              id={`${id}-paste-error`}
+              role="status"
+              className={pasteError === null ? 'sr-only' : 'mt-1 text-sm wrap-anywhere text-warn'}
+            >
+              {pasteError}
+            </p>
+          </div>
           <Options
             legend="Service"
             name={`${id}-kind`}
             value={kind}
             options={Object.entries(SOURCE_NAMES) as [DataSourceKind, string][]}
             onChange={setKind}
-            isFirst
           />
           <div className="grid gap-4 split:grid-cols-2">
             <div className="split:col-span-2">
@@ -172,9 +226,11 @@ export function SourceForm({ orgId, source, parts, hosts, submit, onCancel, onSa
         <button type="submit" aria-disabled={isSaving} className={`${MAIN_BUTTON} aria-disabled:opacity-60`}>
           {submit}
         </button>
-        <button type="button" onClick={onCancel} className={BUTTON}>
-          Annuler
-        </button>
+        {onCancel !== null && (
+          <button type="button" onClick={onCancel} className={BUTTON}>
+            Annuler
+          </button>
+        )}
         <p role="status" className="text-sm text-muted">
           {isSaving && (parts.includes('connection') ? 'Essai de la connexion…' : 'Enregistrement…')}
         </p>
@@ -224,7 +280,6 @@ function Options<Value extends string>({
   value,
   options,
   onChange,
-  isFirst = false,
 }: {
   legend: ReactNode
   name: string
@@ -232,19 +287,17 @@ function Options<Value extends string>({
   value: Value | null
   options: readonly (readonly [Value, string])[]
   onChange: (value: Value) => void
-  isFirst?: boolean
 }) {
   return (
     <fieldset>
       <legend className={LEGEND}>{legend}</legend>
       <div className="flex flex-wrap gap-x-5">
-        {options.map(([key, label], at) => (
+        {options.map(([key, label]) => (
           <label key={key} className="flex min-h-11 cursor-pointer items-center gap-2 wide:pointer-fine:min-h-9">
             <input
               type="radio"
               name={name}
               required
-              autoFocus={isFirst && at === 0}
               checked={value === key}
               onChange={() => onChange(key)}
               className="size-4"

@@ -99,7 +99,9 @@ export function DataSourcesPanel({
     )
   }
   const { available, hosts, sources, max_sources } = loaded.data
-  const isAdding = editing?.what === 'new'
+  /** Without any base, adding one is all there is to do. */
+  const isFirst = available && sources.length === 0
+  const isAdding = isFirst || editing?.what === 'new'
   return (
     <div ref={top} tabIndex={-1} className="space-y-4 outline-none">
       <h2 className="sr-only">Bases de données</h2>
@@ -129,7 +131,8 @@ export function DataSourcesPanel({
           parts={['connection', 'settings']}
           hosts={hosts}
           submit="Ajouter"
-          onCancel={() => close()}
+          takesFocus={!isFirst}
+          onCancel={isFirst ? null : () => close()}
           onSave={async ({ connection, settings }) => {
             const made = await createDataSource(orgId, { ...settings, connection })
             put(made)
@@ -137,9 +140,6 @@ export function DataSourcesPanel({
             setEditing({ id: made.id, what: 'tables' })
           }}
         />
-      )}
-      {available && sources.length === 0 && !isAdding && (
-        <p className="text-muted">Aucune base pour le moment.</p>
       )}
       {sources.length > 0 && (
         <ul aria-label="Bases de données" className="space-y-3">

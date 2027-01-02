@@ -64,8 +64,9 @@ afterEach(() => vi.restoreAllMocks())
 describe('Bases de données (spec 052)', () => {
   it('une base s’ajoute, puis ses tables se choisissent ; rien d’ouvert d’avance (AC-1, AC-5)', async () => {
     const spy = open({}, { [CREATE]: [apiError(422, 'data_role_can_write'), json(SHOP, 201)] })
-    await userEvent.click(await screen.findByRole('button', { name: 'Ajouter une base' }))
-    expect(screen.getByLabelText('Adresse')).toHaveValue(HOST) // the only one allowed
+    // Nothing else to do here: the form is there, without a click.
+    expect(await screen.findByLabelText('Adresse')).toHaveValue(HOST) // the only one allowed
+    expect(screen.queryByRole('button', { name: 'Annuler' })).not.toBeInTheDocument()
     await type('Nom de la base', 'boutique')
     await type('Utilisateur', 'forge_lecture')
     await type('Mot de passe', 'un secret')
@@ -112,6 +113,28 @@ describe('Bases de données (spec 052)', () => {
       tables: [{ schema_name: 'public', name: 'ventes', label: 'ventes', columns: ['le'] }],
     })
     expect(await screen.findByText('Tables : Ventes')).toBeVisible()
+  })
+
+  it('une adresse de connexion collée remplit tout, et n’est plus à l’écran ; non permise, elle est dite', async () => {
+    const spy = open()
+    const field = await screen.findByLabelText(/^Coller l'adresse/)
+    await userEvent.click(field)
+    await userEvent.paste('mysql://a')
+    expect(screen.getByText(/^Elle commence par postgresql/)).toBeVisible()
+    await userEvent.clear(field)
+    await userEvent.paste('postgresql://moi:secret@ailleurs.test/stock')
+    expect(screen.getByText(/^ailleurs\.test:5432 n'est pas permise/)).toBeVisible()
+    expect(screen.getByLabelText('Adresse')).toHaveValue('')
+
+    await userEvent.paste(`postgresql://forge_lecture:un%20secret@${HOST}/boutique`)
+    expect(field).toHaveValue('')
+    await userEvent.click(screen.getByLabelText('Standard'))
+    await press('Ajouter')
+    await waitFor(() => expect(callsTo(spy, CREATE)).toHaveLength(1))
+    expect(callsTo(spy, CREATE)[0].body).toMatchObject({
+      name: 'boutique',
+      connection: { host: 'db.acme.test', port: 5432, database: 'boutique', username: 'forge_lecture', password: 'un secret' },
+    })
   })
 
   it('changer l’adresse redemande le mot de passe ; l’accès change sans lui (AC-4)', async () => {

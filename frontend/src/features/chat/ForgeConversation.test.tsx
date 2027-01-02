@@ -9,6 +9,7 @@ import {
   type UsableModels,
   setCsrfToken,
 } from '../../lib/api'
+import { CompanyDataAllowed } from '../applications/allowed'
 import { messageFor } from '../../lib/errors'
 import { type Destination, ForgeNavigationProvider } from '../../lib/forgeNavigation'
 import { ev } from '../../test/analysis'
@@ -94,7 +95,7 @@ const proposing = (action: Partial<ForgeAction>): ChoiceView => ({
 type Routes = Record<string, Handler | Handler[]>
 
 /** The chat, open on « Forge ». */
-async function open(routes: Routes, permissions: Permission[] = MEMBER_PERMISSIONS) {
+async function open(routes: Routes, permissions: Permission[] = MEMBER_PERMISSIONS, company = false) {
   const goTo = vi.fn<(destination: Destination) => void>()
   const spy = mockFetch({
     'GET /api/configured-agents': json([]),
@@ -113,7 +114,9 @@ async function open(routes: Routes, permissions: Permission[] = MEMBER_PERMISSIO
   })
   render(
     <ForgeNavigationProvider value={{ offers: (screen) => screen !== 'audit', open: goTo }}>
-      <ChatPanel orgId={ORG} permissions={permissions} forgeHome />
+      <CompanyDataAllowed value={company}>
+        <ChatPanel orgId={ORG} permissions={permissions} forgeHome />
+      </CompanyDataAllowed>
     </ForgeNavigationProvider>,
   )
   await screen.findByText(HOME_TITLE)
@@ -199,6 +202,23 @@ describe('un tour par message (AC-1)', () => {
     await userEvent.click(await screen.findByRole('checkbox', { name: /^Contrats/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Envoyer' }))
     expect(await screen.findByText('Trois mois.')).toBeInTheDocument()
+  })
+
+  it('sans base, une table de l’entreprise se prend depuis l’avis', async () => {
+    await open(
+      {
+        [CHOOSE]: json({ ...ASKED, needs_bases: true }),
+        'GET /api/data-sources': json({ sources: [] }),
+      },
+      MEMBER_PERMISSIONS,
+      true,
+    )
+    await send()
+    const [, notice] = await screen.findAllByText('Joignez un fichier ou choisissez une base, puis envoyez.')
+    await userEvent.click(
+      within(notice.parentElement as HTMLElement).getByRole('button', { name: "Données de l'entreprise" }),
+    )
+    expect(await screen.findByRole('dialog', { name: "Données de l'entreprise" })).toBeVisible()
   })
 
   it('« Changer » refait la demande dans la même discussion, au clavier (FR-13)', async () => {
